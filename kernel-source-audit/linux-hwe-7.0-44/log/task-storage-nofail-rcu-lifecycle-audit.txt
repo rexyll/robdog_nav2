@@ -1,0 +1,507 @@
+===== 1. LOCAL STORAGE DESTROY =====
+
+===== 2. LOCAL STORAGE MAP FREE =====
+863-	struct bpf_local_storage_map *smap;
+864-	unsigned int i;
+865-	u32 nbuckets;
+866-	int err;
+867-
+868-	smap = bpf_map_area_alloc(sizeof(*smap), NUMA_NO_NODE);
+869-	if (!smap)
+870-		return ERR_PTR(-ENOMEM);
+871-	bpf_map_init_from_attr(&smap->map, attr);
+872-
+873-	nbuckets = roundup_pow_of_two(num_possible_cpus());
+874-	/* Use at least 2 buckets, select_bucket() is undefined behavior with 1 bucket */
+875-	nbuckets = max_t(u32, 2, nbuckets);
+876-	smap->bucket_log = ilog2(nbuckets);
+877-
+878-	smap->buckets = bpf_map_kvcalloc(&smap->map, nbuckets,
+879-					 sizeof(*smap->buckets), GFP_USER | __GFP_NOWARN);
+880-	if (!smap->buckets) {
+881-		err = -ENOMEM;
+882-		goto free_smap;
+883-	}
+884-
+885-	for (i = 0; i < nbuckets; i++) {
+886-		INIT_HLIST_HEAD(&smap->buckets[i].list);
+887-		raw_res_spin_lock_init(&smap->buckets[i].lock);
+888-	}
+889-
+890-	smap->elem_size = offsetof(struct bpf_local_storage_elem,
+891-				   sdata.data[attr->value_size]);
+892-
+893-	/* In PREEMPT_RT, kmalloc(GFP_ATOMIC) is still not safe in non
+894-	 * preemptible context. Thus, enforce all storages to use
+895-	 * kmalloc_nolock() when CONFIG_PREEMPT_RT is enabled.
+896-	 */
+897-	smap->use_kmalloc_nolock = IS_ENABLED(CONFIG_PREEMPT_RT) ? true : use_kmalloc_nolock;
+898-
+899-	smap->cache_idx = bpf_local_storage_cache_idx_get(cache);
+900-	return &smap->map;
+901-
+902-free_smap:
+903-	kvfree(smap->buckets);
+904-	bpf_map_area_free(smap);
+905-	return ERR_PTR(err);
+906-}
+907-
+908:void bpf_local_storage_map_free(struct bpf_map *map,
+909-				struct bpf_local_storage_cache *cache)
+910-{
+911-	struct bpf_local_storage_map_bucket *b;
+912-	struct bpf_local_storage_elem *selem;
+913-	struct bpf_local_storage_map *smap;
+914-	unsigned int i;
+915-
+916-	smap = (struct bpf_local_storage_map *)map;
+917-	bpf_local_storage_cache_idx_free(cache, smap->cache_idx);
+918-
+919-	/* Note that this map might be concurrently cloned from
+920-	 * bpf_sk_storage_clone. Wait for any existing bpf_sk_storage_clone
+921-	 * RCU read section to finish before proceeding. New RCU
+922-	 * read sections should be prevented via bpf_map_inc_not_zero.
+923-	 */
+924-	synchronize_rcu();
+925-
+926-	/* bpf prog and the userspace can no longer access this map
+927-	 * now.  No new selem (of this map) can be added
+928-	 * to the owner->storage or to the map bucket's list.
+929-	 *
+930-	 * The elem of this map can be cleaned up here
+931-	 * or when the storage is freed e.g.
+932-	 * by bpf_sk_storage_free() during __sk_destruct().
+933-	 */
+934-	for (i = 0; i < (1U << smap->bucket_log); i++) {
+935-		b = &smap->buckets[i];
+936-
+937-		rcu_read_lock();
+938-		/* No one is adding to b->list now */
+939-restart:
+940-		hlist_for_each_entry_rcu(selem, &b->list, map_node) {
+941-			bpf_selem_unlink_nofail(selem, b);
+942-
+943-			if (need_resched()) {
+944-				cond_resched_rcu();
+945-				goto restart;
+946-			}
+947-		}
+948-		rcu_read_unlock();
+949-	}
+950-
+951-	/* While freeing the storage we may still need to access the map.
+952-	 *
+953-	 * e.g. when bpf_sk_storage_free() has unlinked selem from the map
+
+===== 3. LOCAL STORAGE FREE IMPLEMENTATION =====
+
+		if (value) {
+			/* No need to call check_and_init_map_value as memory is zero init */
+			copy_map_value(&smap->map, SDATA(selem)->data, value);
+			if (swap_uptrs)
+				bpf_obj_swap_uptrs(smap->map.record, SDATA(selem)->data, value);
+		}
+		return selem;
+	}
+
+	mem_uncharge(smap, owner, smap->elem_size);
+
+	return NULL;
+}
+
+/* rcu tasks trace callback for use_kmalloc_nolock == false */
+static void __bpf_local_storage_free_trace_rcu(struct rcu_head *rcu)
+{
+	struct bpf_local_storage *local_storage;
+
+	/*
+	 * RCU Tasks Trace grace period implies RCU grace period, do
+	 * kfree() directly.
+	 */
+	local_storage = container_of(rcu, struct bpf_local_storage, rcu);
+	kfree(local_storage);
+}
+
+/* Handle use_kmalloc_nolock == false */
+static void __bpf_local_storage_free(struct bpf_local_storage *local_storage,
+				     bool vanilla_rcu)
+{
+	if (vanilla_rcu)
+		kfree_rcu(local_storage, rcu);
+	else
+		call_rcu_tasks_trace(&local_storage->rcu,
+				     __bpf_local_storage_free_trace_rcu);
+}
+
+static void bpf_local_storage_free_rcu(struct rcu_head *rcu)
+{
+	struct bpf_local_storage *local_storage;
+
+	local_storage = container_of(rcu, struct bpf_local_storage, rcu);
+	kfree_nolock(local_storage);
+}
+
+static void bpf_local_storage_free_trace_rcu(struct rcu_head *rcu)
+{
+	/*
+	 * RCU Tasks Trace grace period implies RCU grace period, do
+	 * kfree() directly.
+	 */
+	bpf_local_storage_free_rcu(rcu);
+}
+
+static void bpf_local_storage_free(struct bpf_local_storage *local_storage,
+				   bool reuse_now)
+{
+	if (!local_storage)
+		return;
+
+	if (!local_storage->use_kmalloc_nolock) {
+		__bpf_local_storage_free(local_storage, reuse_now);
+		return;
+	}
+
+	if (reuse_now) {
+		call_rcu(&local_storage->rcu, bpf_local_storage_free_rcu);
+		return;
+	}
+
+	call_rcu_tasks_trace(&local_storage->rcu,
+			     bpf_local_storage_free_trace_rcu);
+}
+
+/* rcu callback for use_kmalloc_nolock == false */
+static void __bpf_selem_free_rcu(struct rcu_head *rcu)
+{
+	struct bpf_local_storage_elem *selem;
+	struct bpf_local_storage_map *smap;
+
+===== 4. RCU AND TASKS TRACE BARRIERS =====
+120-				     bool vanilla_rcu)
+121-{
+122-	if (vanilla_rcu)
+123-		kfree_rcu(local_storage, rcu);
+124-	else
+125:		call_rcu_tasks_trace(&local_storage->rcu,
+126-				     __bpf_local_storage_free_trace_rcu);
+127-}
+128-
+129-static void bpf_local_storage_free_rcu(struct rcu_head *rcu)
+130-{
+--
+157-	if (reuse_now) {
+158-		call_rcu(&local_storage->rcu, bpf_local_storage_free_rcu);
+159-		return;
+160-	}
+161-
+162:	call_rcu_tasks_trace(&local_storage->rcu,
+163-			     bpf_local_storage_free_trace_rcu);
+164-}
+165-
+166-/* rcu callback for use_kmalloc_nolock == false */
+167-static void __bpf_selem_free_rcu(struct rcu_head *rcu)
+--
+193-			     bool vanilla_rcu)
+194-{
+195-	if (vanilla_rcu)
+196-		call_rcu(&selem->rcu, __bpf_selem_free_rcu);
+197-	else
+198:		call_rcu_tasks_trace(&selem->rcu, __bpf_selem_free_trace_rcu);
+199-}
+200-
+201-static void bpf_selem_free_rcu(struct rcu_head *rcu)
+202-{
+203-	struct bpf_local_storage_elem *selem;
+204-	struct bpf_local_storage_map *smap;
+205-
+206-	selem = container_of(rcu, struct bpf_local_storage_elem, rcu);
+207:	/* The bpf_local_storage_map_free will wait for rcu_barrier */
+208-	smap = rcu_dereference_check(SDATA(selem)->smap, 1);
+209-
+210-	if (smap)
+211-		bpf_obj_free_fields(smap->map.record, SDATA(selem)->data);
+212-	kfree_nolock(selem);
+--
+241-		 */
+242-		call_rcu(&selem->rcu, bpf_selem_free_rcu);
+243-		return;
+244-	}
+245-
+246:	call_rcu_tasks_trace(&selem->rcu, bpf_selem_free_trace_rcu);
+247-}
+248-
+249-static void bpf_selem_free_list(struct hlist_head *list, bool reuse_now)
+250-{
+251-	struct bpf_local_storage_elem *selem;
+--
+919-	/* Note that this map might be concurrently cloned from
+920-	 * bpf_sk_storage_clone. Wait for any existing bpf_sk_storage_clone
+921-	 * RCU read section to finish before proceeding. New RCU
+922-	 * read sections should be prevented via bpf_map_inc_not_zero.
+923-	 */
+924:	synchronize_rcu();
+925-
+926-	/* bpf prog and the userspace can no longer access this map
+927-	 * now.  No new selem (of this map) can be added
+928-	 * to the owner->storage or to the map bucket's list.
+929-	 *
+--
+958-	 * smap->elem_size to do the uncharging in
+959-	 * bpf_selem_unlink_storage_nolock().
+960-	 *
+961-	 * Hence, wait another rcu grace period for the storage to be freed.
+962-	 */
+963:	synchronize_rcu();
+964-
+965-	/* smap remains in use regardless of kmalloc_nolock, so wait unconditionally. */
+966:	rcu_barrier_tasks_trace();
+967:	rcu_barrier();
+968-	kvfree(smap->buckets);
+969-	bpf_map_area_free(smap);
+970-}
+
+===== 5. RCU READ-SIDE PROTECTION AT CALLERS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-59-	struct bpf_storage_blob *bsb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-60-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-61-	bsb = bpf_inode(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-62-	if (!bsb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-63-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-64-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-65-	rcu_read_lock_dont_migrate();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-66-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-67-	local_storage = rcu_dereference(bsb->storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-68-	if (!local_storage)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-69-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-70-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:71:	bpf_local_storage_destroy(local_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-72-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-73-	rcu_read_unlock_migrate();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-74-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-75-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-76-static void *bpf_fd_inode_storage_lookup_elem(struct bpf_map *map, void *key)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-77-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-78-	struct bpf_local_storage_data *sdata;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-79-	CLASS(fd_raw, f)(*(int *)key);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-80-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-81-	if (fd_empty(f))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-82-		return ERR_PTR(-EBADF);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-83-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-421-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-422-	bpf_selem_free_list(&selem_free_list, false);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-423-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-424-	if (free_local_storage)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-425-		bpf_local_storage_free(local_storage, false);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-426-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-427-	return err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-428-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-429-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-430-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-431- * Unlink an selem from map and local storage with lockless fallback if callers
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-432- * are racing or rqspinlock returns error. It should only be called by
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:433: * bpf_local_storage_destroy() or bpf_local_storage_map_free().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-434- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-435-static void bpf_selem_unlink_nofail(struct bpf_local_storage_elem *selem,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-436-				    struct bpf_local_storage_map_bucket *b)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-437-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-438-	bool in_map_free = !!b, free_storage = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-439-	struct bpf_local_storage *local_storage;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-440-	struct bpf_local_storage_map *smap;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-441-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-442-	int err, unlink = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-443-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-444-	local_storage = rcu_dereference_check(selem->local_storage, bpf_rcu_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-445-	smap = rcu_dereference_check(SDATA(selem)->smap, bpf_rcu_lock_held());
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-807-				    const struct btf_type *value_type)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-808-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-809-	if (!btf_type_is_i32(key_type))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-810-		return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-811-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-812-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-813-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-814-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-815-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-816- * Destroy local storage when the owner is going away. Caller must uncharge memory
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-817- * if memory charging is used.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-818- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:819:u32 bpf_local_storage_destroy(struct bpf_local_storage *local_storage)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-820-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-821-	struct bpf_local_storage_elem *selem;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-822-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-823-	/* Neither the bpf_prog nor the bpf_map's syscall
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-824-	 * could be modifying the local_storage->list now.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-825-	 * Thus, no elem can be added to or deleted from the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-826-	 * local_storage->list by the bpf_prog or by the bpf_map's syscall.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-827-	 *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-828-	 * It is racing with bpf_local_storage_map_free() alone
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-829-	 * when unlinking elem from the local_storage->list and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-830-	 * the map's bucket->list.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-831-	 */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-18-	return &cg->bpf_cgrp_storage;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-19-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-20-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-21-void bpf_cgrp_storage_free(struct cgroup *cgroup)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-22-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-23-	struct bpf_local_storage *local_storage;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-24-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-25-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-26-	local_storage = rcu_dereference(cgroup->bpf_cgrp_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-27-	if (!local_storage)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-28-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-29-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:30:	bpf_local_storage_destroy(local_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-31-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-32-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-33-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-34-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-35-static struct bpf_local_storage_data *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-36-cgroup_storage_lookup(struct cgroup *cgroup, struct bpf_map *map, bool cacheit_lockit)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-37-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-38-	struct bpf_local_storage *cgroup_storage;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-39-	struct bpf_local_storage_map *smap;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-40-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-41-	cgroup_storage = rcu_dereference_check(cgroup->bpf_cgrp_storage,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-42-					       bpf_rcu_lock_held());
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-44-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-45-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-46-void bpf_task_storage_free(struct task_struct *task)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-47-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-48-	struct bpf_local_storage *local_storage;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-49-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-50-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-51-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-52-	local_storage = rcu_dereference(task->bpf_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-53-	if (!local_storage)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-54-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-55-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c:56:	bpf_local_storage_destroy(local_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-57-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-58-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-59-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-60-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-61-static void *bpf_pid_task_storage_lookup_elem(struct bpf_map *map, void *key)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-62-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-63-	struct bpf_local_storage_data *sdata;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-64-	struct task_struct *task;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-65-	unsigned int f_flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-66-	struct pid *pid;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-67-	int fd, err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-68-
+
+===== 6. MAP FREE DEFERRED AND SYNCHRONOUS CALLERS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-179-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-180-static struct bpf_map *inode_storage_map_alloc(union bpf_attr *attr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-181-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-182-	return bpf_local_storage_map_alloc(attr, &inode_cache, false);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-183-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-184-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-185-static void inode_storage_map_free(struct bpf_map *map)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-186-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:187:	bpf_local_storage_map_free(map, &inode_cache);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-188-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-189-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-190-const struct bpf_map_ops inode_storage_map_ops = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-191-	.map_meta_equal = bpf_map_meta_equal,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-192-	.map_alloc_check = bpf_local_storage_map_alloc_check,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-193-	.map_alloc = inode_storage_map_alloc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-194-	.map_free = inode_storage_map_free,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-195-	.map_get_next_key = notsupp_get_next_key,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-212-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-213-static struct bpf_map *task_storage_map_alloc(union bpf_attr *attr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-214-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-215-	return bpf_local_storage_map_alloc(attr, &task_cache, true);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-216-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-217-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-218-static void task_storage_map_free(struct bpf_map *map)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-219-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c:220:	bpf_local_storage_map_free(map, &task_cache);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-221-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-222-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-223-BTF_ID_LIST_GLOBAL_SINGLE(bpf_local_storage_map_btf_id, struct, bpf_local_storage_map)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-224-const struct bpf_map_ops task_storage_map_ops = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-225-	.map_meta_equal = bpf_map_meta_equal,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-226-	.map_alloc_check = bpf_local_storage_map_alloc_check,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-227-	.map_alloc = task_storage_map_alloc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c-228-	.map_free = task_storage_map_free,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-114-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-115-static struct bpf_map *cgroup_storage_map_alloc(union bpf_attr *attr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-116-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-117-	return bpf_local_storage_map_alloc(attr, &cgroup_cache, true);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-118-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-119-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-120-static void cgroup_storage_map_free(struct bpf_map *map)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-121-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:122:	bpf_local_storage_map_free(map, &cgroup_cache);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-123-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-124-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-125-/* *gfp_flags* is a hidden argument provided by the verifier */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-126-BPF_CALL_5(bpf_cgrp_storage_get, struct bpf_map *, map, struct cgroup *, cgroup,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-127-	   void *, value, u64, flags, gfp_t, gfp_flags)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-128-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-129-	struct bpf_local_storage_data *sdata;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c-130-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-425-		bpf_local_storage_free(local_storage, false);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-426-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-427-	return err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-428-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-429-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-430-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-431- * Unlink an selem from map and local storage with lockless fallback if callers
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-432- * are racing or rqspinlock returns error. It should only be called by
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:433: * bpf_local_storage_destroy() or bpf_local_storage_map_free().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-434- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-435-static void bpf_selem_unlink_nofail(struct bpf_local_storage_elem *selem,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-436-				    struct bpf_local_storage_map_bucket *b)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-437-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-438-	bool in_map_free = !!b, free_storage = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-439-	struct bpf_local_storage *local_storage;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-440-	struct bpf_local_storage_map *smap;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-441-	unsigned long flags;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-820-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-821-	struct bpf_local_storage_elem *selem;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-822-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-823-	/* Neither the bpf_prog nor the bpf_map's syscall
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-824-	 * could be modifying the local_storage->list now.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-825-	 * Thus, no elem can be added to or deleted from the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-826-	 * local_storage->list by the bpf_prog or by the bpf_map's syscall.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-827-	 *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:828:	 * It is racing with bpf_local_storage_map_free() alone
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-829-	 * when unlinking elem from the local_storage->list and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-830-	 * the map's bucket->list.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-831-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-832-	hlist_for_each_entry_rcu(selem, &local_storage->list, snode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-833-		bpf_selem_unlink_nofail(selem, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-834-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-835-	if (!refcount_dec_and_test(&local_storage->owner_refcnt)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-836-		while (refcount_read(&local_storage->owner_refcnt))
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-900-	return &smap->map;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-901-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-902-free_smap:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-903-	kvfree(smap->buckets);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-904-	bpf_map_area_free(smap);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-905-	return ERR_PTR(err);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-906-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-907-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:908:void bpf_local_storage_map_free(struct bpf_map *map,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-909-				struct bpf_local_storage_cache *cache)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-910-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-911-	struct bpf_local_storage_map_bucket *b;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-912-	struct bpf_local_storage_elem *selem;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-913-	struct bpf_local_storage_map *smap;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-914-	unsigned int i;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-915-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-916-	smap = (struct bpf_local_storage_map *)map;
+
+===== 7. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
