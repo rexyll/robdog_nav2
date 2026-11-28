@@ -1,0 +1,1476 @@
+===== 1. SOCKET INTERRUPT FALLBACK AND RCU DECISION =====
+	struct sk_buff *skb;
+	const enum sknetlink_groups group = sock_diag_destroy_group(sk);
+	int err = -1;
+
+	WARN_ON(group == SKNLGRP_NONE);
+
+	skb = nlmsg_new(sock_diag_nlmsg_size(), GFP_KERNEL);
+	if (!skb)
+		goto out;
+
+	hndl = sock_diag_lock_handler(sk->sk_family);
+	if (hndl) {
+		if (hndl->get_info)
+			err = hndl->get_info(skb, sk);
+		sock_diag_unlock_handler(hndl);
+	}
+	if (!err)
+		nlmsg_multicast(sock_net(sk)->diag_nlsk, skb, 0, group,
+				GFP_KERNEL);
+	else
+		kfree_skb(skb);
+out:
+	sk_destruct(sk);
+	kfree(bsk);
+}
+
+void sock_diag_broadcast_destroy(struct sock *sk)
+{
+	/* Note, this function is often called from an interrupt context. */
+	struct broadcast_sk *bsk =
+		kmalloc_obj(struct broadcast_sk, GFP_ATOMIC);
+	if (!bsk)
+		return sk_destruct(sk);
+	bsk->sk = sk;
+	INIT_WORK(&bsk->work, sock_diag_broadcast_destroy_work);
+	queue_work(broadcast_wq, &bsk->work);
+}
+
+void sock_diag_register_inet_compat(const struct sock_diag_inet_compat *ptr)
+{
+	xchg(&inet_rcv_compat, RCU_INITIALIZER(ptr));
+EXPORT_SYMBOL(sk_alloc);
+
+/* Sockets having SOCK_RCU_FREE will call this function after one RCU
+ * grace period. This is the case for UDP sockets and TCP listeners.
+ */
+static void __sk_destruct(struct rcu_head *head)
+{
+	struct sock *sk = container_of(head, struct sock, sk_rcu);
+	struct net *net = sock_net(sk);
+	struct sk_filter *filter;
+
+	if (sk->sk_destruct)
+		sk->sk_destruct(sk);
+
+	filter = rcu_dereference_check(sk->sk_filter,
+				       refcount_read(&sk->sk_wmem_alloc) == 0);
+	if (filter) {
+		sk_filter_uncharge(sk, filter);
+		RCU_INIT_POINTER(sk->sk_filter, NULL);
+	}
+
+	sock_disable_timestamp(sk, SK_FLAGS_TIMESTAMP);
+
+#ifdef CONFIG_BPF_SYSCALL
+	bpf_sk_storage_free(sk);
+#endif
+
+	if (atomic_read(&sk->sk_omem_alloc))
+		pr_debug("%s: optmem leakage (%d bytes) detected\n",
+			 __func__, atomic_read(&sk->sk_omem_alloc));
+
+	if (sk->sk_frag.page) {
+		put_page(sk->sk_frag.page);
+		sk->sk_frag.page = NULL;
+	}
+
+	/* We do not need to acquire sk->sk_peer_lock, we are the last user. */
+	put_cred(sk->sk_peer_cred);
+	put_pid(sk->sk_peer_pid);
+
+	if (likely(sk->sk_net_refcnt)) {
+		put_net_track(net, &sk->ns_tracker);
+	} else {
+		__netns_tracker_free(net, &sk->ns_tracker, false);
+		net_passive_dec(net);
+	}
+	sk_prot_free(sk->sk_prot_creator, sk);
+}
+
+void sk_net_refcnt_upgrade(struct sock *sk)
+{
+	struct net *net = sock_net(sk);
+
+	WARN_ON_ONCE(sk->sk_net_refcnt);
+	__netns_tracker_free(net, &sk->ns_tracker, false);
+	net_passive_dec(net);
+	sk->sk_net_refcnt = 1;
+	get_net_track(net, &sk->ns_tracker, GFP_KERNEL);
+	sock_inuse_add(net, 1);
+}
+EXPORT_SYMBOL_GPL(sk_net_refcnt_upgrade);
+
+void sk_destruct(struct sock *sk)
+{
+	bool use_call_rcu = sock_flag(sk, SOCK_RCU_FREE);
+
+	if (rcu_access_pointer(sk->sk_reuseport_cb)) {
+		reuseport_detach_sock(sk);
+		use_call_rcu = true;
+	}
+
+	if (use_call_rcu)
+		call_rcu(&sk->sk_rcu, __sk_destruct);
+	else
+		__sk_destruct(&sk->sk_rcu);
+}
+
+static void __sk_free(struct sock *sk)
+{
+	if (likely(sk->sk_net_refcnt))
+		sock_inuse_add(sock_net(sk), -1);
+
+	if (unlikely(sk->sk_net_refcnt && sock_diag_has_destroy_listeners(sk)))
+		sock_diag_broadcast_destroy(sk);
+	else
+		sk_destruct(sk);
+}
+
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-414-	atomic_set(&jsk->skb_pending, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-415-	spin_lock_init(&jsk->sk_session_queue_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-416-	INIT_LIST_HEAD(&jsk->sk_session_queue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-417-	spin_lock_init(&jsk->filters_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-418-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c:419:	/* j1939_sk_sock_destruct() depends on SOCK_RCU_FREE flag */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c:420:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-421-	sk->sk_destruct = j1939_sk_sock_destruct;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-422-	sk->sk_protocol = CAN_J1939;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-423-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-424-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-425-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1008-		     * Will use last 4 bytes of packet sent from
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1009-		     * user-space instead.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1010-		     */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1011-	SOCK_FILTER_LOCKED, /* Filter cannot be changed anymore */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1012-	SOCK_SELECT_ERR_QUEUE, /* Wake select on error queue */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h:1013:	SOCK_RCU_FREE, /* wait rcu grace period in sk_destruct() */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1014-	SOCK_TXTIME,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1015-	SOCK_XDP, /* XDP is attached */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1016-	SOCK_TSTAMP_NEW, /* Indicates 64 bit timestamps always */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1017-	SOCK_RCVMARK, /* Receive SO_MARK  ancillary data with packet */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1018-	SOCK_RCVPRIORITY, /* Receive SO_PRIORITY ancillary data with packet */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2994-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2995-static inline bool
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2996-sk_is_refcounted(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2997-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2998-	/* Only full sockets have sk->sk_flags. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h:2999:	return !sk_fullsock(sk) || !sock_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-3000-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-3001-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-3002-static inline bool
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-3003-sk_requests_wifi_status(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-3004-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2699-				       &smc->clcsk_data_ready);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2700-		rcu_assign_sk_user_data(smc->clcsock->sk, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2701-		write_unlock_bh(&smc->clcsock->sk->sk_callback_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2702-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2703-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c:2704:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2705-	sk->sk_max_ack_backlog = backlog;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2706-	sk->sk_ack_backlog = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2707-	sk->sk_state = SMC_LISTEN;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2708-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2709-out:
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-820-	sk = sk_alloc(net, PF_RXRPC, GFP_KERNEL, &rxrpc_proto, kern);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-821-	if (!sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-822-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-823-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-824-	sock_init_data(sock, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c:825:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-826-	sk->sk_state		= RXRPC_UNBOUND;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-827-	sk->sk_write_space	= rxrpc_write_space;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-828-	sk->sk_max_ack_backlog	= 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-829-	sk->sk_destruct		= rxrpc_sock_destructor;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-830-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-474-	sk = sk_alloc(net, PF_PPPOX, GFP_KERNEL, &pppol2tp_sk_proto, kern);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-475-	if (!sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-476-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-477-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-478-	sock_init_data(sock, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c:479:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-480-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-481-	sock->state  = SS_UNCONNECTED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-482-	sock->ops    = &pppol2tp_ops;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-483-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-484-	sk->sk_backlog_rcv = pppol2tp_backlog_recv;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-260-			goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-261-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-262-		rs->rs_transport = trans;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-263-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-264-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c:265:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-266-	ret = rds_add_bound(rs, binding_addr, &port, scope_id);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-267-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-268-		rs->rs_transport = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-269-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-270-out:
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6907-							    dif, sdif,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6908-							    net->ipv4.udp_table, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6909-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6910-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6911-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c:6912:	if (unlikely(sk && !refcounted && !sock_flag(sk, SOCK_RCU_FREE))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6913-		WARN_ONCE(1, "Found non-RCU, unreferenced socket!");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6914-		sk = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6915-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6916-	return sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6917-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6918-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6919-/* bpf_skc_lookup performs the core lookup for different types of sockets,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c:6920: * taking a reference on the socket if it doesn't have the flag SOCK_RCU_FREE.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6921- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6922-static struct sock *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6923-__bpf_skc_lookup(struct sk_buff *skb, struct bpf_sock_tuple *tuple, u32 len,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6924-		 struct net *caller_net, u32 ifindex, u8 proto, u64 netns_id,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6925-		 u64 flags, int sdif)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6976-		 * sock refcnt is decremented to prevent a request_sock leak.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6977-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6978-		if (sk2 != sk) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6979-			sock_gen_put(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6980-			/* Ensure there is no need to bump sk2 refcnt */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c:6981:			if (unlikely(sk2 && !sock_flag(sk2, SOCK_RCU_FREE))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6982-				WARN_ONCE(1, "Found non-RCU, unreferenced socket!");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6983-				return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6984-			}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6985-			sk = sk2;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6986-		}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7022-		 * sock refcnt is decremented to prevent a request_sock leak.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7023-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7024-		if (sk2 != sk) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7025-			sock_gen_put(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7026-			/* Ensure there is no need to bump sk2 refcnt */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c:7027:			if (unlikely(sk2 && !sock_flag(sk2, SOCK_RCU_FREE))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7028-				WARN_ONCE(1, "Found non-RCU, unreferenced socket!");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7029-				return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7030-			}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7031-			sk = sk2;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7032-		}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7467-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7468-BPF_CALL_1(bpf_get_listener_sock, struct sock *, sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7469-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7470-	sk = sk_to_full_sk(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7471-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c:7472:	if (sk && sk->sk_state == TCP_LISTEN && sock_flag(sk, SOCK_RCU_FREE))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7473-		return (unsigned long)sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7474-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7475-	return (unsigned long)NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7476-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7477-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2335-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2336-	return sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2337-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2338-EXPORT_SYMBOL(sk_alloc);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2339-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2340:/* Sockets having SOCK_RCU_FREE will call this function after one RCU
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2341- * grace period. This is the case for UDP sockets and TCP listeners.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2342- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2343-static void __sk_destruct(struct rcu_head *head)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2344-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2345-	struct sock *sk = container_of(head, struct sock, sk_rcu);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2397-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2398-EXPORT_SYMBOL_GPL(sk_net_refcnt_upgrade);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2399-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2400-void sk_destruct(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2401-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2402:	bool use_call_rcu = sock_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2403-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2404-	if (rcu_access_pointer(sk->sk_reuseport_cb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2405-		reuseport_detach_sock(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2406-		use_call_rcu = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2407-	}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2671-	struct sock *sk = skb->sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2672-	bool free;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2673-	int old;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2674-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2675-	if (!sock_flag(sk, SOCK_USE_WRITE_QUEUE)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2676:		if (sock_flag(sk, SOCK_RCU_FREE) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2677-		    sk->sk_write_space == sock_def_write_space) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2678-			rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2679-			free = __refcount_sub_and_test(len, &sk->sk_wmem_alloc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2680-						       &old);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2681-			sock_def_write_space_wfree(sk, old - len);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3635-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3636-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3637-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3638-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3639-/* An optimised version of sock_def_write_space(), should only be called
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:3640: * for SOCK_RCU_FREE sockets under RCU read section and after putting
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3641- * ->sk_wmem_alloc.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3642- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3643-static void sock_def_write_space_wfree(struct sock *sk, int wmem_alloc)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3644-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3645-	/* Do not wake up a writer until he can make "significant"
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3545-	mptcp_init_sched(msk, mptcp_sk(sk)->sched);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3546-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3547-	/* passive msk is created after the first/MPC subflow */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3548-	msk->subflow_id = 2;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3549-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c:3550:	sock_reset_flag(nsk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3551-	security_inet_csk_clone(nsk, req);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3552-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3553-	/* this can't race with mptcp_close(), as the msk is
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3554-	 * not yet exposted to user-space
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3555-	 */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4096-		err = PTR_ERR(ssk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4097-		goto unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4098-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4099-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4100-	mptcp_set_state(sk, TCP_LISTEN);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c:4101:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4102-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4103-	lock_sock(ssk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4104-	err = __inet_listen_sk(ssk, backlog);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4105-	release_sock(ssk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4106-	mptcp_set_state(sk, inet_sk_state_load(ssk));
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-127-	pr_debug("found port/ident = %d\n", ident);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-128-	isk->inet_num = ident;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-129-	if (sk_unhashed(sk)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-130-		pr_debug("was not hashed\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-131-		sk_add_node_rcu(sk, hlist);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c:132:		sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-133-		sock_prot_inuse_add(net, sk->sk_prot, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-134-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-135-	spin_unlock(&ping_table.lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-136-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-137-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1590-	spin_lock(&mrt_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1591-	if (rtnl_dereference(mrt->mroute_sk)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1592-		err = -EADDRINUSE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1593-	} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1594-		rcu_assign_pointer(mrt->mroute_sk, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c:1595:		sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1596-		atomic_inc(&net->ipv6.devconf_all->mc_forwarding);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1597-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1598-	spin_unlock(&mrt_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1599-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1600-	if (!err)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1625-	rtnl_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1626-	ip6mr_for_each_table(mrt, net) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1627-		if (sk == rtnl_dereference(mrt->mroute_sk)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1628-			spin_lock(&mrt_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1629-			RCU_INIT_POINTER(mrt->mroute_sk, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c:1630:			/* Note that mroute_sk had SOCK_RCU_FREE set,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1631-			 * so the RCU grace period before sk freeing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1632-			 * is guaranteed by sk_destruct()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1633-			 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1634-			atomic_dec(&devconf->mc_forwarding);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1635-			spin_unlock(&mrt_lock);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-324-			udp_sk(sk)->udp_port_hash = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-325-			udp_sk(sk)->udp_portaddr_hash ^= snum;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-326-			goto fail_unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-327-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-328-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c:329:		sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-330-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-331-		sk_add_node_rcu(sk, &hslot->head);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-332-		hslot->count++;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-333-		sock_prot_inuse_add(sock_net(sk), sk->sk_prot, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-334-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1221-#if IS_ENABLED(CONFIG_IPV6)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1222-	newsk->sk_v6_daddr = ireq->ir_v6_rmt_addr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1223-	newsk->sk_v6_rcv_saddr = ireq->ir_v6_loc_addr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1224-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1225-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c:1226:	/* listeners have SOCK_RCU_FREE, not the children */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c:1227:	sock_reset_flag(newsk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1228-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1229-	inet_sk(newsk)->mc_list = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1230-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1231-	newsk->sk_mark = inet_rsk(req)->ir_mark;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1232-	atomic64_set(&newsk->sk_cookie,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-95-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-96-	hlist = &h->ht[raw_hashfunc(sock_net(sk), inet_sk(sk)->inet_num)];
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-97-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-98-	spin_lock(&h->lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-99-	sk_add_node_rcu(sk, hlist);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c:100:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-101-	spin_unlock(&h->lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-102-	sock_prot_inuse_add(sock_net(sk), sk->sk_prot, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-103-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-104-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-105-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-800-	if (sk->sk_reuseport) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-801-		err = inet_reuseport_add_sock(sk, ilb2);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-802-		if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-803-			goto unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-804-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c:805:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-806-	if (IS_ENABLED(CONFIG_IPV6) && sk->sk_reuseport &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-807-		sk->sk_family == AF_INET6)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-808-		__sk_nulls_add_node_tail_rcu(sk, &ilb2->nulls_head);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-809-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-810-		__sk_nulls_add_node_rcu(sk, &ilb2->nulls_head);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1879-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1880-	sk->sk_family = PF_XDP;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1881-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1882-	sk->sk_destruct = xsk_destruct;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1883-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c:1884:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1885-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1886-	xs = xdp_sk(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1887-	xs->state = XSK_READY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1888-	xs->max_tx_budget = TX_BATCH_SIZE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1889-	mutex_init(&xs->mutex);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-711-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-712-	llc_sap_hold(sap);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-713-	llc_sk(sk)->sap = sap;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-714-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-715-	spin_lock_bh(&sap->sk_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c:716:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-717-	sap->sk_count++;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-718-	sk_nulls_add_node_rcu(sk, laddr_hb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-719-	hlist_add_head(&llc->dev_hash_node, dev_hb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-720-	spin_unlock_bh(&sap->sk_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-721-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-740-			goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-741-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-742-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-743-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-744-	/* Bind lookup runs under RCU, remain live during that. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c:745:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-746-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-747-	sk_add_node_rcu(sk, &net->mctp.binds[hash]);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-748-	rc = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-749-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-750-out:
+
+===== 2. SOCKET DIAGNOSTIC DESTROY CALLERS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2415-static void __sk_free(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2416-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2417-	if (likely(sk->sk_net_refcnt))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2418-		sock_inuse_add(sock_net(sk), -1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2419-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2420-	if (unlikely(sk->sk_net_refcnt && sock_diag_has_destroy_listeners(sk)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2421:		sock_diag_broadcast_destroy(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2422-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2423-		sk_destruct(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2424-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2425-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2426-void sk_free(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2427-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-170-		kfree_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-171-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-172-	sk_destruct(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-173-	kfree(bsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-174-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-175-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c:176:void sock_diag_broadcast_destroy(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-177-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-178-	/* Note, this function is often called from an interrupt context. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-179-	struct broadcast_sk *bsk =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-180-		kmalloc_obj(struct broadcast_sk, GFP_ATOMIC);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-181-	if (!bsk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-182-		return sk_destruct(sk);
+
+===== 3. CGROUP CSS RELEASE / FREE WORK =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-38-	struct cgroup_subsys_state	css;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-39-	unsigned int			state;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-40-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-41-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-42-static DEFINE_MUTEX(freezer_mutex);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-43-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:44:static inline struct freezer *css_freezer(struct cgroup_subsys_state *css)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-45-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-46-	return css ? container_of(css, struct freezer, css) : NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-47-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-48-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-49-static inline struct freezer *task_freezer(struct task_struct *task)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-50-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:51:	return css_freezer(task_css(task, freezer_cgrp_id));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-52-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-53-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-54-static struct freezer *parent_freezer(struct freezer *freezer)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-55-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:56:	return css_freezer(freezer->css.parent);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-57-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-58-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-59-bool cgroup1_freezing(struct task_struct *task)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-60-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-61-	bool ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-62-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-94- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-95- * We're committing to creation of @css.  Mark it online and inherit
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-96- * parent's freezing state while holding cpus read lock and freezer_mutex.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-97- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-98-static int freezer_css_online(struct cgroup_subsys_state *css)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-99-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:100:	struct freezer *freezer = css_freezer(css);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-101-	struct freezer *parent = parent_freezer(freezer);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-102-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-103-	cpus_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-104-	mutex_lock(&freezer_mutex);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-105-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-106-	freezer->state |= CGROUP_FREEZER_ONLINE;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-121- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-122- * @css is going away.  Mark it dead and decrement freezer_active if
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-123- * it was holding one.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-124- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-125-static void freezer_css_offline(struct cgroup_subsys_state *css)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-126-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:127:	struct freezer *freezer = css_freezer(css);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-128-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-129-	cpus_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-130-	mutex_lock(&freezer_mutex);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-131-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-132-	if (freezer->state & CGROUP_FREEZING)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-133-		static_branch_dec_cpuslocked(&freezer_active);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-135-	freezer->state = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-136-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-137-	mutex_unlock(&freezer_mutex);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-138-	cpus_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-139-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-140-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:141:static void freezer_css_free(struct cgroup_subsys_state *css)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-142-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:143:	kfree(css_freezer(css));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-144-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-145-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-146-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-147- * Tasks can be migrated into a different freezer anytime regardless of its
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-148- * current state.  freezer_attach() is responsible for making new tasks
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-149- * conform to the current state.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-167-	 *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-168-	 * Tasks in @tset are on @new_css but may not conform to its
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-169-	 * current state before executing the following - !frozen tasks may
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-170-	 * be visible in a FROZEN cgroup and frozen tasks in a THAWED one.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-171-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-172-	cgroup_taskset_for_each(task, new_css, tset) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:173:		struct freezer *freezer = css_freezer(new_css);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-174-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-175-		if (!(freezer->state & CGROUP_FREEZING)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-176-			__thaw_task(task);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-177-		} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-178-			/* clear FROZEN and propagate upwards */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-179-			while (freezer && (freezer->state & CGROUP_FROZEN)) {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-237- * Task states and freezer state might disagree while tasks are being
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-238- * migrated into or out of @css, so we can't verify task states against
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-239- * @freezer state here.  See freezer_attach() for details.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-240- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-241-static void update_if_frozen(struct cgroup_subsys_state *css)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-242-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:243:	struct freezer *freezer = css_freezer(css);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-244-	struct cgroup_subsys_state *pos;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-245-	struct css_task_iter it;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-246-	struct task_struct *task;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-247-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-248-	lockdep_assert_held(&freezer_mutex);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-249-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-251-	    (freezer->state & CGROUP_FROZEN))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-252-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-253-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-254-	/* are all (live) children frozen? */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-255-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-256-	css_for_each_child(pos, css) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:257:		struct freezer *child = css_freezer(pos);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-258-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-259-		if ((child->state & CGROUP_FREEZER_ONLINE) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-260-		    !(child->state & CGROUP_FROZEN)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-261-			rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-262-			return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-263-		}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-296-		css_put(pos);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-297-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-298-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-299-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-300-	mutex_unlock(&freezer_mutex);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-301-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:302:	seq_puts(m, freezer_state_strs(css_freezer(css)->state));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-303-	seq_putc(m, '\n');
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-304-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-305-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-306-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-307-static void freeze_cgroup(struct freezer *freezer)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-308-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-381-	 * descendant will try to inherit its parent's FREEZING state as
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-382-	 * CGROUP_FREEZING_PARENT.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-383-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-384-	mutex_lock(&freezer_mutex);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-385-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-386-	css_for_each_descendant_pre(pos, &freezer->css) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:387:		struct freezer *pos_f = css_freezer(pos);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-388-		struct freezer *parent = parent_freezer(pos_f);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-389-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-390-		if (!css_tryget_online(pos))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-391-			continue;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-392-		rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-393-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-420-		pr_info_once("Freezing with imperfect legacy cgroup freezer. "
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-421-			     "See cgroup.freeze of cgroup v2\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-422-		freeze = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-423-	} else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-424-		return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-425-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:426:	freezer_change_state(css_freezer(of_css(of)), freeze);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-427-	return nbytes;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-428-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-429-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-430-static u64 freezer_self_freezing_read(struct cgroup_subsys_state *css,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-431-				      struct cftype *cft)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-432-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:433:	struct freezer *freezer = css_freezer(css);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-434-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-435-	return (bool)(freezer->state & CGROUP_FREEZING_SELF);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-436-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-437-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-438-static u64 freezer_parent_freezing_read(struct cgroup_subsys_state *css,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-439-					struct cftype *cft)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-440-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:441:	struct freezer *freezer = css_freezer(css);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-442-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-443-	return (bool)(freezer->state & CGROUP_FREEZING_PARENT);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-444-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-445-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-446-static struct cftype files[] = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-447-	{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-464-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-465-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-466-struct cgroup_subsys freezer_cgrp_subsys = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-467-	.css_alloc	= freezer_css_alloc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-468-	.css_online	= freezer_css_online,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-469-	.css_offline	= freezer_css_offline,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c:470:	.css_free	= freezer_css_free,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-471-	.attach		= freezer_attach,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-472-	.fork		= freezer_fork,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-473-	.legacy_cftypes	= files,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/legacy_freezer.c-474-};
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-876-	},
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-877-	{ } /* Zero entry terminates. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-878-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-879-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-880-struct cgroup_subsys dmem_cgrp_subsys = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-881-	.css_alloc	= dmemcs_alloc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c:882:	.css_free	= dmemcs_free,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-883-	.css_offline	= dmemcs_offline,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-884-	.legacy_cftypes	= files,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-885-	.dfl_cftypes	= files,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-886-};
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/misc.c-469-	kfree(css_misc(css));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/misc.c-470-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/misc.c-471-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/misc.c-472-/* Cgroup controller callbacks */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/misc.c-473-struct cgroup_subsys misc_cgrp_subsys = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/misc.c-474-	.css_alloc = misc_cg_alloc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/misc.c:475:	.css_free = misc_cg_free,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/misc.c-476-	.legacy_cftypes = misc_cg_files,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/misc.c-477-	.dfl_cftypes = misc_cg_files,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/misc.c-478-};
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-85-		return ERR_PTR(-ENOMEM);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-86-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-87-	atomic64_set(&pids->limit, PIDS_MAX);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-88-	return &pids->css;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-89-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-90-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c:91:static void pids_css_free(struct cgroup_subsys_state *css)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-92-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-93-	kfree(css_pids(css));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-94-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-95-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-96-static void pids_update_watermark(struct pids_cgroup *p, int64_t nr_pids)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-97-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-445-	{ }	/* terminate */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-446-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-447-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-448-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-449-struct cgroup_subsys pids_cgrp_subsys = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-450-	.css_alloc	= pids_css_alloc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c:451:	.css_free	= pids_css_free,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-452-	.can_attach 	= pids_can_attach,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-453-	.cancel_attach 	= pids_cancel_attach,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-454-	.can_fork	= pids_can_fork,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-455-	.cancel_fork	= pids_cancel_fork,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-456-	.release	= pids_release,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/pids.c-457-	.legacy_cftypes = pids_files_legacy,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-571-		return ERR_PTR(-ENOMEM);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-572-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-573-	INIT_LIST_HEAD(&cg->rpools);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-574-	return &cg->css;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-575-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-576-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c:577:static void rdmacg_css_free(struct cgroup_subsys_state *css)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-578-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-579-	struct rdma_cgroup *cg = css_rdmacg(css);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-580-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-581-	kfree(cg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-582-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-583-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-602-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-603-	mutex_unlock(&rdmacg_mutex);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-604-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-605-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-606-struct cgroup_subsys rdma_cgrp_subsys = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-607-	.css_alloc	= rdmacg_css_alloc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c:608:	.css_free	= rdmacg_css_free,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-609-	.css_offline	= rdmacg_css_offline,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-610-	.legacy_cftypes	= rdmacg_files,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-611-	.dfl_cftypes	= rdmacg_files,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/rdma.c-612-};
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-19-	if (!css)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-20-		return ERR_PTR(-ENOMEM);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-21-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-22-	return css;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-23-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-24-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c:25:static void debug_css_free(struct cgroup_subsys_state *css)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-26-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-27-	kfree(css);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-28-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-29-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-30-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-31- * debug_taskcount_read - return the number of tasks in a cgroup.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-358-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-359-	{ }	/* terminate */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-360-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-361-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-362-struct cgroup_subsys debug_cgrp_subsys = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-363-	.css_alloc	= debug_css_alloc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c:364:	.css_free	= debug_css_free,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-365-	.legacy_cftypes	= debug_legacy_files,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-366-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-367-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-368-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-369- * On v2, debug is an implicit controller enabled by "cgroup_debug" boot
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/debug.c-370- * parameter.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3524-	/* Reset valid partition back to member */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3525-	if (is_partition_valid(cs))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3526-		update_prstate(cs, PRS_MEMBER);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3527-	cpuset_update_sd_hk_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3528-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3529-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c:3530:static void cpuset_css_free(struct cgroup_subsys_state *css)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3531-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3532-	struct cpuset *cs = css_cs(css);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3533-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3534-	free_cpuset(cs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3535-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3536-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3646-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3647-struct cgroup_subsys cpuset_cgrp_subsys = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3648-	.css_alloc	= cpuset_css_alloc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3649-	.css_online	= cpuset_css_online,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3650-	.css_offline	= cpuset_css_offline,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3651-	.css_killed	= cpuset_css_killed,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c:3652:	.css_free	= cpuset_css_free,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3653-	.can_attach	= cpuset_can_attach,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3654-	.cancel_attach	= cpuset_cancel_attach,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3655-	.attach		= cpuset_attach,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3656-	.bind		= cpuset_bind,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3657-	.can_fork	= cpuset_can_fork,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cpuset.c-3658-	.cancel_fork	= cpuset_cancel_fork,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-277-static void cgroup_finalize_control(struct cgroup *cgrp, int ret);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-278-static void css_task_iter_skip(struct css_task_iter *it,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-279-			       struct task_struct *task);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-280-static int cgroup_destroy_locked(struct cgroup *cgrp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-281-static struct cgroup_subsys_state *css_create(struct cgroup *cgrp,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-282-					      struct cgroup_subsys *ss);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:283:static void css_release(struct percpu_ref *ref);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-284-static void kill_css(struct cgroup_subsys_state *css);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-285-static int cgroup_addrm_files(struct cgroup_subsys_state *css,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-286-			      struct cgroup *cgrp, struct cftype cfts[],
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-287-			      bool is_add);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-288-static void cgroup_rt_init(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-289-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-2157-	struct kernfs_syscall_ops *kf_sops;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-2158-	struct css_set *cset;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-2159-	int i, ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-2160-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-2161-	lockdep_assert_held(&cgroup_mutex);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-2162-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:2163:	ret = percpu_ref_init(&root_cgrp->self.refcnt, css_release,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-2164-			      0, GFP_KERNEL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-2165-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-2166-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-2167-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-2168-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-2169-	 * We're accessing css_set_count without locking css_set_lock here,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4749-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4750-	cgroup_assert_mutex_or_rcu_locked();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4751-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4752-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4753-	 * @pos could already have been unlinked from the sibling list.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4754-	 * Once a cgroup is removed, its ->sibling.next is no longer
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:4755:	 * updated when its next sibling changes.  CSS_RELEASED is set when
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4756-	 * @pos is taken off list, at which time its next pointer is valid,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4757-	 * and, as releases are serialized, the one pointed to by the next
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4758-	 * pointer is guaranteed to not have started release yet.  This
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:4759:	 * implies that if we observe !CSS_RELEASED on @pos in this RCU
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4760-	 * critical section, the one pointed to by its next pointer is
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4761-	 * guaranteed to not have finished its RCU grace period even if we
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4762-	 * have dropped rcu_read_lock() in-between iterations.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4763-	 *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:4764:	 * If @pos has CSS_RELEASED set, its next pointer can't be
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4765-	 * dereferenced; however, as each css is given a monotonically
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4766-	 * increasing unique serial number and always appended to the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4767-	 * sibling list, the next one can be found by walking the parent's
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4768-	 * children until the first css with higher serial number than
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4769-	 * @pos's.  While this path can be slower, it happens iff iteration
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4770-	 * races against release and the race window is very small.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4771-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4772-	if (!pos) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4773-		next = list_entry_rcu(parent->children.next, struct cgroup_subsys_state, sibling);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:4774:	} else if (likely(!(pos->flags & CSS_RELEASED))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4775-		next = list_entry_rcu(pos->sibling.next, struct cgroup_subsys_state, sibling);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4776-	} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4777-		list_for_each_entry_rcu(next, &parent->children, sibling,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4778-					lockdep_is_held(&cgroup_mutex))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4779-			if (next->serial_nr > pos->serial_nr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-4780-				break;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5563- * 2. When the percpu_ref is confirmed to be visible as killed on all CPUs
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5564- *    and thus css_tryget_online() is guaranteed to fail, the css can be
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5565- *    offlined by invoking offline_css().  After offlining, the base ref is
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5566- *    put.  Implemented in css_killed_work_fn().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5567- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5568- * 3. When the percpu_ref reaches zero, the only possible remaining
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5569: *    accessors are inside RCU read sections.  css_release() schedules the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5570- *    RCU callback.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5571- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5572- * 4. After the grace period, the css can be freed.  Implemented in
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5573: *    css_free_rwork_fn().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5574- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5575- * It is actually hairier because both step 2 and 4 require process context
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5576- * and thus involve punting to css->destroy_work adding two additional
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5577- * steps to the already complex sequence.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5578- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5579:static void css_free_rwork_fn(struct work_struct *work)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5580-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5581-	struct cgroup_subsys_state *css = container_of(to_rcu_work(work),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5582-				struct cgroup_subsys_state, destroy_rwork);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5583-	struct cgroup_subsys *ss = css->ss;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5584-	struct cgroup *cgrp = css->cgroup;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5585-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5588-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5589-	if (!css_is_self(css)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5590-		/* css free path */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5591-		struct cgroup_subsys_state *parent = css->parent;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5592-		int id = css->id;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5593-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5594:		ss->css_free(css);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5595-		cgroup_idr_remove(&ss->css_idr, id);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5596-		cgroup_put(cgrp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5597-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5598-		if (parent)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5599-			css_put(parent);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5600-	} else {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5624-			 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5625-			cgroup_destroy_root(cgrp->root);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5626-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5627-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5628-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5629-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5630:static void css_release_work_fn(struct work_struct *work)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5631-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5632-	struct cgroup_subsys_state *css =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5633-		container_of(work, struct cgroup_subsys_state, destroy_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5634-	struct cgroup_subsys *ss = css->ss;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5635-	struct cgroup *cgrp = css->cgroup;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5636-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5637-	cgroup_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5638-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5639:	css->flags |= CSS_RELEASED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5640-	list_del_rcu(&css->sibling);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5641-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5642-	if (!css_is_self(css)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5643-		struct cgroup *parent_cgrp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5644-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5645-		css_rstat_flush(css);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5646-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5647-		cgroup_idr_replace(&ss->css_idr, NULL, css->id);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5648:		if (ss->css_released)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5649:			ss->css_released(css);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5650-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5651-		cgrp->nr_dying_subsys[ss->id]--;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5652-		/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5653-		 * When a css is released and ready to be freed, its
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5654-		 * nr_descendants must be zero. However, the corresponding
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5655-		 * cgrp->nr_dying_subsys[ss->id] may not be 0 if a subsystem
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5687-			RCU_INIT_POINTER(*(void __rcu __force **)&cgrp->kn->priv,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5688-					 NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5689-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5690-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5691-	cgroup_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5692-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5693:	INIT_RCU_WORK(&css->destroy_rwork, css_free_rwork_fn);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5694-	queue_rcu_work(cgroup_free_wq, &css->destroy_rwork);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5695-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5696-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5697:static void css_release(struct percpu_ref *ref)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5698-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5699-	struct cgroup_subsys_state *css =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5700-		container_of(ref, struct cgroup_subsys_state, refcnt);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5701-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5702:	INIT_WORK(&css->destroy_work, css_release_work_fn);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5703-	queue_work(cgroup_release_wq, &css->destroy_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5704-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5705-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5706-static void init_and_link_css(struct cgroup_subsys_state *css,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5707-			      struct cgroup_subsys *ss, struct cgroup *cgrp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5708-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5769-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5770-	wake_up_all(&css->cgroup->offline_waitq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5771-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5772-	css->cgroup->nr_dying_subsys[ss->id]++;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5773-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5774-	 * Parent css and cgroup cannot be freed until after the freeing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5775:	 * of child css, see css_free_rwork_fn().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5776-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5777-	while ((css = css->parent)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5778-		css->nr_descendants--;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5779-		css->cgroup->nr_dying_subsys[ss->id]++;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5780-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5781-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5804-		css = ERR_PTR(-ENOMEM);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5805-	if (IS_ERR(css))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5806-		return css;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5807-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5808-	init_and_link_css(css, ss, cgrp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5809-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5810:	err = percpu_ref_init(&css->refcnt, css_release, 0, GFP_KERNEL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5811-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5812-		goto err_free_css;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5813-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5814-	err = cgroup_idr_alloc(&ss->css_idr, NULL, 2, 0, GFP_KERNEL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5815-	if (err < 0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5816-		goto err_free_css;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5830-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5831-	return css;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5832-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5833-err_list_del:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5834-	list_del_rcu(&css->sibling);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5835-err_free_css:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5836:	INIT_RCU_WORK(&css->destroy_rwork, css_free_rwork_fn);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5837-	queue_rcu_work(cgroup_free_wq, &css->destroy_rwork);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5838-	return ERR_PTR(err);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5839-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5840-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5841-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5842- * The returned cgroup is fully initialized including its control mask, but
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5853-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5854-	/* allocate the cgroup and its ID, 0 is reserved for the root */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5855-	cgrp = kzalloc_flex(*cgrp, _low_ancestors, level);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5856-	if (!cgrp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5857-		return ERR_PTR(-ENOMEM);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5858-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5859:	ret = percpu_ref_init(&cgrp->self.refcnt, css_release, 0, GFP_KERNEL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5860-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5861-		goto out_free_cgrp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5862-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5863-	/* create the directory */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5864-	kn = kernfs_create_dir_ns(parent->kn, name, mode,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5865-				  current_fsuid(), current_fsgid(),
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6013-	if (IS_ERR(cgrp)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6014-		ret = PTR_ERR(cgrp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6015-		goto out_unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6016-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6017-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6018-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:6019:	 * This extra ref will be put in css_free_rwork_fn() and guarantees
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6020-	 * that @cgrp->kn is always accessible.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6021-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6022-	kernfs_get(cgrp->kn);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6023-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6024-	ret = css_populate_dir(&cgrp->self);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6025-	if (ret)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6396-	init_cgroup_root(&ctx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6397-	cgrp_dfl_root.cgrp.self.flags |= CSS_NO_REF;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6398-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6399-	RCU_INIT_POINTER(init_task.cgroups, &init_css_set);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6400-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6401-	for_each_subsys(ss, i) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:6402:		WARN(!ss->css_alloc || !ss->css_free || ss->name || ss->id,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:6403:		     "invalid cgroup_subsys %d:%s css_alloc=%p css_free=%p id:name=%d:%s\n",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:6404:		     i, cgroup_subsys_name[i], ss->css_alloc, ss->css_free,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6405-		     ss->id, ss->name);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6406-		WARN(strlen(cgroup_subsys_name[i]) > MAX_CGROUP_TYPE_NAMELEN,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6407-		     "cgroup_subsys_name %s too long\n", cgroup_subsys_name[i]);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6408-		WARN(ss->early_init && ss->css_rstat_flush,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6409-		     "cgroup rstat cannot be used with early init subsystem\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-6410-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-7249-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-7250-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-7251-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-7252-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-7253-	 * This path doesn't originate from kernfs and @kn could already
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-7254-	 * have been or be removed at any point.  @kn->priv is RCU
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:7255:	 * protected for this access.  See css_release_work_fn() for details.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-7256-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-7257-	cgrp = rcu_dereference(*(void __rcu __force **)&kn->priv);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-7258-	if (cgrp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-7259-		css = cgroup_css(cgrp, ss);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-7260-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-7261-	if (!css || !css_tryget_online(css))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5598-		if (parent)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5599-			css_put(parent);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5600-	} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5601-		/* cgroup free path */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5602-		atomic_dec(&cgrp->root->nr_cgrps);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5603-		if (!cgroup_on_dfl(cgrp))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5604-			cgroup1_pidlist_destroy_all(cgrp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5605-		cancel_work_sync(&cgrp->release_agent_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c:5606:		bpf_cgrp_storage_free(cgrp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5607-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5608-		if (cgroup_parent(cgrp)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5609-			/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5610-			 * We get a ref to the parent, and put the ref when
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5611-			 * this cgroup is being freed, so it's guaranteed
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5612-			 * that the parent won't be destroyed before its
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5613-			 * children.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/cgroup.c-5614-			 */
+5698-{
+5699-	struct cgroup_subsys_state *css =
+5700-		container_of(ref, struct cgroup_subsys_state, refcnt);
+5701-
+5702-	INIT_WORK(&css->destroy_work, css_release_work_fn);
+5703:	queue_work(cgroup_release_wq, &css->destroy_work);
+5704-}
+5705-
+5706-static void init_and_link_css(struct cgroup_subsys_state *css,
+5707-			      struct cgroup_subsys *ss, struct cgroup *cgrp)
+5708-{
+--
+6072-	struct cgroup_subsys_state *css =
+6073-		container_of(ref, struct cgroup_subsys_state, refcnt);
+6074-
+6075-	if (atomic_dec_and_test(&css->online_cnt)) {
+6076-		INIT_WORK(&css->destroy_work, css_killed_work_fn);
+6077:		queue_work(cgroup_offline_wq, &css->destroy_work);
+6078-	}
+6079-}
+6080-
+6081-/**
+6082- * kill_css - destroy a css
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-123-static void dmemcg_pool_put(struct dmem_cgroup_pool_state *pool)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-124-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-125-	if (!refcount_dec_and_test(&pool->ref))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-126-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-127-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c:128:	call_rcu(&pool->rcu, dmemcg_pool_free_rcu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-129-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-130-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-131-static void dmemcg_pool_free_rcu(struct rcu_head *rcu)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-132-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-133-	struct dmem_cgroup_pool_state *pool = container_of(rcu, typeof(*pool), rcu);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-454-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-455-static void dmemcg_free_region(struct kref *ref)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-456-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-457-	struct dmem_cgroup_region *cgregion = container_of(ref, typeof(*cgregion), ref);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-458-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c:459:	call_rcu(&cgregion->rcu, dmemcg_free_rcu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-460-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-461-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-462-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-463- * dmem_cgroup_unregister_region() - Unregister a previously registered region.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/cgroup/dmem.c-464- * @region: The region to unregister.
+
+===== 4. INODE FINAL RELEASE CALLERS =====
+	xa_unlock_irq(&inode->i_data.i_pages);
+	BUG_ON(!list_empty(&inode->i_data.i_private_list));
+	BUG_ON(!(inode_state_read_once(inode) & I_FREEING));
+	BUG_ON(inode_state_read_once(inode) & I_CLEAR);
+	BUG_ON(!list_empty(&inode->i_wb_list));
+	/* don't need i_lock here, no concurrent mods to i_state */
+	inode_state_assign_raw(inode, I_FREEING | I_CLEAR);
+}
+EXPORT_SYMBOL(clear_inode);
+
+/*
+ * Free the inode passed in, removing it from the lists it is still connected
+ * to. We remove any pages still attached to the inode and wait for any IO that
+ * is still in progress before finally destroying the inode.
+ *
+ * An inode must already be marked I_FREEING so that we avoid the inode being
+ * moved back onto lists if we race with other code that manipulates the lists
+ * (e.g. writeback_single_inode). The caller is responsible for setting this.
+ *
+ * An inode must already be removed from the LRU list before being evicted from
+ * the cache. This should occur atomically with setting the I_FREEING state
+ * flag, so no inodes here should ever be on the LRU when being evicted.
+ */
+static void evict(struct inode *inode)
+{
+	const struct super_operations *op = inode->i_sb->s_op;
+
+	BUG_ON(!(inode_state_read_once(inode) & I_FREEING));
+	BUG_ON(!list_empty(&inode->i_lru));
+
+	inode_io_list_del(inode);
+	inode_sb_list_del(inode);
+
+	spin_lock(&inode->i_lock);
+	inode_wait_for_lru_isolating(inode);
+
+	/*
+	 * Wait for flusher thread to be done with the inode so that filesystem
+	 * does not start destroying it while writeback is still running. Since
+	 * the inode has I_FREEING set, flusher thread won't start new work on
+	 * the inode.  We just have to wait for running writeback to finish.
+	 */
+	inode_wait_for_writeback(inode);
+	spin_unlock(&inode->i_lock);
+
+	if (op->evict_inode) {
+		op->evict_inode(inode);
+	} else {
+		truncate_inode_pages_final(&inode->i_data);
+		clear_inode(inode);
+	}
+	if (S_ISCHR(inode->i_mode) && inode->i_cdev)
+		cd_forget(inode);
+
+	remove_inode_hash(inode);
+
+	/*
+	 * Wake up waiters in __wait_on_freeing_inode().
+	 *
+	 * It is an invariant that any thread we need to wake up is already
+	 * accounted for before remove_inode_hash() acquires ->i_lock -- both
+	 * sides take the lock and sleep is aborted if the inode is found
+	 * unhashed. Thus either the sleeper wins and goes off CPU, or removal
+	 * wins and the sleeper aborts after testing with the lock.
+	 *
+	 * This also means we don't need any fences for the call below.
+	 */
+	inode_wake_up_bit(inode, __I_NEW);
+	BUG_ON(inode_state_read_once(inode) != (I_FREEING | I_CLEAR));
+
+	destroy_inode(inode);
+}
+
+/*
+ * dispose_list - dispose of the contents of a local list
+ * @head: the head of the list to free
+ *
+ * Dispose-list gets a local list with local inodes in it, so it doesn't
+ * need to worry about list corruption and SMP locks.
+ */
+static void dispose_list(struct list_head *head)
+{
+	while (!list_empty(head)) {
+		struct inode *inode;
+
+		inode = list_first_entry(head, struct inode, i_lru);
+		list_del_init(&inode->i_lru);
+
+		evict(inode);
+		cond_resched();
+	}
+}
+
+/**
+ * evict_inodes	- evict all evictable inodes for a superblock
+ * @sb:		superblock to operate on
+ *
+ * Make sure that no inodes with zero refcount are retained.  This is
+ * called by superblock shutdown after having SB_ACTIVE flag removed,
+ * so any inode reaching zero refcount during or after that call will
+ * be immediately evicted.
+ */
+void evict_inodes(struct super_block *sb)
+{
+	struct inode *inode;
+	LIST_HEAD(dispose);
+
+again:
+	spin_lock(&sb->s_inode_list_lock);
+	list_for_each_entry(inode, &sb->s_inodes, i_sb_list) {
+		if (icount_read(inode))
+			continue;
+
+		spin_lock(&inode->i_lock);
+		if (icount_read(inode)) {
+			spin_unlock(&inode->i_lock);
+			continue;
+		}
+		if (inode_state_read(inode) & (I_NEW | I_FREEING | I_WILL_FREE)) {
+			spin_unlock(&inode->i_lock);
+			continue;
+		}
+
+		inode_state_set(inode, I_FREEING);
+		inode_lru_list_del(inode);
+		spin_unlock(&inode->i_lock);
+		list_add(&inode->i_lru, &dispose);
+
+		/*
+		 * We can have a ton of inodes to evict at unmount time given
+		 * enough memory, check to see if we need to go to sleep for a
+		 * bit so we don't livelock.
+		 */
+		if (need_resched()) {
+			spin_unlock(&sb->s_inode_list_lock);
+			cond_resched();
+			dispose_list(&dispose);
+			goto again;
+		}
+	}
+	spin_unlock(&sb->s_inode_list_lock);
+
+	dispose_list(&dispose);
+}
+EXPORT_SYMBOL_GPL(evict_inodes);
+
+EXPORT_SYMBOL(inode_just_drop);
+
+/*
+ * Called when we're dropping the last reference
+ * to an inode.
+ *
+ * Call the FS "drop_inode()" function, defaulting to
+ * the legacy UNIX filesystem behaviour.  If it tells
+ * us to evict inode, do so.  Otherwise, retain inode
+ * in cache if fs is alive, sync and evict if fs is
+ * shutting down.
+ */
+static void iput_final(struct inode *inode)
+{
+	struct super_block *sb = inode->i_sb;
+	const struct super_operations *op = inode->i_sb->s_op;
+	int drop;
+
+	WARN_ON(inode_state_read(inode) & I_NEW);
+	VFS_BUG_ON_INODE(atomic_read(&inode->i_count) != 0, inode);
+
+	if (op->drop_inode)
+		drop = op->drop_inode(inode);
+	else
+		drop = inode_generic_drop(inode);
+
+	if (!drop &&
+	    !(inode_state_read(inode) & I_DONTCACHE) &&
+	    (sb->s_flags & SB_ACTIVE)) {
+		__inode_lru_list_add(inode, true);
+		spin_unlock(&inode->i_lock);
+		return;
+	}
+
+	/*
+	 * Re-check ->i_count in case the ->drop_inode() hooks played games.
+	 * Note we only execute this if the verdict was to drop the inode.
+	 */
+	VFS_BUG_ON_INODE(atomic_read(&inode->i_count) != 0, inode);
+
+	if (drop) {
+		inode_state_set(inode, I_FREEING);
+	} else {
+		inode_state_set(inode, I_WILL_FREE);
+		spin_unlock(&inode->i_lock);
+
+		write_inode_now(inode, 1);
+
+		spin_lock(&inode->i_lock);
+		WARN_ON(inode_state_read(inode) & I_NEW);
+		inode_state_replace(inode, I_WILL_FREE, I_FREEING);
+	}
+
+	inode_lru_list_del(inode);
+	spin_unlock(&inode->i_lock);
+
+	evict(inode);
+}
+
+/**
+ *	iput	- put an inode
+ *	@inode: inode to put
+ *
+ *	Puts an inode, dropping its usage count. If the inode use count hits
+ *	zero, the inode is then freed and may also be destroyed.
+ *
+ *	Consequently, iput() can sleep.
+ */
+void iput(struct inode *inode)
+{
+	might_sleep();
+	if (unlikely(!inode))
+		return;
+
+retry:
+	lockdep_assert_not_held(&inode->i_lock);
+	VFS_BUG_ON_INODE(inode_state_read_once(inode) & (I_FREEING | I_CLEAR), inode);
+	/*
+	 * Note this assert is technically racy as if the count is bogusly
+	 * equal to one, then two CPUs racing to further drop it can both
+	 * conclude it's fine.
+	 */
+	VFS_BUG_ON_INODE(atomic_read(&inode->i_count) < 1, inode);
+
+	if (atomic_add_unless(&inode->i_count, -1, 1))
+		return;
+
+	if (inode->i_nlink && sync_lazytime(inode))
+		goto retry;
+
+	spin_lock(&inode->i_lock);
+	if (unlikely((inode_state_read(inode) & I_DIRTY_TIME) && inode->i_nlink)) {
+		spin_unlock(&inode->i_lock);
+		goto retry;
+	}
+
+	if (!atomic_dec_and_test(&inode->i_count)) {
+		spin_unlock(&inode->i_lock);
+		return;
+	}
+
+	/*
+	 * iput_final() drops ->i_lock, we can't assert on it as the inode may
+	 * be deallocated by the time the call returns.
+	 */
+	iput_final(inode);
+}
+EXPORT_SYMBOL(iput);
+
+/**
+ *	iput_not_last	- put an inode assuming this is not the last reference
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-351-	if (!inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-352-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-353-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-354-	if (unlikely(inode_init_always(sb, inode))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-355-		if (ops->destroy_inode) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c:356:			ops->destroy_inode(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-357-			if (!ops->free_inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-358-				return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-359-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-360-		inode->free_inode = ops->free_inode;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-361-		i_callback(&inode->i_rcu);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-390-static void destroy_inode(struct inode *inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-391-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-392-	const struct super_operations *ops = inode->i_sb->s_op;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-393-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-394-	BUG_ON(!list_empty(&inode->i_lru));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c:395:	__destroy_inode(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-396-	if (ops->destroy_inode) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c:397:		ops->destroy_inode(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-398-		if (!ops->free_inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-399-			return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-400-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-401-	inode->free_inode = ops->free_inode;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-402-	call_rcu(&inode->i_rcu, i_callback);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-865-	 * This also means we don't need any fences for the call below.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-866-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-867-	inode_wake_up_bit(inode, __I_NEW);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-868-	BUG_ON(inode_state_read_once(inode) != (I_FREEING | I_CLEAR));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-869-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c:870:	destroy_inode(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-871-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-872-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-873-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-874- * dispose_list - dispose of the contents of a local list
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-875- * @head: the head of the list to free
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-1503-		 * Uhhuh, somebody else created the same inode under
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-1504-		 * us. Use the old inode instead of the one we just
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-1505-		 * allocated.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-1506-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-1507-		spin_unlock(&inode_hash_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c:1508:		destroy_inode(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-1509-		if (IS_ERR(old))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-1510-			return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-1511-		inode = old;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-1512-		if (unlikely(isnew))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-1513-			wait_on_new_inode(inode);
+
+===== 5. INODE BPF STORAGE HOOK =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-7-#include <linux/bpf_lsm.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-8-#include <uapi/linux/lsm.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-9-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-10-static struct security_hook_list bpf_lsm_hooks[] __ro_after_init = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-11-	#define LSM_HOOK(RET, DEFAULT, NAME, ...) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-12-	LSM_HOOK_INIT(NAME, bpf_lsm_##NAME),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-13-	#include <linux/lsm_hook_defs.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-14-	#undef LSM_HOOK
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c:15:	LSM_HOOK_INIT(inode_free_security, bpf_inode_storage_free),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-16-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-17-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-18-static const struct lsm_id bpf_lsmid = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-19-	.name = "bpf",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-20-	.id = LSM_ID_BPF,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-21-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-22-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-23-static int __init bpf_lsm_init(void)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-48-		rcu_dereference_check(bsb->storage, bpf_rcu_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-49-	if (!inode_storage)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-50-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-51-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-52-	smap = (struct bpf_local_storage_map *)map;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-53-	return bpf_local_storage_lookup(inode_storage, smap, cacheit_lockit);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-54-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-55-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:56:void bpf_inode_storage_free(struct inode *inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-57-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-58-	struct bpf_local_storage *local_storage;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-59-	struct bpf_storage_blob *bsb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-60-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-61-	bsb = bpf_inode(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-62-	if (!bsb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-63-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c-64-
+
+===== 6. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
