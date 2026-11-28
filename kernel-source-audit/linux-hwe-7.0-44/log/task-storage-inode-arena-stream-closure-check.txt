@@ -1,0 +1,426 @@
+===== 1. COMPLETE BPF FILE/LINE LOOKUP =====
+int bpf_prog_get_file_line(struct bpf_prog *prog, unsigned long ip, const char **filep,
+			   const char **linep, int *nump)
+{
+	int idx = -1, insn_start, insn_end, len;
+	struct bpf_line_info *linfo;
+	void **jited_linfo;
+	struct btf *btf;
+	int nr_linfo;
+
+	btf = prog->aux->btf;
+	linfo = prog->aux->linfo;
+	jited_linfo = prog->aux->jited_linfo;
+
+	if (!btf || !linfo || !jited_linfo)
+		return -EINVAL;
+	len = prog->aux->func ? prog->aux->func[prog->aux->func_idx]->len : prog->len;
+
+	linfo = &prog->aux->linfo[prog->aux->linfo_idx];
+	jited_linfo = &prog->aux->jited_linfo[prog->aux->linfo_idx];
+
+	insn_start = linfo[0].insn_off;
+	insn_end = insn_start + len;
+	nr_linfo = prog->aux->nr_linfo - prog->aux->linfo_idx;
+
+	for (int i = 0; i < nr_linfo &&
+	     linfo[i].insn_off >= insn_start && linfo[i].insn_off < insn_end; i++) {
+		if (jited_linfo[i] >= (void *)ip)
+			break;
+		idx = i;
+	}
+
+	if (idx == -1)
+		return -ENOENT;
+
+	/* Get base component of the file path. */
+	*filep = btf_name_by_offset(btf, linfo[idx].file_name_off);
+	*filep = kbasename(*filep);
+	/* Obtain the source line, and strip whitespace in prefix. */
+	*linep = btf_name_by_offset(btf, linfo[idx].line_off);
+	while (isspace(**linep))
+		*linep += 1;
+	*nump = BPF_LINE_INFO_LINE_NUM(linfo[idx].line_col);
+	return 0;
+}
+
+struct walk_stack_ctx {
+	struct bpf_prog *prog;
+};
+
+
+===== 2. X86 BPF STACK WALK IMPLEMENTATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4004-	return true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4005-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4006-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:4007:void arch_bpf_stack_walk(bool (*consume_fn)(void *cookie, u64 ip, u64 sp, u64 bp), void *cookie)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4008-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4009-#if defined(CONFIG_UNWINDER_ORC)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4010-	struct unwind_state state;
+
+===== 3. SLUB NMI ALLOCATION CORE =====
+ * kmalloc_nolock - Allocate an object of given size from any context.
+ * @size: size to allocate
+ * @gfp_flags: GFP flags. Only __GFP_ACCOUNT, __GFP_ZERO, __GFP_NO_OBJ_EXT
+ * allowed.
+ * @node: node number of the target node.
+ *
+ * Return: pointer to the new object or NULL in case of error.
+ * NULL does not mean EBUSY or EAGAIN. It means ENOMEM.
+ * There is no reason to call it again and expect !NULL.
+ */
+void *kmalloc_nolock_noprof(size_t size, gfp_t gfp_flags, int node)
+{
+	gfp_t alloc_gfp = __GFP_NOWARN | __GFP_NOMEMALLOC | gfp_flags;
+	struct kmem_cache *s;
+	bool can_retry = true;
+	void *ret;
+
+	VM_WARN_ON_ONCE(gfp_flags & ~(__GFP_ACCOUNT | __GFP_ZERO |
+				      __GFP_NO_OBJ_EXT));
+
+	if (unlikely(!size))
+		return ZERO_SIZE_PTR;
+
+	/*
+	 * See the comment for the same check in
+	 * alloc_frozen_pages_nolock_noprof()
+	 */
+	if (IS_ENABLED(CONFIG_PREEMPT_RT) && (in_nmi() || in_hardirq()))
+		return NULL;
+
+retry:
+	if (unlikely(size > KMALLOC_MAX_CACHE_SIZE))
+		return NULL;
+	s = kmalloc_slab(size, NULL, alloc_gfp, _RET_IP_);
+
+	if (!(s->flags & __CMPXCHG_DOUBLE) && !kmem_cache_debug(s))
+		/*
+		 * kmalloc_nolock() is not supported on architectures that
+		 * don't implement cmpxchg16b and thus need slab_lock()
+		 * which could be preempted by a nmi.
+		 * But debug caches don't use that and only rely on
+		 * kmem_cache_node->list_lock, so kmalloc_nolock() can attempt
+		 * to allocate from debug caches by
+		 * spin_trylock_irqsave(&n->list_lock, ...)
+		 */
+		return NULL;
+
+	ret = alloc_from_pcs(s, alloc_gfp, node);
+	if (ret)
+		goto success;
+
+	/*
+	 * Do not call slab_alloc_node(), since trylock mode isn't
+	 * compatible with slab_pre_alloc_hook/should_failslab and
+	 * kfence_alloc. Hence call __slab_alloc_node() (at most twice)
+	 * and slab_post_alloc_hook() directly.
+	 */
+	ret = __slab_alloc_node(s, alloc_gfp, node, _RET_IP_, size);
+
+	/*
+	 * It's possible we failed due to trylock as we preempted someone with
+	 * the sheaves locked, and the list_lock is also held by another cpu.
+	 * But it should be rare that multiple kmalloc buckets would have
+	 * sheaves locked, so try a larger one.
+	 */
+	if (!ret && can_retry) {
+		/* pick the next kmalloc bucket */
+		size = s->object_size + 1;
+		/*
+		 * Another alternative is to
+		 * if (memcg) alloc_gfp &= ~__GFP_ACCOUNT;
+		 * else if (!memcg) alloc_gfp |= __GFP_ACCOUNT;
+		 * to retry from bucket of the same size.
+		 */
+		can_retry = false;
+		goto retry;
+	}
+
+success:
+	maybe_wipe_obj_freeptr(s, ret);
+	slab_post_alloc_hook(s, NULL, alloc_gfp, 1, &ret,
+			     slab_want_init_on_alloc(alloc_gfp, s), size);
+
+	ret = kasan_kmalloc(s, ret, size, alloc_gfp);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(kmalloc_nolock_noprof);
+
+void *__kmalloc_node_track_caller_noprof(DECL_BUCKET_PARAMS(size, b), gfp_t flags,
+
+===== 4. SLUB NMI FREE CORE =====
+/*
+ * Can be called while holding raw_spinlock_t or from IRQ and NMI,
+ * but ONLY for objects allocated by kmalloc_nolock().
+ * Debug checks (like kmemleak and kfence) were skipped on allocation,
+ * hence
+ * obj = kmalloc(); kfree_nolock(obj);
+ * will miss kmemleak/kfence book keeping and will cause false positives.
+ * large_kmalloc is not supported either.
+ */
+void kfree_nolock(const void *object)
+{
+	struct slab *slab;
+	struct kmem_cache *s;
+	void *x = (void *)object;
+
+	if (unlikely(ZERO_OR_NULL_PTR(object)))
+		return;
+
+	slab = virt_to_slab(object);
+	if (unlikely(!slab)) {
+		WARN_ONCE(1, "large_kmalloc is not supported by kfree_nolock()");
+		return;
+	}
+
+	s = slab->slab_cache;
+
+	memcg_slab_free_hook(s, slab, &x, 1);
+	alloc_tagging_slab_free_hook(s, slab, &x, 1);
+	/*
+	 * Unlike slab_free() do NOT call the following:
+	 * kmemleak_free_recursive(x, s->flags);
+	 * debug_check_no_locks_freed(x, s->object_size);
+	 * debug_check_no_obj_freed(x, s->object_size);
+	 * __kcsan_check_access(x, s->object_size, ..);
+	 * kfence_free(x);
+	 * since they take spinlocks or not safe from any context.
+	 */
+	kmsan_slab_free(s, x);
+	/*
+	 * If KASAN finds a kernel bug it will do kasan_report_invalid_free()
+	 * which will call raw_spin_lock_irqsave() which is technically
+	 * unsafe from NMI, but take chance and report kernel bug.
+	 * The sequence of
+	 * kasan_report_invalid_free() -> raw_spin_lock_irqsave() -> NMI
+	 *  -> kfree_nolock() -> kasan_report_invalid_free() on the same CPU
+	 * is double buggy and deserves to deadlock.
+	 */
+	if (kasan_slab_pre_free(s, x))
+		return;
+	/*
+	 * memcg, kasan_slab_pre_free are done for 'x'.
+	 * The only thing left is kasan_poison without quarantine,
+	 * since kasan quarantine takes locks and not supported from NMI.
+	 */
+	kasan_slab_free(s, x, false, false, /* skip quarantine */true);
+
+	if (likely(!IS_ENABLED(CONFIG_NUMA) || slab_nid(slab) == numa_mem_id())) {
+		if (likely(free_to_pcs(s, x, false)))
+			return;
+	}
+
+	/*
+	 * __slab_free() can locklessly cmpxchg16 into a slab, but then it might
+	 * need to take spin_lock for further processing.
+	 * Avoid the complexity and simply add to a deferred list.
+	 */
+	defer_free(s, x);
+}
+EXPORT_SYMBOL_GPL(kfree_nolock);
+
+
+===== 5. ALLOCATOR PER-CPU PATH =====
+4664-barn_put:
+4665-	barn_put_full_sheaf(barn, full);
+4666-	stat(s, BARN_PUT);
+4667-
+4668-	return pcs;
+4669-}
+4670-
+4671-static __fastpath_inline
+4672:void *alloc_from_pcs(struct kmem_cache *s, gfp_t gfp, int node)
+4673-{
+4674-	struct slub_percpu_sheaves *pcs;
+4675-	bool node_requested;
+4676-	void *object;
+4677-
+4678-#ifdef CONFIG_NUMA
+4679-	if (static_branch_unlikely(&strict_numa) &&
+4680-			 node == NUMA_NO_NODE) {
+--
+4739-	local_unlock(&s->cpu_sheaves->lock);
+4740-
+4741-	stat(s, ALLOC_FASTPATH);
+4742-
+4743-	return object;
+4744-}
+4745-
+4746-static __fastpath_inline
+4747:unsigned int alloc_from_pcs_bulk(struct kmem_cache *s, gfp_t gfp, size_t size,
+4748-				 void **p)
+4749-{
+4750-	struct slub_percpu_sheaves *pcs;
+4751-	struct slab_sheaf *main;
+4752-	unsigned int allocated = 0;
+4753-	unsigned int batch;
+4754-
+4755-next_batch:
+--
+4843-	s = slab_pre_alloc_hook(s, gfpflags);
+4844-	if (unlikely(!s))
+4845-		return NULL;
+4846-
+4847-	object = kfence_alloc(s, orig_size, gfpflags);
+4848-	if (unlikely(object))
+4849-		goto out;
+4850-
+4851:	object = alloc_from_pcs(s, gfpflags, node);
+4852-
+4853-	if (!object)
+4854-		object = __slab_alloc_node(s, gfpflags, node, addr, orig_size);
+4855-
+4856-	maybe_wipe_obj_freeptr(s, object);
+4857-	init = slab_want_init_on_alloc(gfpflags, s);
+4858-
+4859-out:
+--
+5316-		 * which could be preempted by a nmi.
+5317-		 * But debug caches don't use that and only rely on
+5318-		 * kmem_cache_node->list_lock, so kmalloc_nolock() can attempt
+5319-		 * to allocate from debug caches by
+5320-		 * spin_trylock_irqsave(&n->list_lock, ...)
+5321-		 */
+5322-		return NULL;
+5323-
+5324:	ret = alloc_from_pcs(s, alloc_gfp, node);
+5325-	if (ret)
+5326-		goto success;
+5327-
+5328-	/*
+5329-	 * Do not call slab_alloc_node(), since trylock mode isn't
+5330-	 * compatible with slab_pre_alloc_hook/should_failslab and
+5331-	 * kfence_alloc. Hence call __slab_alloc_node() (at most twice)
+5332-	 * and slab_post_alloc_hook() directly.
+--
+6129-		 */
+6130-		set_freepointer(s, x, NULL);
+6131-
+6132-		__slab_free(s, slab, x, x, 1, _THIS_IP_);
+6133-		stat(s, FREE_SLOWPATH);
+6134-	}
+6135-}
+6136-
+6137:static void defer_free(struct kmem_cache *s, void *head)
+6138-{
+6139-	struct defer_free *df;
+6140-
+6141-	guard(preempt)();
+6142-
+6143-	head = kasan_reset_tag(head);
+6144-
+6145-	df = this_cpu_ptr(&defer_free_objects);
+--
+6545-			return;
+6546-	}
+6547-
+6548-	/*
+6549-	 * __slab_free() can locklessly cmpxchg16 into a slab, but then it might
+6550-	 * need to take spin_lock for further processing.
+6551-	 * Avoid the complexity and simply add to a deferred list.
+6552-	 */
+6553:	defer_free(s, x);
+6554-}
+6555-EXPORT_SYMBOL_GPL(kfree_nolock);
+6556-
+6557-static __always_inline __realloc_size(2) void *
+6558-__do_krealloc(const void *p, size_t new_size, unsigned long align, gfp_t flags, int nid)
+6559-{
+6560-	void *ret;
+6561-	size_t ks = 0;
+--
+7249-	if (unlikely(kfence_obj)) {
+7250-		if (unlikely(size == 1)) {
+7251-			p[0] = kfence_obj;
+7252-			goto out;
+7253-		}
+7254-		size--;
+7255-	}
+7256-
+7257:	i = alloc_from_pcs_bulk(s, flags, size, p);
+7258-
+7259-	if (i < size) {
+7260-		/*
+7261-		 * If we ran out of memory, don't bother with freeing back to
+7262-		 * the percpu sheaves, we have bigger problems.
+7263-		 */
+7264-		if (unlikely(__kmem_cache_alloc_bulk(s, flags, size - i, p + i) == 0)) {
+7265-			if (i > 0)
+
+===== 6. BPRINTF BUFFER IMPLEMENTATION =====
+}
+
+const struct bpf_func_proto bpf_this_cpu_ptr_proto = {
+	.func		= bpf_this_cpu_ptr,
+	.gpl_only	= false,
+	.ret_type	= RET_PTR_TO_MEM_OR_BTF_ID | MEM_RDONLY,
+	.arg1_type	= ARG_PTR_TO_PERCPU_BTF_ID,
+};
+
+static int bpf_trace_copy_string(char *buf, void *unsafe_ptr, char fmt_ptype,
+		size_t bufsz)
+{
+	void __user *user_ptr = (__force void __user *)unsafe_ptr;
+
+	buf[0] = 0;
+
+	switch (fmt_ptype) {
+	case 's':
+#ifdef CONFIG_ARCH_HAS_NON_OVERLAPPING_ADDRESS_SPACE
+		if ((unsigned long)unsafe_ptr < TASK_SIZE)
+			return strncpy_from_user_nofault(buf, user_ptr, bufsz);
+		fallthrough;
+#endif
+	case 'k':
+		return strncpy_from_kernel_nofault(buf, unsafe_ptr, bufsz);
+	case 'u':
+		return strncpy_from_user_nofault(buf, user_ptr, bufsz);
+	}
+
+	return -EINVAL;
+}
+
+/* Support executing three nested bprintf helper calls on a given CPU */
+#define MAX_BPRINTF_NEST_LEVEL	3
+
+static DEFINE_PER_CPU(struct bpf_bprintf_buffers[MAX_BPRINTF_NEST_LEVEL], bpf_bprintf_bufs);
+static DEFINE_PER_CPU(int, bpf_bprintf_nest_level);
+
+int bpf_try_get_buffers(struct bpf_bprintf_buffers **bufs)
+{
+	int nest_level;
+
+	preempt_disable();
+	nest_level = this_cpu_inc_return(bpf_bprintf_nest_level);
+	if (WARN_ON_ONCE(nest_level > MAX_BPRINTF_NEST_LEVEL)) {
+		this_cpu_dec(bpf_bprintf_nest_level);
+		preempt_enable();
+		return -EBUSY;
+	}
+	*bufs = this_cpu_ptr(&bpf_bprintf_bufs[nest_level - 1]);
+
+	return 0;
+}
+
+void bpf_put_buffers(void)
+{
+	if (WARN_ON_ONCE(this_cpu_read(bpf_bprintf_nest_level) == 0))
+		return;
+	this_cpu_dec(bpf_bprintf_nest_level);
+	preempt_enable();
+}
+
+void bpf_bprintf_cleanup(struct bpf_bprintf_data *data)
+{
+	if (!data->bin_args && !data->buf)
+		return;
+
+===== 7. PREEMPT_RT CONFIGURATION =====
+.config not found in current directory
+
+===== 8. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
