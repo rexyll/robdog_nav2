@@ -1,0 +1,882 @@
+===== 1. COMPLETE TCP_WFREE IMPLEMENTATION =====
+}
+EXPORT_IPV6_MOD(tcp_release_cb);
+
+void __init tcp_tsq_work_init(void)
+{
+	int i;
+
+	for_each_possible_cpu(i) {
+		struct tsq_work *tsq = &per_cpu(tsq_work, i);
+
+		INIT_LIST_HEAD(&tsq->head);
+		INIT_WORK(&tsq->work, tcp_tsq_workfn);
+	}
+}
+
+/*
+ * Write buffer destructor automatically called from kfree_skb.
+ * We can't xmit new skbs from this context, as we might already
+ * hold qdisc lock.
+ */
+void tcp_wfree(struct sk_buff *skb)
+{
+	struct sock *sk = skb->sk;
+	struct tcp_sock *tp = tcp_sk(sk);
+	unsigned long flags, nval, oval;
+	struct tsq_work *tsq;
+	bool empty;
+
+	/* Keep one reference on sk_wmem_alloc.
+	 * Will be released by sk_free() from here or tcp_tsq_workfn()
+	 */
+	WARN_ON(refcount_sub_and_test(skb->truesize - 1, &sk->sk_wmem_alloc));
+
+	/* If this softirq is serviced by ksoftirqd, we are likely under stress.
+	 * Wait until our queues (qdisc + devices) are drained.
+	 * This gives :
+	 * - less callbacks to tcp_write_xmit(), reducing stress (batches)
+	 * - chance for incoming ACK (processed by another cpu maybe)
+	 *   to migrate this flow (skb->ooo_okay will be eventually set)
+	 */
+	if (refcount_read(&sk->sk_wmem_alloc) >= SKB_TRUESIZE(1) && this_cpu_ksoftirqd() == current)
+		goto out;
+
+	oval = smp_load_acquire(&sk->sk_tsq_flags);
+	do {
+		if (!(oval & TSQF_THROTTLED) || (oval & TSQF_QUEUED))
+			goto out;
+
+		nval = (oval & ~TSQF_THROTTLED) | TSQF_QUEUED;
+	} while (!try_cmpxchg(&sk->sk_tsq_flags, &oval, nval));
+
+	/* queue this socket to BH workqueue */
+	local_irq_save(flags);
+	tsq = this_cpu_ptr(&tsq_work);
+	empty = list_empty(&tsq->head);
+	list_add(&tp->tsq_node, &tsq->head);
+	if (empty)
+		queue_work(system_bh_wq, &tsq->work);
+	local_irq_restore(flags);
+	return;
+out:
+	sk_free(sk);
+}
+
+/* Note: Called under soft irq.
+ * We can call TCP stack right away, unless socket is owned by user.
+ */
+enum hrtimer_restart tcp_pace_kick(struct hrtimer *timer)
+{
+	struct tcp_sock *tp = container_of(timer, struct tcp_sock, pacing_timer);
+	struct sock *sk = (struct sock *)tp;
+
+	tcp_tsq_handler(sk);
+	sock_put(sk);
+
+	return HRTIMER_NORESTART;
+}
+
+static void tcp_update_skb_after_send(struct sock *sk, struct sk_buff *skb,
+				      u64 prior_wstamp)
+{
+	struct tcp_sock *tp = tcp_sk(sk);
+
+	if (sk->sk_pacing_status != SK_PACING_NONE) {
+		unsigned long rate = READ_ONCE(sk->sk_pacing_rate);
+
+		/* Original sch_fq does not pace first 10 MSS
+		 * Note that tp->data_segs_out overflows after 2^32 packets,
+		 * this is a minor annoyance.
+		 */
+		if (rate != ~0UL && rate && tp->data_segs_out >= 10) {
+			u64 len_ns = div64_ul((u64)skb->len * NSEC_PER_SEC, rate);
+			u64 credit = tp->tcp_wstamp_ns - prior_wstamp;
+
+			/* take into account OS jitter */
+			len_ns -= min_t(u64, len_ns / 2, credit);
+			tp->tcp_wstamp_ns += len_ns;
+		}
+	}
+	list_move_tail(&skb->tcp_tsorted_anchor, &tp->tsorted_sent_queue);
+}
+
+/* Snapshot the current delivery information in the skb, to generate
+ * a rate sample later when the skb is (s)acked in tcp_rate_skb_delivered().
+ */
+static void tcp_rate_skb_sent(struct sock *sk, struct sk_buff *skb)
+
+===== 2. TCP TSQ WORK FUNCTION =====
+1224-
+1225-	if (unlikely(BPF_SOCK_OPS_TEST_FLAG(tp,
+1226-					    BPF_SOCK_OPS_WRITE_HDR_OPT_CB_FLAG))) {
+1227-		unsigned int remaining = MAX_TCP_OPTION_SPACE - size;
+1228-
+1229-		bpf_skops_hdr_opt_len(sk, skb, NULL, NULL, 0, opts, &remaining);
+1230-
+1231-		size = MAX_TCP_OPTION_SPACE - remaining;
+1232-	}
+1233-
+1234-	return size;
+1235-}
+1236-
+1237-
+1238-/* TCP SMALL QUEUES (TSQ)
+1239- *
+1240- * TSQ goal is to keep small amount of skbs per tcp flow in tx queues (qdisc+dev)
+1241- * to reduce RTT and bufferbloat.
+1242: * We do this using a special skb destructor (tcp_wfree).
+1243- *
+1244: * Its important tcp_wfree() can be replaced by sock_wfree() in the event skb
+1245- * needs to be reallocated in a driver.
+1246- * The invariant being skb->truesize subtracted from sk->sk_wmem_alloc
+1247- *
+1248- * Since transmit from skb destructor is forbidden, we use a BH work item
+1249- * to process all sockets that eventually need to send more skbs.
+1250- * We use one work item per cpu, with its own queue of sockets.
+1251- */
+1252-struct tsq_work {
+1253-	struct work_struct	work;
+1254-	struct list_head	head; /* queue of tcp sockets */
+1255-};
+1256-static DEFINE_PER_CPU(struct tsq_work, tsq_work);
+1257-
+1258-static void tcp_tsq_write(struct sock *sk)
+1259-{
+1260-	if ((1 << sk->sk_state) &
+1261-	    (TCPF_ESTABLISHED | TCPF_FIN_WAIT1 | TCPF_CLOSING |
+1262-	     TCPF_CLOSE_WAIT  | TCPF_LAST_ACK)) {
+--
+1270-
+1271-		tcp_write_xmit(sk, tcp_current_mss(sk), tp->nonagle,
+1272-			       0, GFP_ATOMIC);
+1273-	}
+1274-}
+1275-
+1276-static void tcp_tsq_handler(struct sock *sk)
+1277-{
+1278-	bh_lock_sock(sk);
+1279-	if (!sock_owned_by_user(sk))
+1280-		tcp_tsq_write(sk);
+1281-	else if (!test_and_set_bit(TCP_TSQ_DEFERRED, &sk->sk_tsq_flags))
+1282-		sock_hold(sk);
+1283-	bh_unlock_sock(sk);
+1284-}
+1285-/*
+1286- * One work item per cpu tries to send more skbs.
+1287- * We run in BH context but need to disable irqs when
+1288: * transferring tsq->head because tcp_wfree() might
+1289- * interrupt us (non NAPI drivers)
+1290- */
+1291:static void tcp_tsq_workfn(struct work_struct *work)
+1292-{
+1293-	struct tsq_work *tsq = container_of(work, struct tsq_work, work);
+1294-	LIST_HEAD(list);
+1295-	unsigned long flags;
+1296-	struct list_head *q, *n;
+1297-	struct tcp_sock *tp;
+1298-	struct sock *sk;
+1299-
+1300-	local_irq_save(flags);
+1301-	list_splice_init(&tsq->head, &list);
+1302-	local_irq_restore(flags);
+1303-
+1304-	list_for_each_safe(q, n, &list) {
+1305-		tp = list_entry(q, struct tcp_sock, tsq_node);
+1306-		list_del(&tp->tsq_node);
+1307-
+1308-		sk = (struct sock *)tp;
+1309-		smp_mb__before_atomic();
+--
+1353-	}
+1354-	if (flags & TCPF_MTU_REDUCED_DEFERRED) {
+1355-		inet_csk(sk)->icsk_af_ops->mtu_reduced(sk);
+1356-		__sock_put(sk);
+1357-	}
+1358-	if ((flags & TCPF_ACK_DEFERRED) && inet_csk_ack_scheduled(sk))
+1359-		tcp_send_ack(sk);
+1360-}
+1361-EXPORT_IPV6_MOD(tcp_release_cb);
+1362-
+1363-void __init tcp_tsq_work_init(void)
+1364-{
+1365-	int i;
+1366-
+1367-	for_each_possible_cpu(i) {
+1368-		struct tsq_work *tsq = &per_cpu(tsq_work, i);
+1369-
+1370-		INIT_LIST_HEAD(&tsq->head);
+1371:		INIT_WORK(&tsq->work, tcp_tsq_workfn);
+1372-	}
+1373-}
+1374-
+1375-/*
+1376- * Write buffer destructor automatically called from kfree_skb.
+1377- * We can't xmit new skbs from this context, as we might already
+1378- * hold qdisc lock.
+1379- */
+1380:void tcp_wfree(struct sk_buff *skb)
+1381-{
+1382-	struct sock *sk = skb->sk;
+1383-	struct tcp_sock *tp = tcp_sk(sk);
+1384-	unsigned long flags, nval, oval;
+1385-	struct tsq_work *tsq;
+1386-	bool empty;
+1387-
+1388-	/* Keep one reference on sk_wmem_alloc.
+1389:	 * Will be released by sk_free() from here or tcp_tsq_workfn()
+1390-	 */
+1391-	WARN_ON(refcount_sub_and_test(skb->truesize - 1, &sk->sk_wmem_alloc));
+1392-
+1393-	/* If this softirq is serviced by ksoftirqd, we are likely under stress.
+1394-	 * Wait until our queues (qdisc + devices) are drained.
+1395-	 * This gives :
+1396-	 * - less callbacks to tcp_write_xmit(), reducing stress (batches)
+1397-	 * - chance for incoming ACK (processed by another cpu maybe)
+1398-	 *   to migrate this flow (skb->ooo_okay will be eventually set)
+1399-	 */
+1400-	if (refcount_read(&sk->sk_wmem_alloc) >= SKB_TRUESIZE(1) && this_cpu_ksoftirqd() == current)
+1401-		goto out;
+1402-
+1403-	oval = smp_load_acquire(&sk->sk_tsq_flags);
+1404-	do {
+1405-		if (!(oval & TSQF_THROTTLED) || (oval & TSQF_QUEUED))
+1406-			goto out;
+1407-
+--
+1582-	 *    This mitigates above case if ACK packets for
+1583-	 *    all prior packets were already processed.
+1584-	 */
+1585-	skb->ooo_okay = sk_wmem_alloc_get(sk) < SKB_TRUESIZE(1) ||
+1586-			tcp_rtx_queue_empty(sk);
+1587-
+1588-	/* If we had to use memory reserve to allocate this skb,
+1589-	 * this might cause drops if packet is looped back :
+1590-	 * Other socket might not have SOCK_MEMALLOC.
+1591-	 * Packets not looped back do not care about pfmemalloc.
+1592-	 */
+1593-	skb->pfmemalloc = 0;
+1594-
+1595-	__skb_push(skb, tcp_header_size);
+1596-	skb_reset_transport_header(skb);
+1597-
+1598-	skb_orphan(skb);
+1599-	skb->sk = sk;
+1600:	skb->destructor = skb_is_tcp_pure_ack(skb) ? __sock_wfree : tcp_wfree;
+1601-	refcount_add(skb->truesize, &sk->sk_wmem_alloc);
+1602-
+1603-	skb_set_dst_pending_confirm(skb, READ_ONCE(sk->sk_dst_pending_confirm));
+1604-
+1605-	/* Build TCP header and checksum it. */
+1606-	th = (struct tcphdr *)skb->data;
+1607-	th->source		= inet->inet_sport;
+1608-	th->dest		= inet->inet_dport;
+1609-	th->seq			= htonl(tcb->seq);
+1610-	th->ack_seq		= htonl(rcv_nxt);
+1611-	*(((__be16 *)th) + 6)	= htons(((tcp_header_size >> 2) << 12) |
+1612-					(tcb->tcp_flags & TCPHDR_FLAGS_MASK));
+1613-
+1614-	th->check		= 0;
+1615-	th->urg_ptr		= 0;
+1616-
+1617-	/* The urg_mode check is necessary during a below snd_una win probe */
+1618-	if (unlikely(tcp_urg_mode(tp) && before(tcb->seq, tp->snd_up))) {
+
+===== 3. TCP WFREE CALLBACK ASSIGNMENT =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_destructor.h-3-#define _NET_CORE_SOCK_DESTRUCTOR_H
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_destructor.h-4-#include <net/tcp.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_destructor.h-5-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_destructor.h-6-static inline bool is_skb_wmem(const struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_destructor.h-7-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_destructor.h-8-	return skb->destructor == sock_wfree ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_destructor.h-9-	       skb->destructor == __sock_wfree ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_destructor.h:10:	       (IS_ENABLED(CONFIG_INET) && skb->destructor == tcp_wfree);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_destructor.h-11-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_destructor.h-12-#endif
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1235-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1236-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1237-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1238-/* TCP SMALL QUEUES (TSQ)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1239- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1240- * TSQ goal is to keep small amount of skbs per tcp flow in tx queues (qdisc+dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1241- * to reduce RTT and bufferbloat.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c:1242: * We do this using a special skb destructor (tcp_wfree).
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1243- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c:1244: * Its important tcp_wfree() can be replaced by sock_wfree() in the event skb
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1245- * needs to be reallocated in a driver.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1246- * The invariant being skb->truesize subtracted from sk->sk_wmem_alloc
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1247- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1248- * Since transmit from skb destructor is forbidden, we use a BH work item
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1249- * to process all sockets that eventually need to send more skbs.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1250- * We use one work item per cpu, with its own queue of sockets.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1251- */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1281-	else if (!test_and_set_bit(TCP_TSQ_DEFERRED, &sk->sk_tsq_flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1282-		sock_hold(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1283-	bh_unlock_sock(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1284-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1285-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1286- * One work item per cpu tries to send more skbs.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1287- * We run in BH context but need to disable irqs when
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c:1288: * transferring tsq->head because tcp_wfree() might
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1289- * interrupt us (non NAPI drivers)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1290- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1291-static void tcp_tsq_workfn(struct work_struct *work)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1292-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1293-	struct tsq_work *tsq = container_of(work, struct tsq_work, work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1294-	LIST_HEAD(list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1295-	unsigned long flags;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1373-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1374-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1375-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1376- * Write buffer destructor automatically called from kfree_skb.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1377- * We can't xmit new skbs from this context, as we might already
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1378- * hold qdisc lock.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1379- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c:1380:void tcp_wfree(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1381-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1382-	struct sock *sk = skb->sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1383-	struct tcp_sock *tp = tcp_sk(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1384-	unsigned long flags, nval, oval;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1385-	struct tsq_work *tsq;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1386-	bool empty;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1387-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1593-	skb->pfmemalloc = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1594-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1595-	__skb_push(skb, tcp_header_size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1596-	skb_reset_transport_header(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1597-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1598-	skb_orphan(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1599-	skb->sk = sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c:1600:	skb->destructor = skb_is_tcp_pure_ack(skb) ? __sock_wfree : tcp_wfree;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1601-	refcount_add(skb->truesize, &sk->sk_wmem_alloc);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1602-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1603-	skb_set_dst_pending_confirm(skb, READ_ONCE(sk->sk_dst_pending_confirm));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1604-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1605-	/* Build TCP header and checksum it. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1606-	th = (struct tcphdr *)skb->data;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1607-	th->source		= inet->inet_sport;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-169-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-170-		skb_shinfo(skb)->gso_segs = DIV_ROUND_UP(skb->len, mss);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-171-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-172-		segs = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-173-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-174-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-175-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c:176:	copy_destructor = gso_skb->destructor == tcp_wfree;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-177-	ooo_okay = gso_skb->ooo_okay;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-178-	/* All segments but the first should have ooo_okay cleared */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-179-	skb->ooo_okay = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-180-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-181-	segs = skb_segment(skb, features);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-182-	if (IS_ERR(segs))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c-183-		goto out;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2747-	/* Drivers depend on in-order delivery for crypto offload,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2748-	 * partial orphan breaks out-of-order-OK logic.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2749-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2750-	if (skb_is_decrypted(skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2751-		return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2752-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2753-	return (skb->destructor == sock_wfree ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2754:		(IS_ENABLED(CONFIG_INET) && skb->destructor == tcp_wfree));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2755-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2756-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2757-/* This helper is used by netem, as it can hold packets in its
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2758- * delay queue. We want to allow the owner socket to send more
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2759- * packets, as if they were already TX completed by a typical driver.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2760- * But we also want to keep skb->sk set because some packet schedulers
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2761- * rely on it (sch_fq for example).
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1172-void skb_release_head_state(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1173-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1174-	skb_dst_drop(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1175-	if (skb->destructor) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1176-		DEBUG_NET_WARN_ON_ONCE(in_hardirq());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1177-#ifdef CONFIG_INET
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1178-		INDIRECT_CALL_4(skb->destructor,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:1179:				tcp_wfree, __sock_wfree, sock_wfree,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1180-				xsk_destruct_skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1181-				skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1182-#else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1183-		INDIRECT_CALL_2(skb->destructor,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1184-				sock_wfree, xsk_destruct_skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1185-				skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1186-
+
+===== 4. IRQ-SAFE TX COMPLETION HELPERS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4186-	return dev->num_tx_queues > 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4187-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4188-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4189-int netif_set_real_num_tx_queues(struct net_device *dev, unsigned int txq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4190-int netif_set_real_num_rx_queues(struct net_device *dev, unsigned int rxq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4191-int netif_set_real_num_queues(struct net_device *dev,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4192-			      unsigned int txq, unsigned int rxq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4193-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4194-int netif_get_num_default_rss_queues(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4195-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4196:void dev_kfree_skb_irq_reason(struct sk_buff *skb, enum skb_drop_reason reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4197:void dev_kfree_skb_any_reason(struct sk_buff *skb, enum skb_drop_reason reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4198-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4199-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4200- * It is not allowed to call kfree_skb() or consume_skb() from hardware
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4201- * interrupt context or with hardware interrupts being disabled.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4202- * (in_hardirq() || irqs_disabled())
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4203- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4204- * We provide four helpers that can be used in following contexts :
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4205- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4206: * dev_kfree_skb_irq(skb) when caller drops a packet from irq context,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4207- *  replacing kfree_skb(skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4208- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4209: * dev_consume_skb_irq(skb) when caller consumes a packet from irq context.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4210- *  Typically used in place of consume_skb(skb) in TX completion path
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4211- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4212: * dev_kfree_skb_any(skb) when caller doesn't know its current irq context,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4213- *  replacing kfree_skb(skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4214- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4215: * dev_consume_skb_any(skb) when caller doesn't know its current irq context,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4216- *  and consumed a packet. Used in place of consume_skb(skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4217- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4218:static inline void dev_kfree_skb_irq(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4219-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4220:	dev_kfree_skb_irq_reason(skb, SKB_DROP_REASON_NOT_SPECIFIED);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4221-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4222-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4223:static inline void dev_consume_skb_irq(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4224-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4225:	dev_kfree_skb_irq_reason(skb, SKB_CONSUMED);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4226-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4227-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4228:static inline void dev_kfree_skb_any(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4229-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4230:	dev_kfree_skb_any_reason(skb, SKB_DROP_REASON_NOT_SPECIFIED);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4231-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4232-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4233:static inline void dev_consume_skb_any(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4234-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h:4235:	dev_kfree_skb_any_reason(skb, SKB_CONSUMED);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4236-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4237-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4238-u32 bpf_prog_run_generic_xdp(struct sk_buff *skb, struct xdp_buff *xdp,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4239-			     const struct bpf_prog *xdp_prog);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4240-void generic_xdp_tx(struct sk_buff *skb, const struct bpf_prog *xdp_prog);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4241-int do_xdp_generic(const struct bpf_prog *xdp_prog, struct sk_buff **pskb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4242-int netif_rx(struct sk_buff *skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4243-int __netif_rx(struct sk_buff *skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4244-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/netdevice.h-4245-int netif_receive_skb(struct sk_buff *skb);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3432-		struct Qdisc *q;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3433-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3434-		rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3435-		q = rcu_dereference(dev_queue->qdisc);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3436-		__netif_schedule(q);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3437-		rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3438-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3439-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3440-EXPORT_SYMBOL(netif_tx_wake_queue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3441-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:3442:void dev_kfree_skb_irq_reason(struct sk_buff *skb, enum skb_drop_reason reason)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3443-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3444-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3445-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3446-	if (unlikely(!skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3447-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3448-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3449-	if (likely(refcount_read(&skb->users) == 1)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3450-		smp_rmb();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3451-		refcount_set(&skb->users, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3452-	} else if (likely(!refcount_dec_and_test(&skb->users))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3453-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3454-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3455-	get_kfree_skb_cb(skb)->reason = reason;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3456-	local_irq_save(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3457-	skb->next = __this_cpu_read(softnet_data.completion_queue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3458-	__this_cpu_write(softnet_data.completion_queue, skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3459-	raise_softirq_irqoff(NET_TX_SOFTIRQ);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3460-	local_irq_restore(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3461-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:3462:EXPORT_SYMBOL(dev_kfree_skb_irq_reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3463-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:3464:void dev_kfree_skb_any_reason(struct sk_buff *skb, enum skb_drop_reason reason)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3465-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3466-	if (in_hardirq() || irqs_disabled())
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:3467:		dev_kfree_skb_irq_reason(skb, reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3468-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3469-		kfree_skb_reason(skb, reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3470-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:3471:EXPORT_SYMBOL(dev_kfree_skb_any_reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3472-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3473-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3474-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3475- * netif_device_detach - mark device as removed
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3476- * @dev: network device
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3477- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3478- * Mark device as removed from system and therefore no longer available.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3479- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3480-void netif_device_detach(struct net_device *dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3481-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1509-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1510- * napi_consume_skb() - consume skb in NAPI context, try to feed skb cache
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1511- * @skb: buffer to free
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1512- * @budget: NAPI budget
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1513- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1514- * Non-zero @budget must come from the @budget argument passed by the core
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1515- * to a NAPI poll function. Note that core may pass budget of 0 to NAPI poll
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1516- * for example when polling for netpoll / netconsole.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1517- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1518- * Passing @budget of 0 is safe from any context, it turns this function
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:1519: * into dev_consume_skb_any().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1520- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1521-void napi_consume_skb(struct sk_buff *skb, int budget)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1522-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1523-	if (unlikely(!budget || !skb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:1524:		dev_consume_skb_any(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1525-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1526-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1527-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1528-	DEBUG_NET_WARN_ON_ONCE(!in_softirq());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1529-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1530-	if (skb->alloc_cpu != smp_processor_id() && !skb_shared(skb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1531-		skb_release_head_state(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1532-		return skb_attempt_defer_free(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1533-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1534-
+
+===== 5. NAPI CONSUME AND SKB DESTRUCTOR =====
+		nf_reset_ct(skb);
+		skb_dst_drop(skb);
+		skb_ext_put(skb);
+		skb_orphan(skb);
+		skb->slow_gro = 0;
+	}
+	napi_skb_cache_put(skb);
+}
+
+/**
+ * napi_consume_skb() - consume skb in NAPI context, try to feed skb cache
+ * @skb: buffer to free
+ * @budget: NAPI budget
+ *
+ * Non-zero @budget must come from the @budget argument passed by the core
+ * to a NAPI poll function. Note that core may pass budget of 0 to NAPI poll
+ * for example when polling for netpoll / netconsole.
+ *
+ * Passing @budget of 0 is safe from any context, it turns this function
+ * into dev_consume_skb_any().
+ */
+void napi_consume_skb(struct sk_buff *skb, int budget)
+{
+	if (unlikely(!budget || !skb)) {
+		dev_consume_skb_any(skb);
+		return;
+	}
+
+	DEBUG_NET_WARN_ON_ONCE(!in_softirq());
+
+	if (skb->alloc_cpu != smp_processor_id() && !skb_shared(skb)) {
+		skb_release_head_state(skb);
+		return skb_attempt_defer_free(skb);
+	}
+
+	if (!skb_unref(skb))
+		return;
+
+	/* if reaching here SKB is ready to free */
+	trace_consume_skb(skb, __builtin_return_address(0));
+
+	/* if SKB is a clone, don't handle this case */
+	if (skb->fclone != SKB_FCLONE_UNAVAILABLE) {
+		__kfree_skb(skb);
+		return;
+	}
+
+	skb_release_all(skb, SKB_CONSUMED);
+	napi_skb_cache_put(skb);
+}
+EXPORT_SYMBOL(napi_consume_skb);
+
+/* Make sure a field is contained by headers group */
+#define CHECK_SKB_FIELD(field) \
+	BUILD_BUG_ON(offsetof(struct sk_buff, field) !=		\
+		     offsetof(struct sk_buff, headers.field));	\
+rg: regex parse error:
+    (?:skb_release_all\\(|skb_release_head_state\\(|skb->destructor)
+                        ^
+error: unclosed group
+
+===== 6. NET TX SOFTIRQ CALLBACK =====
+ */
+int netif_rx(struct sk_buff *skb)
+{
+	bool need_bh_off = !(hardirq_count() | softirq_count());
+	int ret;
+
+	if (need_bh_off)
+		local_bh_disable();
+	trace_netif_rx_entry(skb);
+	ret = netif_rx_internal(skb);
+	trace_netif_rx_exit(ret);
+	if (need_bh_off)
+		local_bh_enable();
+	return ret;
+}
+EXPORT_SYMBOL(netif_rx);
+
+static __latent_entropy void net_tx_action(void)
+{
+	struct softnet_data *sd = this_cpu_ptr(&softnet_data);
+
+	if (sd->completion_queue) {
+		struct sk_buff *clist;
+
+		local_irq_disable();
+		clist = sd->completion_queue;
+		sd->completion_queue = NULL;
+		local_irq_enable();
+
+		while (clist) {
+			struct sk_buff *skb = clist;
+
+			clist = clist->next;
+
+			WARN_ON(refcount_read(&skb->users));
+			if (likely(get_kfree_skb_cb(skb)->reason == SKB_CONSUMED))
+				trace_consume_skb(skb, net_tx_action);
+			else
+				trace_kfree_skb(skb, net_tx_action,
+						get_kfree_skb_cb(skb)->reason, NULL);
+
+			if (skb->fclone != SKB_FCLONE_UNAVAILABLE)
+				__kfree_skb(skb);
+			else
+				__napi_kfree_skb(skb,
+						 get_kfree_skb_cb(skb)->reason);
+		}
+	}
+
+	if (sd->output_queue) {
+		struct Qdisc *head;
+
+		local_irq_disable();
+		head = sd->output_queue;
+		sd->output_queue = NULL;
+		sd->output_queue_tailp = &sd->output_queue;
+		local_irq_enable();
+
+		rcu_read_lock();
+
+		while (head) {
+			spinlock_t *root_lock = NULL;
+			struct sk_buff *to_free;
+			struct Qdisc *q = head;
+
+			head = head->next_sched;
+
+			/* We need to make sure head->next_sched is read
+			 * before clearing __QDISC_STATE_SCHED
+			 */
+			smp_mb__before_atomic();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3382-	struct softnet_data *sd;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3383-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3384-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3385-	local_irq_save(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3386-	sd = this_cpu_ptr(&softnet_data);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3387-	q->next_sched = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3388-	*sd->output_queue_tailp = q;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3389-	sd->output_queue_tailp = &q->next_sched;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:3390:	raise_softirq_irqoff(NET_TX_SOFTIRQ);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3391-	local_irq_restore(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3392-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3393-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3394-void __netif_schedule(struct Qdisc *q)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3395-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3396-	/* If q->defer_list is not empty, at least one thread is
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3397-	 * in __dev_xmit_skb() before llist_del_all(&q->defer_list).
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3398-	 * This thread will attempt to run the queue.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3451-		refcount_set(&skb->users, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3452-	} else if (likely(!refcount_dec_and_test(&skb->users))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3453-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3454-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3455-	get_kfree_skb_cb(skb)->reason = reason;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3456-	local_irq_save(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3457-	skb->next = __this_cpu_read(softnet_data.completion_queue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3458-	__this_cpu_write(softnet_data.completion_queue, skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:3459:	raise_softirq_irqoff(NET_TX_SOFTIRQ);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3460-	local_irq_restore(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3461-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3462-EXPORT_SYMBOL(dev_kfree_skb_irq_reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3463-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3464-void dev_kfree_skb_any_reason(struct sk_buff *skb, enum skb_drop_reason reason)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3465-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3466-	if (in_hardirq() || irqs_disabled())
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3467-		dev_kfree_skb_irq_reason(skb, reason);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5744-	ret = netif_rx_internal(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5745-	trace_netif_rx_exit(ret);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5746-	if (need_bh_off)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5747-		local_bh_enable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5748-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5749-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5750-EXPORT_SYMBOL(netif_rx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5751-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:5752:static __latent_entropy void net_tx_action(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5753-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5754-	struct softnet_data *sd = this_cpu_ptr(&softnet_data);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5755-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5756-	if (sd->completion_queue) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5757-		struct sk_buff *clist;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5758-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5759-		local_irq_disable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5760-		clist = sd->completion_queue;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5763-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5764-		while (clist) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5765-			struct sk_buff *skb = clist;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5766-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5767-			clist = clist->next;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5768-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5769-			WARN_ON(refcount_read(&skb->users));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5770-			if (likely(get_kfree_skb_cb(skb)->reason == SKB_CONSUMED))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:5771:				trace_consume_skb(skb, net_tx_action);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5772-			else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:5773:				trace_kfree_skb(skb, net_tx_action,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5774-						get_kfree_skb_cb(skb)->reason, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5775-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5776-			if (skb->fclone != SKB_FCLONE_UNAVAILABLE)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5777-				__kfree_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5778-			else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5779-				__napi_kfree_skb(skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5780-						 get_kfree_skb_cb(skb)->reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5781-		}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12735-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12736-		list_del_init(&napi->poll_list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12737-		if (napi->poll == process_backlog)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12738-			napi->state &= NAPIF_STATE_THREADED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12739-		else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12740-			____napi_schedule(sd, napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12741-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12742-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:12743:	raise_softirq_irqoff(NET_TX_SOFTIRQ);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12744-	local_irq_enable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12745-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12746-	if (!use_backlog_threads()) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12747-#ifdef CONFIG_RPS
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12748-		remsd = oldsd->rps_ipi_list;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12749-		oldsd->rps_ipi_list = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12750-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-12751-		/* send out pending IPI's on offline CPU */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13290-	 * that disappears.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13291-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13292-	if (register_pernet_device(&loopback_net_ops))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13293-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13294-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13295-	if (register_pernet_device(&default_device_ops))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13296-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13297-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:13298:	open_softirq(NET_TX_SOFTIRQ, net_tx_action);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13299-	open_softirq(NET_RX_SOFTIRQ, net_rx_action);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13300-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13301-	rc = cpuhp_setup_state_nocalls(CPUHP_NET_DEV_DEAD, "net/dev:dead",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13302-				       NULL, dev_cpu_dead);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13303-	WARN_ON(rc < 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13304-	rc = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13305-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-13306-	/* avoid static key IPIs to isolated CPUs */
+
+===== 7. IRQ EXIT SOFTIRQ PROCESSING =====
+}
+
+static inline void tick_irq_exit(void)
+{
+#ifdef CONFIG_NO_HZ_COMMON
+	int cpu = smp_processor_id();
+
+	/* Make sure that timer wheel updates are propagated */
+	if ((sched_core_idle_cpu(cpu) && !need_resched()) || tick_nohz_full_cpu(cpu)) {
+		if (!in_hardirq())
+			tick_nohz_irq_exit();
+	}
+#endif
+}
+
+#ifdef CONFIG_IRQ_FORCED_THREADING
+DEFINE_PER_CPU(struct task_struct *, ktimerd);
+DEFINE_PER_CPU(unsigned long, pending_timer_softirq);
+
+static void wake_timersd(void)
+{
+	struct task_struct *tsk = __this_cpu_read(ktimerd);
+
+	if (tsk)
+		wake_up_process(tsk);
+}
+
+#else
+
+static inline void wake_timersd(void) { }
+
+#endif
+
+static inline void __irq_exit_rcu(void)
+{
+#ifndef __ARCH_IRQ_EXIT_IRQS_DISABLED
+	local_irq_disable();
+#else
+	lockdep_assert_irqs_disabled();
+#endif
+	account_hardirq_exit(current);
+	preempt_count_sub(HARDIRQ_OFFSET);
+	if (!in_interrupt() && local_softirq_pending())
+		invoke_softirq();
+
+	if (IS_ENABLED(CONFIG_IRQ_FORCED_THREADING) && force_irqthreads() &&
+	    local_timers_pending_force_th() && !(in_nmi() | in_hardirq()))
+		wake_timersd();
+
+	tick_irq_exit();
+}
+
+/**
+ * irq_exit_rcu() - Exit an interrupt context without updating RCU
+ *
+ * Also processes softirqs if needed and possible.
+ */
+void irq_exit_rcu(void)
+{
+	__irq_exit_rcu();
+	 /* must be last! */
+	lockdep_hardirq_exit();
+}
+
+/**
+ * irq_exit - Exit an interrupt context, update RCU and lockdep
+ *
+ * Also processes softirqs if needed and possible.
+ */
+void irq_exit(void)
+{
+	__irq_exit_rcu();
+	ct_irq_exit();
+	 /* must be last! */
+	lockdep_hardirq_exit();
+}
+
+/*
+ * This function must run with irqs disabled!
+ */
+inline void raise_softirq_irqoff(unsigned int nr)
+
+===== 8. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
