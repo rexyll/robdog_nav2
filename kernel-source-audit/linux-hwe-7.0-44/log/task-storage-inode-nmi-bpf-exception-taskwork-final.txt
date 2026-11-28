@@ -1,0 +1,440 @@
+===== 1. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
+
+===== 2. COMPLETE ex_handler_bpf() =====
+ * Bit layout of `data` (32-bit):
+ *
+ * +--------------+--------+--------------+
+ * |	31-16	  |  15-8  |     7-0      |
+ * |              |	   |              |
+ * | ARENA_OFFSET | Unused |  EX_TYPE_BPF |
+ * +--------------+--------+--------------+
+ *
+ * - ARENA_OFFSET (16 bits): Offset used to calculate the address for load/store when
+ *                           accessing the arena region.
+ */
+
+#define DONT_CLEAR 1
+#define FIXUP_INSN_LEN_MASK	GENMASK(7, 0)
+#define FIXUP_REG_MASK		GENMASK(15, 8)
+#define FIXUP_ARENA_REG_MASK	GENMASK(23, 16)
+#define FIXUP_ARENA_ACCESS	BIT(31)
+#define DATA_ARENA_OFFSET_MASK	GENMASK(31, 16)
+
+bool ex_handler_bpf(const struct exception_table_entry *x, struct pt_regs *regs)
+{
+	u32 reg = FIELD_GET(FIXUP_REG_MASK, x->fixup);
+	u32 insn_len = FIELD_GET(FIXUP_INSN_LEN_MASK, x->fixup);
+	bool is_arena = !!(x->fixup & FIXUP_ARENA_ACCESS);
+	bool is_write = (reg == DONT_CLEAR);
+	unsigned long addr;
+	s16 off;
+	u32 arena_reg;
+
+	if (is_arena) {
+		arena_reg = FIELD_GET(FIXUP_ARENA_REG_MASK, x->fixup);
+		off = FIELD_GET(DATA_ARENA_OFFSET_MASK, x->data);
+		addr = *(unsigned long *)((void *)regs + arena_reg) + off;
+		bpf_prog_report_arena_violation(is_write, addr, regs->ip);
+	}
+
+	/* jump over faulting load and clear dest register */
+	if (reg != DONT_CLEAR)
+		*(unsigned long *)((void *)regs + reg) = 0;
+	regs->ip += insn_len;
+
+	return true;
+}
+
+static void detect_reg_usage(struct bpf_insn *insn, int insn_cnt,
+			     bool *regs_used)
+{
+	int i;
+
+	for (i = 1; i <= insn_cnt; i++, insn++) {
+		if (insn->dst_reg == BPF_REG_6 || insn->src_reg == BPF_REG_6)
+			regs_used[0] = true;
+		if (insn->dst_reg == BPF_REG_7 || insn->src_reg == BPF_REG_7)
+			regs_used[1] = true;
+		if (insn->dst_reg == BPF_REG_8 || insn->src_reg == BPF_REG_8)
+			regs_used[2] = true;
+		if (insn->dst_reg == BPF_REG_9 || insn->src_reg == BPF_REG_9)
+			regs_used[3] = true;
+	}
+}
+
+/* emit the 3-byte VEX prefix
+ *
+ * r: same as rex.r, extra bit for ModRM reg field
+ * x: same as rex.x, extra bit for SIB index field
+ * b: same as rex.b, extra bit for ModRM r/m, or SIB base
+ * m: opcode map select, encoding escape bytes e.g. 0x0f38
+ * w: same as rex.w (32 bit or 64 bit) or opcode specific
+ * src_reg2: additional source reg (encoded as BPF reg)
+ * l: vector length (128 bit or 256 bit) or reserved
+ * pp: opcode prefix (none, 0x66, 0xf2 or 0xf3)
+ */
+static void emit_3vex(u8 **pprog, bool r, bool x, bool b, u8 m,
+		      bool w, u8 src_reg2, bool l, u8 pp)
+{
+	u8 *prog = *pprog;
+	const u8 b0 = 0xc4; /* first byte of 3-byte VEX prefix */
+	u8 b1, b2;
+	u8 vvvv = reg2hex[src_reg2];
+
+	/* reg2hex gives only the lower 3 bit of vvvv */
+	if (is_ereg(src_reg2))
+		vvvv |= 1 << 3;
+
+	/*
+	 * 2nd byte of 3-byte VEX prefix
+
+===== 3. BPF EXCEPTION TYPE DEFINITIONS AND USES =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-336-	case EX_TYPE_CLEAR_FS:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-337-		return ex_handler_clear_fs(e, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-338-	case EX_TYPE_FPU_RESTORE:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-339-		return ex_handler_fprestore(e, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:340:	case EX_TYPE_BPF:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:341:		return ex_handler_bpf(e, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-342-	case EX_TYPE_WRMSR:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-343-		return ex_handler_msr(e, regs, true, false, reg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-344-	case EX_TYPE_RDMSR:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-345-		return ex_handler_msr(e, regs, false, false, reg);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable_fixup_types.h-38-#define	EX_TYPE_UACCESS			 3
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable_fixup_types.h-39-/* unused, was: #define EX_TYPE_COPY	 4 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable_fixup_types.h-40-#define	EX_TYPE_CLEAR_FS		 5
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable_fixup_types.h-41-#define	EX_TYPE_FPU_RESTORE		 6
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable_fixup_types.h:42:#define	EX_TYPE_BPF			 7
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable_fixup_types.h-43-#define	EX_TYPE_WRMSR			 8
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable_fixup_types.h-44-#define	EX_TYPE_RDMSR			 9
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable_fixup_types.h-45-#define	EX_TYPE_WRMSR_SAFE		10 /* reg := -EIO */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable_fixup_types.h-46-#define	EX_TYPE_RDMSR_SAFE		11 /* reg := -EIO */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable.h-50-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable.h-51-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable.h-52-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable.h-53-#if defined(CONFIG_BPF_JIT) && defined(CONFIG_X86_64)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable.h:54:bool ex_handler_bpf(const struct exception_table_entry *x, struct pt_regs *regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable.h-55-#else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable.h:56:static inline bool ex_handler_bpf(const struct exception_table_entry *x,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable.h-57-				  struct pt_regs *regs) { return false; }
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable.h-58-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable.h-59-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/extable.h-60-#endif
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1461- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1462- * +--------------+--------+--------------+
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1463- * |	31-16	  |  15-8  |     7-0      |
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1464- * |              |	   |              |
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:1465: * | ARENA_OFFSET | Unused |  EX_TYPE_BPF |
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1466- * +--------------+--------+--------------+
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1467- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1468- * - ARENA_OFFSET (16 bits): Offset used to calculate the address for load/store when
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1469- *                           accessing the arena region.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1475-#define FIXUP_ARENA_REG_MASK	GENMASK(23, 16)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1476-#define FIXUP_ARENA_ACCESS	BIT(31)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1477-#define DATA_ARENA_OFFSET_MASK	GENMASK(31, 16)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1478-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:1479:bool ex_handler_bpf(const struct exception_table_entry *x, struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1480-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1481-	u32 reg = FIELD_GET(FIXUP_REG_MASK, x->fixup);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1482-	u32 insn_len = FIELD_GET(FIXUP_INSN_LEN_MASK, x->fixup);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1483-	bool is_arena = !!(x->fixup & FIXUP_ARENA_ACCESS);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2197-				ex = (void *)rw_image + ((void *)ex - (void *)image);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2198-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2199-				ex->insn = delta;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2200-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:2201:				ex->data = EX_TYPE_BPF;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2202-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2203-				/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2204-				 * src_reg/dst_reg holds the address in the arena region with upper
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2205-				 * 32-bits being zero because of a preceding addr_space_cast(r<n>,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2206-				 * 0x0, 0x1) instruction. This address is adjusted with the addition
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2207-				 * of arena_vm_start (see the implementation of BPF_PROBE_MEM32 and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2208-				 * BPF_PROBE_ATOMIC) before being used for the memory access. Pass
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2209-				 * the reg holding the unmodified 32-bit address to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:2210:				 * ex_handler_bpf().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2211-				 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2212-				if (BPF_CLASS(insn->code) == BPF_LDX) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2213-					arena_reg = reg2pt_regs[src_reg];
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2214-					fixup_reg = reg2pt_regs[dst_reg];
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2325-				ex = (void *)rw_image + ((void *)ex - (void *)image);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2326-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2327-				ex->insn = delta;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2328-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:2329:				ex->data = EX_TYPE_BPF;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2330-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2331-				if (dst_reg > BPF_REG_9) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2332-					pr_err("verifier error\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2333-					return -EFAULT;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2334-				}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2335-				/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2336-				 * Compute size of x86 insn and its target dest x86 register.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:2337:				 * ex_handler_bpf() will use lower 8 bits to adjust
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2338-				 * pt_regs->ip to jump over this x86 instruction
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2339-				 * and upper bits to figure out which pt_regs to zero out.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2340-				 * End result: x86 insn "mov rbx, qword ptr [rax+0x14]"
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2341-				 * of 4 bytes will be ignored and rbx will be zero inited.
+
+===== 4. COMPLETE task_work_add() =====
+	IRQ_WORK_INIT_HARD(task_work_set_notify_irq);
+#endif
+
+/**
+ * task_work_add - ask the @task to execute @work->func()
+ * @task: the task which should run the callback
+ * @work: the callback to run
+ * @notify: how to notify the targeted task
+ *
+ * Queue @work for task_work_run() below and notify the @task if @notify
+ * is @TWA_RESUME, @TWA_SIGNAL, @TWA_SIGNAL_NO_IPI or @TWA_NMI_CURRENT.
+ *
+ * @TWA_SIGNAL works like signals, in that the it will interrupt the targeted
+ * task and run the task_work, regardless of whether the task is currently
+ * running in the kernel or userspace.
+ * @TWA_SIGNAL_NO_IPI works like @TWA_SIGNAL, except it doesn't send a
+ * reschedule IPI to force the targeted task to reschedule and run task_work.
+ * This can be advantageous if there's no strict requirement that the
+ * task_work be run as soon as possible, just whenever the task enters the
+ * kernel anyway.
+ * @TWA_RESUME work is run only when the task exits the kernel and returns to
+ * user mode, or before entering guest mode.
+ * @TWA_NMI_CURRENT works like @TWA_RESUME, except it can only be used for the
+ * current @task and if the current context is NMI.
+ *
+ * Fails if the @task is exiting/exited and thus it can't process this @work.
+ * Otherwise @work->func() will be called when the @task goes through one of
+ * the aforementioned transitions, or exits.
+ *
+ * If the targeted task is exiting, then an error is returned and the work item
+ * is not queued. It's up to the caller to arrange for an alternative mechanism
+ * in that case.
+ *
+ * Note: there is no ordering guarantee on works queued here. The task_work
+ * list is LIFO.
+ *
+ * RETURNS:
+ * 0 if succeeds or -ESRCH.
+ */
+int task_work_add(struct task_struct *task, struct callback_head *work,
+		  enum task_work_notify_mode notify)
+{
+	struct callback_head *head;
+
+	if (notify == TWA_NMI_CURRENT) {
+		if (WARN_ON_ONCE(task != current))
+			return -EINVAL;
+		if (!IS_ENABLED(CONFIG_IRQ_WORK))
+			return -EINVAL;
+	} else {
+		kasan_record_aux_stack(work);
+	}
+
+	head = READ_ONCE(task->task_works);
+	do {
+		if (unlikely(head == &work_exited))
+			return -ESRCH;
+		work->next = head;
+	} while (!try_cmpxchg(&task->task_works, &head, work));
+
+	switch (notify) {
+	case TWA_NONE:
+		break;
+	case TWA_RESUME:
+		set_notify_resume(task);
+		break;
+	case TWA_SIGNAL:
+		set_notify_signal(task);
+		break;
+	case TWA_SIGNAL_NO_IPI:
+		__set_notify_signal(task);
+		break;
+#ifdef CONFIG_IRQ_WORK
+	case TWA_NMI_CURRENT:
+		set_tsk_thread_flag(current, TIF_NOTIFY_RESUME);
+		irq_work_queue(this_cpu_ptr(&irq_work_NMI_resume));
+		break;
+#endif
+	default:
+		WARN_ON_ONCE(1);
+		break;
+	}
+
+	return 0;
+}
+
+/**
+ * task_work_cancel_match - cancel a pending work added by task_work_add()
+ * @task: the task which should execute the work
+ * @match: match function to call
+ * @data: data to be passed in to match function
+
+===== 5. COMPLETE task_work_run() =====
+}
+
+/**
+ * task_work_run - execute the works added by task_work_add()
+ *
+ * Flush the pending works. Should be used by the core kernel code.
+ * Called before the task returns to the user-mode or stops, or when
+ * it exits. In the latter case task_work_add() can no longer add the
+ * new work after task_work_run() returns.
+ */
+void task_work_run(void)
+{
+	struct task_struct *task = current;
+	struct callback_head *work, *head, *next;
+
+	for (;;) {
+		/*
+		 * work->func() can do task_work_add(), do not set
+		 * work_exited unless the list is empty.
+		 */
+		work = READ_ONCE(task->task_works);
+		do {
+			head = NULL;
+			if (!work) {
+				if (task->flags & PF_EXITING)
+					head = &work_exited;
+				else
+					break;
+			}
+		} while (!try_cmpxchg(&task->task_works, &work, head));
+
+		if (!work)
+			break;
+		/*
+		 * Synchronize with task_work_cancel_match(). It can not remove
+		 * the first entry == work, cmpxchg(task_works) must fail.
+		 * But it can remove another entry from the ->next list.
+		 */
+		raw_spin_lock_irq(&task->pi_lock);
+		raw_spin_unlock_irq(&task->pi_lock);
+
+		do {
+			next = work->next;
+			work->func(work);
+			work = next;
+			cond_resched();
+		} while (work);
+	}
+}
+
+===== 6. TASK WORK RESUME NOTIFICATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-5-#include <linux/resume_user_mode.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-6-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-7-static struct callback_head work_exited; /* all we need is ->next == NULL */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-8-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-9-#ifdef CONFIG_IRQ_WORK
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:10:static void task_work_set_notify_irq(struct irq_work *entry)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-11-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-12-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-13-	 * no-op IPI
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-14-	 *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:15:	 * TWA_NMI_CURRENT will already have set the TIF flag, all
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-16-	 * this interrupt does it tickle the return-to-user path.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-17-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-18-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-19-static DEFINE_PER_CPU(struct irq_work, irq_work_NMI_resume) =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:20:	IRQ_WORK_INIT_HARD(task_work_set_notify_irq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-21-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-22-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-23-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-24- * task_work_add - ask the @task to execute @work->func()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-25- * @task: the task which should run the callback
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-26- * @work: the callback to run
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-27- * @notify: how to notify the targeted task
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-28- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:29: * Queue @work for task_work_run() below and notify the @task if @notify
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:30: * is @TWA_RESUME, @TWA_SIGNAL, @TWA_SIGNAL_NO_IPI or @TWA_NMI_CURRENT.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-31- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-32- * @TWA_SIGNAL works like signals, in that the it will interrupt the targeted
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-33- * task and run the task_work, regardless of whether the task is currently
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-34- * running in the kernel or userspace.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-35- * @TWA_SIGNAL_NO_IPI works like @TWA_SIGNAL, except it doesn't send a
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-36- * reschedule IPI to force the targeted task to reschedule and run task_work.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-37- * This can be advantageous if there's no strict requirement that the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-38- * task_work be run as soon as possible, just whenever the task enters the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-39- * kernel anyway.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:40: * @TWA_RESUME work is run only when the task exits the kernel and returns to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-41- * user mode, or before entering guest mode.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:42: * @TWA_NMI_CURRENT works like @TWA_RESUME, except it can only be used for the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-43- * current @task and if the current context is NMI.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-44- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-45- * Fails if the @task is exiting/exited and thus it can't process this @work.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-46- * Otherwise @work->func() will be called when the @task goes through one of
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-47- * the aforementioned transitions, or exits.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-59-int task_work_add(struct task_struct *task, struct callback_head *work,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-60-		  enum task_work_notify_mode notify)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-61-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-62-	struct callback_head *head;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-63-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:64:	if (notify == TWA_NMI_CURRENT) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-65-		if (WARN_ON_ONCE(task != current))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-66-			return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-67-		if (!IS_ENABLED(CONFIG_IRQ_WORK))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-68-			return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-69-	} else {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-78-	} while (!try_cmpxchg(&task->task_works, &head, work));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-79-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-80-	switch (notify) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-81-	case TWA_NONE:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-82-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:83:	case TWA_RESUME:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-84-		set_notify_resume(task);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-85-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-86-	case TWA_SIGNAL:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-87-		set_notify_signal(task);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-88-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-89-	case TWA_SIGNAL_NO_IPI:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-90-		__set_notify_signal(task);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-91-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-92-#ifdef CONFIG_IRQ_WORK
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:93:	case TWA_NMI_CURRENT:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-94-		set_tsk_thread_flag(current, TIF_NOTIFY_RESUME);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-95-		irq_work_queue(this_cpu_ptr(&irq_work_NMI_resume));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-96-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-97-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-98-	default:
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-125-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-126-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-127-	 * If cmpxchg() fails we continue without updating pprev.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-128-	 * Either we raced with task_work_add() which added the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-129-	 * new entry before this work, we will find it again. Or
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:130:	 * we raced with task_work_run(), *pprev == NULL/exited.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-131-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-132-	raw_spin_lock_irqsave(&task->pi_lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-133-	work = READ_ONCE(*pprev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-134-	while (work) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-135-		if (!match(work, data)) {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-188-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-189-	return ret == cb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-190-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-191-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-192-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:193: * task_work_run - execute the works added by task_work_add()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-194- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-195- * Flush the pending works. Should be used by the core kernel code.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-196- * Called before the task returns to the user-mode or stops, or when
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-197- * it exits. In the latter case task_work_add() can no longer add the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:198: * new work after task_work_run() returns.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-199- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:200:void task_work_run(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-201-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-202-	struct task_struct *task = current;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-203-	struct callback_head *work, *head, *next;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-204-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-205-	for (;;) {
+
+===== 7. DIRECT VFS / LSM / STORAGE REFERENCES =====
