@@ -1,0 +1,859 @@
+===== 1. PUBLIC UNLINK AND NOFAIL COMPLETE BODIES =====
+	local_storage->mem_charge += smap->elem_size;
+
+	RCU_INIT_POINTER(selem->local_storage, local_storage);
+	hlist_add_head_rcu(&selem->snode, &local_storage->list);
+}
+
+static int bpf_selem_unlink_map(struct bpf_local_storage_elem *selem)
+{
+	struct bpf_local_storage *local_storage;
+	struct bpf_local_storage_map *smap;
+	struct bpf_local_storage_map_bucket *b;
+	unsigned long flags;
+	int err;
+
+	local_storage = rcu_dereference_check(selem->local_storage,
+					      bpf_rcu_lock_held());
+	smap = rcu_dereference_check(SDATA(selem)->smap, bpf_rcu_lock_held());
+	b = select_bucket(smap, local_storage);
+	err = raw_res_spin_lock_irqsave(&b->lock, flags);
+	if (err)
+		return err;
+
+	hlist_del_init_rcu(&selem->map_node);
+	raw_res_spin_unlock_irqrestore(&b->lock, flags);
+
+	return 0;
+}
+
+static void bpf_selem_unlink_map_nolock(struct bpf_local_storage_elem *selem)
+{
+	hlist_del_init_rcu(&selem->map_node);
+}
+
+int bpf_selem_link_map(struct bpf_local_storage_map *smap,
+		       struct bpf_local_storage *local_storage,
+		       struct bpf_local_storage_elem *selem)
+{
+	struct bpf_local_storage_map_bucket *b;
+	unsigned long flags;
+	int err;
+
+	b = select_bucket(smap, local_storage);
+
+	err = raw_res_spin_lock_irqsave(&b->lock, flags);
+	if (err)
+		return err;
+
+	hlist_add_head_rcu(&selem->map_node, &b->list);
+	raw_res_spin_unlock_irqrestore(&b->lock, flags);
+
+	return 0;
+}
+
+static void bpf_selem_link_map_nolock(struct bpf_local_storage_map_bucket *b,
+				      struct bpf_local_storage_elem *selem)
+{
+	hlist_add_head_rcu(&selem->map_node, &b->list);
+}
+
+/*
+ * Unlink an selem from map and local storage with lock held.
+ * This is the common path used by local storages to delete an selem.
+ */
+int bpf_selem_unlink(struct bpf_local_storage_elem *selem)
+{
+	struct bpf_local_storage *local_storage;
+	bool free_local_storage = false;
+	HLIST_HEAD(selem_free_list);
+	unsigned long flags;
+	int err;
+
+	if (unlikely(!selem_linked_to_storage_lockless(selem)))
+		/* selem has already been unlinked from sk */
+		return 0;
+
+	local_storage = rcu_dereference_check(selem->local_storage,
+					      bpf_rcu_lock_held());
+
+	err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+	if (err)
+		return err;
+
+	if (likely(selem_linked_to_storage(selem))) {
+		/* Always unlink from map before unlinking from local_storage
+		 * because selem will be freed after successfully unlinked from
+		 * the local_storage.
+		 */
+		err = bpf_selem_unlink_map(selem);
+		if (err)
+			goto out;
+
+		free_local_storage = bpf_selem_unlink_storage_nolock(
+			local_storage, selem, &selem_free_list);
+	}
+out:
+	raw_res_spin_unlock_irqrestore(&local_storage->lock, flags);
+
+	bpf_selem_free_list(&selem_free_list, false);
+
+	if (free_local_storage)
+		bpf_local_storage_free(local_storage, false);
+
+	return err;
+}
+
+/*
+ * Unlink an selem from map and local storage with lockless fallback if callers
+ * are racing or rqspinlock returns error. It should only be called by
+ * bpf_local_storage_destroy() or bpf_local_storage_map_free().
+ */
+static void bpf_selem_unlink_nofail(struct bpf_local_storage_elem *selem,
+				    struct bpf_local_storage_map_bucket *b)
+{
+	bool in_map_free = !!b, free_storage = false;
+	struct bpf_local_storage *local_storage;
+	struct bpf_local_storage_map *smap;
+	unsigned long flags;
+	int err, unlink = 0;
+
+	local_storage = rcu_dereference_check(selem->local_storage, bpf_rcu_lock_held());
+	smap = rcu_dereference_check(SDATA(selem)->smap, bpf_rcu_lock_held());
+
+	if (smap) {
+		b = b ? : select_bucket(smap, local_storage);
+		err = raw_res_spin_lock_irqsave(&b->lock, flags);
+		if (!err) {
+			/*
+			 * Call bpf_obj_free_fields() under b->lock to make sure it is done
+			 * exactly once for an selem. Safe to free special fields immediately
+			 * as no BPF program should be referencing the selem.
+			 */
+			if (likely(selem_linked_to_map(selem))) {
+				hlist_del_init_rcu(&selem->map_node);
+				bpf_obj_free_fields(smap->map.record, SDATA(selem)->data);
+				unlink++;
+			}
+			raw_res_spin_unlock_irqrestore(&b->lock, flags);
+		}
+		/*
+		 * Highly unlikely scenario: resource leak
+		 *
+		 * When map_free(selem1), destroy(selem1) and destroy(selem2) are racing
+		 * and both selem belong to the same bucket, if destroy(selem2) acquired
+		 * b->lock and block for too long, neither map_free(selem1) and
+		 * destroy(selem1) will be able to free the special field associated
+		 * with selem1 as raw_res_spin_lock_irqsave() returns -ETIMEDOUT.
+		 */
+		WARN_ON_ONCE(err && in_map_free);
+		if (!err || in_map_free)
+			RCU_INIT_POINTER(SDATA(selem)->smap, NULL);
+	}
+
+	if (local_storage) {
+		err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+		if (!err) {
+			if (likely(selem_linked_to_storage(selem))) {
+				free_storage = hlist_is_singular_node(&selem->snode,
+								      &local_storage->list);
+				 /*
+				  * Okay to skip clearing owner_storage and storage->owner in
+				  * destroy() since the owner is going away. No user or bpf
+				  * programs should be able to reference it.
+				  */
+				if (smap && in_map_free)
+					bpf_selem_unlink_storage_nolock_misc(
+						selem, smap, local_storage,
+						free_storage, true);
+				hlist_del_init_rcu(&selem->snode);
+				unlink++;
+			}
+			raw_res_spin_unlock_irqrestore(&local_storage->lock, flags);
+		}
+		if (!err || !in_map_free)
+			RCU_INIT_POINTER(selem->local_storage, NULL);
+	}
+
+	if (unlink != 2)
+		atomic_or(in_map_free ? SELEM_MAP_UNLINKED : SELEM_STORAGE_UNLINKED, &selem->state);
+
+	/*
+	 * Normally, an selem can be unlinked under local_storage->lock and b->lock, and
+	 * then freed after an RCU grace period. However, if destroy() and map_free() are
+	 * racing or rqspinlock returns errors in unlikely situations (unlink != 2), free
+	 * the selem only after both map_free() and destroy() see the selem.
+	 */
+	if (unlink == 2 ||
+	    atomic_cmpxchg(&selem->state, SELEM_UNLINKED, SELEM_TOFREE) == SELEM_UNLINKED)
+		bpf_selem_free(selem, true);
+
+	if (free_storage)
+		bpf_local_storage_free(local_storage, true);
+
+===== 2. DESTROY AND MAP FREE CALLERS =====
+	if (attr->map_flags & ~BPF_LOCAL_STORAGE_CREATE_FLAG_MASK ||
+	    !(attr->map_flags & BPF_F_NO_PREALLOC) ||
+	    attr->max_entries ||
+	    attr->key_size != sizeof(int) || !attr->value_size ||
+	    /* Enforce BTF for userspace sk dumping */
+	    !attr->btf_key_type_id || !attr->btf_value_type_id)
+		return -EINVAL;
+
+	if (attr->value_size > BPF_LOCAL_STORAGE_MAX_VALUE_SIZE)
+		return -E2BIG;
+
+	return 0;
+}
+
+int bpf_local_storage_map_check_btf(struct bpf_map *map,
+				    const struct btf *btf,
+				    const struct btf_type *key_type,
+				    const struct btf_type *value_type)
+{
+	if (!btf_type_is_i32(key_type))
+		return -EINVAL;
+
+	return 0;
+}
+
+/*
+ * Destroy local storage when the owner is going away. Caller must uncharge memory
+ * if memory charging is used.
+ */
+u32 bpf_local_storage_destroy(struct bpf_local_storage *local_storage)
+{
+	struct bpf_local_storage_elem *selem;
+
+	/* Neither the bpf_prog nor the bpf_map's syscall
+	 * could be modifying the local_storage->list now.
+	 * Thus, no elem can be added to or deleted from the
+	 * local_storage->list by the bpf_prog or by the bpf_map's syscall.
+	 *
+	 * It is racing with bpf_local_storage_map_free() alone
+	 * when unlinking elem from the local_storage->list and
+	 * the map's bucket->list.
+	 */
+	hlist_for_each_entry_rcu(selem, &local_storage->list, snode)
+		bpf_selem_unlink_nofail(selem, NULL);
+
+	if (!refcount_dec_and_test(&local_storage->owner_refcnt)) {
+		while (refcount_read(&local_storage->owner_refcnt))
+			cpu_relax();
+		/*
+		 * Paired with refcount_dec() in bpf_selem_unlink_nofail()
+		 * to make sure destroy() sees the correct local_storage->mem_charge.
+		 */
+		smp_mb();
+	}
+
+	return local_storage->mem_charge;
+}
+
+u64 bpf_local_storage_map_mem_usage(const struct bpf_map *map)
+{
+	struct bpf_local_storage_map *smap = (struct bpf_local_storage_map *)map;
+{
+	struct bpf_local_storage_map_bucket *b;
+	struct bpf_local_storage_elem *selem;
+	struct bpf_local_storage_map *smap;
+	unsigned int i;
+
+	smap = (struct bpf_local_storage_map *)map;
+	bpf_local_storage_cache_idx_free(cache, smap->cache_idx);
+
+	/* Note that this map might be concurrently cloned from
+	 * bpf_sk_storage_clone. Wait for any existing bpf_sk_storage_clone
+	 * RCU read section to finish before proceeding. New RCU
+	 * read sections should be prevented via bpf_map_inc_not_zero.
+	 */
+	synchronize_rcu();
+
+	/* bpf prog and the userspace can no longer access this map
+	 * now.  No new selem (of this map) can be added
+	 * to the owner->storage or to the map bucket's list.
+	 *
+	 * The elem of this map can be cleaned up here
+	 * or when the storage is freed e.g.
+	 * by bpf_sk_storage_free() during __sk_destruct().
+	 */
+	for (i = 0; i < (1U << smap->bucket_log); i++) {
+		b = &smap->buckets[i];
+
+		rcu_read_lock();
+		/* No one is adding to b->list now */
+restart:
+		hlist_for_each_entry_rcu(selem, &b->list, map_node) {
+			bpf_selem_unlink_nofail(selem, b);
+
+			if (need_resched()) {
+				cond_resched_rcu();
+				goto restart;
+			}
+		}
+		rcu_read_unlock();
+	}
+
+	/* While freeing the storage we may still need to access the map.
+	 *
+	 * e.g. when bpf_sk_storage_free() has unlinked selem from the map
+	 * which then made the above while((selem = ...)) loop
+	 * exit immediately.
+	 *
+	 * However, while freeing the storage one still needs to access the
+	 * smap->elem_size to do the uncharging in
+	 * bpf_selem_unlink_storage_nolock().
+	 *
+	 * Hence, wait another rcu grace period for the storage to be freed.
+	 */
+	synchronize_rcu();
+
+	/* smap remains in use regardless of kmalloc_nolock, so wait unconditionally. */
+	rcu_barrier_tasks_trace();
+	rcu_barrier();
+	kvfree(smap->buckets);
+	bpf_map_area_free(smap);
+}
+
+===== 3. RQSPINLOCK ENTRY AND FAST PATH =====
+ * Per-CPU queue node structures; we can never have more than 4 nested
+ * contexts: task, softirq, hardirq, nmi.
+ *
+ * Exactly fits one 64-byte cacheline on a 64-bit architecture.
+ */
+static DEFINE_PER_CPU_ALIGNED(struct qnode, rqnodes[_Q_MAX_NODES]);
+
+#ifndef res_smp_cond_load_acquire
+#define res_smp_cond_load_acquire(v, c) smp_cond_load_acquire(v, c)
+#endif
+
+#define res_atomic_cond_read_acquire(v, c) res_smp_cond_load_acquire(&(v)->counter, (c))
+
+/**
+ * resilient_queued_spin_lock_slowpath - acquire the queued spinlock
+ * @lock: Pointer to queued spinlock structure
+ * @val: Current value of the queued spinlock 32-bit word
+ *
+ * Return:
+ * * 0		- Lock was acquired successfully.
+ * * -EDEADLK	- Lock acquisition failed because of AA/ABBA deadlock.
+ * * -ETIMEDOUT - Lock acquisition failed because of timeout.
+ *
+ * (queue tail, pending bit, lock value)
+ *
+ *              fast     :    slow                                  :    unlock
+ *                       :                                          :
+ * uncontended  (0,0,0) -:--> (0,0,1) ------------------------------:--> (*,*,0)
+ *                       :       | ^--------.------.             /  :
+ *                       :       v           \      \            |  :
+ * pending               :    (0,1,1) +--> (0,1,0)   \           |  :
+ *                       :       | ^--'              |           |  :
+ *                       :       v                   |           |  :
+ * uncontended           :    (n,x,y) +--> (n,0,0) --'           |  :
+ *   queue               :       | ^--'                          |  :
+ *                       :       v                               |  :
+ * contended             :    (*,x,y) +--> (*,0,0) ---> (*,0,1) -'  :
+ *   queue               :         ^--'                             :
+ */
+int __lockfunc resilient_queued_spin_lock_slowpath(rqspinlock_t *lock, u32 val)
+{
+	struct mcs_spinlock *prev, *next, *node;
+	struct rqspinlock_timeout ts;
+	int idx, ret = 0;
+	u32 old, tail;
+
+	BUILD_BUG_ON(CONFIG_NR_CPUS >= (1U << _Q_TAIL_CPU_BITS));
+
+	if (resilient_virt_spin_lock_enabled())
+		return resilient_virt_spin_lock(lock);
+
+	RES_INIT_TIMEOUT(ts);
+
+	/*
+	 * Wait for in-progress pending->locked hand-overs with a bounded
+	 * number of spins so that we guarantee forward progress.
+	 *
+	 * 0,1,0 -> 0,0,1
+	 */
+	if (val == _Q_PENDING_VAL) {
+		int cnt = _Q_PENDING_LOOPS;
+		val = atomic_cond_read_relaxed(&lock->val,
+					       (VAL != _Q_PENDING_VAL) || !cnt--);
+	}
+
+	/*
+	 * If we observe any contention; queue.
+	 */
+	if (val & ~_Q_LOCKED_MASK)
+		goto queue;
+
+	/*
+	 * trylock || pending
+	 *
+	 * 0,0,* -> 0,1,* -> 0,0,1 pending, trylock
+	 */
+	val = queued_fetch_set_pending_acquire(lock);
+
+	/*
+	 * If we observe contention, there is a concurrent locker.
+	 *
+	 * Undo and queue; our setting of PENDING might have made the
+	 * n,0,0 -> 0,0,0 transition fail and it will now be waiting
+	 * on @next to become !NULL.
+	 */
+	if (unlikely(val & ~_Q_LOCKED_MASK)) {
+
+		/* Undo PENDING if we set it. */
+		if (!(val & _Q_PENDING_MASK))
+			clear_pending(lock);
+
+		goto queue;
+	}
+
+	/* Deadlock detection entry already held after failing fast path. */
+
+	/*
+	 * We're pending, wait for the owner to go away.
+	 *
+	 * 0,1,1 -> *,1,0
+	 *
+	 * this wait loop must be a load-acquire such that we match the
+	 * store-release that clears the locked bit and create lock
+	 * sequentiality; this is because not all
+	 * clear_pending_set_locked() implementations imply full
+	 * barriers.
+	 */
+	if (val & _Q_LOCKED_MASK) {
+		RES_RESET_TIMEOUT(ts, RES_DEF_TIMEOUT);
+		res_smp_cond_load_acquire(&lock->locked, !VAL || RES_CHECK_TIMEOUT(ts, ret, _Q_LOCKED_MASK));
+	}
+
+	if (ret) {
+		/*
+		 * We waited for the locked bit to go back to 0, as the pending
+		 * waiter, but timed out. We need to clear the pending bit since
+		 * we own it. Once a stuck owner has been recovered, the lock
+		 * must be restored to a valid state, hence removing the pending
+		 * bit is necessary.
+		 *
+		 * *,1,* -> *,0,*
+		 */
+		clear_pending(lock);
+		lockevent_inc(rqspinlock_lock_timeout);
+		goto err_release_entry;
+	}
+
+	/*
+	 * take ownership and clear the pending bit.
+	 *
+	 * 0,1,0 -> 0,0,1
+	 */
+	clear_pending_set_locked(lock);
+	lockevent_inc(lock_pending);
+	return 0;
+
+	/*
+	 * End of pending bit optimistic spinning and beginning of MCS
+	 * queuing.
+	 */
+queue:
+	/*
+	 * Do not queue if we're a waiter and someone is attempting this lock on
+	 * the same CPU. In case of NMIs, this prevents long timeouts where we
+	 * interrupt the pending waiter, and the owner, that will eventually
+	 * signal the head of our queue, both of which are logically but not
+
+===== 4. RQSPINLOCK ERROR EXIT PATHS =====
+	 * We touched a (possibly) cold cacheline in the per-cpu queue node;
+	 * attempt the trylock once more in the hope someone let go while we
+	 * weren't watching.
+	 */
+	if (queued_spin_trylock(lock))
+		goto release;
+
+	/*
+	 * Ensure that the initialisation of @node is complete before we
+	 * publish the updated tail via xchg_tail() and potentially link
+	 * @node into the waitqueue via WRITE_ONCE(prev->next, node) below.
+	 */
+	smp_wmb();
+
+	/*
+	 * Publish the updated tail.
+	 * We have already touched the queueing cacheline; don't bother with
+	 * pending stuff.
+	 *
+	 * p,*,* -> n,*,*
+	 */
+	old = xchg_tail(lock, tail);
+	next = NULL;
+
+	/*
+	 * if there was a previous node; link it and wait until reaching the
+	 * head of the waitqueue.
+	 */
+	if (old & _Q_TAIL_MASK) {
+		int val;
+
+		prev = decode_tail(old, rqnodes);
+
+		/* Link @node into the waitqueue. */
+		WRITE_ONCE(prev->next, node);
+
+		val = arch_mcs_spin_lock_contended(&node->locked);
+		if (val == RES_TIMEOUT_VAL) {
+			ret = -ETIMEDOUT;
+			goto waitq_timeout;
+		}
+
+		/*
+		 * While waiting for the MCS lock, the next pointer may have
+		 * been set by another lock waiter. We optimistically load
+		 * the next pointer & prefetch the cacheline for writing
+		 * to reduce latency in the upcoming MCS unlock operation.
+		 */
+		next = READ_ONCE(node->next);
+		if (next)
+			prefetchw(next);
+	}
+
+	/*
+	 * we're at the head of the waitqueue, wait for the owner & pending to
+	 * go away.
+	 *
+	 * *,x,y -> *,0,0
+	 *
+	 * this wait loop must use a load-acquire such that we match the
+	 * store-release that clears the locked bit and create lock
+	 * sequentiality; this is because the set_locked() function below
+	 * does not imply a full barrier.
+	 *
+	 * We use RES_DEF_TIMEOUT * 2 as the duration, as RES_DEF_TIMEOUT is
+	 * meant to span maximum allowed time per critical section, and we may
+	 * have both the owner of the lock and the pending bit waiter ahead of
+	 * us.
+	 */
+	RES_RESET_TIMEOUT(ts, RES_DEF_TIMEOUT * 2);
+	val = res_atomic_cond_read_acquire(&lock->val, !(VAL & _Q_LOCKED_PENDING_MASK) ||
+					   RES_CHECK_TIMEOUT(ts, ret, _Q_LOCKED_PENDING_MASK));
+
+	/* Disable queue destruction when we detect deadlocks. */
+	if (ret == -EDEADLK) {
+		if (!next)
+			next = smp_cond_load_relaxed(&node->next, (VAL));
+		arch_mcs_spin_unlock_contended(&next->locked);
+		goto err_release_node;
+	}
+
+waitq_timeout:
+	if (ret) {
+		/*
+		 * If the tail is still pointing to us, then we are the final waiter,
+		 * and are responsible for resetting the tail back to 0. Otherwise, if
+		 * the cmpxchg operation fails, we signal the next waiter to take exit
+		 * and try the same. For a waiter with tail node 'n':
+		 *
+		 * n,*,* -> 0,*,*
+		 *
+		 * When performing cmpxchg for the whole word (NR_CPUS > 16k), it is
+		 * possible locked/pending bits keep changing and we see failures even
+		 * when we remain the head of wait queue. However, eventually,
+		 * pending bit owner will unset the pending bit, and new waiters
+		 * will queue behind us. This will leave the lock owner in
+		 * charge, and it will eventually either set locked bit to 0, or
+		 * leave it as 1, allowing us to make progress.
+		 *
+		 * We terminate the whole wait queue for two reasons. Firstly,
+		 * we eschew per-waiter timeouts with one applied at the head of
+		 * the wait queue.  This allows everyone to break out faster
+		 * once we've seen the owner / pending waiter not responding for
+		 * the timeout duration from the head.  Secondly, it avoids
+		 * complicated synchronization, because when not leaving in FIFO
+		 * order, prev's next pointer needs to be fixed up etc.
+		 */
+		if (!try_cmpxchg_tail(lock, tail, 0)) {
+			next = smp_cond_load_relaxed(&node->next, VAL);
+			WRITE_ONCE(next->locked, RES_TIMEOUT_VAL);
+		}
+		lockevent_inc(rqspinlock_lock_timeout);
+		goto err_release_node;
+	}
+
+	/*
+	 * claim the lock:
+	 *
+	 * n,0,0 -> 0,0,1 : lock, uncontended
+	 * *,*,0 -> *,*,1 : lock, contended
+	 *
+	 * If the queue head is the only one in the queue (lock value == tail)
+	 * and nobody is pending, clear the tail code and grab the lock.
+	 * Otherwise, we only need to grab the lock.
+	 */
+
+
+===== 5. LOCK API DEFINITIONS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-367-	int ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-368-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-369-	kbase = bpf_arena_get_kern_vm_start(arena);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-370-	kaddr = kbase + (u32)(vmf->address);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-371-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:372:	if (raw_res_spin_lock_irqsave(&arena->spinlock, flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-373-		/* Make a reasonable effort to address impossible case */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-374-		return VM_FAULT_RETRY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-375-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-376-	page = vmalloc_to_page((void *)kaddr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-377-	if (page)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-569-		bpf_map_memcg_exit(old_memcg, new_memcg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-570-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-571-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-572-	data.pages = pages;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-573-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:574:	if (raw_res_spin_lock_irqsave(&arena->spinlock, flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-575-		goto out_free_pages;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-576-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-577-	if (uaddr) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-578-		ret = is_range_tree_set(&arena->rt, pgoff, page_cnt);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-579-		if (ret)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-686-	bpf_map_memcg_enter(&arena->map, &old_memcg, &new_memcg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-687-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-688-	if (!sleepable)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-689-		goto defer;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-690-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:691:	ret = raw_res_spin_lock_irqsave(&arena->spinlock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-692-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-693-	/* Can't proceed without holding the spinlock so defer the free */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-694-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-695-		goto defer;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-696-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-760-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-761-	pgoff = compute_pgoff(arena, uaddr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-762-	if (pgoff + page_cnt > page_cnt_max)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-763-		return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-764-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:765:	if (raw_res_spin_lock_irqsave(&arena->spinlock, flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-766-		return -EBUSY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-767-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-768-	/* Cannot guard already allocated pages. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-769-	ret = is_range_tree_set(&arena->rt, pgoff, page_cnt);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-770-	if (ret) {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-792-	struct page *page;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-793-	unsigned long full_uaddr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-794-	long kaddr, page_cnt, pgoff;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-795-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-796-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:797:	if (raw_res_spin_lock_irqsave(&arena->spinlock, flags)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-798-		schedule_work(work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-799-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-800-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-801-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-802-	bpf_map_memcg_enter(&arena->map, &old_memcg, &new_memcg);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-341-	/* Allocate and fill a new node */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-342-	new_node = lpm_trie_node_alloc(trie, value);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-343-	if (!new_node)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-344-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-345-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c:346:	ret = raw_res_spin_lock_irqsave(&trie->lock, irq_flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-347-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-348-		goto out_free;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-349-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-350-	new_node->prefixlen = key->prefixlen;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-351-	RCU_INIT_POINTER(new_node->child[0], NULL);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-467-	int ret = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-468-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-469-	if (key->prefixlen > trie->max_prefixlen)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-470-		return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-471-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c:472:	ret = raw_res_spin_lock_irqsave(&trie->lock, irq_flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-473-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-474-		return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-475-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-476-	/* Walk the tree looking for an exact key/length match and keeping
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-477-	 * track of the path we traverse.  We will need to know the node
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-149-static inline int htab_lock_bucket(struct bucket *b, unsigned long *pflags)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-150-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-151-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-152-	int ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-153-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c:154:	ret = raw_res_spin_lock_irqsave(&b->raw_lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-155-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-156-		return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-157-	*pflags = flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-158-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-159-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-97-	struct bpf_queue_stack *qs = bpf_queue_stack(map);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-98-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-99-	int err = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-100-	void *ptr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-101-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c:102:	if (raw_res_spin_lock_irqsave(&qs->lock, flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-103-		return -EBUSY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-104-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-105-	if (queue_stack_map_is_empty(qs)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-106-		memset(value, 0, qs->map.value_size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-107-		err = -ENOENT;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-128-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-129-	int err = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-130-	void *ptr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-131-	u32 index;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-132-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c:133:	if (raw_res_spin_lock_irqsave(&qs->lock, flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-134-		return -EBUSY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-135-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-136-	if (queue_stack_map_is_empty(qs)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-137-		memset(value, 0, qs->map.value_size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-138-		err = -ENOENT;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-194-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-195-	/* Check supported flags for queue and stack maps */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-196-	if (flags & BPF_NOEXIST || flags > BPF_EXIST)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-197-		return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-198-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c:199:	if (raw_res_spin_lock_irqsave(&qs->lock, irq_flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-200-		return -EBUSY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-201-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-202-	if (queue_stack_map_is_full(qs)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-203-		if (!replace) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-204-			err = -E2BIG;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-473-	if (len > ringbuf_total_data_sz(rb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-474-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-475-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-476-	cons_pos = smp_load_acquire(&rb->consumer_pos);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-477-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c:478:	if (raw_res_spin_lock_irqsave(&rb->spinlock, flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-479-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-480-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-481-	pend_pos = rb->pending_pos;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-482-	prod_pos = rb->producer_pos;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-483-	new_prod_pos = prod_pos + len;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-338-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-339-	local_storage = rcu_dereference_check(selem->local_storage,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-340-					      bpf_rcu_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-341-	smap = rcu_dereference_check(SDATA(selem)->smap, bpf_rcu_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-342-	b = select_bucket(smap, local_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:343:	err = raw_res_spin_lock_irqsave(&b->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-344-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-345-		return err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-346-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-347-	hlist_del_init_rcu(&selem->map_node);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-348-	raw_res_spin_unlock_irqrestore(&b->lock, flags);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-363-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-364-	int err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-365-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-366-	b = select_bucket(smap, local_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-367-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:368:	err = raw_res_spin_lock_irqsave(&b->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-369-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-370-		return err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-371-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-372-	hlist_add_head_rcu(&selem->map_node, &b->list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-373-	raw_res_spin_unlock_irqrestore(&b->lock, flags);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-398-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-399-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-400-	local_storage = rcu_dereference_check(selem->local_storage,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-401-					      bpf_rcu_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-402-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:403:	err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-404-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-405-		return err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-406-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-407-	if (likely(selem_linked_to_storage(selem))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-408-		/* Always unlink from map before unlinking from local_storage
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-444-	local_storage = rcu_dereference_check(selem->local_storage, bpf_rcu_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-445-	smap = rcu_dereference_check(SDATA(selem)->smap, bpf_rcu_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-446-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-447-	if (smap) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-448-		b = b ? : select_bucket(smap, local_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:449:		err = raw_res_spin_lock_irqsave(&b->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-450-		if (!err) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-451-			/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-452-			 * Call bpf_obj_free_fields() under b->lock to make sure it is done
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-453-			 * exactly once for an selem. Safe to free special fields immediately
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-454-			 * as no BPF program should be referencing the selem.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-465-		 *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-466-		 * When map_free(selem1), destroy(selem1) and destroy(selem2) are racing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-467-		 * and both selem belong to the same bucket, if destroy(selem2) acquired
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-468-		 * b->lock and block for too long, neither map_free(selem1) and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-469-		 * destroy(selem1) will be able to free the special field associated
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:470:		 * with selem1 as raw_res_spin_lock_irqsave() returns -ETIMEDOUT.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-471-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-472-		WARN_ON_ONCE(err && in_map_free);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-473-		if (!err || in_map_free)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-474-			RCU_INIT_POINTER(SDATA(selem)->smap, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-475-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-476-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-477-	if (local_storage) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:478:		err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-479-		if (!err) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-480-			if (likely(selem_linked_to_storage(selem))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-481-				free_storage = hlist_is_singular_node(&selem->snode,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-482-								      &local_storage->list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-483-				 /*
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-525-	/* spinlock is needed to avoid racing with the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-526-	 * parallel delete.  Otherwise, publishing an already
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-527-	 * deleted sdata to the cache will become a use-after-free
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-528-	 * problem in the next bpf_local_storage_lookup().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-529-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:530:	err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-531-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-532-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-533-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-534-	if (selem_linked_to_storage(selem))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-535-		rcu_assign_pointer(local_storage->cache[smap->cache_idx], SDATA(selem));
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-584-	refcount_set(&storage->owner_refcnt, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-585-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-586-	bpf_selem_link_storage_nolock(storage, first_selem);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-587-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-588-	b = select_bucket(smap, storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:589:	err = raw_res_spin_lock_irqsave(&b->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-590-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-591-		goto uncharge;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-592-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-593-	bpf_selem_link_map_nolock(b, first_selem);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-594-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-692-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-693-	alloc_selem = selem = bpf_selem_alloc(smap, owner, value, swap_uptrs, gfp_flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-694-	if (!alloc_selem)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-695-		return ERR_PTR(-ENOMEM);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-696-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:697:	err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-698-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-699-		goto free_selem;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-700-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-701-	/* Recheck local_storage->list under local_storage->lock */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-702-	if (unlikely(hlist_empty(&local_storage->list))) {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-721-		goto unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-722-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-723-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-724-	b = select_bucket(smap, local_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-725-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:726:	err = raw_res_spin_lock_irqsave(&b->lock, b_flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-727-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-728-		goto unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-729-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-730-	alloc_selem = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-731-	/* First, link the new selem to the map */
+
+===== 6. BASELINE SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
