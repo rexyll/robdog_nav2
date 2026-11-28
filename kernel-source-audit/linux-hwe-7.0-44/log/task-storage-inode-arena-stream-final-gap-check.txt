@@ -1,0 +1,584 @@
+===== 1. STREAM ELEMENT ALLOCATION AND FREE =====
+// SPDX-License-Identifier: GPL-2.0-only
+/* Copyright (c) 2025 Meta Platforms, Inc. and affiliates. */
+
+#include <linux/bpf.h>
+#include <linux/filter.h>
+#include <linux/bpf_mem_alloc.h>
+#include <linux/gfp.h>
+#include <linux/memory.h>
+#include <linux/mutex.h>
+
+static void bpf_stream_elem_init(struct bpf_stream_elem *elem, int len)
+{
+	init_llist_node(&elem->node);
+	elem->total_len = len;
+	elem->consumed_len = 0;
+}
+
+static struct bpf_stream_elem *bpf_stream_elem_alloc(int len)
+{
+	const int max_len = ARRAY_SIZE((struct bpf_bprintf_buffers){}.buf);
+	struct bpf_stream_elem *elem;
+	size_t alloc_size;
+
+	/*
+	 * Length denotes the amount of data to be written as part of stream element,
+	 * thus includes '\0' byte. We're capped by how much bpf_bprintf_buffers can
+	 * accomodate, therefore deny allocations that won't fit into them.
+	 */
+	if (len < 0 || len > max_len)
+		return NULL;
+
+	alloc_size = offsetof(struct bpf_stream_elem, str[len]);
+	elem = kmalloc_nolock(alloc_size, __GFP_ZERO, -1);
+	if (!elem)
+		return NULL;
+
+	bpf_stream_elem_init(elem, len);
+
+	return elem;
+}
+
+static int __bpf_stream_push_str(struct llist_head *log, const char *str, int len)
+{
+	struct bpf_stream_elem *elem = NULL;
+
+	/*
+	 * Allocate a bpf_prog_stream_elem and push it to the bpf_prog_stream
+	 * log, elements will be popped at once and reversed to print the log.
+	 */
+	elem = bpf_stream_elem_alloc(len);
+	if (!elem)
+		return -ENOMEM;
+
+	memcpy(elem->str, str, len);
+	llist_add(&elem->node, log);
+
+	return 0;
+}
+
+static int bpf_stream_consume_capacity(struct bpf_stream *stream, int len)
+{
+	if (atomic_read(&stream->capacity) >= BPF_STREAM_MAX_CAPACITY)
+		return -ENOSPC;
+	if (atomic_add_return(len, &stream->capacity) >= BPF_STREAM_MAX_CAPACITY) {
+		atomic_sub(len, &stream->capacity);
+		return -ENOSPC;
+	}
+	return 0;
+}
+
+static void bpf_stream_release_capacity(struct bpf_stream *stream, struct bpf_stream_elem *elem)
+{
+	int len = elem->total_len;
+
+	atomic_sub(len, &stream->capacity);
+}
+
+static int bpf_stream_push_str(struct bpf_stream *stream, const char *str, int len)
+{
+	int ret = bpf_stream_consume_capacity(stream, len);
+
+	return ret ?: __bpf_stream_push_str(&stream->log, str, len);
+}
+
+static struct bpf_stream *bpf_stream_get(enum bpf_stream_id stream_id, struct bpf_prog_aux *aux)
+{
+	if (stream_id != BPF_STDOUT && stream_id != BPF_STDERR)
+		return NULL;
+	return &aux->stream[stream_id - 1];
+}
+
+static void bpf_stream_free_elem(struct bpf_stream_elem *elem)
+{
+	kfree_nolock(elem);
+}
+
+static void bpf_stream_free_list(struct llist_node *list)
+{
+	struct bpf_stream_elem *elem, *tmp;
+
+	llist_for_each_entry_safe(elem, tmp, list, node)
+		bpf_stream_free_elem(elem);
+}
+
+static struct llist_node *bpf_stream_backlog_peek(struct bpf_stream *stream)
+{
+	return stream->backlog_head;
+}
+
+static struct llist_node *bpf_stream_backlog_pop(struct bpf_stream *stream)
+
+===== 2. COMPLETE ORC UNWIND NEXT FRAME =====
+bool unwind_next_frame(struct unwind_state *state)
+{
+	unsigned long ip_p, sp, tmp, orig_ip = state->ip, prev_sp = state->sp;
+	enum stack_type prev_type = state->stack_info.type;
+	struct orc_entry *orc;
+	bool indirect = false;
+
+	if (unwind_done(state))
+		return false;
+
+	/* Don't let modules unload while we're reading their ORC data. */
+	guard(rcu)();
+
+	/* End-of-stack check for user tasks: */
+	if (state->regs && user_mode(state->regs))
+		goto the_end;
+
+	/*
+	 * Find the orc_entry associated with the text address.
+	 *
+	 * For a call frame (as opposed to a signal frame), state->ip points to
+	 * the instruction after the call.  That instruction's stack layout
+	 * could be different from the call instruction's layout, for example
+	 * if the call was to a noreturn function.  So get the ORC data for the
+	 * call instruction itself.
+	 */
+	orc = orc_find(state->signal ? state->ip : state->ip - 1);
+	if (!orc) {
+		/*
+		 * As a fallback, try to assume this code uses a frame pointer.
+		 * This is just a guess, so the rest of the unwind is no longer
+		 * considered reliable.
+		 */
+		orc = &orc_fp_entry;
+		state->error = true;
+	} else {
+		if (orc->type == ORC_TYPE_UNDEFINED)
+			goto err;
+
+		if (orc->type == ORC_TYPE_END_OF_STACK)
+			goto the_end;
+	}
+
+	state->signal = orc->signal;
+
+	/* Find the previous frame's stack: */
+	switch (orc->sp_reg) {
+	case ORC_REG_SP:
+		sp = state->sp + orc->sp_offset;
+		break;
+
+	case ORC_REG_BP:
+		sp = state->bp + orc->sp_offset;
+		break;
+
+	case ORC_REG_SP_INDIRECT:
+		sp = state->sp;
+		indirect = true;
+		break;
+
+	case ORC_REG_BP_INDIRECT:
+		sp = state->bp + orc->sp_offset;
+		indirect = true;
+		break;
+
+	case ORC_REG_R10:
+		if (!get_reg(state, offsetof(struct pt_regs, r10), &sp)) {
+			orc_warn_current("missing R10 value at %pB\n",
+					 (void *)state->ip);
+			goto err;
+		}
+		break;
+
+	case ORC_REG_R13:
+		if (!get_reg(state, offsetof(struct pt_regs, r13), &sp)) {
+			orc_warn_current("missing R13 value at %pB\n",
+					 (void *)state->ip);
+			goto err;
+		}
+		break;
+
+	case ORC_REG_DI:
+		if (!get_reg(state, offsetof(struct pt_regs, di), &sp)) {
+			orc_warn_current("missing RDI value at %pB\n",
+					 (void *)state->ip);
+			goto err;
+		}
+		break;
+
+	case ORC_REG_DX:
+		if (!get_reg(state, offsetof(struct pt_regs, dx), &sp)) {
+			orc_warn_current("missing DX value at %pB\n",
+					 (void *)state->ip);
+			goto err;
+		}
+		break;
+
+	default:
+		orc_warn("unknown SP base reg %d at %pB\n",
+			 orc->sp_reg, (void *)state->ip);
+		goto err;
+	}
+
+	if (indirect) {
+		if (!deref_stack_reg(state, sp, &sp))
+			goto err;
+
+		if (orc->sp_reg == ORC_REG_SP_INDIRECT)
+			sp += orc->sp_offset;
+	}
+
+	/* Find IP, SP and possibly regs: */
+	switch (orc->type) {
+	case ORC_TYPE_CALL:
+		ip_p = sp - sizeof(long);
+
+		if (!deref_stack_reg(state, ip_p, &state->ip))
+			goto err;
+
+		state->ip = unwind_recover_ret_addr(state, state->ip,
+						    (unsigned long *)ip_p);
+		state->sp = sp;
+		state->regs = NULL;
+		state->prev_regs = NULL;
+		break;
+
+	case ORC_TYPE_REGS:
+		if (!deref_stack_regs(state, sp, &state->ip, &state->sp)) {
+			orc_warn_current("can't access registers at %pB\n",
+					 (void *)orig_ip);
+			goto err;
+		}
+		/*
+		 * There is a small chance to interrupt at the entry of
+		 * arch_rethook_trampoline() where the ORC info doesn't exist.
+		 * That point is right after the RET to arch_rethook_trampoline()
+		 * which was modified return address.
+		 * At that point, the @addr_p of the unwind_recover_rethook()
+		 * (this has to point the address of the stack entry storing
+		 * the modified return address) must be "SP - (a stack entry)"
+		 * because SP is incremented by the RET.
+		 */
+		state->ip = unwind_recover_rethook(state, state->ip,
+				(unsigned long *)(state->sp - sizeof(long)));
+		state->regs = (struct pt_regs *)sp;
+		state->prev_regs = NULL;
+		state->full_regs = true;
+		break;
+
+	case ORC_TYPE_REGS_PARTIAL:
+		if (!deref_stack_iret_regs(state, sp, &state->ip, &state->sp)) {
+			orc_warn_current("can't access iret registers at %pB\n",
+					 (void *)orig_ip);
+			goto err;
+		}
+		/* See ORC_TYPE_REGS case comment. */
+		state->ip = unwind_recover_rethook(state, state->ip,
+				(unsigned long *)(state->sp - sizeof(long)));
+
+		if (state->full_regs)
+			state->prev_regs = state->regs;
+		state->regs = (void *)sp - IRET_FRAME_OFFSET;
+		state->full_regs = false;
+		break;
+
+	default:
+		orc_warn("unknown .orc_unwind entry type %d at %pB\n",
+			 orc->type, (void *)orig_ip);
+		goto err;
+	}
+
+	/* Find BP: */
+	switch (orc->bp_reg) {
+	case ORC_REG_UNDEFINED:
+		if (get_reg(state, offsetof(struct pt_regs, bp), &tmp))
+			state->bp = tmp;
+		break;
+
+	case ORC_REG_PREV_SP:
+		if (!deref_stack_reg(state, sp + orc->bp_offset, &state->bp))
+			goto err;
+		break;
+
+	case ORC_REG_BP:
+		if (!deref_stack_reg(state, state->bp + orc->bp_offset, &state->bp))
+			goto err;
+		break;
+
+	default:
+		orc_warn("unknown BP base reg %d for ip %pB\n",
+			 orc->bp_reg, (void *)orig_ip);
+		goto err;
+	}
+
+	/* Prevent a recursive loop due to bad ORC data: */
+	if (state->stack_info.type == prev_type &&
+	    on_stack(&state->stack_info, (void *)state->sp, sizeof(long)) &&
+	    state->sp <= prev_sp) {
+		orc_warn_current("stack going in the wrong direction? at %pB\n",
+				 (void *)orig_ip);
+		goto err;
+	}
+
+	return true;
+
+err:
+	state->error = true;
+
+the_end:
+	state->stack_info.type = STACK_TYPE_UNKNOWN;
+	return false;
+}
+EXPORT_SYMBOL_GPL(unwind_next_frame);
+
+===== 3. COMPLETE ORC UNWIND START =====
+void __unwind_start(struct unwind_state *state, struct task_struct *task,
+		    struct pt_regs *regs, unsigned long *first_frame)
+{
+	memset(state, 0, sizeof(*state));
+	state->task = task;
+
+	if (!orc_init)
+		goto err;
+
+	/*
+	 * Refuse to unwind the stack of a task while it's executing on another
+	 * CPU.  This check is racy, but that's ok: the unwinder has other
+	 * checks to prevent it from going off the rails.
+	 */
+	if (task_on_another_cpu(task))
+		goto err;
+
+	if (regs) {
+		if (user_mode(regs))
+			goto the_end;
+
+		state->ip = regs->ip;
+		state->sp = regs->sp;
+		state->bp = regs->bp;
+		state->regs = regs;
+		state->full_regs = true;
+		state->signal = true;
+
+	} else if (task == current) {
+		asm volatile("lea (%%rip), %0\n\t"
+			     "mov %%rsp, %1\n\t"
+			     "mov %%rbp, %2\n\t"
+			     : "=r" (state->ip), "=r" (state->sp),
+			       "=r" (state->bp));
+
+	} else {
+		struct inactive_task_frame *frame = (void *)task->thread.sp;
+
+		state->sp = task->thread.sp + sizeof(*frame);
+		state->bp = READ_ONCE_NOCHECK(frame->bp);
+		state->ip = READ_ONCE_NOCHECK(frame->ret_addr);
+		state->signal = (void *)state->ip == ret_from_fork_asm;
+	}
+
+	if (get_stack_info((unsigned long *)state->sp, state->task,
+			   &state->stack_info, &state->stack_mask)) {
+		/*
+		 * We weren't on a valid stack.  It's possible that
+		 * we overflowed a valid stack into a guard page.
+		 * See if the next page up is valid so that we can
+		 * generate some kind of backtrace if this happens.
+		 */
+		void *next_page = (void *)PAGE_ALIGN((unsigned long)state->sp);
+		state->error = true;
+		if (get_stack_info(next_page, state->task, &state->stack_info,
+				   &state->stack_mask))
+			return;
+	}
+
+	/*
+	 * The caller can provide the address of the first frame directly
+	 * (first_frame) or indirectly (regs->sp) to indicate which stack frame
+	 * to start unwinding at.  Skip ahead until we reach it.
+	 */
+
+	/* When starting from regs, skip the regs frame: */
+	if (regs) {
+		unwind_next_frame(state);
+		return;
+	}
+
+	/* Otherwise, skip ahead to the user-specified starting frame: */
+	while (!unwind_done(state) &&
+	       (!on_stack(&state->stack_info, first_frame, sizeof(long)) ||
+			state->sp <= (unsigned long)first_frame))
+		unwind_next_frame(state);
+
+	return;
+
+err:
+	state->error = true;
+the_end:
+	state->stack_info.type = STACK_TYPE_UNKNOWN;
+
+===== 4. ORC RCU AND MODULE DATA LOOKUP =====
+490-
+491-	if (unwind_done(state))
+492-		return false;
+493-
+494-	/* Don't let modules unload while we're reading their ORC data. */
+495:	guard(rcu)();
+496-
+497-	/* End-of-stack check for user tasks: */
+498-	if (state->regs && user_mode(state->regs))
+499-		goto the_end;
+500-
+5-#include <linux/bpf.h>
+6-#include <asm/ptrace.h>
+7-#include <asm/stacktrace.h>
+8-#include <asm/unwind.h>
+9-#include <asm/orc_types.h>
+10:#include <asm/orc_lookup.h>
+11-#include <asm/orc_header.h>
+12-
+13-ORC_HEADER;
+14-
+15-#define orc_warn(fmt, ...) \
+--
+223-			orc_warn("WARNING: bad lookup idx: idx=%u num=%u ip=%pB\n",
+224-				 idx, lookup_num_blocks, (void *)ip);
+225-			return NULL;
+226-		}
+227-
+228:		start = orc_lookup[idx];
+229:		stop = orc_lookup[idx + 1] + 1;
+230-
+231-		if (unlikely((__start_orc_unwind + start >= __stop_orc_unwind) ||
+232-			     (__start_orc_unwind + stop > __stop_orc_unwind))) {
+233-			orc_warn("WARNING: bad lookup value: idx=%u num=%u start=%u stop=%u ip=%pB\n",
+234-				 idx, lookup_num_blocks, start, stop, (void *)ip);
+--
+350-	 * sorted at build time via the 'sorttable' tool.
+351-	 * It's ready for binary search straight away, no need to sort it.
+352-	 */
+353-
+354-	/* Initialize the fast lookup table: */
+355:	lookup_num_blocks = orc_lookup_end - orc_lookup;
+356-	for (i = 0; i < lookup_num_blocks-1; i++) {
+357-		orc = __orc_find(__start_orc_unwind_ip, __start_orc_unwind,
+358-				 num_entries,
+359-				 LOOKUP_START_IP + (LOOKUP_BLOCK_SIZE * i));
+360-		if (!orc) {
+361-			orc_warn("WARNING: Corrupt .orc_unwind table.  Disabling unwinder.\n");
+362-			return;
+363-		}
+364-
+365:		orc_lookup[i] = orc - __start_orc_unwind;
+366-	}
+367-
+368-	/* Initialize the ending block: */
+369-	orc = __orc_find(__start_orc_unwind_ip, __start_orc_unwind, num_entries,
+370-			 LOOKUP_STOP_IP);
+371-	if (!orc) {
+372-		orc_warn("WARNING: Corrupt .orc_unwind table.  Disabling unwinder.\n");
+373-		return;
+374-	}
+375:	orc_lookup[lookup_num_blocks-1] = orc - __start_orc_unwind;
+376-
+377-	orc_init = true;
+378-}
+379-
+380-unsigned long unwind_get_return_address(struct unwind_state *state)
+
+===== 5. LOCAL TRYLOCK IMPLEMENTATIONS =====
+#define __local_trylock(lock)					\
+	__try_acquire_ctx_lock(lock, ({				\
+		local_trylock_t *__tl;				\
+								\
+		preempt_disable();				\
+		__tl = (lock);					\
+		if (READ_ONCE(__tl->acquired)) {		\
+			preempt_enable();			\
+			__tl = NULL;				\
+		} else {					\
+			WRITE_ONCE(__tl->acquired, 1);		\
+			local_trylock_acquire(			\
+				(local_lock_t *)__tl);		\
+		}						\
+		!!__tl;						\
+	}))
+
+#define __local_trylock_irqsave(lock, flags)			\
+	__try_acquire_ctx_lock(lock, ({				\
+		local_trylock_t *__tl;				\
+								\
+		local_irq_save(flags);				\
+		__tl = (lock);					\
+		if (READ_ONCE(__tl->acquired)) {		\
+			local_irq_restore(flags);		\
+			__tl = NULL;				\
+		} else {					\
+			WRITE_ONCE(__tl->acquired, 1);		\
+			local_trylock_acquire(			\
+				(local_lock_t *)__tl);		\
+		}						\
+		!!__tl;						\
+	}))
+#define __local_trylock(lock)					\
+	__try_acquire_ctx_lock(lock, context_unsafe(({		\
+		int __locked;					\
+								\
+		if (in_nmi() | in_hardirq()) {			\
+			__locked = 0;				\
+		} else {					\
+			migrate_disable();			\
+			__locked = spin_trylock((lock));	\
+			if (!__locked)				\
+				migrate_enable();		\
+		}						\
+		__locked;					\
+	})))
+
+#define __local_trylock_irqsave(lock, flags)			\
+	__try_acquire_ctx_lock(lock, ({				\
+		typecheck(unsigned long, flags);		\
+		flags = 0;					\
+		__local_trylock(lock);				\
+	}))
+ * local_trylock - Try to acquire a per CPU local lock
+ * @lock:	The lock variable
+ *
+ * The function can be used in any context such as NMI or HARDIRQ. Due to
+ * locking constrains it will _always_ fail to acquire the lock in NMI or
+ * HARDIRQ context on PREEMPT_RT.
+ */
+#define local_trylock(lock)		__local_trylock(__this_cpu_local_lock(lock))
+
+#define local_lock_is_locked(lock)	__local_lock_is_locked(lock)
+
+===== 6. STREAM MUTEX USAGE =====
+157-	int rem_len = len, cons_len, ret = 0;
+158-	struct bpf_stream_elem *elem = NULL;
+159-	struct llist_node *node;
+160-
+161:	mutex_lock(&stream->lock);
+162-
+163-	while (rem_len) {
+164-		int pos = len - rem_len;
+165-		bool cont;
+--
+191-		bpf_stream_release_capacity(stream, elem);
+192-		bpf_stream_free_elem(elem);
+193-	}
+194-
+195:	mutex_unlock(&stream->lock);
+196-	return ret ? ret : len - rem_len;
+197-}
+198-
+199-int bpf_prog_stream_read(struct bpf_prog *prog, enum bpf_stream_id stream_id, void __user *buf, int len)
+
+===== 7. UNWINDER CONFIG SELECTOR =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/Makefile-331-	@false
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/Makefile-332-endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/Makefile-333-endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/Makefile-334-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/Makefile:335:ifdef CONFIG_UNWINDER_ORC
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/Makefile-336-orc_hash_h := arch/$(SRCARCH)/include/generated/asm/orc_hash.h
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/Makefile-337-orc_hash_sh := $(srctree)/scripts/orc_hash.sh
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/Makefile-338-targets += $(orc_hash_h)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/Makefile-339-quiet_cmd_orc_hash = GEN     $@
+
+===== 8. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
