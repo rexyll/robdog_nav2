@@ -1,0 +1,1380 @@
+===== 1. X86 NMI DISPATCH =====
+	decimal_msecs = remainder_ns / NSEC_PER_USEC;
+
+	pr_info_ratelimited("INFO: NMI handler (%ps) took too long to run: %lld.%03d msecs\n",
+			    action->handler, duration, decimal_msecs);
+}
+
+static int nmi_handle(unsigned int type, struct pt_regs *regs)
+{
+	struct nmi_desc *desc = nmi_to_desc(type);
+	nmi_handler_t ehandler;
+	struct nmiaction *a;
+	int handled=0;
+
+	/*
+	 * Call the emergency handler, if set
+	 *
+	 * In the case of crash_nmi_callback() emergency handler, it will
+	 * return in the case of the crashing CPU to enable it to complete
+	 * other necessary crashing actions ASAP. Other handlers in the
+	 * linked list won't need to be run.
+	 */
+	ehandler = desc->emerg_handler;
+	if (ehandler)
+		return ehandler(type, regs);
+
+	rcu_read_lock();
+
+	/*
+	 * NMIs are edge-triggered, which means if you have enough
+	 * of them concurrently, you can lose some because only one
+	 * can be latched at any given time.  Walk the whole list
+	 * to handle those situations.
+	 */
+	list_for_each_entry_rcu(a, &desc->head, list) {
+		int thishandled;
+		u64 delta;
+
+		delta = sched_clock();
+		thishandled = a->handler(type, regs);
+		handled += thishandled;
+		delta = sched_clock() - delta;
+		trace_nmi_handler(a->handler, (int)delta, thishandled);
+
+		nmi_check_duration(a, delta);
+	}
+
+	rcu_read_unlock();
+
+	/* return total number of NMI events handled */
+	return handled;
+}
+NOKPROBE_SYMBOL(nmi_handle);
+
+int __register_nmi_handler(unsigned int type, struct nmiaction *action)
+{
+	struct nmi_desc *desc = nmi_to_desc(type);
+}
+NOKPROBE_SYMBOL(unknown_nmi_error);
+
+static DEFINE_PER_CPU(bool, swallow_nmi);
+static DEFINE_PER_CPU(unsigned long, last_nmi_rip);
+
+static noinstr void default_do_nmi(struct pt_regs *regs)
+{
+	unsigned char reason = 0;
+	int handled;
+	bool b2b = false;
+
+	/*
+	 * Back-to-back NMIs are detected by comparing the RIP of the
+	 * current NMI with that of the previous NMI. If it is the same,
+	 * it is assumed that the CPU did not have a chance to jump back
+	 * into a non-NMI context and execute code in between the two
+	 * NMIs.
+	 *
+	 * They are interesting because even if there are more than two,
+	 * only a maximum of two can be detected (anything over two is
+	 * dropped due to NMI being edge-triggered). If this is the
+	 * second half of the back-to-back NMI, assume we dropped things
+	 * and process more handlers. Otherwise, reset the 'swallow' NMI
+	 * behavior.
+	 */
+	if (regs->ip == __this_cpu_read(last_nmi_rip))
+		b2b = true;
+	else
+		__this_cpu_write(swallow_nmi, false);
+
+	__this_cpu_write(last_nmi_rip, regs->ip);
+
+	instrumentation_begin();
+
+	if (microcode_nmi_handler_enabled() && microcode_nmi_handler())
+		goto out;
+
+	/*
+	 * CPU-specific NMI must be processed before non-CPU-specific
+	 * NMI, otherwise we may lose it, because the CPU-specific
+	 * NMI can not be detected/processed on other CPUs.
+	 */
+	handled = nmi_handle(NMI_LOCAL, regs);
+	__this_cpu_add(nmi_stats.normal, handled);
+	if (handled) {
+		/*
+		 * There are cases when a NMI handler handles multiple
+		 * events in the current NMI.  One of these events may
+		 * be queued for in the next NMI.  Because the event is
+		 * already handled, the next NMI will result in an unknown
+		 * NMI.  Instead lets flag this for a potential NMI to
+		 * swallow.
+		 */
+		if (handled > 1)
+			__this_cpu_write(swallow_nmi, true);
+		goto out;
+	}
+
+	/*
+	 * Non-CPU-specific NMI: NMI sources can be processed on any CPU.
+	 *
+	 * Another CPU may be processing panic routines while holding
+	 * nmi_reason_lock. Check if the CPU issued the IPI for crash dumping,
+	 * and if so, call its callback directly.  If there is no CPU preparing
+	 * crash dump, we simply loop here.
+	 */
+	while (!raw_spin_trylock(&nmi_reason_lock)) {
+		run_crash_ipi_callback(regs);
+		cpu_relax();
+	}
+
+	reason = x86_platform.get_nmi_reason();
+
+	if (reason & NMI_REASON_MASK) {
+		if (reason & NMI_REASON_SERR)
+			pci_serr_error(reason, regs);
+		else if (reason & NMI_REASON_IOCHK)
+			io_check_error(reason, regs);
+
+		/*
+
+===== 2. ALL X86 NMI HANDLER REGISTRATIONS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-1027-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-1028-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-1029-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-1030-static void uv_register_nmi_notifier(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-1031-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c:1032:	if (register_nmi_handler(NMI_UNKNOWN, uv_handle_nmi, 0, "uv"))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-1033-		pr_warn("UV: NMI handler failed to register\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-1034-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c:1035:	if (register_nmi_handler(NMI_LOCAL, uv_handle_nmi_ping, 0, "uvping"))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-1036-		pr_warn("UV: PING NMI handler failed to register\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-1037-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-1038-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-1039-void uv_nmi_init(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-1040-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-594-	if (pgtable_l5_enabled()) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-595-		pr_err("Hyper-V: crash dump not yet supported on 5level PTs\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-596-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-597-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-598-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c:599:	rc = register_nmi_handler(NMI_LOCAL, hv_crash_nmi_local, NMI_FLAG_FIRST,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-600-				  "hv_crash_nmi");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-601-	if (rc) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-602-		pr_err("Hyper-V: failed to register crash nmi handler\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-603-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-604-	}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-640-	pr_info("Hyper-V: both linux and hypervisor kdump support enabled\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-641-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-642-	return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-643-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-644-err_out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c:645:	unregister_nmi_handler(NMI_LOCAL, "hv_crash_nmi");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-646-	pr_err("Hyper-V: only linux root kdump support enabled\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/hyperv/hv_crash.c-647-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-55-	unsigned long		flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-56-	const char		*name;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-57-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-58-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-59-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h:60: * register_nmi_handler - Register a handler for a specific NMI type
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-61- * @t:    NMI type (e.g. NMI_LOCAL)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-62- * @fn:   The NMI handler
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-63- * @fg:   Flags associated with the NMI handler
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-64- * @n:    Name of the NMI handler
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-65- * @init: Optional __init* attributes for struct nmiaction
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-73- * caller would get one last chance to assume responsibility for the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-74- * NMI.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-75- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-76- * Return: 0 on success, or an error code on failure.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-77- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h:78:#define register_nmi_handler(t, fn, fg, n, init...)	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-79-({							\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-80-	static struct nmiaction init fn##_na = {	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-81-		.list = LIST_HEAD_INIT(fn##_na.list),	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-82-		.handler = (fn),			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-83-		.name = (n),				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-84-		.flags = (fg),				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-85-	};						\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h:86:	__register_nmi_handler((t), &fn##_na);		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-87-})
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-88-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h:89:int __register_nmi_handler(unsigned int, struct nmiaction *);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-90-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-91-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h:92: * unregister_nmi_handler - Unregister a handler for a specific NMI type
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-93- * @type: NMI type (e.g. NMI_LOCAL)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-94- * @name: Name of the NMI handler used during registration
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-95- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-96- * Removes the handler associated with the specified NMI type from the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-97- * NMI handler list. The "name" is used as a lookup key to identify the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-98- * handler.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-99- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h:100:void unregister_nmi_handler(unsigned int type, const char *name);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-101-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h:102:void set_emergency_nmi_handler(unsigned int type, nmi_handler_t handler);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-103-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-104-void stop_nmi(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-105-void restart_nmi(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-106-void local_touch_nmi(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/nmi.h-107-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2177-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2178-	if (!x86_pmu.config_mask)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2179-		x86_pmu.config_mask = X86_RAW_EVENT_MASK;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2180-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2181-	perf_events_lapic_init();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c:2182:	register_nmi_handler(NMI_LOCAL, perf_event_nmi_handler, 0, "PMI");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2183-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2184-	unconstrained = (struct event_constraint)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2185-		__EVENT_CONSTRAINT(0, x86_pmu.cntr_mask64,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2186-				   0, x86_pmu_num_counters(NULL), 0, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2187-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1483-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1484-	ret = perf_ibs_op_init();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1485-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1486-		goto err_op;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1487-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c:1488:	ret = register_nmi_handler(NMI_LOCAL, perf_ibs_nmi_handler, 0, "perf_ibs");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1489-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1490-		goto err_nmi;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1491-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1492-	pr_info("perf: AMD IBS detected (0x%08x)\n", ibs_caps);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1493-	return 0;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/apic/hw_nmi.c-51-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/apic/hw_nmi.c-52-NOKPROBE_SYMBOL(nmi_cpu_backtrace_handler);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/apic/hw_nmi.c-53-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/apic/hw_nmi.c-54-static int __init register_nmi_cpu_backtrace_handler(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/apic/hw_nmi.c-55-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/apic/hw_nmi.c:56:	register_nmi_handler(NMI_LOCAL, nmi_cpu_backtrace_handler,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/apic/hw_nmi.c-57-				0, "arch_bt");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/apic/hw_nmi.c-58-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/apic/hw_nmi.c-59-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/apic/hw_nmi.c-60-early_initcall(register_nmi_cpu_backtrace_handler);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/apic/hw_nmi.c-61-#endif
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-929-	atomic_set(&waiting_for_crash_ipi, num_online_cpus() - 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-930-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-931-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-932-	 * Set emergency handler to preempt other handlers.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-933-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c:934:	set_emergency_nmi_handler(NMI_LOCAL, crash_nmi_callback);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-935-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-936-	apic_send_IPI_allbutself(NMI_VECTOR);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-937-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-938-	/* Kick CPUs looping in NMI context. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-939-	WRITE_ONCE(crash_ipi_issued, 1);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-38-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-39-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-40-static void __init init_nmi_testsuite(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-41-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-42-	/* trap all the unknown NMIs we may generate */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c:43:	register_nmi_handler(NMI_UNKNOWN, nmi_unk_cb, 0, "nmi_selftest_unk",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-44-			__initdata);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-45-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-46-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-47-static void __init cleanup_nmi_testsuite(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-48-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c:49:	unregister_nmi_handler(NMI_UNKNOWN, "nmi_selftest_unk");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-50-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-51-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-52-static int __init test_nmi_ipi_callback(unsigned int val, struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-53-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-54-        int cpu = raw_smp_processor_id();
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-61-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-62-static void __init test_nmi_ipi(struct cpumask *mask)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-63-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-64-	unsigned long timeout;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-65-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c:66:	if (register_nmi_handler(NMI_LOCAL, test_nmi_ipi_callback,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-67-				 NMI_FLAG_FIRST, "nmi_selftest", __initdata)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-68-		nmi_fail = FAILURE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-69-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-70-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-71-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-78-	timeout = USEC_PER_SEC;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-79-	while (!cpumask_empty(mask) && --timeout)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-80-	        udelay(1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-81-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-82-	/* What happens if we timeout, do we still unregister?? */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c:83:	unregister_nmi_handler(NMI_LOCAL, "nmi_selftest");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-84-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-85-	if (!timeout)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-86-		nmi_fail = TIMEOUT;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-87-	return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi_selftest.c-88-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/smp.c-140-	stop_this_cpu(NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/smp.c-141-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/smp.c-142-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/smp.c-143-static int register_stop_handler(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/smp.c-144-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/smp.c:145:	return register_nmi_handler(NMI_LOCAL, smp_stop_nmi_callback,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/smp.c-146-				    NMI_FLAG_FIRST, "smp_stop");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/smp.c-147-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/smp.c-148-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/smp.c-149-static void native_stop_other_cpus(int wait)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/smp.c-150-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-600-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-601-	retval = register_die_notifier(&kgdb_notifier);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-602-	if (retval)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-603-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-604-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c:605:	retval = register_nmi_handler(NMI_LOCAL, kgdb_nmi_handler,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-606-					0, "kgdb");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-607-	if (retval)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-608-		goto out1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-609-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c:610:	retval = register_nmi_handler(NMI_UNKNOWN, kgdb_nmi_handler,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-611-					0, "kgdb");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-612-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-613-	if (retval)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-614-		goto out2;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-615-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-616-	return retval;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-617-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-618-out2:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c:619:	unregister_nmi_handler(NMI_LOCAL, "kgdb");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-620-out1:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-621-	unregister_die_notifier(&kgdb_notifier);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-622-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-623-	return retval;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-624-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-687-		if (breakinfo[i].pev) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-688-			unregister_wide_hw_breakpoint(breakinfo[i].pev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-689-			breakinfo[i].pev = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-690-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-691-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c:692:	unregister_nmi_handler(NMI_UNKNOWN, "kgdb");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c:693:	unregister_nmi_handler(NMI_LOCAL, "kgdb");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-694-	unregister_die_notifier(&kgdb_notifier);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-695-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-696-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-697-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-698- *	kgdb_skipexception - Bail out of KGDB when we've been triggered.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-173-	/* return total number of NMI events handled */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-174-	return handled;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-175-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-176-NOKPROBE_SYMBOL(nmi_handle);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-177-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c:178:int __register_nmi_handler(unsigned int type, struct nmiaction *action)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-179-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-180-	struct nmi_desc *desc = nmi_to_desc(type);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-181-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-182-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-183-	if (WARN_ON_ONCE(!action->handler || !list_empty(&action->list)))
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-202-		list_add_tail_rcu(&action->list, &desc->head);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-203-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-204-	raw_spin_unlock_irqrestore(&desc->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-205-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-206-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c:207:EXPORT_SYMBOL(__register_nmi_handler);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-208-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c:209:void unregister_nmi_handler(unsigned int type, const char *name)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-210-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-211-	struct nmi_desc *desc = nmi_to_desc(type);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-212-	struct nmiaction *n, *found = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-213-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-214-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-232-	if (found) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-233-		synchronize_rcu();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-234-		INIT_LIST_HEAD(&found->list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-235-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-236-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c:237:EXPORT_SYMBOL_GPL(unregister_nmi_handler);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-238-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-239-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c:240: * set_emergency_nmi_handler - Set emergency handler
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-241- * @type:    NMI type
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-242- * @handler: the emergency handler to be stored
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-243- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-244- * Set an emergency NMI handler which, if set, will preempt all the other
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-245- * handlers in the linked list. If a NULL handler is passed in, it will clear
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-246- * it. It is expected that concurrent calls to this function will not happen
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-247- * or the system is screwed beyond repair.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-248- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c:249:void set_emergency_nmi_handler(unsigned int type, nmi_handler_t handler)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-250-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-251-	struct nmi_desc *desc = nmi_to_desc(type);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-252-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-253-	if (WARN_ON_ONCE(desc->emerg_handler == handler))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/nmi.c-254-		return;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-773-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-774-	check_hw_inj_possible();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-775-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-776-	debugfs_init();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-777-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c:778:	register_nmi_handler(NMI_LOCAL, mce_raise_notify, 0, "mce_notify");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-779-	mce_register_injector_chain(&inject_nb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-780-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-781-	setup_inj_struct(&i_mce);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-782-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-783-	pr_info("Machine check injector initialized\n");
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-787-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-788-static void __exit inject_exit(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-789-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-790-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-791-	mce_unregister_injector_chain(&inject_nb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c:792:	unregister_nmi_handler(NMI_LOCAL, "mce_notify");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-793-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-794-	debugfs_remove_recursive(dfs_inj);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-795-	dfs_inj = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-796-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-797-	memset(&dfs_fls, 0, sizeof(dfs_fls));
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mshyperv.c-636-		lapic_timer_period = hv_lapic_frequency;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mshyperv.c-637-		pr_info("Hyper-V: LAPIC Timer Frequency: %#x\n",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mshyperv.c-638-			lapic_timer_period);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mshyperv.c-639-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mshyperv.c-640-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mshyperv.c:641:	register_nmi_handler(NMI_UNKNOWN, hv_nmi_unknown, NMI_FLAG_FIRST,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mshyperv.c-642-			     "hv_nmi_unknown");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mshyperv.c-643-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mshyperv.c-644-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mshyperv.c-645-#ifdef CONFIG_X86_IO_APIC
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mshyperv.c-646-	no_timer_check = 1;
+
+===== 3. PERF NMI HANDLER =====
+void perf_load_guest_lvtpc(u32 guest_lvtpc)
+{
+	u32 masked = guest_lvtpc & APIC_LVT_MASKED;
+
+	apic_write(APIC_LVTPC,
+		   APIC_DM_FIXED | PERF_GUEST_MEDIATED_PMI_VECTOR | masked);
+	this_cpu_write(guest_lvtpc_loaded, true);
+}
+EXPORT_SYMBOL_FOR_KVM(perf_load_guest_lvtpc);
+
+void perf_put_guest_lvtpc(void)
+{
+	this_cpu_write(guest_lvtpc_loaded, false);
+	apic_write(APIC_LVTPC, APIC_DM_NMI);
+}
+EXPORT_SYMBOL_FOR_KVM(perf_put_guest_lvtpc);
+#endif /* CONFIG_PERF_GUEST_MEDIATED_PMU */
+
+static int
+perf_event_nmi_handler(unsigned int cmd, struct pt_regs *regs)
+{
+	u64 start_clock;
+	u64 finish_clock;
+	int ret;
+
+	/*
+	 * Ignore all NMIs when the CPU's LVTPC is configured to route PMIs to
+	 * PERF_GUEST_MEDIATED_PMI_VECTOR, i.e. when an NMI time can't be due
+	 * to a PMI.  Attempting to handle a PMI while the guest's context is
+	 * loaded will generate false positives and clobber guest state.  Note,
+	 * the LVTPC is switched to/from the dedicated mediated PMI IRQ vector
+	 * while host events are quiesced.
+	 */
+	if (this_cpu_read(guest_lvtpc_loaded))
+		return NMI_DONE;
+
+	/*
+	 * All PMUs/events that share this PMI handler should make sure to
+	 * increment active_events for their events.
+	 */
+	if (!atomic_read(&active_events))
+		return NMI_DONE;
+
+	start_clock = sched_clock();
+	ret = static_call(x86_pmu_handle_irq)(regs);
+	finish_clock = sched_clock();
+
+	perf_sample_event_took(finish_clock - start_clock);
+
+	return ret;
+}
+NOKPROBE_SYMBOL(perf_event_nmi_handler);
+
+struct event_constraint emptyconstraint;
+struct event_constraint unconstrained;
+
+static int x86_pmu_prepare_cpu(unsigned int cpu)
+{
+	struct cpu_hw_events *cpuc = &per_cpu(cpu_hw_events, cpu);
+	int i;
+
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-64-DEFINE_STATIC_KEY_FALSE(perf_is_hybrid);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-65-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-66-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-67- * This here uses DEFINE_STATIC_CALL_NULL() to get a static_call defined
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-68- * from just a typename, as opposed to an actual function.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-69- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c:70:DEFINE_STATIC_CALL_NULL(x86_pmu_handle_irq,  *x86_pmu.handle_irq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-71-DEFINE_STATIC_CALL_NULL(x86_pmu_disable_all, *x86_pmu.disable_all);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-72-DEFINE_STATIC_CALL_NULL(x86_pmu_enable_all,  *x86_pmu.enable_all);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-73-DEFINE_STATIC_CALL_NULL(x86_pmu_enable,	     *x86_pmu.enable);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-74-DEFINE_STATIC_CALL_NULL(x86_pmu_disable,     *x86_pmu.disable);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-75-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-76-DEFINE_STATIC_CALL_NULL(x86_pmu_assign, *x86_pmu.assign);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-368-	/* undo the lbr/bts event accounting */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-369-	x86_del_exclusive(x86_lbr_exclusive_lbr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-370-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-371-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-372-static inline int x86_pmu_initialized(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-373-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c:374:	return x86_pmu.handle_irq != NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-375-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-376-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-377-static inline int
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-378-set_ext_hw_attr(struct hw_perf_event *hwc, struct perf_event *event)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-379-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-380-	struct perf_event_attr *attr = &event->attr;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2066-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2067-static struct attribute_group x86_pmu_attr_group;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2068-static struct attribute_group x86_pmu_caps_group;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2069-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2070-static void x86_pmu_static_call_update(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2071-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c:2072:	static_call_update(x86_pmu_handle_irq, x86_pmu.handle_irq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2073-	static_call_update(x86_pmu_disable_all, x86_pmu.disable_all);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2074-	static_call_update(x86_pmu_enable_all, x86_pmu.enable_all);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2075-	static_call_update(x86_pmu_enable, x86_pmu.enable);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2076-	static_call_update(x86_pmu_disable, x86_pmu.disable);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2077-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2078-	static_call_update(x86_pmu_assign, x86_pmu.assign);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10578-		return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10579-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10580-	return true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10581-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10582-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10583-#ifdef CONFIG_BPF_SYSCALL
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c:10584:static int bpf_overflow_handler(struct perf_event *event,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10585-				struct perf_sample_data *data,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10586-				struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10587-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10588-	struct bpf_perf_event_data_kern ctx = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10589-		.data = data,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10590-		.event = event,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10596-	if (unlikely(__this_cpu_inc_return(bpf_prog_active) != 1))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10597-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10598-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10599-	prog = READ_ONCE(event->prog);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10600-	if (prog) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10601-		perf_prepare_sample(data, event, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c:10602:		ret = bpf_prog_run(prog, &ctx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10603-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10604-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10605-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10606-	__this_cpu_dec(bpf_prog_active);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10607-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10608-	return ret;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10652-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10653-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10654-	event->prog = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10655-	bpf_prog_put(prog);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10656-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10657-#else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c:10658:static inline int bpf_overflow_handler(struct perf_event *event,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10659-				       struct perf_sample_data *data,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10660-				       struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10661-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10662-	return 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10663-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10664-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10675-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10676-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10677-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10678- * Generic event overflow handling, sampling.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10679- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10680-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c:10681:static int __perf_event_overflow(struct perf_event *event,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10682-				 int throttle, struct perf_sample_data *data,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10683-				 struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10684-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10685-	int events = atomic_read(&event->event_limit);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10686-	int ret = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10687-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10695-	ret = __perf_event_account_interrupt(event, throttle);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10696-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10697-	if (event->attr.aux_pause)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10698-		perf_event_aux_pause(event->aux_event, true);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10699-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10700-	if (event->prog && event->prog->type == BPF_PROG_TYPE_PERF_EVENT &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c:10701:	    !bpf_overflow_handler(event, data, regs))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10702-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10703-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10704-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10705-	 * XXX event_limit might not quite work as expected on inherited
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10706-	 * events
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10707-	 */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10778-	 * Entry point from hardware PMI, interrupts should be disabled here.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10779-	 * This serializes us against perf_event_remove_from_context() in
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10780-	 * things like perf_event_release_kernel().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10781-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10782-	lockdep_assert_irqs_disabled();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10783-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c:10784:	return __perf_event_overflow(event, 1, data, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10785-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10786-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10787-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10788- * Generic software event infrastructure
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10789- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10790-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10836-		overflow = perf_swevent_set_period(event);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10837-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10838-	if (hwc->interrupts == MAX_INTERRUPTS)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10839-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10840-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10841-	for (; overflow; overflow--) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c:10842:		if (__perf_event_overflow(event, throttle,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10843-					    data, regs)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10844-			/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10845-			 * We inhibit the overflow from happening when
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10846-			 * hwc->interrupts == MAX_INTERRUPTS.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10847-			 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/events/core.c-10848-			break;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1442-		x86_get_pmu(smp_processor_id())->capabilities |= PERF_PMU_CAP_MEDIATED_VPMU;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1443-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1444-		/* Update PMC handling functions */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1445-		x86_pmu.enable_all = amd_pmu_v2_enable_all;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1446-		x86_pmu.disable_all = amd_pmu_v2_disable_all;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1447-		x86_pmu.enable = amd_pmu_v2_enable_event;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c:1448:		x86_pmu.handle_irq = amd_pmu_v2_handle_irq;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1449-		static_call_update(amd_pmu_test_overflow, amd_pmu_test_overflow_status);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1450-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1451-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1452-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1453-	 * AMD Core perfctr has separate MSRs for the NB events, see
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1454-	 * the amd/uncore.c driver.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1488-		static_call_update(amd_pmu_branch_hw_config, amd_pmu_lbr_hw_config);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1489-		static_call_update(amd_pmu_branch_reset, amd_pmu_lbr_reset);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1490-		static_call_update(amd_pmu_branch_add, amd_pmu_lbr_add);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1491-		static_call_update(amd_pmu_branch_del, amd_pmu_lbr_del);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1492-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1493-		/* Only support branch_stack snapshot on perfmon v2 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c:1494:		if (x86_pmu.handle_irq == amd_pmu_v2_handle_irq)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1495-			static_call_update(perf_snapshot_branch_stack, amd_pmu_v2_snapshot_branch_stack);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1496-	} else if (!amd_brs_init()) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1497-		/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1498-		 * BRS requires special event constraints and flushing on ctxsw.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1499-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1500-		x86_pmu.get_event_constraints = amd_get_event_constraints_f19h;
+
+===== 4. NMI CALLBACKS WITH VFS / LSM REFERENCES =====
+
+===== 5. NMI CALLBACKS WITH INDIRECT EXECUTION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/init.c-28-#include <asm/text-patching.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/init.c-29-#include <asm/memtype.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/init.c-30-#include <asm/mmu_context.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/init.c-31-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/init.c-32-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/init.c:33: * We need to define the tracepoints somewhere, and tlb.c
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/init.c-34- * is only compiled when SMP=y.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/init.c-35- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/init.c-36-#define CREATE_TRACE_POINTS
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/init.c-37-#include <trace/events/tlb.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/init.c-38-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-515-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-516-	arch_spin_unlock(&kmmio_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-517-	local_irq_restore(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-518-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-519-	/* This is the real RCU destroy call. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c:520:	call_rcu(&dr->rcu, rcu_free_kmmio_fault_pages);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-521-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-522-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-523-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-524- * Remove a kmmio probe. You have to synchronize_rcu() before you can be
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-525- * sure that the callbacks will not be called anymore. Only after that
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-581-	 *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-582-	 * If we removed the pages too early, kmmio page fault handler might
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-583-	 * not find the respective kmmio_fault_page and determine it's not
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-584-	 * a kmmio fault, when it actually is. This would lead to madness.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-585-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c:586:	call_rcu(&drelease->rcu, remove_kmmio_fault_pages);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-587-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-588-EXPORT_SYMBOL(unregister_kmmio_probe);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-589-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-590-static int
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/kmmio.c-591-kmmio_die_notifier(struct notifier_block *nb, unsigned long val, void *args)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/xen/smp_pv.c-397-	smp_call_function(stop_self, NULL, wait);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/xen/smp_pv.c-398-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/xen/smp_pv.c-399-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/xen/smp_pv.c-400-static irqreturn_t xen_irq_work_interrupt(int irq, void *dev_id)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/xen/smp_pv.c-401-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/xen/smp_pv.c:402:	irq_work_run();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/xen/smp_pv.c-403-	inc_irq_stat(apic_irq_work_irqs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/xen/smp_pv.c-404-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/xen/smp_pv.c-405-	return IRQ_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/xen/smp_pv.c-406-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/xen/smp_pv.c-407-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-121-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-122-	if (r)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-123-		pr_err(PFX "Failed to clear SCI queue");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-124-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-125-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c:126:static void process_sci_queue_work(struct work_struct *work)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-127-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-128-	process_sci_queue();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-129-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-130-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c:131:static DECLARE_WORK(sci_work, process_sci_queue_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-132-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-133-static u32 xo15_sci_gpe_handler(acpi_handle gpe_device, u32 gpe, void *context)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-134-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c:135:	schedule_work(&sci_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-136-	return ACPI_INTERRUPT_HANDLED | ACPI_REENABLE_GPE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-137-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-138-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-139-static int xo15_sci_add(struct acpi_device *device)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo15-sci.c-140-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-200-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-201-	if (r)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-202-		pr_err(PFX "Failed to clear SCI queue");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-203-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-204-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c:205:static void process_sci_queue_work(struct work_struct *work)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-206-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-207-	process_sci_queue(true);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-208-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-209-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c:210:static DECLARE_WORK(sci_work, process_sci_queue_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-211-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-212-static irqreturn_t xo1_sci_intr(int irq, void *dev_id)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-213-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-214-	struct platform_device *pdev = dev_id;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-215-	u32 sts;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-249-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-250-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-251-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-252-	if (gpe & CS5536_GPIOM7_PME_FLAG) { /* EC GPIO */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-253-		cs5535_gpio_set(OLPC_GPIO_ECSCI, GPIO_NEGATIVE_EDGE_STS);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c:254:		schedule_work(&sci_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-255-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-256-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-257-	cs5535_gpio_set(OLPC_GPIO_LID, GPIO_NEGATIVE_EDGE_STS);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-258-	cs5535_gpio_set(OLPC_GPIO_LID, GPIO_POSITIVE_EDGE_STS);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/olpc/olpc-xo1-sci.c-259-	detect_lid_state();
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-9-#define _ASM_X86_KVM_HOST_H
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-10-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-11-#include <linux/types.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-12-#include <linux/mm.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-13-#include <linux/mmu_notifier.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h:14:#include <linux/tracepoint.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-15-#include <linux/cpumask.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-16-#include <linux/irq_work.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-17-#include <linux/irq.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-18-#include <linux/workqueue.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-19-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-1882-	void (*write_tsc_offset)(struct kvm_vcpu *vcpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-1883-	void (*write_tsc_multiplier)(struct kvm_vcpu *vcpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-1884-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-1885-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-1886-	 * Retrieve somewhat arbitrary exit/entry information.  Intended to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h:1887:	 * be used only from within tracepoints or error paths.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-1888-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-1889-	void (*get_exit_info)(struct kvm_vcpu *vcpu, u32 *reason,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-1890-			      u64 *info1, u64 *info2,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-1891-			      u32 *intr_info, u32 *error_code);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/kvm_host.h-1892-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-1744-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-1745-		perf_sample_data_init(&data, 0, last_period);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-1746-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-1747-		perf_sample_save_brstack(&data, event, &cpuc->lbr_stack, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-1748-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c:1749:		perf_event_overflow(event, &data, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-1750-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-1751-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-1752-	if (handled)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-1753-		inc_irq_stat(apic_perf_irqs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-1754-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3488-		event = cpuc->events[bit];
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3489-		if (!event->attr.precise_ip)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3490-			continue;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3491-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3492-		perf_sample_data_init(data, 0, event->hw.last_period);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c:3493:		perf_event_overflow(event, data, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3494-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3495-		/* Inject one fake event is enough. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3496-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3497-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3498-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3647-		perf_sample_data_init(&data, 0, last_period);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3648-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3649-		if (has_branch_stack(event))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3650-			intel_pmu_lbr_save_brstack(&data, cpuc, event);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3651-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c:3652:		perf_event_overflow(event, &data, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3653-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3654-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3655-	return handled;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3656-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/core.c-3657-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/ds.c-2880-	} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/ds.c-2881-		/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/ds.c-2882-		 * All but the last records are processed.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/ds.c-2883-		 * The last one is left to be able to call the overflow handler.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/ds.c-2884-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/ds.c:2885:		perf_event_overflow(event, data, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/ds.c-2886-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/ds.c-2887-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/ds.c-2888-	if (hwc->flags & PERF_X86_EVENT_AUTO_RELOAD) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/ds.c-2889-		if ((is_pebs_counter_event_group(event))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/ds.c-2890-			/*
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/p4.c-1071-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/p4.c-1072-		if (!static_call(x86_pmu_set_period)(event))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/p4.c-1073-			continue;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/p4.c-1074-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/p4.c-1075-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/p4.c:1076:		perf_event_overflow(event, &data, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/p4.c-1077-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/p4.c-1078-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/p4.c-1079-	if (handled)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/p4.c-1080-		inc_irq_stat(apic_perf_irqs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/p4.c-1081-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/knc.c-253-		if (!intel_pmu_save_and_restart(event))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/knc.c-254-			continue;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/knc.c-255-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/knc.c-256-		perf_sample_data_init(&data, 0, last_period);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/knc.c-257-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/knc.c:258:		perf_event_overflow(event, &data, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/knc.c-259-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/knc.c-260-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/knc.c-261-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/knc.c-262-	 * Repeat if there is more work to be done:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/intel/knc.c-263-	 */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/ftrace.h-148- * Because ia32 syscalls do not map to x86_64 syscall numbers
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/ftrace.h-149- * this screws up the trace output when tracing a ia32 task.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/ftrace.h-150- * Instead of reporting bogus syscalls, just do not trace them.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/ftrace.h-151- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/ftrace.h-152- * If the user really wants these, then they should use the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/ftrace.h:153: * raw syscall tracepoints with filtering.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/ftrace.h-154- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/ftrace.h-155-#define ARCH_TRACE_IGNORE_COMPAT_SYSCALLS 1
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/ftrace.h-156-static inline bool arch_trace_is_compat_syscall(struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/ftrace.h-157-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/ftrace.h-158-	return in_32bit_syscall();
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/shared/msr.h-12-	};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/shared/msr.h-13-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/shared/msr.h-14-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/shared/msr.h-15-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/shared/msr.h-16- * The kernel proper already defines rdmsr()/wrmsr(), but they are not for the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/shared/msr.h:17: * boot kernel since they rely on tracepoint/exception handling infrastructure
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/shared/msr.h-18- * that's not available here.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/shared/msr.h-19- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/shared/msr.h-20-static inline void raw_rdmsr(unsigned int reg, struct msr *m)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/shared/msr.h-21-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/shared/msr.h-22-	asm volatile("rdmsr" : "=a" (m->l), "=d" (m->h) : "c" (reg));
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1008-		if (!x86_perf_event_set_period(event))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1009-			continue;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1010-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1011-		perf_sample_save_brstack(&data, event, &cpuc->lbr_stack, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1012-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c:1013:		perf_event_overflow(event, &data, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1014-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1015-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1016-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1017-	 * It should never be the case that some overflows are not handled as
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/core.c-1018-	 * the corresponding PMCs are expected to be inactive according to the
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1366-	 * recorded as part of interrupt regs. Thus we need to use rip from
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1367-	 * interrupt regs while unwinding call stack.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1368-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1369-	perf_sample_save_callchain(&data, event, iregs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1370-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c:1371:	throttle = perf_event_overflow(event, &data, &regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1372-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1373-	if (event->attr.freq && hwc->sample_period < perf_ibs->min_period)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1374-		hwc->sample_period = perf_ibs->min_period;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1375-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/amd/ibs.c-1376-out:
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr-trace.h-9-#define TRACE_INCLUDE_PATH asm/
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr-trace.h-10-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr-trace.h-11-#if !defined(_TRACE_MSR_H) || defined(TRACE_HEADER_MULTI_READ)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr-trace.h-12-#define _TRACE_MSR_H
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr-trace.h-13-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr-trace.h:14:#include <linux/tracepoint.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr-trace.h-15-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr-trace.h-16-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr-trace.h-17- * Tracing for x86 model specific registers. Directly maps to the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr-trace.h-18- * RDMSR/WRMSR instructions.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr-trace.h-19- */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/zhaoxin/core.c-396-		perf_sample_data_init(&data, 0, event->hw.last_period);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/zhaoxin/core.c-397-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/zhaoxin/core.c-398-		if (!x86_perf_event_set_period(event))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/zhaoxin/core.c-399-			continue;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/zhaoxin/core.c-400-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/zhaoxin/core.c:401:		perf_event_overflow(event, &data, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/zhaoxin/core.c-402-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/zhaoxin/core.c-403-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/zhaoxin/core.c-404-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/zhaoxin/core.c-405-	 * Repeat if there is more work to be done:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/zhaoxin/core.c-406-	 */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/fpu.h-3-#define TRACE_SYSTEM x86_fpu
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/fpu.h-4-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/fpu.h-5-#if !defined(_TRACE_FPU_H) || defined(TRACE_HEADER_MULTI_READ)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/fpu.h-6-#define _TRACE_FPU_H
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/fpu.h-7-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/fpu.h:8:#include <linux/tracepoint.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/fpu.h-9-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/fpu.h-10-DECLARE_EVENT_CLASS(x86_fpu,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/fpu.h-11-	TP_PROTO(struct fpu *fpu),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/fpu.h-12-	TP_ARGS(fpu),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/fpu.h-13-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/hyperv.h-2-#define TRACE_SYSTEM hyperv
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/hyperv.h-3-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/hyperv.h-4-#if !defined(_TRACE_HYPERV_H) || defined(TRACE_HEADER_MULTI_READ)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/hyperv.h-5-#define _TRACE_HYPERV_H
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/hyperv.h-6-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/hyperv.h:7:#include <linux/tracepoint.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/hyperv.h-8-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/hyperv.h-9-#if IS_ENABLED(CONFIG_HYPERV)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/hyperv.h-10-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/hyperv.h-11-TRACE_EVENT(hyperv_mmu_flush_tlb_multi,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/hyperv.h-12-	    TP_PROTO(const struct cpumask *cpus,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-3-#define TRACE_SYSTEM irq_vectors
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-4-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-5-#if !defined(_TRACE_IRQ_VECTORS_H) || defined(TRACE_HEADER_MULTI_READ)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-6-#define _TRACE_IRQ_VECTORS_H
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-7-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h:8:#include <linux/tracepoint.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-9-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-10-#ifdef CONFIG_X86_LOCAL_APIC
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-11-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-12-DECLARE_EVENT_CLASS(x86_irq_vector,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-13-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-73- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-74-TRACE_EVENT_PERF_PERM(irq_work_exit, is_sampling_event(p_event) ? -EPERM : 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-75-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-76-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-77-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h:78: * The ifdef is required because that tracepoint macro hell emits tracepoint
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h:79: * code in files which include this header even if the tracepoint is not
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-80- * enabled. Brilliant stuff that.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-81- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-82-#ifdef CONFIG_SMP
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-83-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/trace/irq_vectors.h-84- * reschedule - called when entering/exiting a reschedule vector handler
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-39-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-40-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-41- * Be very careful with includes. This header is prone to include loops.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-42- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-43-#include <asm/atomic.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h:44:#include <linux/tracepoint-defs.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-45-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-46-#ifdef CONFIG_TRACEPOINTS
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-47-DECLARE_TRACEPOINT(read_msr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-48-DECLARE_TRACEPOINT(write_msr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-49-DECLARE_TRACEPOINT(rdpmc);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-105-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-106-	u64 val;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-107-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-108-	val = __rdmsr(msr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-109-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h:110:	if (tracepoint_enabled(read_msr))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-111-		do_trace_read_msr(msr, val, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-112-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-113-	return val;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-114-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-115-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-121-	asm volatile("1: rdmsr ; xor %[err],%[err]\n"
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-122-		     "2:\n\t"
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-123-		     _ASM_EXTABLE_TYPE_REG(1b, 2b, EX_TYPE_RDMSR_SAFE, %[err])
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-124-		     : [err] "=r" (err), EAX_EDX_RET(val, low, high)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-125-		     : "c" (msr));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h:126:	if (tracepoint_enabled(read_msr))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-127-		do_trace_read_msr(msr, EAX_EDX_VAL(val, low, high), err);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-128-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-129-	*p = EAX_EDX_VAL(val, low, high);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-130-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-131-	return err;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-134-/* Can be uninlined because referenced by paravirt */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-135-static inline void notrace native_write_msr(u32 msr, u64 val)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-136-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-137-	native_wrmsrq(msr, val);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-138-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h:139:	if (tracepoint_enabled(write_msr))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-140-		do_trace_write_msr(msr, val, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-141-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-142-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-143-/* Can be uninlined because referenced by paravirt */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-144-static inline int notrace native_write_msr_safe(u32 msr, u64 val)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-149-		     "2:\n\t"
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-150-		     _ASM_EXTABLE_TYPE_REG(1b, 2b, EX_TYPE_WRMSR_SAFE, %[err])
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-151-		     : [err] "=a" (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-152-		     : "c" (msr), "0" ((u32)val), "d" ((u32)(val >> 32))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-153-		     : "memory");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h:154:	if (tracepoint_enabled(write_msr))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-155-		do_trace_write_msr(msr, val, err);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-156-	return err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-157-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-158-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-159-extern int rdmsr_safe_regs(u32 regs[8]);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-162-static inline u64 native_read_pmc(int counter)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-163-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-164-	EAX_EDX_DECLARE_ARGS(val, low, high);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-165-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-166-	asm volatile("rdpmc" : EAX_EDX_RET(val, low, high) : "c" (counter));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h:167:	if (tracepoint_enabled(rdpmc))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-168-		do_trace_rdpmc(counter, EAX_EDX_VAL(val, low, high), 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-169-	return EAX_EDX_VAL(val, low, high);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-170-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-171-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/msr.h-172-#ifdef CONFIG_PARAVIRT_XXL
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/entry/vsyscall/vsyscall_trace.h-3-#define TRACE_SYSTEM vsyscall
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/entry/vsyscall/vsyscall_trace.h-4-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/entry/vsyscall/vsyscall_trace.h-5-#if !defined(__VSYSCALL_TRACE_H) || defined(TRACE_HEADER_MULTI_READ)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/entry/vsyscall/vsyscall_trace.h-6-#define __VSYSCALL_TRACE_H
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/entry/vsyscall/vsyscall_trace.h-7-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/entry/vsyscall/vsyscall_trace.h:8:#include <linux/tracepoint.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/entry/vsyscall/vsyscall_trace.h-9-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/entry/vsyscall/vsyscall_trace.h-10-TRACE_EVENT(emulate_vsyscall,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/entry/vsyscall/vsyscall_trace.h-11-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/entry/vsyscall/vsyscall_trace.h-12-	    TP_PROTO(int nr),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/entry/vsyscall/vsyscall_trace.h-13-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/irq_work.c-17-DEFINE_IDTENTRY_SYSVEC(sysvec_irq_work)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/irq_work.c-18-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/irq_work.c-19-	apic_eoi();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/irq_work.c-20-	trace_irq_work_entry(IRQ_WORK_VECTOR);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/irq_work.c-21-	inc_irq_stat(apic_irq_work_irqs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/irq_work.c:22:	irq_work_run();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/irq_work.c-23-	trace_irq_work_exit(IRQ_WORK_VECTOR);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/irq_work.c-24-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/irq_work.c-25-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/irq_work.c-26-void arch_irq_work_raise(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/irq_work.c-27-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/trace.h-1-/* SPDX-License-Identifier: GPL-2.0 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/trace.h-2-#if !defined(_TRACE_KVM_H) || defined(TRACE_HEADER_MULTI_READ)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/trace.h-3-#define _TRACE_KVM_H
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/trace.h-4-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/trace.h:5:#include <linux/tracepoint.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/trace.h-6-#include <asm/vmx.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/trace.h-7-#include <asm/svm.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/trace.h-8-#include <asm/clocksource.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/trace.h-9-#include <asm/pvclock-abi.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/trace.h-10-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/tsc_sync.c-400-			smp_processor_id(), cpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/tsc_sync.c-401-		pr_warn("Measured %Ld cycles TSC warp between CPUs, "
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/tsc_sync.c-402-			"turning off TSC clock.\n", max_warp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/tsc_sync.c-403-		if (random_warps)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/tsc_sync.c-404-			pr_warn("TSC warped randomly between CPUs\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/tsc_sync.c:405:		schedule_work(&tsc_sync_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/tsc_sync.c-406-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/tsc_sync.c-407-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/tsc_sync.c-408-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/tsc_sync.c-409-	 * Reset it - just in case we boot another CPU later:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/tsc_sync.c-410-	 */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9941-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9942-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9943-static DECLARE_WORK(pvclock_gtod_work, pvclock_gtod_update_fn);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9944-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9945-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c:9946: * Indirection to move queue_work() out of the tk_core.seq write held
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9947- * region to prevent possible deadlocks against time accessors which
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9948- * are invoked with work related locks held.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9949- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9950-static void pvclock_irq_work_fn(struct irq_work *w)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9951-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c:9952:	queue_work(system_long_wq, &pvclock_gtod_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9953-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9954-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9955-static DEFINE_IRQ_WORK(pvclock_irq_work, pvclock_irq_work_fn);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9956-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9957-/*
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9965-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9966-	update_pvclock_gtod(tk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9967-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9968-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9969-	 * Disable master clock if host does not trust, or does not use,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c:9970:	 * TSC based clocksource. Delegate queue_work() to irq_work as
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9971-	 * this is invoked with tk_core.seq write held.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9972-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9973-	if (!gtod_is_based_on_tsc(gtod->clock.vclock_mode) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9974-	    atomic_read(&kvm_guest_has_master_clock) != 0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c:9975:		irq_work_queue(&pvclock_irq_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9976-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9977-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9978-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9979-static struct notifier_block pvclock_gtod_notifier = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/x86.c-9980-	.notifier_call = pvclock_gtod_notify,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-59-	free_page((unsigned long)sp->spt);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-60-	kmem_cache_free(mmu_page_header_cache, sp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-61-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-62-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-63-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c:64: * This is called through call_rcu in order to free TDP page table memory
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-65- * safely with respect to other kernel threads that may be operating on
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-66- * the memory.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-67- * By only accessing TDP MMU page table memory in an RCU read critical
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-68- * section, and freeing it after a grace period, lockless access to that
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-69- * memory won't use it after it is freed.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-89-	KVM_BUG_ON(!is_tdp_mmu_page(root) || !root->role.invalid, kvm);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-90-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-91-	spin_lock(&kvm->arch.tdp_mmu_pages_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-92-	list_del_rcu(&root->link);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-93-	spin_unlock(&kvm->arch.tdp_mmu_pages_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c:94:	call_rcu(&root->rcu_head, tdp_mmu_free_sp_rcu_callback);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-95-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-96-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-97-static bool tdp_mmu_root_match(struct kvm_mmu_page *root,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-98-			       enum kvm_tdp_mmu_root_types types)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-99-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-490-		 * accessing the encrypted page.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-491-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-492-		sp->external_spt = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-493-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-494-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c:495:	call_rcu(&sp->rcu_head, tdp_mmu_free_sp_rcu_callback);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-496-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-497-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-498-static void *get_external_spt(gfn_t gfn, u64 new_spte, int level)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-499-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/tdp_mmu.c-500-	if (is_shadow_present_pte(new_spte) && !is_last_spte(new_spte, level)) {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu_internal.h-304- * RET_PF_INVALID: the spte is invalid, let the real page fault path update it.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu_internal.h-305- * RET_PF_FIXED: The faulting entry has been fixed.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu_internal.h-306- * RET_PF_SPURIOUS: The faulting entry was already fixed, e.g. by another vCPU.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu_internal.h-307- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu_internal.h-308- * Any names added to this enum should be exported to userspace for use in
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu_internal.h:309: * tracepoints via TRACE_DEFINE_ENUM() in mmutrace.h
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu_internal.h-310- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu_internal.h-311- * Note, all values must be greater than or equal to zero so as not to encroach
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu_internal.h-312- * on -errno return values.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu_internal.h-313- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu_internal.h-314-enum {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu.c-7104-	struct kvm_mmu_page *huge_sp = sptep_to_sp(huge_sptep);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu.c-7105-	int level, r = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu.c-7106-	gfn_t gfn;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu.c-7107-	u64 spte;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu.c-7108-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu.c:7109:	/* Grab information for the tracepoint before dropping the MMU lock. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu.c-7110-	gfn = kvm_mmu_page_get_gfn(huge_sp, spte_index(huge_sptep));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu.c-7111-	level = huge_sp->role.level;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu.c-7112-	spte = *huge_sptep;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu.c-7113-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmu.c-7114-	if (kvm_mmu_available_pages(kvm) <= KVM_MIN_FREE_MMU_PAGES) {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmutrace.h-1-/* SPDX-License-Identifier: GPL-2.0 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmutrace.h-2-#if !defined(_TRACE_KVMMMU_H) || defined(TRACE_HEADER_MULTI_READ)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmutrace.h-3-#define _TRACE_KVMMMU_H
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmutrace.h-4-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmutrace.h:5:#include <linux/tracepoint.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmutrace.h-6-#include <linux/trace_events.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmutrace.h-7-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmutrace.h-8-#undef TRACE_SYSTEM
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmutrace.h-9-#define TRACE_SYSTEM kvmmmu
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/mmu/mmutrace.h-10-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-210-	/* irq_ack should be set before pending is read.  Order accesses with
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-211-	 * inc(pending) in pit_timer_fn and xchg(irq_ack, 0) in pit_do_work.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-212-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-213-	smp_mb();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-214-	if (atomic_dec_if_positive(&ps->pending) > 0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c:215:		kthread_queue_work(pit->worker, &pit->expired);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-216-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-217-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-218-void __kvm_migrate_pit_timer(struct kvm_vcpu *vcpu)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-219-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-220-	struct kvm_pit *pit = vcpu->kvm->arch.vpit;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-271-	struct kvm_pit *pt = pit_state_to_pit(ps);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-272-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-273-	if (atomic_read(&ps->reinject))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-274-		atomic_inc(&ps->pending);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-275-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c:276:	kthread_queue_work(pt->worker, &pt->expired);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-277-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-278-	if (ps->is_periodic) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-279-		hrtimer_add_expires_ns(&ps->timer, ps->period);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-280-		return HRTIMER_RESTART;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kvm/i8254.c-281-	} else
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/aperfmperf.c-462-	this_cpu_write(arch_freq_scale, freq_scale);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/aperfmperf.c-463-	return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/aperfmperf.c-464-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/aperfmperf.c-465-error:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/aperfmperf.c-466-	pr_warn("Scheduler frequency invariance went wobbly, disabling!\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/aperfmperf.c:467:	schedule_work(&disable_freq_invariance_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/aperfmperf.c-468-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/aperfmperf.c-469-#else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/aperfmperf.c-470-static inline void bp_init_freq_invariance(void) { }
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/aperfmperf.c-471-static inline void scale_freq_tick(u64 acnt, u64 mcnt) { }
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/aperfmperf.c-472-#endif /* CONFIG_X86_64 && CONFIG_SMP */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/dev-mcelog.c-87-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/dev-mcelog.c-88-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/dev-mcelog.c-89-void mce_work_trigger(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/dev-mcelog.c-90-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/dev-mcelog.c-91-	if (mce_helper[0])
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/dev-mcelog.c:92:		schedule_work(&mce_trigger_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/dev-mcelog.c-93-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/dev-mcelog.c-94-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/dev-mcelog.c-95-static ssize_t
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/dev-mcelog.c-96-show_trigger(struct device *s, struct device_attribute *attr, char *buf)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/dev-mcelog.c-97-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-151-EXPORT_PER_CPU_SYMBOL_GPL(injectm);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-152-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-153-void mce_log(struct mce_hw_err *err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-154-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-155-	if (mce_gen_pool_add(err))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:156:		irq_work_queue(&mce_irq_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-157-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-158-EXPORT_SYMBOL_GPL(mce_log);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-159-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-160-void mce_register_decode_chain(struct notifier_block *nb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-161-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-498-	if (mca_cfg.disabled)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-499-		return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-500-	return cpu_has(c, X86_FEATURE_MCE) && cpu_has(c, X86_FEATURE_MCA);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-501-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-502-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:503:static void mce_schedule_work(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-504-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-505-	if (!mce_gen_pool_empty())
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:506:		schedule_work(&mce_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-507-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-508-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-509-static void mce_irq_work_cb(struct irq_work *entry)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-510-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:511:	mce_schedule_work();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-512-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-513-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-514-bool mce_usable_address(struct mce *m)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-515-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-516-	if (!(m->status & MCI_STATUS_ADDRV))
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2494-/* Reinit MCEs after user configuration changes */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2495-static void mce_restart(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2496-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2497-	mce_timer_delete_all();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2498-	on_each_cpu(mce_cpu_restart, NULL, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:2499:	mce_schedule_work();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2500-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2501-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2502-/* Toggle features for corrected errors */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2503-static void mce_disable_cmci(void *data)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2504-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2961-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2962-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2963-	 * Flush out everything that has been logged during early boot, now that
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2964-	 * everything has been initialized (workqueues, decoders, ...).
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2965-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:2966:	mce_schedule_work();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2967-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2968-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2969-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2970-late_initcall(mcheck_late_init);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-448-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-449-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-450-	measure_residency_fn(&perf_miss_attr, &perf_hit_attr, plr, &counts);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-451-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-452-	 * If a failure prevented the measurements from succeeding
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c:453:	 * tracepoints will still be written and all counts will be zero.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-454-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-455-	trace_pseudo_lock_l2(counts.hits_after - counts.hits_before,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-456-			     counts.miss_after - counts.miss_before);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-457-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-458-	plr->thread_done = 1;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-487-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-488-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-489-	measure_residency_fn(&perf_miss_attr, &perf_hit_attr, plr, &counts);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-490-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-491-	 * If a failure prevented the measurements from succeeding
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c:492:	 * tracepoints will still be written and all counts will be zero.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-493-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-494-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-495-	counts.miss_after -= counts.miss_before;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-496-	if (boot_cpu_data.x86_vfm == INTEL_BROADWELL_X) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock.c-497-		/*
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock_trace.h-3-#define TRACE_SYSTEM resctrl
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock_trace.h-4-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock_trace.h-5-#if !defined(_X86_RESCTRL_PSEUDO_LOCK_TRACE_H) || defined(TRACE_HEADER_MULTI_READ)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock_trace.h-6-#define _X86_RESCTRL_PSEUDO_LOCK_TRACE_H
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock_trace.h-7-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock_trace.h:8:#include <linux/tracepoint.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock_trace.h-9-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock_trace.h-10-TRACE_EVENT(pseudo_lock_mem_latency,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock_trace.h-11-	    TP_PROTO(u32 latency),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock_trace.h-12-	    TP_ARGS(latency),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/resctrl/pseudo_lock_trace.h-13-	    TP_STRUCT__entry(__field(u32, latency)),
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/trace.c-19-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/trace.c-20-	osnoise_trace_irq_exit(vector, vector_desc);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/trace.c-21-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/trace.c-22-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/trace.c-23-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/trace.c:24: * register_intel_irq_tp - Register intel specific IRQ entry tracepoints
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/trace.c-25- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/trace.c-26-int osnoise_arch_register(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/trace.c-27-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/trace.c-28-	int ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/trace.c-29-
+
+===== 6. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
