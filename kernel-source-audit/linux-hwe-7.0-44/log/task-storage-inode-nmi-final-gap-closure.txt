@@ -1,0 +1,680 @@
+===== 1. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
+
+===== 2. COMPLETE fixup_exception() =====
+int ex_get_fixup_type(unsigned long ip)
+{
+	const struct exception_table_entry *e = search_exception_tables(ip);
+
+	return e ? FIELD_GET(EX_DATA_TYPE_MASK, e->data) : EX_TYPE_NONE;
+}
+
+int fixup_exception(struct pt_regs *regs, int trapnr, unsigned long error_code,
+		    unsigned long fault_addr)
+{
+	const struct exception_table_entry *e;
+	int type, reg, imm;
+
+#ifdef CONFIG_PNPBIOS
+	if (unlikely(SEGMENT_IS_PNP_CODE(regs->cs))) {
+		extern u32 pnp_bios_fault_eip, pnp_bios_fault_esp;
+		extern u32 pnp_bios_is_utter_crap;
+		pnp_bios_is_utter_crap = 1;
+		printk(KERN_CRIT "PNPBIOS fault.. attempting recovery.\n");
+		__asm__ volatile(
+			"movl %0, %%esp\n\t"
+			"jmp *%1\n\t"
+			: : "g" (pnp_bios_fault_esp), "g" (pnp_bios_fault_eip));
+		panic("do_trap: can't hit this");
+	}
+#endif
+
+	e = search_exception_tables(regs->ip);
+	if (!e)
+		return 0;
+
+	type = FIELD_GET(EX_DATA_TYPE_MASK, e->data);
+	reg  = FIELD_GET(EX_DATA_REG_MASK,  e->data);
+	imm  = FIELD_GET(EX_DATA_IMM_MASK,  e->data);
+
+	switch (type) {
+	case EX_TYPE_DEFAULT:
+	case EX_TYPE_DEFAULT_MCE_SAFE:
+		return ex_handler_default(e, regs);
+	case EX_TYPE_FAULT:
+	case EX_TYPE_FAULT_MCE_SAFE:
+		return ex_handler_fault(e, regs, trapnr);
+	case EX_TYPE_UACCESS:
+		return ex_handler_uaccess(e, regs, trapnr, fault_addr);
+	case EX_TYPE_CLEAR_FS:
+		return ex_handler_clear_fs(e, regs);
+	case EX_TYPE_FPU_RESTORE:
+		return ex_handler_fprestore(e, regs);
+	case EX_TYPE_BPF:
+		return ex_handler_bpf(e, regs);
+	case EX_TYPE_WRMSR:
+		return ex_handler_msr(e, regs, true, false, reg);
+	case EX_TYPE_RDMSR:
+		return ex_handler_msr(e, regs, false, false, reg);
+	case EX_TYPE_WRMSR_SAFE:
+		return ex_handler_msr(e, regs, true, true, reg);
+	case EX_TYPE_RDMSR_SAFE:
+		return ex_handler_msr(e, regs, false, true, reg);
+	case EX_TYPE_WRMSR_IN_MCE:
+		ex_handler_msr_mce(regs, true);
+		break;
+	case EX_TYPE_RDMSR_IN_MCE:
+		ex_handler_msr_mce(regs, false);
+		break;
+	case EX_TYPE_POP_REG:
+		regs->sp += sizeof(long);
+		fallthrough;
+	case EX_TYPE_IMM_REG:
+		return ex_handler_imm_reg(e, regs, reg, imm);
+	case EX_TYPE_FAULT_SGX:
+		return ex_handler_sgx(e, regs, trapnr);
+	case EX_TYPE_UCOPY_LEN:
+		return ex_handler_ucopy_len(e, regs, trapnr, fault_addr, reg, imm);
+	case EX_TYPE_ZEROPAD:
+		return ex_handler_zeropad(e, regs, fault_addr);
+#ifdef CONFIG_X86_FRED
+	case EX_TYPE_ERETU:
+		return ex_handler_eretu(e, regs, error_code);
+#endif
+	}
+	BUG();
+}
+
+extern unsigned int early_recursion_flag;
+
+/* Restricted version used during very early boot */
+void __init early_fixup_exception(struct pt_regs *regs, int trapnr)
+{
+	/* Ignore early NMIs. */
+	if (trapnr == X86_TRAP_NMI)
+		return;
+
+	if (early_recursion_flag > 2)
+		goto halt_loop;
+
+	/*
+	 * Old CPUs leave the high bits of CS on the stack
+	 * undefined.  I'm not sure which CPUs do this, but at least
+	 * the 486 DX works this way.
+
+===== 3. EXCEPTION HANDLER DISPATCH TABLE =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-28-ex_fixup_addr(const struct exception_table_entry *x)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-29-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-30-	return (unsigned long)&x->fixup + x->fixup;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-31-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-32-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:33:static bool ex_handler_default(const struct exception_table_entry *e,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-34-			       struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-35-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-36-	if (e->data & EX_FLAG_CLEAR_AX)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-37-		regs->ax = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-38-	if (e->data & EX_FLAG_CLEAR_DX)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-52- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-53- * NOTE! The faulting address is always a 'mov mem,reg' type instruction
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-54- * of size 'long', and the exception fixup must always point to right
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-55- * after the instruction.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-56- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:57:static bool ex_handler_zeropad(const struct exception_table_entry *e,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-58-			       struct pt_regs *regs,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-59-			       unsigned long fault_addr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-60-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-61-	struct insn insn;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-62-	const unsigned long mask = sizeof(long) - 1;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-90-	reg = insn_get_modrm_reg_ptr(&insn, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-91-	if (!reg)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-92-		return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-93-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-94-	*reg = *(unsigned long *)addr >> (offset * 8);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:95:	return ex_handler_default(e, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-96-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-97-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:98:static bool ex_handler_fault(const struct exception_table_entry *fixup,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-99-			     struct pt_regs *regs, int trapnr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-100-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-101-	regs->ax = trapnr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:102:	return ex_handler_default(fixup, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-103-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-104-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:105:static bool ex_handler_sgx(const struct exception_table_entry *fixup,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-106-			   struct pt_regs *regs, int trapnr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-107-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-108-	regs->ax = trapnr | SGX_ENCLS_FAULT_FLAG;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:109:	return ex_handler_default(fixup, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-110-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-111-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-112-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-113- * Handler for when we fail to restore a task's FPU state.  We should never get
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-114- * here because the FPU state of a task using the FPU (struct fpu::fpstate)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-117- * These caused XRSTOR to fail when switching to the task, leaking the FPU
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-118- * registers of the task previously executing on the CPU.  Mitigate this class
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-119- * of vulnerability by restoring from the initial state (essentially, zeroing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-120- * out all the FPU registers) if we can't restore from the task's FPU state.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-121- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:122:static bool ex_handler_fprestore(const struct exception_table_entry *fixup,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-123-				 struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-124-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-125-	WARN_ONCE(1, "Bad FPU state detected at %pB, reinitializing FPU registers.",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-126-		  (void *)instruction_pointer(regs));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-127-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-128-	fpu_reset_from_exception_fixup();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-129-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:130:	return ex_handler_default(fixup, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-131-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-132-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-133-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-134- * On x86-64, we end up being imprecise with 'access_ok()', and allow
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-135- * non-canonical user addresses to make the range comparisons simpler,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-152-		return true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-153-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-154-	return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-155-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-156-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:157:static bool ex_handler_uaccess(const struct exception_table_entry *fixup,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-158-			       struct pt_regs *regs, int trapnr,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-159-			       unsigned long fault_address)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-160-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-161-	WARN_ONCE(trapnr == X86_TRAP_GP && !gp_fault_address_ok(fault_address),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-162-		"General protection fault in user access. Non-canonical address?");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:163:	return ex_handler_default(fixup, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-164-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-165-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:166:static bool ex_handler_msr(const struct exception_table_entry *fixup,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-167-			   struct pt_regs *regs, bool wrmsr, bool safe, int reg)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-168-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-169-	if (__ONCE_LITE_IF(!safe && wrmsr)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-170-		pr_warn("unchecked MSR access error: WRMSR to 0x%x (tried to write 0x%08x%08x) at rIP: 0x%lx (%pS)\n",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-171-			(unsigned int)regs->cx, (unsigned int)regs->dx,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-186-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-187-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-188-	if (safe)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-189-		*pt_regs_nr(regs, reg) = -EIO;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-190-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:191:	return ex_handler_default(fixup, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-192-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-193-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:194:static bool ex_handler_clear_fs(const struct exception_table_entry *fixup,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-195-				struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-196-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-197-	if (static_cpu_has(X86_BUG_NULL_SEG))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-198-		asm volatile ("mov %0, %%fs" : : "rm" (__USER_DS));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-199-	asm volatile ("mov %0, %%fs" : : "rm" (0));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:200:	return ex_handler_default(fixup, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-201-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-202-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:203:static bool ex_handler_imm_reg(const struct exception_table_entry *fixup,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-204-			       struct pt_regs *regs, int reg, int imm)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-205-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-206-	*pt_regs_nr(regs, reg) = (long)imm;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:207:	return ex_handler_default(fixup, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-208-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-209-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:210:static bool ex_handler_ucopy_len(const struct exception_table_entry *fixup,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-211-				  struct pt_regs *regs, int trapnr,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-212-				  unsigned long fault_address,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-213-				  int reg, int imm)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-214-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-215-	regs->cx = imm * regs->cx + *pt_regs_nr(regs, reg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:216:	return ex_handler_uaccess(fixup, regs, trapnr, fault_address);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-217-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-218-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-219-#ifdef CONFIG_X86_FRED
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:220:static bool ex_handler_eretu(const struct exception_table_entry *fixup,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-221-			     struct pt_regs *regs, unsigned long error_code)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-222-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-223-	struct pt_regs *uregs = (struct pt_regs *)(regs->sp - offsetof(struct pt_regs, orig_ax));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-224-	unsigned short ss = uregs->ss;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-225-	unsigned short cs = uregs->cs;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-283-	uregs->fred_cs.sl = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-284-	uregs->fred_cs.wfe = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-285-	uregs->cs = cs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-286-	uregs->orig_ax = error_code;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-287-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:288:	return ex_handler_default(fixup, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-289-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-290-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-291-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-292-int ex_get_fixup_type(unsigned long ip)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-293-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-325-	imm  = FIELD_GET(EX_DATA_IMM_MASK,  e->data);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-326-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-327-	switch (type) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-328-	case EX_TYPE_DEFAULT:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-329-	case EX_TYPE_DEFAULT_MCE_SAFE:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:330:		return ex_handler_default(e, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-331-	case EX_TYPE_FAULT:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-332-	case EX_TYPE_FAULT_MCE_SAFE:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:333:		return ex_handler_fault(e, regs, trapnr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-334-	case EX_TYPE_UACCESS:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:335:		return ex_handler_uaccess(e, regs, trapnr, fault_addr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-336-	case EX_TYPE_CLEAR_FS:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:337:		return ex_handler_clear_fs(e, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-338-	case EX_TYPE_FPU_RESTORE:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:339:		return ex_handler_fprestore(e, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-340-	case EX_TYPE_BPF:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:341:		return ex_handler_bpf(e, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-342-	case EX_TYPE_WRMSR:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:343:		return ex_handler_msr(e, regs, true, false, reg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-344-	case EX_TYPE_RDMSR:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:345:		return ex_handler_msr(e, regs, false, false, reg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-346-	case EX_TYPE_WRMSR_SAFE:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:347:		return ex_handler_msr(e, regs, true, true, reg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-348-	case EX_TYPE_RDMSR_SAFE:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:349:		return ex_handler_msr(e, regs, false, true, reg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-350-	case EX_TYPE_WRMSR_IN_MCE:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:351:		ex_handler_msr_mce(regs, true);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-352-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-353-	case EX_TYPE_RDMSR_IN_MCE:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:354:		ex_handler_msr_mce(regs, false);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-355-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-356-	case EX_TYPE_POP_REG:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-357-		regs->sp += sizeof(long);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-358-		fallthrough;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-359-	case EX_TYPE_IMM_REG:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:360:		return ex_handler_imm_reg(e, regs, reg, imm);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-361-	case EX_TYPE_FAULT_SGX:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:362:		return ex_handler_sgx(e, regs, trapnr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-363-	case EX_TYPE_UCOPY_LEN:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:364:		return ex_handler_ucopy_len(e, regs, trapnr, fault_addr, reg, imm);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-365-	case EX_TYPE_ZEROPAD:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:366:		return ex_handler_zeropad(e, regs, fault_addr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-367-#ifdef CONFIG_X86_FRED
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-368-	case EX_TYPE_ERETU:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c:369:		return ex_handler_eretu(e, regs, error_code);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-370-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-371-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-372-	BUG();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-373-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/mm/extable.c-374-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1474-#define FIXUP_REG_MASK		GENMASK(15, 8)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1475-#define FIXUP_ARENA_REG_MASK	GENMASK(23, 16)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1476-#define FIXUP_ARENA_ACCESS	BIT(31)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1477-#define DATA_ARENA_OFFSET_MASK	GENMASK(31, 16)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1478-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:1479:bool ex_handler_bpf(const struct exception_table_entry *x, struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1480-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1481-	u32 reg = FIELD_GET(FIXUP_REG_MASK, x->fixup);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1482-	u32 insn_len = FIELD_GET(FIXUP_INSN_LEN_MASK, x->fixup);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1483-	bool is_arena = !!(x->fixup & FIXUP_ARENA_ACCESS);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1484-	bool is_write = (reg == DONT_CLEAR);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2205-				 * 32-bits being zero because of a preceding addr_space_cast(r<n>,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2206-				 * 0x0, 0x1) instruction. This address is adjusted with the addition
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2207-				 * of arena_vm_start (see the implementation of BPF_PROBE_MEM32 and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2208-				 * BPF_PROBE_ATOMIC) before being used for the memory access. Pass
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2209-				 * the reg holding the unmodified 32-bit address to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:2210:				 * ex_handler_bpf().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2211-				 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2212-				if (BPF_CLASS(insn->code) == BPF_LDX) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2213-					arena_reg = reg2pt_regs[src_reg];
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2214-					fixup_reg = reg2pt_regs[dst_reg];
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2215-				} else {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2332-					pr_err("verifier error\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2333-					return -EFAULT;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2334-				}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2335-				/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2336-				 * Compute size of x86 insn and its target dest x86 register.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:2337:				 * ex_handler_bpf() will use lower 8 bits to adjust
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2338-				 * pt_regs->ip to jump over this x86 instruction
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2339-				 * and upper bits to figure out which pt_regs to zero out.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2340-				 * End result: x86 insn "mov rbx, qword ptr [rax+0x14]"
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2341-				 * of 4 bytes will be ignored and rbx will be zero inited.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-2342-				 */
+
+===== 4. COMPLETE MCE queue_task_work() =====
+ * Tracing and kprobes are disabled: if we interrupted a kernel context
+ * with IF=1, we need to minimize stack usage.  There are also recursion
+ * issues: if the machine check was due to a failure of the memory
+ * backing the user stack, tracing that reads the user stack will cause
+ * potentially infinite recursion.
+ *
+ * Currently, the #MC handler calls out to a number of external facilities
+ * and, therefore, allows instrumentation around them. The optimal thing to
+ * have would be to do the absolutely minimal work required in #MC context
+ * and have instrumentation disabled only around that. Further processing can
+ * then happen in process context where instrumentation is allowed. Achieving
+ * that requires careful auditing and modifications. Until then, the code
+ * allows instrumentation temporarily, where required. *
+ */
+noinstr void do_machine_check(struct pt_regs *regs)
+{
+	int worst = 0, order, no_way_out, kill_current_task, lmce, taint = 0;
+	DECLARE_BITMAP(valid_banks, MAX_NR_BANKS) = { 0 };
+	DECLARE_BITMAP(toclear, MAX_NR_BANKS) = { 0 };
+	struct mce_hw_err *final;
+	struct mce_hw_err err;
+	char *msg = NULL;
+	struct mce *m;
+
+	if (unlikely(mce_flags.p5))
+		return pentium_machine_check(regs);
+	else if (unlikely(mce_flags.winchip))
+		return winchip_machine_check(regs);
+	else if (unlikely(!mca_cfg.initialized))
+		return unexpected_machine_check(regs);
+
+	if (mce_flags.skx_repmov_quirk && quirk_skylake_repmov())
+		goto clear;
+
+	/*
+	 * Establish sequential order between the CPUs entering the machine
+	 * check handler.
+	 */
+	order = -1;
+
+	/*
+	 * If no_way_out gets set, there is no safe way to recover from this
+	 * MCE.
+	 */
+	no_way_out = 0;
+
+	/*
+	 * If kill_current_task is not set, there might be a way to recover from this
+	 * error.
+	 */
+	kill_current_task = 0;
+
+	/*
+	 * MCEs are always local on AMD. Same is determined by MCG_STATUS_LMCES
+	 * on Intel.
+	 */
+	lmce = 1;
+
+	this_cpu_inc(mce_exception_count);
+
+	mce_gather_info(&err, regs);
+	m = &err.m;
+	m->tsc = rdtsc();
+
+	final = this_cpu_ptr(&hw_errs_seen);
+	*final = err;
+
+	no_way_out = mce_no_way_out(&err, &msg, valid_banks, regs);
+
+	barrier();
+
+	/*
+	 * When no restart IP might need to kill or panic.
+	 * Assume the worst for now, but if we find the
+	 * severity is MCE_AR_SEVERITY we have other options.
+	 */
+	if (!(m->mcgstatus & MCG_STATUS_RIPV))
+		kill_current_task = 1;
+	/*
+	 * Check if this MCE is signaled to only this logical processor,
+	 * on Intel, Zhaoxin only.
+	 */
+	if (m->cpuvendor == X86_VENDOR_INTEL ||
+	    m->cpuvendor == X86_VENDOR_ZHAOXIN)
+		lmce = m->mcgstatus & MCG_STATUS_LMCES;
+
+
+===== 5. MCE TASK WORK CALLBACK REGISTRATION AND EXECUTION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-18-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-19-static DEFINE_PER_CPU(struct irq_work, irq_work_NMI_resume) =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-20-	IRQ_WORK_INIT_HARD(task_work_set_notify_irq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-21-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-22-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-23-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:24: * task_work_add - ask the @task to execute @work->func()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-25- * @task: the task which should run the callback
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-26- * @work: the callback to run
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-27- * @notify: how to notify the targeted task
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-28- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:29: * Queue @work for task_work_run() below and notify the @task if @notify
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-30- * is @TWA_RESUME, @TWA_SIGNAL, @TWA_SIGNAL_NO_IPI or @TWA_NMI_CURRENT.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-31- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-32- * @TWA_SIGNAL works like signals, in that the it will interrupt the targeted
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-33- * task and run the task_work, regardless of whether the task is currently
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-34- * running in the kernel or userspace.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-35- * @TWA_SIGNAL_NO_IPI works like @TWA_SIGNAL, except it doesn't send a
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-53- * Note: there is no ordering guarantee on works queued here. The task_work
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-54- * list is LIFO.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-55- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-56- * RETURNS:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-57- * 0 if succeeds or -ESRCH.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-58- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:59:int task_work_add(struct task_struct *task, struct callback_head *work,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-60-		  enum task_work_notify_mode notify)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-61-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-62-	struct callback_head *head;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-63-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-64-	if (notify == TWA_NMI_CURRENT) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-65-		if (WARN_ON_ONCE(task != current))
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-101-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-102-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-103-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-104-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-105-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-106-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:107: * task_work_cancel_match - cancel a pending work added by task_work_add()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-108- * @task: the task which should execute the work
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-109- * @match: match function to call
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-110- * @data: data to be passed in to match function
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-111- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-112- * RETURNS:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-113- * The found work or NULL if not found.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-122-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-123-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-124-	if (likely(!task_work_pending(task)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-125-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-126-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-127-	 * If cmpxchg() fails we continue without updating pprev.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:128:	 * Either we raced with task_work_add() which added the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-129-	 * new entry before this work, we will find it again. Or
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:130:	 * we raced with task_work_run(), *pprev == NULL/exited.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-131-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-132-	raw_spin_lock_irqsave(&task->pi_lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-133-	work = READ_ONCE(*pprev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-134-	while (work) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-135-		if (!match(work, data)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-136-			pprev = &work->next;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-146-static bool task_work_func_match(struct callback_head *cb, void *data)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-147-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-148-	return cb->func == data;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-149-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-150-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-151-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:152: * task_work_cancel_func - cancel a pending work matching a function added by task_work_add()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-153- * @task: the task which should execute the func's work
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-154- * @func: identifies the func to match with a work to remove
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-155- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-156- * Find the last queued pending work with ->func == @func and remove
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-157- * it from queue.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-158- *
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-168-static bool task_work_match(struct callback_head *cb, void *data)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-169-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-170-	return cb == data;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-171-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-172-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-173-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:174: * task_work_cancel - cancel a pending work added by task_work_add()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-175- * @task: the task which should execute the work
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-176- * @cb: the callback to remove if queued
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-177- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-178- * Remove a callback from a task's queue if queued.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-179- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-180- * RETURNS:
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-187-	ret = task_work_cancel_match(task, task_work_match, cb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-188-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-189-	return ret == cb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-190-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-191-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-192-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:193: * task_work_run - execute the works added by task_work_add()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-194- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-195- * Flush the pending works. Should be used by the core kernel code.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-196- * Called before the task returns to the user-mode or stops, or when
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:197: * it exits. In the latter case task_work_add() can no longer add the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:198: * new work after task_work_run() returns.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-199- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:200:void task_work_run(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-201-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-202-	struct task_struct *task = current;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-203-	struct callback_head *work, *head, *next;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-204-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-205-	for (;;) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-206-		/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c:207:		 * work->func() can do task_work_add(), do not set
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-208-		 * work_exited unless the list is empty.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-209-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-210-		work = READ_ONCE(task->task_works);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-211-		do {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-212-			head = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/task_work.c-213-			if (!work) {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/exit.c-970-	exit_shm(tsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/exit.c-971-	exit_files(tsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/exit.c-972-	exit_fs(tsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/exit.c-973-	if (group_dead)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/exit.c-974-		disassociate_ctty(1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/exit.c-975-	exit_nsproxy_namespaces(tsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/exit.c:976:	exit_task_work(tsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/exit.c-977-	exit_thread(tsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/exit.c-978-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/exit.c-979-	sched_autogroup_exit_task(tsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/exit.c-980-	cgroup_task_exit(tsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/exit.c-981-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/exit.c-982-	/*
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1430-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1431-	return taint;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1432-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1433-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1434-static void kill_me_now(struct callback_head *ch)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1435-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:1436:	struct task_struct *p = container_of(ch, struct task_struct, mce_kill_me);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1437-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1438-	p->mce_count = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1439-	force_sig(SIGBUS);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1440-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1441-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1442-static void kill_me_maybe(struct callback_head *cb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1443-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:1444:	struct task_struct *p = container_of(cb, struct task_struct, mce_kill_me);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1445-	int flags = MF_ACTION_REQUIRED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1446-	unsigned long pfn;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1447-	int ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1448-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1449-	p->mce_count = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1450-	pr_err("Uncorrected hardware memory error in user-access at %llx", p->mce_addr);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1473-	pr_err("Memory error not recovered");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1474-	kill_me_now(cb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1475-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1476-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1477-static void kill_me_never(struct callback_head *cb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1478-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:1479:	struct task_struct *p = container_of(cb, struct task_struct, mce_kill_me);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1480-	unsigned long pfn;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1481-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1482-	p->mce_count = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1483-	pr_err("Kernel accessed poison in user space at %llx\n", p->mce_addr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1484-	pfn = (p->mce_addr & MCI_ADDR_PHYSADDR) >> PAGE_SHIFT;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1485-	if (!memory_failure(pfn, 0))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1486-		set_mce_nospec(pfn);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1487-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1488-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:1489:static void queue_task_work(struct mce_hw_err *err, char *msg, void (*func)(struct callback_head *))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1490-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1491-	int count = ++current->mce_count;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1492-	struct mce *m = &err->m;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1493-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1494-	/* First call, save all the details */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1495-	if (count == 1) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1496-		current->mce_addr = m->addr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1497-		current->mce_kflags = m->kflags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1498-		current->mce_ripv = !!(m->mcgstatus & MCG_STATUS_RIPV);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1499-		current->mce_whole_page = whole_page(m);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:1500:		current->mce_kill_me.func = func;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1501-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1502-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1503-	/* Ten is likely overkill. Don't expect more than two faults before task_work() */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1504-	if (count > 10)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1505-		mce_panic("Too many consecutive machine checks while accessing user data",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1506-			  err, msg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1507-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1508-	/* Second or later call, make sure page address matches the one from first call */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1509-	if (count > 1 && (current->mce_addr >> PAGE_SHIFT) != (m->addr >> PAGE_SHIFT))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1510-		mce_panic("Consecutive machine checks to different user pages", err, msg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1511-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:1512:	/* Do not call task_work_add() more than once */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1513-	if (count > 1)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1514-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1515-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:1516:	task_work_add(current, &current->mce_kill_me, TWA_RESUME);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1517-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1518-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1519-/* Handle unconfigured int18 (should never happen) */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1520-static noinstr void unexpected_machine_check(struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1521-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1522-	instrumentation_begin();
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1667-			mce_severity(m, regs, &msg, true);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1668-			mce_panic("Local fatal machine check!", &err, msg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1669-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1670-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1671-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1672-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:1673:	 * Enable instrumentation around the external facilities like task_work_add()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:1674:	 * (via queue_task_work()), fixup_exception() etc. For now, that is. Fixing this
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1675-	 * properly would need a lot more involved reorganization.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1676-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1677-	instrumentation_begin();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1678-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1679-	if (taint)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1680-		add_taint(TAINT_MACHINE_CHECK, LOCKDEP_NOW_UNRELIABLE);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1685-	/* Fault was in user mode and we need to take some action */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1686-	if ((m->cs & 3) == 3) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1687-		/* If this triggers there is no way to recover. Die hard. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1688-		BUG_ON(!on_thread_stack() || !user_mode(regs));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1689-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1690-		if (!mce_usable_address(m))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:1691:			queue_task_work(&err, msg, kill_me_now);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1692-		else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:1693:			queue_task_work(&err, msg, kill_me_maybe);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1694-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1695-	} else if (m->mcgstatus & MCG_STATUS_SEAM_NR) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1696-		/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1697-		 * Saved RIP on stack makes it look like the machine check
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1698-		 * was taken in the kernel on the instruction following
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1699-		 * the entry to SEAM mode. But MCG_STATUS_SEAM_NR indicates
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1723-		if (m->kflags & MCE_IN_KERNEL_RECOV) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1724-			if (!fixup_exception(regs, X86_TRAP_MC, 0, 0))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1725-				mce_panic("Failed kernel mode recovery", &err, msg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1726-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1727-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1728-		if (m->kflags & MCE_IN_KERNEL_COPYIN)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:1729:			queue_task_work(&err, msg, kill_me_never);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1730-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1731-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1732-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1733-	/* Given it didn't panic, mark it as recoverable */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1734-	hwerr_log_error_type(HWERR_RECOV_OTHERS);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1735-
+
+===== 6. DIRECT VFS / LSM REFERENCES IN THESE FUNCTIONS =====
