@@ -1,0 +1,980 @@
+===== 1. SOCKET DIAGNOSTIC DESTROY AND RCU FLAG =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2416-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2417-	if (likely(sk->sk_net_refcnt))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2418-		sock_inuse_add(sock_net(sk), -1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2419-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2420-	if (unlikely(sk->sk_net_refcnt && sock_diag_has_destroy_listeners(sk)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2421:		sock_diag_broadcast_destroy(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2422-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2423-		sk_destruct(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2424-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2425-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2426-void sk_free(struct sock *sk)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-139-static void sock_diag_unlock_handler(const struct sock_diag_handler *handler)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-140-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-141-	module_put(handler->owner);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-142-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-143-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c:144:static void sock_diag_broadcast_destroy_work(struct work_struct *work)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-145-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-146-	struct broadcast_sk *bsk =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-147-		container_of(work, struct broadcast_sk, work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-148-	struct sock *sk = bsk->sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-149-	const struct sock_diag_handler *hndl;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-171-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-172-	sk_destruct(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-173-	kfree(bsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-174-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-175-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c:176:void sock_diag_broadcast_destroy(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-177-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-178-	/* Note, this function is often called from an interrupt context. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-179-	struct broadcast_sk *bsk =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-180-		kmalloc_obj(struct broadcast_sk, GFP_ATOMIC);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-181-	if (!bsk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-182-		return sk_destruct(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-183-	bsk->sk = sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c:184:	INIT_WORK(&bsk->work, sock_diag_broadcast_destroy_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-185-	queue_work(broadcast_wq, &bsk->work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-186-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-187-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-188-void sock_diag_register_inet_compat(const struct sock_diag_inet_compat *ptr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-189-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1880-	sk->sk_family = PF_XDP;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1881-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1882-	sk->sk_destruct = xsk_destruct;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1883-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c:1884:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1885-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1886-	xs = xdp_sk(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1887-	xs->state = XSK_READY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1888-	xs->max_tx_budget = TX_BATCH_SIZE;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2700-		rcu_assign_sk_user_data(smc->clcsock->sk, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2701-		write_unlock_bh(&smc->clcsock->sk->sk_callback_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2702-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2703-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c:2704:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2705-	sk->sk_max_ack_backlog = backlog;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2706-	sk->sk_ack_backlog = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2707-	sk->sk_state = SMC_LISTEN;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2708-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-475-	if (!sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-476-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-477-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-478-	sock_init_data(sock, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c:479:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-480-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-481-	sock->state  = SS_UNCONNECTED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-482-	sock->ops    = &pppol2tp_ops;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-483-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-821-	if (!sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-822-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-823-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-824-	sock_init_data(sock, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c:825:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-826-	sk->sk_state		= RXRPC_UNBOUND;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-827-	sk->sk_write_space	= rxrpc_write_space;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-828-	sk->sk_max_ack_backlog	= 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-829-	sk->sk_destruct		= rxrpc_sock_destructor;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-712-	llc_sap_hold(sap);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-713-	llc_sk(sk)->sap = sap;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-714-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-715-	spin_lock_bh(&sap->sk_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c:716:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-717-	sap->sk_count++;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-718-	sk_nulls_add_node_rcu(sk, laddr_hb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-719-	hlist_add_head(&llc->dev_hash_node, dev_hb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-720-	spin_unlock_bh(&sap->sk_lock);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4097-		goto unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4098-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4099-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4100-	mptcp_set_state(sk, TCP_LISTEN);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c:4101:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4102-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4103-	lock_sock(ssk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4104-	err = __inet_listen_sk(ssk, backlog);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4105-	release_sock(ssk);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1591-	if (rtnl_dereference(mrt->mroute_sk)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1592-		err = -EADDRINUSE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1593-	} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1594-		rcu_assign_pointer(mrt->mroute_sk, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c:1595:		sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1596-		atomic_inc(&net->ipv6.devconf_all->mc_forwarding);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1597-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1598-	spin_unlock(&mrt_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1599-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-261-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-262-		rs->rs_transport = trans;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-263-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-264-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c:265:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-266-	ret = rds_add_bound(rs, binding_addr, &port, scope_id);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-267-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-268-		rs->rs_transport = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-269-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-128-	isk->inet_num = ident;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-129-	if (sk_unhashed(sk)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-130-		pr_debug("was not hashed\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-131-		sk_add_node_rcu(sk, hlist);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c:132:		sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-133-		sock_prot_inuse_add(net, sk->sk_prot, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-134-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-135-	spin_unlock(&ping_table.lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-136-	return 0;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-325-			udp_sk(sk)->udp_portaddr_hash ^= snum;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-326-			goto fail_unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-327-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-328-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c:329:		sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-330-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-331-		sk_add_node_rcu(sk, &hslot->head);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-332-		hslot->count++;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-333-		sock_prot_inuse_add(sock_net(sk), sk->sk_prot, 1);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-416-	INIT_LIST_HEAD(&jsk->sk_session_queue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-417-	spin_lock_init(&jsk->filters_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-418-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-419-	/* j1939_sk_sock_destruct() depends on SOCK_RCU_FREE flag */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c:420:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-421-	sk->sk_destruct = j1939_sk_sock_destruct;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-422-	sk->sk_protocol = CAN_J1939;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-423-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-424-	return 0;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-96-	hlist = &h->ht[raw_hashfunc(sock_net(sk), inet_sk(sk)->inet_num)];
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-97-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-98-	spin_lock(&h->lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-99-	sk_add_node_rcu(sk, hlist);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c:100:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-101-	spin_unlock(&h->lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-102-	sock_prot_inuse_add(sock_net(sk), sk->sk_prot, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-103-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-104-	return 0;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-741-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-742-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-743-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-744-	/* Bind lookup runs under RCU, remain live during that. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c:745:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-746-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-747-	sk_add_node_rcu(sk, &net->mctp.binds[hash]);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-748-	rc = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-749-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-801-		err = inet_reuseport_add_sock(sk, ilb2);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-802-		if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-803-			goto unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-804-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c:805:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-806-	if (IS_ENABLED(CONFIG_IPV6) && sk->sk_reuseport &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-807-		sk->sk_family == AF_INET6)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-808-		__sk_nulls_add_node_tail_rcu(sk, &ilb2->nulls_head);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-809-	else
+2311-			sk->sk_bypass_prot_mem = 1;
+2312-
+2313-		sk->sk_kern_sock = kern;
+2314-		sock_lock_init(sk);
+2315-
+2316:		sk->sk_net_refcnt = kern ? 0 : 1;
+2317:		if (likely(sk->sk_net_refcnt)) {
+2318-			get_net_track(net, &sk->ns_tracker, priority);
+2319-			sock_inuse_add(net, 1);
+2320-		} else {
+2321-			net_passive_inc(net);
+2322-			__netns_tracker_alloc(net, &sk->ns_tracker,
+--
+2373-
+2374-	/* We do not need to acquire sk->sk_peer_lock, we are the last user. */
+2375-	put_cred(sk->sk_peer_cred);
+2376-	put_pid(sk->sk_peer_pid);
+2377-
+2378:	if (likely(sk->sk_net_refcnt)) {
+2379-		put_net_track(net, &sk->ns_tracker);
+2380-	} else {
+2381-		__netns_tracker_free(net, &sk->ns_tracker, false);
+2382-		net_passive_dec(net);
+2383-	}
+2384-	sk_prot_free(sk->sk_prot_creator, sk);
+2385-}
+2386-
+2387:void sk_net_refcnt_upgrade(struct sock *sk)
+2388-{
+2389-	struct net *net = sock_net(sk);
+2390-
+2391:	WARN_ON_ONCE(sk->sk_net_refcnt);
+2392-	__netns_tracker_free(net, &sk->ns_tracker, false);
+2393-	net_passive_dec(net);
+2394:	sk->sk_net_refcnt = 1;
+2395-	get_net_track(net, &sk->ns_tracker, GFP_KERNEL);
+2396-	sock_inuse_add(net, 1);
+2397-}
+2398:EXPORT_SYMBOL_GPL(sk_net_refcnt_upgrade);
+2399-
+2400-void sk_destruct(struct sock *sk)
+2401-{
+2402-	bool use_call_rcu = sock_flag(sk, SOCK_RCU_FREE);
+2403-
+--
+2412-		__sk_destruct(&sk->sk_rcu);
+2413-}
+2414-
+2415-static void __sk_free(struct sock *sk)
+2416-{
+2417:	if (likely(sk->sk_net_refcnt))
+2418-		sock_inuse_add(sock_net(sk), -1);
+2419-
+2420:	if (unlikely(sk->sk_net_refcnt && sock_diag_has_destroy_listeners(sk)))
+2421-		sock_diag_broadcast_destroy(sk);
+2422-	else
+2423-		sk_destruct(sk);
+2424-}
+2425-
+--
+2485-	sock_copy(newsk, sk);
+2486-
+2487-	newsk->sk_prot_creator = prot;
+2488-
+2489-	/* SANITY */
+2490:	if (likely(newsk->sk_net_refcnt)) {
+2491-		get_net_track(sock_net(newsk), &newsk->ns_tracker, priority);
+2492-		sock_inuse_add(sock_net(newsk), 1);
+2493-	} else {
+2494-		/* Kernel sockets are not elevating the struct net refcount.
+2495-		 * Instead, use a tracker to more easily detect if a layer
+
+===== 2. CGROUP CSS FINAL FREE CHAIN =====
+		.seq_show = cgroup_pressure_show,
+		.write = cgroup_pressure_write,
+	},
+#endif /* CONFIG_PSI */
+	{ }	/* terminate */
+};
+
+/*
+ * css destruction is four-stage process.
+ *
+ * 1. Destruction starts.  Killing of the percpu_ref is initiated.
+ *    Implemented in kill_css().
+ *
+ * 2. When the percpu_ref is confirmed to be visible as killed on all CPUs
+ *    and thus css_tryget_online() is guaranteed to fail, the css can be
+ *    offlined by invoking offline_css().  After offlining, the base ref is
+ *    put.  Implemented in css_killed_work_fn().
+ *
+ * 3. When the percpu_ref reaches zero, the only possible remaining
+ *    accessors are inside RCU read sections.  css_release() schedules the
+ *    RCU callback.
+ *
+ * 4. After the grace period, the css can be freed.  Implemented in
+ *    css_free_rwork_fn().
+ *
+ * It is actually hairier because both step 2 and 4 require process context
+ * and thus involve punting to css->destroy_work adding two additional
+ * steps to the already complex sequence.
+ */
+static void css_free_rwork_fn(struct work_struct *work)
+{
+	struct cgroup_subsys_state *css = container_of(to_rcu_work(work),
+				struct cgroup_subsys_state, destroy_rwork);
+	struct cgroup_subsys *ss = css->ss;
+	struct cgroup *cgrp = css->cgroup;
+
+	percpu_ref_exit(&css->refcnt);
+	css_rstat_exit(css);
+
+	if (!css_is_self(css)) {
+		/* css free path */
+		struct cgroup_subsys_state *parent = css->parent;
+		int id = css->id;
+
+		ss->css_free(css);
+		cgroup_idr_remove(&ss->css_idr, id);
+		cgroup_put(cgrp);
+
+		if (parent)
+			css_put(parent);
+	} else {
+		/* cgroup free path */
+		atomic_dec(&cgrp->root->nr_cgrps);
+		if (!cgroup_on_dfl(cgrp))
+			cgroup1_pidlist_destroy_all(cgrp);
+		cancel_work_sync(&cgrp->release_agent_work);
+		bpf_cgrp_storage_free(cgrp);
+
+		if (cgroup_parent(cgrp)) {
+			/*
+			 * We get a ref to the parent, and put the ref when
+			 * this cgroup is being freed, so it's guaranteed
+			 * that the parent won't be destroyed before its
+			 * children.
+			 */
+			cgroup_put(cgroup_parent(cgrp));
+			kernfs_put(cgrp->kn);
+			psi_cgroup_free(cgrp);
+			kfree(cgrp);
+		} else {
+			/*
+			 * This is root cgroup's refcnt reaching zero,
+			 * which indicates that the root should be
+			 * released.
+			 */
+			cgroup_destroy_root(cgrp->root);
+		}
+	}
+}
+
+static void css_release_work_fn(struct work_struct *work)
+{
+	struct cgroup_subsys_state *css =
+		container_of(work, struct cgroup_subsys_state, destroy_work);
+	struct cgroup_subsys *ss = css->ss;
+	struct cgroup *cgrp = css->cgroup;
+
+	cgroup_lock();
+
+	css->flags |= CSS_RELEASED;
+	list_del_rcu(&css->sibling);
+
+	if (!css_is_self(css)) {
+		struct cgroup *parent_cgrp;
+
+		css_rstat_flush(css);
+
+		cgroup_idr_replace(&ss->css_idr, NULL, css->id);
+		if (ss->css_released)
+			ss->css_released(css);
+
+		cgrp->nr_dying_subsys[ss->id]--;
+		/*
+		 * When a css is released and ready to be freed, its
+		 * nr_descendants must be zero. However, the corresponding
+		 * cgrp->nr_dying_subsys[ss->id] may not be 0 if a subsystem
+		 * is activated and deactivated multiple times with one or
+		 * more of its previous activation leaving behind dying csses.
+		 */
+		WARN_ON_ONCE(css->nr_descendants);
+		parent_cgrp = cgroup_parent(cgrp);
+		while (parent_cgrp) {
+			parent_cgrp->nr_dying_subsys[ss->id]--;
+			parent_cgrp = cgroup_parent(parent_cgrp);
+		}
+	} else {
+		struct cgroup *tcgrp;
+
+		/* cgroup release path */
+		TRACE_CGROUP_PATH(release, cgrp);
+
+		css_rstat_flush(&cgrp->self);
+
+		spin_lock_irq(&css_set_lock);
+		for (tcgrp = cgroup_parent(cgrp); tcgrp;
+		     tcgrp = cgroup_parent(tcgrp))
+			tcgrp->nr_dying_descendants--;
+		spin_unlock_irq(&css_set_lock);
+
+		/*
+		 * There are two control paths which try to determine
+		 * cgroup from dentry without going through kernfs -
+		 * cgroupstats_build() and css_tryget_online_from_dir().
+		 * Those are supported by RCU protecting clearing of
+		 * cgrp->kn->priv backpointer.
+		 */
+		if (cgrp->kn)
+			RCU_INIT_POINTER(*(void __rcu __force **)&cgrp->kn->priv,
+					 NULL);
+	}
+
+	cgroup_unlock();
+
+	INIT_RCU_WORK(&css->destroy_rwork, css_free_rwork_fn);
+	queue_rcu_work(cgroup_free_wq, &css->destroy_rwork);
+}
+
+static void css_release(struct percpu_ref *ref)
+{
+	struct cgroup_subsys_state *css =
+		container_of(ref, struct cgroup_subsys_state, refcnt);
+
+	INIT_WORK(&css->destroy_work, css_release_work_fn);
+	queue_work(cgroup_release_wq, &css->destroy_work);
+}
+
+static void init_and_link_css(struct cgroup_subsys_state *css,
+			      struct cgroup_subsys *ss, struct cgroup *cgrp)
+{
+	lockdep_assert_held(&cgroup_mutex);
+
+5565- *    offlined by invoking offline_css().  After offlining, the base ref is
+5566- *    put.  Implemented in css_killed_work_fn().
+5567- *
+5568- * 3. When the percpu_ref reaches zero, the only possible remaining
+5569- *    accessors are inside RCU read sections.  css_release() schedules the
+5570- *    RCU callback.
+5571- *
+5572- * 4. After the grace period, the css can be freed.  Implemented in
+5573: *    css_free_rwork_fn().
+5574- *
+5575- * It is actually hairier because both step 2 and 4 require process context
+5576- * and thus involve punting to css->destroy_work adding two additional
+5577- * steps to the already complex sequence.
+5578- */
+5579:static void css_free_rwork_fn(struct work_struct *work)
+5580-{
+5581-	struct cgroup_subsys_state *css = container_of(to_rcu_work(work),
+5582-				struct cgroup_subsys_state, destroy_rwork);
+5583-	struct cgroup_subsys *ss = css->ss;
+5584-	struct cgroup *cgrp = css->cgroup;
+5585-
+5586-	percpu_ref_exit(&css->refcnt);
+5587-	css_rstat_exit(css);
+--
+5685-		 */
+5686-		if (cgrp->kn)
+5687-			RCU_INIT_POINTER(*(void __rcu __force **)&cgrp->kn->priv,
+5688-					 NULL);
+5689-	}
+5690-
+5691-	cgroup_unlock();
+5692-
+5693:	INIT_RCU_WORK(&css->destroy_rwork, css_free_rwork_fn);
+5694-	queue_rcu_work(cgroup_free_wq, &css->destroy_rwork);
+5695-}
+5696-
+5697-static void css_release(struct percpu_ref *ref)
+5698-{
+5699-	struct cgroup_subsys_state *css =
+5700-		container_of(ref, struct cgroup_subsys_state, refcnt);
+5701-
+--
+5767-	css->flags &= ~CSS_ONLINE;
+5768-	RCU_INIT_POINTER(css->cgroup->subsys[ss->id], NULL);
+5769-
+5770-	wake_up_all(&css->cgroup->offline_waitq);
+5771-
+5772-	css->cgroup->nr_dying_subsys[ss->id]++;
+5773-	/*
+5774-	 * Parent css and cgroup cannot be freed until after the freeing
+5775:	 * of child css, see css_free_rwork_fn().
+5776-	 */
+5777-	while ((css = css->parent)) {
+5778-		css->nr_descendants--;
+5779-		css->cgroup->nr_dying_subsys[ss->id]++;
+5780-	}
+5781-}
+5782-
+5783-/**
+--
+5828-	if (err)
+5829-		goto err_list_del;
+5830-
+5831-	return css;
+5832-
+5833-err_list_del:
+5834-	list_del_rcu(&css->sibling);
+5835-err_free_css:
+5836:	INIT_RCU_WORK(&css->destroy_rwork, css_free_rwork_fn);
+5837-	queue_rcu_work(cgroup_free_wq, &css->destroy_rwork);
+5838-	return ERR_PTR(err);
+5839-}
+5840-
+5841-/*
+5842- * The returned cgroup is fully initialized including its control mask, but
+5843- * it doesn't have the control mask applied.
+5844- */
+--
+6011-
+6012-	cgrp = cgroup_create(parent, name, mode);
+6013-	if (IS_ERR(cgrp)) {
+6014-		ret = PTR_ERR(cgrp);
+6015-		goto out_unlock;
+6016-	}
+6017-
+6018-	/*
+6019:	 * This extra ref will be put in css_free_rwork_fn() and guarantees
+6020-	 * that @cgrp->kn is always accessible.
+6021-	 */
+6022-	kernfs_get(cgrp->kn);
+6023-
+6024-	ret = css_populate_dir(&cgrp->self);
+6025-	if (ret)
+6026-		goto out_destroy;
+6027-
+5593-
+5594-		ss->css_free(css);
+5595-		cgroup_idr_remove(&ss->css_idr, id);
+5596-		cgroup_put(cgrp);
+5597-
+5598-		if (parent)
+5599-			css_put(parent);
+5600-	} else {
+5601:		/* cgroup free path */
+5602-		atomic_dec(&cgrp->root->nr_cgrps);
+5603-		if (!cgroup_on_dfl(cgrp))
+5604-			cgroup1_pidlist_destroy_all(cgrp);
+5605-		cancel_work_sync(&cgrp->release_agent_work);
+5606-		bpf_cgrp_storage_free(cgrp);
+5607-
+5608-		if (cgroup_parent(cgrp)) {
+5609-			/*
+1684-	else
+1685-		cgrp = kn_priv(kn);
+1686-
+1687-	cgroup_unlock();
+1688-
+1689-	kernfs_unbreak_active_protection(kn);
+1690:	cgroup_put(cgrp);
+1691-}
+1692-
+1693-/**
+1694- * cgroup_kn_lock_live - locking helper for cgroup kernfs methods
+1695- * @kn: the kernfs_node being serviced
+1696- * @drain_offline: perform offline draining on the cgroup
+--
+4006-
+4007-	cgroup_get(cgrp);
+4008-	cgroup_kn_unlock(of->kn);
+4009-
+4010-	/* Allow only one trigger per file descriptor */
+4011-	if (ctx->psi.trigger) {
+4012:		cgroup_put(cgrp);
+4013-		return -EBUSY;
+4014-	}
+4015-
+4016-	psi = cgroup_psi(cgrp);
+4017-	new = psi_trigger_create(psi, buf, res, of->file, of);
+4018-	if (IS_ERR(new)) {
+4019:		cgroup_put(cgrp);
+4020-		return PTR_ERR(new);
+4021-	}
+4022-
+4023-	smp_store_release(&ctx->psi.trigger, new);
+4024:	cgroup_put(cgrp);
+4025-
+4026-	return nbytes;
+4027-}
+4028-
+4029-static ssize_t cgroup_io_pressure_write(struct kernfs_open_file *of,
+4030-					  char *buf, size_t nbytes,
+--
+5590-		/* css free path */
+5591-		struct cgroup_subsys_state *parent = css->parent;
+5592-		int id = css->id;
+5593-
+5594-		ss->css_free(css);
+5595-		cgroup_idr_remove(&ss->css_idr, id);
+5596:		cgroup_put(cgrp);
+5597-
+5598-		if (parent)
+5599-			css_put(parent);
+5600-	} else {
+5601-		/* cgroup free path */
+5602-		atomic_dec(&cgrp->root->nr_cgrps);
+--
+6607-	cgrp = __cgroup_get_from_id(id);
+6608-	if (IS_ERR(cgrp))
+6609-		return cgrp;
+6610-
+6611-	root_cgrp = current_cgns_cgroup_dfl();
+6612-	if (!cgroup_is_descendant(cgrp, root_cgrp)) {
+6613:		cgroup_put(cgrp);
+6614-		return ERR_PTR(-ENOENT);
+6615-	}
+6616-
+6617-	return cgrp;
+6618-}
+6619-EXPORT_SYMBOL_GPL(cgroup_get_from_id);
+--
+6740-	struct cgroup *cgrp = cgroup_v1v2_get_from_file(f);
+6741-
+6742-	if (IS_ERR(cgrp))
+6743-		return ERR_CAST(cgrp);
+6744-
+6745-	if (!cgroup_on_dfl(cgrp)) {
+6746:		cgroup_put(cgrp);
+6747-		return ERR_PTR(-EBADF);
+6748-	}
+6749-
+6750-	return cgrp;
+6751-}
+6752-
+--
+6882-		kargs->cset = NULL;
+6883-	}
+6884-
+6885-	if (kargs->flags & CLONE_INTO_CGROUP) {
+6886-		cgroup_unlock();
+6887-		if (cgrp) {
+6888:			cgroup_put(cgrp);
+6889-			kargs->cgrp = NULL;
+6890-		}
+6891-	}
+6892-}
+6893-
+6894-/**
+--
+7347-	struct cgroup *cgrp = cgroup_v1v2_get_from_fd(fd);
+7348-
+7349-	if (IS_ERR(cgrp))
+7350-		return ERR_CAST(cgrp);
+7351-
+7352-	if (!cgroup_on_dfl(cgrp)) {
+7353:		cgroup_put(cgrp);
+7354-		return ERR_PTR(-EBADF);
+7355-	}
+7356-	return cgrp;
+7357-}
+7358-EXPORT_SYMBOL_GPL(cgroup_get_from_fd);
+7359-
+--
+7448-
+7449-void cgroup_sk_free(struct sock_cgroup_data *skcd)
+7450-{
+7451-	struct cgroup *cgrp = sock_cgroup_ptr(skcd);
+7452-
+7453-	cgroup_bpf_put(cgrp);
+7454:	cgroup_put(cgrp);
+7455-}
+7456-
+7457-#endif	/* CONFIG_SOCK_CGROUP_DATA */
+7458-
+7459-#ifdef CONFIG_SYSFS
+7460-static ssize_t show_delegatable_files(struct cftype *files, char *buf,
+
+===== 3. INODE DIRECT DESTROY AND LSM CLEANUP =====
+
+/**
+ *	alloc_inode 	- obtain an inode
+ *	@sb: superblock
+ *
+ *	Allocates a new inode for given superblock.
+ *	Inode wont be chained in superblock s_inodes list
+ *	This means :
+ *	- fs can't be unmount
+ *	- quotas, fsnotify, writeback can't work
+ */
+struct inode *alloc_inode(struct super_block *sb)
+{
+	const struct super_operations *ops = sb->s_op;
+	struct inode *inode;
+
+	if (ops->alloc_inode)
+		inode = ops->alloc_inode(sb);
+	else
+		inode = alloc_inode_sb(sb, inode_cachep, GFP_KERNEL);
+
+	if (!inode)
+		return NULL;
+
+	if (unlikely(inode_init_always(sb, inode))) {
+		if (ops->destroy_inode) {
+			ops->destroy_inode(inode);
+			if (!ops->free_inode)
+				return NULL;
+		}
+		inode->free_inode = ops->free_inode;
+		i_callback(&inode->i_rcu);
+		return NULL;
+	}
+
+	return inode;
+}
+
+void __destroy_inode(struct inode *inode)
+{
+	BUG_ON(inode_has_buffers(inode));
+	inode_detach_wb(inode);
+	security_inode_free(inode);
+	fsnotify_inode_delete(inode);
+	locks_free_lock_context(inode);
+	if (!inode->i_nlink) {
+		WARN_ON(atomic_long_read(&inode->i_sb->s_remove_count) == 0);
+		atomic_long_dec(&inode->i_sb->s_remove_count);
+	}
+
+#ifdef CONFIG_FS_POSIX_ACL
+	if (inode->i_acl && !is_uncached_acl(inode->i_acl))
+		posix_acl_release(inode->i_acl);
+	if (inode->i_default_acl && !is_uncached_acl(inode->i_default_acl))
+		posix_acl_release(inode->i_default_acl);
+#endif
+	this_cpu_dec(nr_inodes);
+}
+EXPORT_SYMBOL(__destroy_inode);
+
+static void destroy_inode(struct inode *inode)
+{
+	const struct super_operations *ops = inode->i_sb->s_op;
+
+	BUG_ON(!list_empty(&inode->i_lru));
+	__destroy_inode(inode);
+	if (ops->destroy_inode) {
+		ops->destroy_inode(inode);
+		if (!ops->free_inode)
+			return;
+	}
+	inode->free_inode = ops->free_inode;
+	call_rcu(&inode->i_rcu, i_callback);
+}
+
+/**
+ * drop_nlink - directly drop an inode's link count
+ * @inode: inode
+ *
+ * This is a low-level filesystem helper to replace any
+ * direct filesystem manipulation of i_nlink.  In cases
+	inode_io_list_del(inode);
+	inode_sb_list_del(inode);
+
+	spin_lock(&inode->i_lock);
+	inode_wait_for_lru_isolating(inode);
+
+	/*
+	 * Wait for flusher thread to be done with the inode so that filesystem
+	 * does not start destroying it while writeback is still running. Since
+	 * the inode has I_FREEING set, flusher thread won't start new work on
+	 * the inode.  We just have to wait for running writeback to finish.
+	 */
+	inode_wait_for_writeback(inode);
+	spin_unlock(&inode->i_lock);
+
+	if (op->evict_inode) {
+		op->evict_inode(inode);
+	} else {
+		truncate_inode_pages_final(&inode->i_data);
+		clear_inode(inode);
+	}
+	if (S_ISCHR(inode->i_mode) && inode->i_cdev)
+		cd_forget(inode);
+
+	remove_inode_hash(inode);
+
+	/*
+	 * Wake up waiters in __wait_on_freeing_inode().
+	 *
+	 * It is an invariant that any thread we need to wake up is already
+	 * accounted for before remove_inode_hash() acquires ->i_lock -- both
+	 * sides take the lock and sleep is aborted if the inode is found
+	 * unhashed. Thus either the sleeper wins and goes off CPU, or removal
+	 * wins and the sleeper aborts after testing with the lock.
+	 *
+	 * This also means we don't need any fences for the call below.
+	 */
+	inode_wake_up_bit(inode, __I_NEW);
+	BUG_ON(inode_state_read_once(inode) != (I_FREEING | I_CLEAR));
+
+	destroy_inode(inode);
+}
+
+/*
+ * dispose_list - dispose of the contents of a local list
+ * @head: the head of the list to free
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-364-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-365-	return inode;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-366-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-367-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-368-void __destroy_inode(struct inode *inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-369-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-370-	BUG_ON(inode_has_buffers(inode));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-371-	inode_detach_wb(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c:372:	security_inode_free(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-373-	fsnotify_inode_delete(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-374-	locks_free_lock_context(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-375-	if (!inode->i_nlink) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-376-		WARN_ON(atomic_long_read(&inode->i_sb->s_remove_count) == 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-377-		atomic_long_dec(&inode->i_sb->s_remove_count);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-378-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-379-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-380-#ifdef CONFIG_FS_POSIX_ACL
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1188-int security_inode_alloc(struct inode *inode, gfp_t gfp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1189-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1190-	int rc = lsm_inode_alloc(inode, gfp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1191-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1192-	if (unlikely(rc))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1193-		return rc;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1194-	rc = call_int_hook(inode_alloc_security, inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1195-	if (unlikely(rc))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c:1196:		security_inode_free(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1197-	return rc;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1198-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1199-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1200-static void inode_free_by_rcu(struct rcu_head *head)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1201-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1202-	/* The rcu head is at the start of the inode blob */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1203-	call_void_hook(inode_free_security_rcu, head);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1204-	kmem_cache_free(lsm_inode_cache, head);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1205-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1206-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1207-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c:1208: * security_inode_free() - Free an inode's LSM blob
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1209- * @inode: the inode
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1210- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1211- * Release any LSM resources associated with @inode, although due to the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1212- * inode's RCU protections it is possible that the resources will not be
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1213- * fully released until after the current RCU grace period has elapsed.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1214- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1215- * It is important for LSMs to note that despite being present in a call to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c:1216: * security_inode_free(), @inode may still be referenced in a VFS path walk
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1217- * and calls to security_inode_permission() may be made during, or after,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c:1218: * a call to security_inode_free().  For this reason the inode->i_security
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1219- * field is released via a call_rcu() callback and any LSMs which need to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1220- * retain inode state for use in security_inode_permission() should only
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1221- * release that state in the inode_free_security_rcu() LSM hook callback.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1222- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c:1223:void security_inode_free(struct inode *inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1224-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1225-	call_void_hook(inode_free_security, inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1226-	if (!inode->i_security)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1227-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1228-	call_rcu((struct rcu_head *)inode->i_security, inode_free_by_rcu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1229-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1230-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1231-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-9-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-10-static struct security_hook_list bpf_lsm_hooks[] __ro_after_init = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-11-	#define LSM_HOOK(RET, DEFAULT, NAME, ...) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-12-	LSM_HOOK_INIT(NAME, bpf_lsm_##NAME),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-13-	#include <linux/lsm_hook_defs.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-14-	#undef LSM_HOOK
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c:15:	LSM_HOOK_INIT(inode_free_security, bpf_inode_storage_free),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-16-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-17-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-18-static const struct lsm_id bpf_lsmid = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-19-	.name = "bpf",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-20-	.id = LSM_ID_BPF,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/bpf/hooks.c-21-};
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/integrity/ima/ima_main.c-1291-#ifdef CONFIG_IMA_MEASURE_ASYMMETRIC_KEYS
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/integrity/ima/ima_main.c-1292-	LSM_HOOK_INIT(key_post_create_or_update, ima_post_key_create_or_update),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/integrity/ima/ima_main.c-1293-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/integrity/ima/ima_main.c-1294-#ifdef CONFIG_INTEGRITY_ASYMMETRIC_KEYS
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/integrity/ima/ima_main.c-1295-	LSM_HOOK_INIT(kernel_module_request, ima_kernel_module_request),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/integrity/ima/ima_main.c-1296-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/integrity/ima/ima_main.c:1297:	LSM_HOOK_INIT(inode_free_security_rcu, ima_inode_free_rcu),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/integrity/ima/ima_main.c-1298-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/integrity/ima/ima_main.c-1299-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/integrity/ima/ima_main.c-1300-static const struct lsm_id ima_lsmid = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/integrity/ima/ima_main.c-1301-	.name = "ima",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/integrity/ima/ima_main.c-1302-	.id = LSM_ID_IMA,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/integrity/ima/ima_main.c-1303-};
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1197-	return rc;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1198-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1199-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1200-static void inode_free_by_rcu(struct rcu_head *head)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1201-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1202-	/* The rcu head is at the start of the inode blob */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c:1203:	call_void_hook(inode_free_security_rcu, head);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1204-	kmem_cache_free(lsm_inode_cache, head);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1205-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1206-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1207-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1208- * security_inode_free() - Free an inode's LSM blob
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1209- * @inode: the inode
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1215- * It is important for LSMs to note that despite being present in a call to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1216- * security_inode_free(), @inode may still be referenced in a VFS path walk
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1217- * and calls to security_inode_permission() may be made during, or after,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1218- * a call to security_inode_free().  For this reason the inode->i_security
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1219- * field is released via a call_rcu() callback and any LSMs which need to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1220- * retain inode state for use in security_inode_permission() should only
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c:1221: * release that state in the inode_free_security_rcu() LSM hook callback.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1222- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1223-void security_inode_free(struct inode *inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1224-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c:1225:	call_void_hook(inode_free_security, inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1226-	if (!inode->i_security)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1227-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1228-	call_rcu((struct rcu_head *)inode->i_security, inode_free_by_rcu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1229-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1230-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/security.c-1231-/**
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-350-	if (data_race(likely(isec->initialized == LABEL_INITIALIZED)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-351-		return isec;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-352-	__inode_security_revalidate(inode, dentry, true);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-353-	return isec;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-354-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-355-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c:356:static void inode_free_security(struct inode *inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-357-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-358-	struct inode_security_struct *isec = selinux_inode(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-359-	struct superblock_security_struct *sbsec;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-360-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-361-	if (!isec)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-362-		return;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-2885-	isec->task_sid = sid;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-2886-	isec->initialized = LABEL_INVALID;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-2887-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-2888-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-2889-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-2890-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c:2891:static void selinux_inode_free_security(struct inode *inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-2892-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c:2893:	inode_free_security(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-2894-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-2895-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-2896-static int selinux_dentry_init_security(struct dentry *dentry, int mode,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-2897-					const struct qstr *name,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-2898-					const char **xattr_name,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-2899-					struct lsm_context *cp)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-7456-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-7457-	LSM_HOOK_INIT(move_mount, selinux_move_mount),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-7458-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-7459-	LSM_HOOK_INIT(dentry_init_security, selinux_dentry_init_security),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-7460-	LSM_HOOK_INIT(dentry_create_files_as, selinux_dentry_create_files_as),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-7461-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c:7462:	LSM_HOOK_INIT(inode_free_security, selinux_inode_free_security),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-7463-	LSM_HOOK_INIT(inode_init_security, selinux_inode_init_security),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-7464-	LSM_HOOK_INIT(inode_init_security_anon, selinux_inode_init_security_anon),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-7465-	LSM_HOOK_INIT(inode_create, selinux_inode_create),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-7466-	LSM_HOOK_INIT(inode_link, selinux_inode_link),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-7467-	LSM_HOOK_INIT(inode_unlink, selinux_inode_unlink),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/selinux/hooks.c-7468-	LSM_HOOK_INIT(inode_symlink, selinux_inode_symlink),
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1245-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1246-	return -EXDEV;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1247-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1248-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1249-/* Inode hooks */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1250-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c:1251:static void hook_inode_free_security_rcu(void *inode_security)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1252-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1253-	struct landlock_inode_security *inode_sec;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1254-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1255-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1256-	 * All inodes must already have been untied from their object by
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1257-	 * release_inode() or hook_sb_delete().
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1818-static void hook_file_free_security(struct file *file)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1819-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1820-	landlock_put_ruleset_deferred(landlock_file(file)->fown_subject.domain);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1821-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1822-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1823-static struct security_hook_list landlock_hooks[] __ro_after_init = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c:1824:	LSM_HOOK_INIT(inode_free_security_rcu, hook_inode_free_security_rcu),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1825-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1826-	LSM_HOOK_INIT(sb_delete, hook_sb_delete),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1827-	LSM_HOOK_INIT(sb_mount, hook_sb_mount),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1828-	LSM_HOOK_INIT(move_mount, hook_move_mount),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1829-	LSM_HOOK_INIT(sb_umount, hook_sb_umount),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/security/landlock/fs.c-1830-	LSM_HOOK_INIT(sb_remount, hook_sb_remount),
+
+===== 4. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
