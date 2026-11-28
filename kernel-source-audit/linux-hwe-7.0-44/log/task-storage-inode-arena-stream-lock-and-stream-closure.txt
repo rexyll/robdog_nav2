@@ -1,0 +1,792 @@
+===== 1. STREAM STAGE INIT / FREE / PRINTK =====
+
+void bpf_prog_stream_init(struct bpf_prog *prog)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(prog->aux->stream); i++) {
+		atomic_set(&prog->aux->stream[i].capacity, 0);
+		init_llist_head(&prog->aux->stream[i].log);
+		mutex_init(&prog->aux->stream[i].lock);
+		prog->aux->stream[i].backlog_head = NULL;
+		prog->aux->stream[i].backlog_tail = NULL;
+	}
+}
+
+void bpf_prog_stream_free(struct bpf_prog *prog)
+{
+	struct llist_node *list;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(prog->aux->stream); i++) {
+		list = llist_del_all(&prog->aux->stream[i].log);
+		bpf_stream_free_list(list);
+		bpf_stream_free_list(prog->aux->stream[i].backlog_head);
+	}
+}
+
+void bpf_stream_stage_init(struct bpf_stream_stage *ss)
+{
+	init_llist_head(&ss->log);
+	ss->len = 0;
+}
+
+void bpf_stream_stage_free(struct bpf_stream_stage *ss)
+{
+	struct llist_node *node;
+
+	node = llist_del_all(&ss->log);
+	bpf_stream_free_list(node);
+}
+
+int bpf_stream_stage_printk(struct bpf_stream_stage *ss, const char *fmt, ...)
+{
+	struct bpf_bprintf_buffers *buf;
+	va_list args;
+	int ret;
+
+	if (bpf_try_get_buffers(&buf))
+		return -EBUSY;
+
+	va_start(args, fmt);
+	ret = vsnprintf(buf->buf, ARRAY_SIZE(buf->buf), fmt, args);
+	va_end(args);
+	ss->len += ret;
+	/* Exclude NULL byte during push. */
+	ret = __bpf_stream_push_str(&ss->log, buf->buf, ret);
+	bpf_put_buffers();
+	return ret;
+}
+
+
+===== 2. STREAM STAGE COMMIT =====
+int bpf_stream_stage_commit(struct bpf_stream_stage *ss, struct bpf_prog *prog,
+			    enum bpf_stream_id stream_id)
+{
+	struct llist_node *list, *head, *tail;
+	struct bpf_stream *stream;
+	int ret;
+
+	stream = bpf_stream_get(stream_id, prog->aux);
+	if (!stream)
+		return -EINVAL;
+
+	ret = bpf_stream_consume_capacity(stream, ss->len);
+	if (ret)
+		return ret;
+
+	list = llist_del_all(&ss->log);
+	head = tail = list;
+
+	if (!list)
+		return 0;
+	while (llist_next(list)) {
+		tail = llist_next(list);
+		list = tail;
+	}
+	llist_add_batch(head, tail, &stream->log);
+	return 0;
+}
+
+
+===== 3. STREAM FREE LIST IMPLEMENTATION =====
+34-	if (!elem)
+35-		return NULL;
+36-
+37-	bpf_stream_elem_init(elem, len);
+38-
+39-	return elem;
+40-}
+41-
+42:static int __bpf_stream_push_str(struct llist_head *log, const char *str, int len)
+43-{
+44-	struct bpf_stream_elem *elem = NULL;
+45-
+46-	/*
+47-	 * Allocate a bpf_prog_stream_elem and push it to the bpf_prog_stream
+48-	 * log, elements will be popped at once and reversed to print the log.
+49-	 */
+50-	elem = bpf_stream_elem_alloc(len);
+--
+74-
+75-	atomic_sub(len, &stream->capacity);
+76-}
+77-
+78-static int bpf_stream_push_str(struct bpf_stream *stream, const char *str, int len)
+79-{
+80-	int ret = bpf_stream_consume_capacity(stream, len);
+81-
+82:	return ret ?: __bpf_stream_push_str(&stream->log, str, len);
+83-}
+84-
+85-static struct bpf_stream *bpf_stream_get(enum bpf_stream_id stream_id, struct bpf_prog_aux *aux)
+86-{
+87-	if (stream_id != BPF_STDOUT && stream_id != BPF_STDERR)
+88-		return NULL;
+89-	return &aux->stream[stream_id - 1];
+90-}
+91-
+92-static void bpf_stream_free_elem(struct bpf_stream_elem *elem)
+93-{
+94-	kfree_nolock(elem);
+95-}
+96-
+97:static void bpf_stream_free_list(struct llist_node *list)
+98-{
+99-	struct bpf_stream_elem *elem, *tmp;
+100-
+101-	llist_for_each_entry_safe(elem, tmp, list, node)
+102-		bpf_stream_free_elem(elem);
+103-}
+104-
+105-static struct llist_node *bpf_stream_backlog_peek(struct bpf_stream *stream)
+--
+283-
+284-void bpf_prog_stream_free(struct bpf_prog *prog)
+285-{
+286-	struct llist_node *list;
+287-	int i;
+288-
+289-	for (i = 0; i < ARRAY_SIZE(prog->aux->stream); i++) {
+290-		list = llist_del_all(&prog->aux->stream[i].log);
+291:		bpf_stream_free_list(list);
+292:		bpf_stream_free_list(prog->aux->stream[i].backlog_head);
+293-	}
+294-}
+295-
+296-void bpf_stream_stage_init(struct bpf_stream_stage *ss)
+297-{
+298-	init_llist_head(&ss->log);
+299-	ss->len = 0;
+300-}
+301-
+302-void bpf_stream_stage_free(struct bpf_stream_stage *ss)
+303-{
+304-	struct llist_node *node;
+305-
+306-	node = llist_del_all(&ss->log);
+307:	bpf_stream_free_list(node);
+308-}
+309-
+310-int bpf_stream_stage_printk(struct bpf_stream_stage *ss, const char *fmt, ...)
+311-{
+312-	struct bpf_bprintf_buffers *buf;
+313-	va_list args;
+314-	int ret;
+315-
+316-	if (bpf_try_get_buffers(&buf))
+317-		return -EBUSY;
+318-
+319-	va_start(args, fmt);
+320-	ret = vsnprintf(buf->buf, ARRAY_SIZE(buf->buf), fmt, args);
+321-	va_end(args);
+322-	ss->len += ret;
+323-	/* Exclude NULL byte during push. */
+324:	ret = __bpf_stream_push_str(&ss->log, buf->buf, ret);
+325-	bpf_put_buffers();
+326-	return ret;
+327-}
+328-
+329-int bpf_stream_stage_commit(struct bpf_stream_stage *ss, struct bpf_prog *prog,
+330-			    enum bpf_stream_id stream_id)
+331-{
+332-	struct llist_node *list, *head, *tail;
+
+===== 4. LOCAL TRYLOCK DEFINITIONS =====
+rg: regex parse error:
+    (?:#define local_trylock|local_trylock\\()
+    ^
+error: unclosed group
+
+===== 5. LOCAL LOCK IMPLEMENTATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-16-	struct lockdep_map	dep_map;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-17-	struct task_struct	*owner;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-18-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-19-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-20-typedef struct local_lock local_lock_t;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-21-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:22:/* local_trylock() and local_trylock_irqsave() only work with local_trylock_t */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-23-context_lock_struct(local_trylock) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-24-#ifdef CONFIG_DEBUG_LOCK_ALLOC
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-25-	struct lockdep_map	dep_map;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-26-	struct task_struct	*owner;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-27-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-28-	u8		acquired;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-29-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:30:typedef struct local_trylock local_trylock_t;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-31-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-32-#ifdef CONFIG_DEBUG_LOCK_ALLOC
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-33-# define LOCAL_LOCK_DEBUG_INIT(lockname)		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-34-	.dep_map = {					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-35-		.name = #lockname,			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-36-		.wait_type_inner = LD_WAIT_CONFIG,	\
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-86-	lockdep_init_map_type(&(lock)->dep_map, #lock, &__key,  \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-87-			      0, LD_WAIT_CONFIG, LD_WAIT_INV,	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-88-			      LD_LOCK_PERCPU);			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-89-	local_lock_debug_init(lock);				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-90-} while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-91-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:92:#define __local_trylock_init(lock)				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-93-do {								\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-94-	__local_lock_init((local_lock_t *)lock);		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-95-} while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-96-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-97-#define __spinlock_nested_bh_init(lock)				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-98-do {								\
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-104-			      LD_LOCK_NORMAL);			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-105-	local_lock_debug_init(lock);				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-106-} while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-107-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-108-#define __local_lock_acquire(lock)					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-109-	do {								\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:110:		local_trylock_t *__tl;					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-111-		local_lock_t *__l;					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-112-									\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-113-		__l = (local_lock_t *)(lock);				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:114:		__tl = (local_trylock_t *)__l;				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-115-		_Generic((lock),					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:116:			local_trylock_t *: ({				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-117-				lockdep_assert(__tl->acquired == 0);	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-118-				WRITE_ONCE(__tl->acquired, 1);		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-119-			}),						\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-120-			local_lock_t *: (void)0);			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-121-		local_lock_acquire(__l);				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-122-	} while (0)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-139-	do {							\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-140-		local_irq_save(flags);				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-141-		__local_lock_acquire(lock);			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-142-		__acquire(lock);				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-143-	} while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-144-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:145:#define __local_trylock(lock)					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-146-	__try_acquire_ctx_lock(lock, ({				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:147:		local_trylock_t *__tl;				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-148-								\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-149-		preempt_disable();				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-150-		__tl = (lock);					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-151-		if (READ_ONCE(__tl->acquired)) {		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-152-			preempt_enable();			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-153-			__tl = NULL;				\
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-156-			local_trylock_acquire(			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-157-				(local_lock_t *)__tl);		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-158-		}						\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-159-		!!__tl;						\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-160-	}))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-161-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:162:#define __local_trylock_irqsave(lock, flags)			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-163-	__try_acquire_ctx_lock(lock, ({				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:164:		local_trylock_t *__tl;				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-165-								\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-166-		local_irq_save(flags);				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-167-		__tl = (lock);					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-168-		if (READ_ONCE(__tl->acquired)) {		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-169-			local_irq_restore(flags);		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-170-			__tl = NULL;				\
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-178-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-179-/* preemption or migration must be disabled before calling __local_lock_is_locked */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-180-#define __local_lock_is_locked(lock) READ_ONCE(this_cpu_ptr(lock)->acquired)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-181-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-182-#define __local_lock_release(lock)					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-183-	do {								\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:184:		local_trylock_t *__tl;					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-185-		local_lock_t *__l;					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-186-									\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-187-		__l = (local_lock_t *)(lock);				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:188:		__tl = (local_trylock_t *)__l;				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-189-		local_lock_release(__l);				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-190-		_Generic((lock),					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:191:			local_trylock_t *: ({				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-192-				lockdep_assert(__tl->acquired == 1);	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-193-				WRITE_ONCE(__tl->acquired, 0);		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-194-			}),						\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-195-			local_lock_t *: (void)0);			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-196-	} while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-197-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-236-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-237-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-238- * On PREEMPT_RT local_lock maps to a per CPU spinlock, which protects the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-239- * critical section while staying preemptible.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-240- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-241-typedef spinlock_t local_lock_t;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:242:typedef spinlock_t local_trylock_t;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-243-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-244-#define INIT_LOCAL_LOCK(lockname) __LOCAL_SPIN_LOCK_UNLOCKED((lockname))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-245-#define INIT_LOCAL_TRYLOCK(lockname) __LOCAL_SPIN_LOCK_UNLOCKED((lockname))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-246-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-247-#define __local_lock_init(__l)					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-248-	do {							\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-249-		local_spin_lock_init((__l));			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-250-	} while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-251-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:252:#define __local_trylock_init(__l)			__local_lock_init(__l)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-253-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-254-#define __local_lock(__lock)					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-255-	do {							\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-256-		migrate_disable();				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-257-		spin_lock((__lock));				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-258-	} while (0)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-284-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-285-#define __local_unlock_nested_bh(lock)				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-286-do {								\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-287-	spin_unlock((lock));					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-288-} while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-289-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:290:#define __local_trylock(lock)					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-291-	__try_acquire_ctx_lock(lock, context_unsafe(({		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-292-		int __locked;					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-293-								\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-294-		if (in_nmi() | in_hardirq()) {			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-295-			__locked = 0;				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-296-		} else {					\
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-299-			if (!__locked)				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-300-				migrate_enable();		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-301-		}						\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-302-		__locked;					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-303-	})))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-304-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:305:#define __local_trylock_irqsave(lock, flags)			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-306-	__try_acquire_ctx_lock(lock, ({				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-307-		typecheck(unsigned long, flags);		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-308-		flags = 0;					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:309:		__local_trylock(lock);				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-310-	}))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-311-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-312-/* migration must be disabled before calling __local_lock_is_locked */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-313-#define __local_lock_is_locked(__lock)					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-314-	(rt_mutex_owner(&this_cpu_ptr(__lock)->lock) == current)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-315-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-325-static __always_inline local_lock_t *__this_cpu_local_lock(local_lock_t __percpu *base)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-326-	__returns_ctx_lock(base) __attribute__((overloadable))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-327-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-328-	return this_cpu_ptr(base);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-329-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-330-#ifndef CONFIG_PREEMPT_RT
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h:331:static __always_inline local_trylock_t *__this_cpu_local_lock(local_trylock_t __percpu *base)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-332-	__returns_ctx_lock(base) __attribute__((overloadable))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-333-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-334-	return this_cpu_ptr(base);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-335-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-336-#endif /* CONFIG_PREEMPT_RT */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock_internal.h-337-#else  /* WARN_CONTEXT_ANALYSIS */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-53-	__local_unlock_irqrestore(__this_cpu_local_lock(lock), flags)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-54-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-55-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-56- * local_trylock_init - Runtime initialize a lock instance
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-57- * @lock:	The lock variable
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-58- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h:59:#define local_trylock_init(lock)	__local_trylock_init(lock)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-60-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-61-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-62- * local_trylock - Try to acquire a per CPU local lock
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-63- * @lock:	The lock variable
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-64- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-65- * The function can be used in any context such as NMI or HARDIRQ. Due to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-66- * locking constrains it will _always_ fail to acquire the lock in NMI or
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-67- * HARDIRQ context on PREEMPT_RT.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-68- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h:69:#define local_trylock(lock)		__local_trylock(__this_cpu_local_lock(lock))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-70-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-71-#define local_lock_is_locked(lock)	__local_lock_is_locked(lock)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-72-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-73-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-74- * local_trylock_irqsave - Try to acquire a per CPU local lock, save and disable
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-75- *			   interrupts if acquired
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-78- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-79- * The function can be used in any context such as NMI or HARDIRQ. Due to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-80- * locking constrains it will _always_ fail to acquire the lock in NMI or
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-81- * HARDIRQ context on PREEMPT_RT.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-82- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-83-#define local_trylock_irqsave(lock, flags)			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h:84:	__local_trylock_irqsave(__this_cpu_local_lock(lock), flags)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-85-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-86-DEFINE_LOCK_GUARD_1(local_lock, local_lock_t __percpu,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-87-		    local_lock(_T->lock),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-88-		    local_unlock(_T->lock))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-89-DEFINE_LOCK_GUARD_1(local_lock_irq, local_lock_t __percpu,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-90-		    local_lock_irq(_T->lock),
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-114-#define class_local_lock_irqsave_constructor(_T) WITH_LOCK_GUARD_1_ATTRS(local_lock_irqsave, _T)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-115-DECLARE_LOCK_GUARD_1_ATTRS(local_lock_nested_bh, __acquires(_T), __releases(*(local_lock_t __percpu **)_T))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-116-#define class_local_lock_nested_bh_constructor(_T) WITH_LOCK_GUARD_1_ATTRS(local_lock_nested_bh, _T)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-117-DECLARE_LOCK_GUARD_1_ATTRS(local_lock_init, __acquires(_T), __releases(*(local_lock_t **)_T))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-118-#define class_local_lock_init_constructor(_T) WITH_LOCK_GUARD_1_ATTRS(local_lock_init, _T)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-119-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h:120:DEFINE_LOCK_GUARD_1(local_trylock_init, local_trylock_t, local_trylock_init(_T->lock), /* */)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h:121:DECLARE_LOCK_GUARD_1_ATTRS(local_trylock_init, __acquires(_T), __releases(*(local_trylock_t **)_T))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-122-#define class_local_trylock_init_constructor(_T) WITH_LOCK_GUARD_1_ATTRS(local_trylock_init, _T)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-123-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/local_lock.h-124-#endif
+
+===== 6. ORC UNWINDER ENTRY IMPLEMENTATION =====
+rg: regex parse error:
+    (?:void unwind_start|unwind_start\\()
+    ^
+error: unclosed group
+
+===== 7. ORC UNWINDER FRAME IMPLEMENTATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2866-		unwind_start(&state, current, regs, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2867-	} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2868-		unwind_start(&state, current, NULL, (void *)regs->sp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2869-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2870-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c:2871:	for (; !unwind_done(&state); unwind_next_frame(&state)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c:2872:		addr = unwind_get_return_address(&state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2873-		if (!addr || perf_callchain_store(entry, addr))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2874-			return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2875-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2876-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/events/core.c-2877-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4008-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4009-#if defined(CONFIG_UNWINDER_ORC)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4010-	struct unwind_state state;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4011-	unsigned long addr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4012-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:4013:	for (unwind_start(&state, current, NULL, NULL); !unwind_done(&state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:4014:	     unwind_next_frame(&state)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:4015:		addr = unwind_get_return_address(&state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4016-		if (!addr || !consume_fn(cookie, (u64)addr, (u64)state.sp, (u64)state.bp))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4017-			break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4018-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4019-	return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4020-#endif
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-19-	unsigned long addr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-20-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-21-	if (regs && !consume_entry(cookie, regs->ip))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-22-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-23-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c:24:	for (unwind_start(&state, task, regs, NULL); !unwind_done(&state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c:25:	     unwind_next_frame(&state)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c:26:		addr = unwind_get_return_address(&state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-27-		if (!addr || !consume_entry(cookie, addr))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-28-			break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-29-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-30-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-31-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-35-	struct unwind_state state;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-36-	struct pt_regs *regs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-37-	unsigned long addr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-38-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-39-	for (unwind_start(&state, task, NULL, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c:40:	     !unwind_done(&state) && !unwind_error(&state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c:41:	     unwind_next_frame(&state)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-42-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-43-		regs = unwind_get_entry_regs(&state, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-44-		if (regs) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-45-			/* Success path for user tasks */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-46-			if (user_mode(regs))
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-54-			 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-55-			if (IS_ENABLED(CONFIG_FRAME_POINTER))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-56-				return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-57-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-58-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c:59:		addr = unwind_get_return_address(&state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-60-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-61-		/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-62-		 * A NULL or invalid return address probably means there's some
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-63-		 * generated code which __kernel_text_address() doesn't know
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/stacktrace.c-64-		 * about.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-39-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-40-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-41-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-42-void __unwind_start(struct unwind_state *state, struct task_struct *task,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-43-		    struct pt_regs *regs, unsigned long *first_frame);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h:44:bool unwind_next_frame(struct unwind_state *state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h:45:unsigned long unwind_get_return_address(struct unwind_state *state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h:46:unsigned long *unwind_get_return_address_ptr(struct unwind_state *state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-47-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h:48:static inline bool unwind_done(struct unwind_state *state)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-49-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-50-	return state->stack_info.type == STACK_TYPE_UNKNOWN;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-51-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-52-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-53-static inline bool unwind_error(struct unwind_state *state)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-69- * If 'partial' returns true, only the iret frame registers are valid.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-70- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-71-static inline struct pt_regs *unwind_get_entry_regs(struct unwind_state *state,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-72-						    bool *partial)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-73-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h:74:	if (unwind_done(state))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-75-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-76-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-77-	if (partial) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-78-#ifdef CONFIG_UNWINDER_ORC
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/unwind.h-79-		*partial = !state->full_regs;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-4-#include <asm/ptrace.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-5-#include <asm/bitops.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-6-#include <asm/stacktrace.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-7-#include <asm/unwind.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-8-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c:9:unsigned long unwind_get_return_address(struct unwind_state *state)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-10-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-11-	unsigned long addr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-12-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c:13:	if (unwind_done(state))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-14-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-15-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-16-	addr = READ_ONCE_NOCHECK(*state->sp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-17-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-18-	return unwind_recover_ret_addr(state, addr, state->sp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-19-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c:20:EXPORT_SYMBOL_GPL(unwind_get_return_address);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-21-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c:22:unsigned long *unwind_get_return_address_ptr(struct unwind_state *state)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-23-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-24-	return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-25-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-26-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c:27:bool unwind_next_frame(struct unwind_state *state)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-28-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-29-	struct stack_info *info = &state->stack_info;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-30-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c:31:	if (unwind_done(state))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-32-		return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-33-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-34-	do {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-35-		for (state->sp++; state->sp < info->end; state->sp++) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-36-			unsigned long addr = READ_ONCE_NOCHECK(*state->sp);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-44-	} while (!get_stack_info(state->sp, state->task, info,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-45-				 &state->stack_mask));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-46-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-47-	return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-48-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c:49:EXPORT_SYMBOL_GPL(unwind_next_frame);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-50-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-51-void __unwind_start(struct unwind_state *state, struct task_struct *task,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-52-		    struct pt_regs *regs, unsigned long *first_frame)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-53-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-54-	memset(state, 0, sizeof(*state));
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-62-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-63-	 * The caller can provide the address of the first frame directly
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-64-	 * (first_frame) or indirectly (regs->sp) to indicate which stack frame
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-65-	 * to start unwinding at.  Skip ahead until we reach it.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-66-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c:67:	if (!unwind_done(state) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-68-	    (!on_stack(&state->stack_info, first_frame, sizeof(long)) ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-69-	    !__kernel_text_address(*first_frame)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c:70:		unwind_next_frame(state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-71-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_guess.c-72-EXPORT_SYMBOL_GPL(__unwind_start);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-375-	orc_lookup[lookup_num_blocks-1] = orc - __start_orc_unwind;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-376-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-377-	orc_init = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-378-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-379-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c:380:unsigned long unwind_get_return_address(struct unwind_state *state)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-381-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c:382:	if (unwind_done(state))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-383-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-384-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-385-	return __kernel_text_address(state->ip) ? state->ip : 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-386-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c:387:EXPORT_SYMBOL_GPL(unwind_get_return_address);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-388-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c:389:unsigned long *unwind_get_return_address_ptr(struct unwind_state *state)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-390-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c:391:	if (unwind_done(state))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-392-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-393-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-394-	if (state->regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-395-		return &state->regs->ip;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-396-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-479-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-480-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-481-	return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-482-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-483-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c:484:bool unwind_next_frame(struct unwind_state *state)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-485-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-486-	unsigned long ip_p, sp, tmp, orig_ip = state->ip, prev_sp = state->sp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-487-	enum stack_type prev_type = state->stack_info.type;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-488-	struct orc_entry *orc;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-489-	bool indirect = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-490-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c:491:	if (unwind_done(state))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-492-		return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-493-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-494-	/* Don't let modules unload while we're reading their ORC data. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-495-	guard(rcu)();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-496-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-691-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-692-the_end:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-693-	state->stack_info.type = STACK_TYPE_UNKNOWN;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-694-	return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-695-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c:696:EXPORT_SYMBOL_GPL(unwind_next_frame);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-697-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-698-void __unwind_start(struct unwind_state *state, struct task_struct *task,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-699-		    struct pt_regs *regs, unsigned long *first_frame)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-700-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-701-	memset(state, 0, sizeof(*state));
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-760-	 * to start unwinding at.  Skip ahead until we reach it.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-761-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-762-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-763-	/* When starting from regs, skip the regs frame: */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-764-	if (regs) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c:765:		unwind_next_frame(state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-766-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-767-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-768-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-769-	/* Otherwise, skip ahead to the user-specified starting frame: */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c:770:	while (!unwind_done(state) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-771-	       (!on_stack(&state->stack_info, first_frame, sizeof(long)) ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-772-			state->sp <= (unsigned long)first_frame))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c:773:		unwind_next_frame(state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-774-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-775-	return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-776-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-777-err:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_orc.c-778-	state->error = true;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-249-		for (; stack < stack_info.end; stack++) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-250-			unsigned long real_addr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-251-			int reliable = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-252-			unsigned long addr = READ_ONCE_NOCHECK(*stack);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-253-			unsigned long *ret_addr_p =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c:254:				unwind_get_return_address_ptr(&state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-255-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-256-			if (!__kernel_text_address(addr))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-257-				continue;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-258-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-259-			/*
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-288-			/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-289-			 * Get the next frame from the unwinder.  No need to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-290-			 * check for an error: if anything goes wrong, the rest
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-291-			 * of the addresses will just be printed as unreliable.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-292-			 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c:293:			unwind_next_frame(&state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-294-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-295-			/* if the frame has entry regs, print them */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-296-			regs = unwind_get_entry_regs(&state, &partial);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-297-			if (regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/dumpstack.c-298-				show_regs_if_on_stack(&stack_info, regs, partial, log_lvl);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-9-#include <asm/stacktrace.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-10-#include <asm/unwind.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-11-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-12-#define FRAME_HEADER_SIZE (sizeof(long) * 2)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-13-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c:14:unsigned long unwind_get_return_address(struct unwind_state *state)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-15-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c:16:	if (unwind_done(state))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-17-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-18-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-19-	return __kernel_text_address(state->ip) ? state->ip : 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-20-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c:21:EXPORT_SYMBOL_GPL(unwind_get_return_address);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-22-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c:23:unsigned long *unwind_get_return_address_ptr(struct unwind_state *state)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-24-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c:25:	if (unwind_done(state))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-26-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-27-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-28-	return state->regs ? &state->regs->ip : state->bp + 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-29-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-30-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-246-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-247-	/* Save the return address: */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-248-	if (state->regs && user_mode(state->regs))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-249-		state->ip = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-250-	else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c:251:		addr_p = unwind_get_return_address_ptr(state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-252-		addr = READ_ONCE_TASK_STACK(state->task, *addr_p);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-253-		state->ip = unwind_recover_ret_addr(state, addr, addr_p);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-254-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-255-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-256-	/* Save the original stack pointer for unwind_dump(): */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-259-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-260-	return true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-261-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-262-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-263-__no_kmsan_checks
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c:264:bool unwind_next_frame(struct unwind_state *state)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-265-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-266-	struct pt_regs *regs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-267-	unsigned long *next_bp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-268-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c:269:	if (unwind_done(state))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-270-		return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-271-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-272-	/* Have we reached the end? */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-273-	if (state->regs && user_mode(state->regs))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-274-		goto the_end;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-366-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-367-the_end:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-368-	state->stack_info.type = STACK_TYPE_UNKNOWN;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-369-	return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-370-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c:371:EXPORT_SYMBOL_GPL(unwind_next_frame);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-372-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-373-void __unwind_start(struct unwind_state *state, struct task_struct *task,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-374-		    struct pt_regs *regs, unsigned long *first_frame)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-375-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-376-	unsigned long *bp;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-409-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-410-	 * The caller can provide the address of the first frame directly
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-411-	 * (first_frame) or indirectly (regs->sp) to indicate which stack frame
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-412-	 * to start unwinding at.  Skip ahead until we reach it.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-413-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c:414:	while (!unwind_done(state) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-415-	       (!on_stack(&state->stack_info, first_frame, sizeof(long)) ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-416-			(state->next_bp == NULL && state->bp < first_frame)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c:417:		unwind_next_frame(state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-418-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/unwind_frame.c-419-EXPORT_SYMBOL_GPL(__unwind_start);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/process.c-1043-	unsigned long addr = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/process.c-1044-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/process.c-1045-	if (!try_get_task_stack(p))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/process.c-1046-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/process.c-1047-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/process.c:1048:	for (unwind_start(&state, p, NULL, NULL); !unwind_done(&state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/process.c:1049:	     unwind_next_frame(&state)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/process.c:1050:		addr = unwind_get_return_address(&state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/process.c-1051-		if (!addr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/process.c-1052-			break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/process.c-1053-		if (in_sched_functions(addr))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/process.c-1054-			continue;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/process.c-1055-		break;
+
+===== 8. CONFIG FILE CANDIDATES =====
+./.git/config
+./kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source-retry-01/.cocciconfig
+./kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source-retry-01/Kconfig
+./kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source-retry-01/.editorconfig
+./kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/.cocciconfig
+./kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/Kconfig
+./kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/.editorconfig
+./.venv-dataset-tools/bin/numpy-config
+
+===== 9. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
