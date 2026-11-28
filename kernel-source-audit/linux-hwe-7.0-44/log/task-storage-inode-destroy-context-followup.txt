@@ -1,0 +1,726 @@
+===== 1. XFS DIRECT __destroy_inode CALLER =====
+			goto out_destroy;
+	}
+
+	trace_xfs_iget_miss(ip);
+
+	/*
+	 * Check the inode free state is valid. This also detects lookup
+	 * racing with unlinks.
+	 */
+	error = xfs_iget_check_free_state(ip, flags);
+	if (error)
+		goto out_destroy;
+
+	/*
+	 * Preload the radix tree so we can insert safely under the
+	 * write spinlock. Note that we cannot sleep inside the preload
+	 * region.
+	 */
+	if (radix_tree_preload(GFP_KERNEL | __GFP_NOLOCKDEP)) {
+		error = -EAGAIN;
+		goto out_destroy;
+	}
+
+	/*
+	 * Because the inode hasn't been added to the radix-tree yet it can't
+	 * be found by another thread, so we can do the non-sleeping lock here.
+	 */
+	if (lock_flags) {
+		if (!xfs_ilock_nowait(ip, lock_flags))
+			BUG();
+	}
+
+	/*
+	 * These values must be set before inserting the inode into the radix
+	 * tree as the moment it is inserted a concurrent lookup (allowed by the
+	 * RCU locking mechanism) can find it and that lookup must see that this
+	 * is an inode currently under construction (i.e. that XFS_INEW is set).
+	 * The ip->i_flags_lock that protects the XFS_INEW flag forms the
+	 * memory barrier that ensures this detection works correctly at lookup
+	 * time.
+	 */
+	if (flags & XFS_IGET_DONTCACHE)
+		d_mark_dontcache(VFS_I(ip));
+	ip->i_udquot = NULL;
+	ip->i_gdquot = NULL;
+	ip->i_pdquot = NULL;
+
+	/* insert the new inode */
+	spin_lock(&pag->pag_ici_lock);
+	error = radix_tree_insert(&pag->pag_ici_root, agino, ip);
+	if (unlikely(error)) {
+		WARN_ON(error != -EEXIST);
+		XFS_STATS_INC(mp, xs_ig_dup);
+		error = -EAGAIN;
+		goto out_preload_end;
+	}
+	spin_unlock(&pag->pag_ici_lock);
+	radix_tree_preload_end();
+
+	*ipp = ip;
+	return 0;
+
+out_preload_end:
+	spin_unlock(&pag->pag_ici_lock);
+	radix_tree_preload_end();
+	if (lock_flags)
+		xfs_iunlock(ip, lock_flags);
+out_destroy:
+	__destroy_inode(VFS_I(ip));
+	xfs_inode_free(ip);
+	return error;
+}
+
+/*
+ * Look up an inode by number in the given file system.  The inode is looked up
+ * in the cache held in each AG.  If the inode is found in the cache, initialise
+ * the vfs inode if necessary.
+ *
+ * If it is not in core, read it in from the file system's device, add it to the
+ * cache and initialise the vfs inode.
+ *
+ * The inode is locked according to the value of the lock_flags parameter.
+ * Inode lookup is only done during metadata operations and not as part of the
+ * data IO path. Hence we only allow locking of the XFS_ILOCK during lookup.
+ */
+int
+
+===== 2. VFS EVICTION PATH =====
+	xa_unlock_irq(&inode->i_data.i_pages);
+	BUG_ON(!list_empty(&inode->i_data.i_private_list));
+	BUG_ON(!(inode_state_read_once(inode) & I_FREEING));
+	BUG_ON(inode_state_read_once(inode) & I_CLEAR);
+	BUG_ON(!list_empty(&inode->i_wb_list));
+	/* don't need i_lock here, no concurrent mods to i_state */
+	inode_state_assign_raw(inode, I_FREEING | I_CLEAR);
+}
+EXPORT_SYMBOL(clear_inode);
+
+/*
+ * Free the inode passed in, removing it from the lists it is still connected
+ * to. We remove any pages still attached to the inode and wait for any IO that
+ * is still in progress before finally destroying the inode.
+ *
+ * An inode must already be marked I_FREEING so that we avoid the inode being
+ * moved back onto lists if we race with other code that manipulates the lists
+ * (e.g. writeback_single_inode). The caller is responsible for setting this.
+ *
+ * An inode must already be removed from the LRU list before being evicted from
+ * the cache. This should occur atomically with setting the I_FREEING state
+ * flag, so no inodes here should ever be on the LRU when being evicted.
+ */
+static void evict(struct inode *inode)
+{
+	const struct super_operations *op = inode->i_sb->s_op;
+
+	BUG_ON(!(inode_state_read_once(inode) & I_FREEING));
+	BUG_ON(!list_empty(&inode->i_lru));
+
+	inode_io_list_del(inode);
+	inode_sb_list_del(inode);
+
+	spin_lock(&inode->i_lock);
+	inode_wait_for_lru_isolating(inode);
+
+	/*
+	 * Wait for flusher thread to be done with the inode so that filesystem
+	 * does not start destroying it while writeback is still running. Since
+	 * the inode has I_FREEING set, flusher thread won't start new work on
+	 * the inode.  We just have to wait for running writeback to finish.
+	 */
+	inode_wait_for_writeback(inode);
+	spin_unlock(&inode->i_lock);
+
+	if (op->evict_inode) {
+		op->evict_inode(inode);
+	} else {
+		truncate_inode_pages_final(&inode->i_data);
+		clear_inode(inode);
+	}
+	if (S_ISCHR(inode->i_mode) && inode->i_cdev)
+		cd_forget(inode);
+
+	remove_inode_hash(inode);
+
+	/*
+	 * Wake up waiters in __wait_on_freeing_inode().
+	 *
+	 * It is an invariant that any thread we need to wake up is already
+	 * accounted for before remove_inode_hash() acquires ->i_lock -- both
+	 * sides take the lock and sleep is aborted if the inode is found
+	 * unhashed. Thus either the sleeper wins and goes off CPU, or removal
+	 * wins and the sleeper aborts after testing with the lock.
+	 *
+	 * This also means we don't need any fences for the call below.
+	 */
+	inode_wake_up_bit(inode, __I_NEW);
+	BUG_ON(inode_state_read_once(inode) != (I_FREEING | I_CLEAR));
+
+	destroy_inode(inode);
+}
+
+/*
+ * dispose_list - dispose of the contents of a local list
+ * @head: the head of the list to free
+ *
+ * Dispose-list gets a local list with local inodes in it, so it doesn't
+ * need to worry about list corruption and SMP locks.
+ */
+static void dispose_list(struct list_head *head)
+{
+	while (!list_empty(head)) {
+		struct inode *inode;
+
+		inode = list_first_entry(head, struct inode, i_lru);
+		list_del_init(&inode->i_lru);
+
+		evict(inode);
+		cond_resched();
+	}
+}
+
+/**
+ * evict_inodes	- evict all evictable inodes for a superblock
+ * @sb:		superblock to operate on
+ *
+ * Make sure that no inodes with zero refcount are retained.  This is
+ * called by superblock shutdown after having SB_ACTIVE flag removed,
+ * so any inode reaching zero refcount during or after that call will
+ * be immediately evicted.
+ */
+void evict_inodes(struct super_block *sb)
+{
+	struct inode *inode;
+	LIST_HEAD(dispose);
+
+again:
+	spin_lock(&sb->s_inode_list_lock);
+	list_for_each_entry(inode, &sb->s_inodes, i_sb_list) {
+		if (icount_read(inode))
+			continue;
+
+		spin_lock(&inode->i_lock);
+		if (icount_read(inode)) {
+			spin_unlock(&inode->i_lock);
+			continue;
+		}
+		if (inode_state_read(inode) & (I_NEW | I_FREEING | I_WILL_FREE)) {
+			spin_unlock(&inode->i_lock);
+			continue;
+		}
+
+		inode_state_set(inode, I_FREEING);
+		inode_lru_list_del(inode);
+		spin_unlock(&inode->i_lock);
+		list_add(&inode->i_lru, &dispose);
+
+		/*
+		 * We can have a ton of inodes to evict at unmount time given
+		 * enough memory, check to see if we need to go to sleep for a
+		 * bit so we don't livelock.
+		 */
+		if (need_resched()) {
+			spin_unlock(&sb->s_inode_list_lock);
+			cond_resched();
+			dispose_list(&dispose);
+			goto again;
+		}
+	}
+	spin_unlock(&sb->s_inode_list_lock);
+
+	dispose_list(&dispose);
+}
+EXPORT_SYMBOL_GPL(evict_inodes);
+
+/*
+ * Isolate the inode from the LRU in preparation for freeing it.
+ *
+ * If the inode has the I_REFERENCED flag set, then it means that it has been
+ * used recently - the flag is set in iput_final(). When we encounter such an
+
+===== 3. IPUT / EVICT PATH =====
+	}
+	return 0;
+}
+EXPORT_SYMBOL(insert_inode_locked4);
+
+
+int inode_just_drop(struct inode *inode)
+{
+	return 1;
+}
+EXPORT_SYMBOL(inode_just_drop);
+
+/*
+ * Called when we're dropping the last reference
+ * to an inode.
+ *
+ * Call the FS "drop_inode()" function, defaulting to
+ * the legacy UNIX filesystem behaviour.  If it tells
+ * us to evict inode, do so.  Otherwise, retain inode
+ * in cache if fs is alive, sync and evict if fs is
+ * shutting down.
+ */
+static void iput_final(struct inode *inode)
+{
+	struct super_block *sb = inode->i_sb;
+	const struct super_operations *op = inode->i_sb->s_op;
+	int drop;
+
+	WARN_ON(inode_state_read(inode) & I_NEW);
+	VFS_BUG_ON_INODE(atomic_read(&inode->i_count) != 0, inode);
+
+	if (op->drop_inode)
+		drop = op->drop_inode(inode);
+	else
+		drop = inode_generic_drop(inode);
+
+	if (!drop &&
+	    !(inode_state_read(inode) & I_DONTCACHE) &&
+	    (sb->s_flags & SB_ACTIVE)) {
+		__inode_lru_list_add(inode, true);
+		spin_unlock(&inode->i_lock);
+		return;
+	}
+
+	/*
+	 * Re-check ->i_count in case the ->drop_inode() hooks played games.
+	 * Note we only execute this if the verdict was to drop the inode.
+	 */
+	VFS_BUG_ON_INODE(atomic_read(&inode->i_count) != 0, inode);
+
+	if (drop) {
+		inode_state_set(inode, I_FREEING);
+	} else {
+		inode_state_set(inode, I_WILL_FREE);
+		spin_unlock(&inode->i_lock);
+
+		write_inode_now(inode, 1);
+
+		spin_lock(&inode->i_lock);
+		WARN_ON(inode_state_read(inode) & I_NEW);
+		inode_state_replace(inode, I_WILL_FREE, I_FREEING);
+	}
+
+	inode_lru_list_del(inode);
+	spin_unlock(&inode->i_lock);
+
+	evict(inode);
+}
+
+/**
+ *	iput	- put an inode
+ *	@inode: inode to put
+ *
+ *	Puts an inode, dropping its usage count. If the inode use count hits
+ *	zero, the inode is then freed and may also be destroyed.
+ *
+ *	Consequently, iput() can sleep.
+ */
+void iput(struct inode *inode)
+{
+	might_sleep();
+	if (unlikely(!inode))
+		return;
+
+retry:
+	lockdep_assert_not_held(&inode->i_lock);
+	VFS_BUG_ON_INODE(inode_state_read_once(inode) & (I_FREEING | I_CLEAR), inode);
+	/*
+	 * Note this assert is technically racy as if the count is bogusly
+	 * equal to one, then two CPUs racing to further drop it can both
+	 * conclude it's fine.
+	 */
+	VFS_BUG_ON_INODE(atomic_read(&inode->i_count) < 1, inode);
+
+	if (atomic_add_unless(&inode->i_count, -1, 1))
+		return;
+
+	if (inode->i_nlink && sync_lazytime(inode))
+		goto retry;
+
+	spin_lock(&inode->i_lock);
+	if (unlikely((inode_state_read(inode) & I_DIRTY_TIME) && inode->i_nlink)) {
+		spin_unlock(&inode->i_lock);
+		goto retry;
+	}
+
+	if (!atomic_dec_and_test(&inode->i_count)) {
+		spin_unlock(&inode->i_lock);
+		return;
+	}
+
+	/*
+	 * iput_final() drops ->i_lock, we can't assert on it as the inode may
+	 * be deallocated by the time the call returns.
+	 */
+	iput_final(inode);
+}
+EXPORT_SYMBOL(iput);
+
+/**
+ *	iput_not_last	- put an inode assuming this is not the last reference
+ *	@inode: inode to put
+ */
+void iput_not_last(struct inode *inode)
+{
+	VFS_BUG_ON_INODE(inode_state_read_once(inode) & (I_FREEING | I_CLEAR), inode);
+
+===== 4. INODE ALLOCATION FAILURE PATH =====
+	inode->i_dir_seq = 0;
+	inode->i_rdev = 0;
+	inode->dirtied_when = 0;
+
+#ifdef CONFIG_CGROUP_WRITEBACK
+	inode->i_wb_frn_winner = 0;
+	inode->i_wb_frn_avg_time = 0;
+	inode->i_wb_frn_history = 0;
+#endif
+
+	spin_lock_init(&inode->i_lock);
+	lockdep_set_class(&inode->i_lock, &sb->s_type->i_lock_key);
+
+	init_rwsem(&inode->i_rwsem);
+	lockdep_set_class(&inode->i_rwsem, &sb->s_type->i_mutex_key);
+
+	atomic_set(&inode->i_dio_count, 0);
+
+	mapping->a_ops = &empty_aops;
+	mapping->host = inode;
+	mapping->flags = 0;
+	mapping->wb_err = 0;
+	atomic_set(&mapping->i_mmap_writable, 0);
+#ifdef CONFIG_READ_ONLY_THP_FOR_FS
+	atomic_set(&mapping->nr_thps, 0);
+#endif
+	mapping_set_gfp_mask(mapping, GFP_HIGHUSER_MOVABLE);
+	mapping->i_private_data = NULL;
+	mapping->writeback_index = 0;
+	init_rwsem(&mapping->invalidate_lock);
+	lockdep_set_class_and_name(&mapping->invalidate_lock,
+				   &sb->s_type->invalidate_lock_key,
+				   "mapping.invalidate_lock");
+	if (sb->s_iflags & SB_I_STABLE_WRITES)
+		mapping_set_stable_writes(mapping);
+	inode->i_private = NULL;
+	inode->i_mapping = mapping;
+	INIT_HLIST_HEAD(&inode->i_dentry);	/* buggered by rcu freeing */
+#ifdef CONFIG_FS_POSIX_ACL
+	inode->i_acl = inode->i_default_acl = ACL_NOT_CACHED;
+#endif
+
+#ifdef CONFIG_FSNOTIFY
+	inode->i_fsnotify_mask = 0;
+#endif
+	inode->i_flctx = NULL;
+
+	if (unlikely(security_inode_alloc(inode, gfp)))
+		return -ENOMEM;
+
+	this_cpu_inc(nr_inodes);
+
+	return 0;
+}
+EXPORT_SYMBOL(inode_init_always_gfp);
+
+void free_inode_nonrcu(struct inode *inode)
+{
+	kmem_cache_free(inode_cachep, inode);
+}
+EXPORT_SYMBOL(free_inode_nonrcu);
+
+static void i_callback(struct rcu_head *head)
+{
+	struct inode *inode = container_of(head, struct inode, i_rcu);
+	if (inode->free_inode)
+		inode->free_inode(inode);
+	else
+		free_inode_nonrcu(inode);
+}
+
+/**
+ *	alloc_inode 	- obtain an inode
+ *	@sb: superblock
+ *
+ *	Allocates a new inode for given superblock.
+ *	Inode wont be chained in superblock s_inodes list
+ *	This means :
+ *	- fs can't be unmount
+ *	- quotas, fsnotify, writeback can't work
+ */
+struct inode *alloc_inode(struct super_block *sb)
+{
+	const struct super_operations *ops = sb->s_op;
+	struct inode *inode;
+
+	if (ops->alloc_inode)
+		inode = ops->alloc_inode(sb);
+	else
+		inode = alloc_inode_sb(sb, inode_cachep, GFP_KERNEL);
+
+	if (!inode)
+		return NULL;
+
+	if (unlikely(inode_init_always(sb, inode))) {
+		if (ops->destroy_inode) {
+			ops->destroy_inode(inode);
+			if (!ops->free_inode)
+				return NULL;
+		}
+		inode->free_inode = ops->free_inode;
+		i_callback(&inode->i_rcu);
+		return NULL;
+	}
+
+	return inode;
+}
+
+void __destroy_inode(struct inode *inode)
+{
+	BUG_ON(inode_has_buffers(inode));
+	inode_detach_wb(inode);
+	security_inode_free(inode);
+	fsnotify_inode_delete(inode);
+	locks_free_lock_context(inode);
+	if (!inode->i_nlink) {
+
+===== 5. SECURITY INODE ALLOCATION FAILURE =====
+ */
+int security_path_notify(const struct path *path, u64 mask,
+			 unsigned int obj_type)
+{
+	return call_int_hook(path_notify, path, mask, obj_type);
+}
+
+/**
+ * security_inode_alloc() - Allocate an inode LSM blob
+ * @inode: the inode
+ * @gfp: allocation flags
+ *
+ * Allocate and attach a security structure to @inode->i_security.  The
+ * i_security field is initialized to NULL when the inode structure is
+ * allocated.
+ *
+ * Return: Return 0 if operation was successful.
+ */
+int security_inode_alloc(struct inode *inode, gfp_t gfp)
+{
+	int rc = lsm_inode_alloc(inode, gfp);
+
+	if (unlikely(rc))
+		return rc;
+	rc = call_int_hook(inode_alloc_security, inode);
+	if (unlikely(rc))
+		security_inode_free(inode);
+	return rc;
+}
+
+static void inode_free_by_rcu(struct rcu_head *head)
+{
+	/* The rcu head is at the start of the inode blob */
+	call_void_hook(inode_free_security_rcu, head);
+	kmem_cache_free(lsm_inode_cache, head);
+}
+
+/**
+ * security_inode_free() - Free an inode's LSM blob
+ * @inode: the inode
+ *
+ * Release any LSM resources associated with @inode, although due to the
+ * inode's RCU protections it is possible that the resources will not be
+ * fully released until after the current RCU grace period has elapsed.
+ *
+ * It is important for LSMs to note that despite being present in a call to
+ * security_inode_free(), @inode may still be referenced in a VFS path walk
+ * and calls to security_inode_permission() may be made during, or after,
+ * a call to security_inode_free().  For this reason the inode->i_security
+ * field is released via a call_rcu() callback and any LSMs which need to
+ * retain inode state for use in security_inode_permission() should only
+ * release that state in the inode_free_security_rcu() LSM hook callback.
+ */
+void security_inode_free(struct inode *inode)
+{
+	call_void_hook(inode_free_security, inode);
+	if (!inode->i_security)
+		return;
+	call_rcu((struct rcu_head *)inode->i_security, inode_free_by_rcu);
+}
+
+/**
+ * security_dentry_init_security() - Perform dentry initialization
+ * @dentry: the dentry to initialize
+ * @mode: mode used to determine resource type
+ * @name: name of the last path component
+
+===== 6. ALL IN-TREE __destroy_inode CALLERS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/fs.h-2995-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/fs.h-2996-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/fs.h-2997-extern void iget_failed(struct inode *);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/fs.h-2998-extern void clear_inode(struct inode *);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/fs.h:2999:extern void __destroy_inode(struct inode *);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/fs.h-3000-struct inode *alloc_inode(struct super_block *sb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/fs.h-3001-static inline struct inode *new_inode_pseudo(struct super_block *sb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/fs.h-3002-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/fs.h-3003-	return alloc_inode(sb);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-744-	radix_tree_preload_end();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-745-	if (lock_flags)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-746-		xfs_iunlock(ip, lock_flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-747-out_destroy:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:748:	__destroy_inode(VFS_I(ip));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-749-	xfs_inode_free(ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-750-	return error;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-751-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-752-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-364-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-365-	return inode;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-366-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-367-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c:368:void __destroy_inode(struct inode *inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-369-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-370-	BUG_ON(inode_has_buffers(inode));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-371-	inode_detach_wb(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-372-	security_inode_free(inode);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-391-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-392-	const struct super_operations *ops = inode->i_sb->s_op;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-393-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-394-	BUG_ON(!list_empty(&inode->i_lru));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c:395:	__destroy_inode(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-396-	if (ops->destroy_inode) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-397-		ops->destroy_inode(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-398-		if (!ops->free_inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-399-			return;
+
+===== 7. BPF INODE STORAGE DESTROY PATH =====
+		return NULL;
+
+	inode_storage =
+		rcu_dereference_check(bsb->storage, bpf_rcu_lock_held());
+	if (!inode_storage)
+		return NULL;
+
+	smap = (struct bpf_local_storage_map *)map;
+	return bpf_local_storage_lookup(inode_storage, smap, cacheit_lockit);
+}
+
+void bpf_inode_storage_free(struct inode *inode)
+{
+	struct bpf_local_storage *local_storage;
+	struct bpf_storage_blob *bsb;
+
+	bsb = bpf_inode(inode);
+	if (!bsb)
+		return;
+
+	rcu_read_lock_dont_migrate();
+
+	local_storage = rcu_dereference(bsb->storage);
+	if (!local_storage)
+		goto out;
+
+	bpf_local_storage_destroy(local_storage);
+out:
+	rcu_read_unlock_migrate();
+}
+
+static void *bpf_fd_inode_storage_lookup_elem(struct bpf_map *map, void *key)
+{
+	struct bpf_local_storage_data *sdata;
+/*
+ * Destroy local storage when the owner is going away. Caller must uncharge memory
+ * if memory charging is used.
+ */
+u32 bpf_local_storage_destroy(struct bpf_local_storage *local_storage)
+{
+	struct bpf_local_storage_elem *selem;
+
+	/* Neither the bpf_prog nor the bpf_map's syscall
+	 * could be modifying the local_storage->list now.
+	 * Thus, no elem can be added to or deleted from the
+	 * local_storage->list by the bpf_prog or by the bpf_map's syscall.
+	 *
+	 * It is racing with bpf_local_storage_map_free() alone
+	 * when unlinking elem from the local_storage->list and
+	 * the map's bucket->list.
+	 */
+	hlist_for_each_entry_rcu(selem, &local_storage->list, snode)
+		bpf_selem_unlink_nofail(selem, NULL);
+
+	if (!refcount_dec_and_test(&local_storage->owner_refcnt)) {
+		while (refcount_read(&local_storage->owner_refcnt))
+			cpu_relax();
+		/*
+		 * Paired with refcount_dec() in bpf_selem_unlink_nofail()
+		 * to make sure destroy() sees the correct local_storage->mem_charge.
+		 */
+		smp_mb();
+	}
+
+	return local_storage->mem_charge;
+}
+
+u64 bpf_local_storage_map_mem_usage(const struct bpf_map *map)
+{
+	struct bpf_local_storage_map *smap = (struct bpf_local_storage_map *)map;
+
+===== 8. PATCHED NMI GUARD CONTEXT =====
+{
+	hlist_add_head_rcu(&selem->map_node, &b->list);
+}
+
+/*
+ * Unlink an selem from map and local storage with lock held.
+ * This is the common path used by local storages to delete an selem.
+ */
+int bpf_selem_unlink(struct bpf_local_storage_elem *selem)
+{
+	struct bpf_local_storage *local_storage;
+	bool free_local_storage = false;
+	HLIST_HEAD(selem_free_list);
+	unsigned long flags;
+	int err;
+
+	if (unlikely(!selem_linked_to_storage_lockless(selem)))
+		/* selem has already been unlinked from sk */
+		return 0;
+
+	local_storage = rcu_dereference_check(selem->local_storage,
+					      bpf_rcu_lock_held());
+
+	err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+	if (err)
+		return err;
+
+	if (likely(selem_linked_to_storage(selem))) {
+		/* Always unlink from map before unlinking from local_storage
+		 * because selem will be freed after successfully unlinked from
+		 * the local_storage.
+		 */
+		err = bpf_selem_unlink_map(selem);
+		if (err)
+			goto out;
+
+		free_local_storage = bpf_selem_unlink_storage_nolock(
+			local_storage, selem, &selem_free_list);
+	}
+out:
+	raw_res_spin_unlock_irqrestore(&local_storage->lock, flags);
+
+	bpf_selem_free_list(&selem_free_list, false);
+
+	if (free_local_storage)
+		bpf_local_storage_free(local_storage, false);
+
+	return err;
+}
+
+/*
+
+===== 9. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
