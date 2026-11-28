@@ -1,0 +1,911 @@
+===== 1. CALLBACK TYPE AND STORAGE =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-31-void cpu_emergency_unregister_virt_callback(cpu_emergency_virt_cb *callback);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-32-void cpu_emergency_disable_virtualization(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-33-#else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-34-static inline void cpu_emergency_register_virt_callback(cpu_emergency_virt_cb *callback) {}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-35-static inline void cpu_emergency_unregister_virt_callback(cpu_emergency_virt_cb *callback) {}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-36-static inline void cpu_emergency_disable_virtualization(void) {}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-37-#endif /* CONFIG_KVM_X86 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-38-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h:39:typedef void (*nmi_shootdown_cb)(int, struct pt_regs*);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h:40:void nmi_shootdown_cpus(nmi_shootdown_cb callback);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-41-void run_crash_ipi_callback(struct pt_regs *regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-42-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-43-#endif /* _ASM_X86_REBOOT_H */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-846-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-847-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-848-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-849-/* This is the CPU performing the emergency shutdown work. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-850-int crashing_cpu = -1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-851-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-852-#if defined(CONFIG_SMP)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-853-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c:854:static nmi_shootdown_cb shootdown_callback;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-855-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-856-static atomic_t waiting_for_crash_ipi;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-857-static int crash_ipi_issued;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-858-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-859-static int crash_nmi_callback(unsigned int val, struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-860-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-861-	int cpu;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-862-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-866-	 * Don't do anything if this handler is invoked on crashing cpu.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-867-	 * Otherwise, system will completely hang. Crashing cpu can get
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-868-	 * an NMI if system was initially booted with nmi_watchdog parameter.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-869-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-870-	if (cpu == crashing_cpu)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-871-		return NMI_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-872-	local_irq_disable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-873-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c:874:	if (shootdown_callback)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c:875:		shootdown_callback(cpu, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-876-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-877-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-878-	 * Prepare the CPU for reboot _after_ invoking the callback so that the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-879-	 * callback can safely use virtualization instructions, e.g. VMCLEAR.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-880-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-881-	cpu_emergency_disable_virtualization();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-882-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-883-	atomic_dec(&waiting_for_crash_ipi);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-902- * The NMI handler on the remote CPUs invokes @callback, if not
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-903- * NULL, first and then disables virtualization to ensure that
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-904- * INIT is recognized during reboot.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-905- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-906- * nmi_shootdown_cpus() can only be invoked once. After the first
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-907- * invocation all other CPUs are stuck in crash_nmi_callback() and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-908- * cannot respond to a second NMI.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-909- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c:910:void nmi_shootdown_cpus(nmi_shootdown_cb callback)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-911-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-912-	unsigned long msecs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-913-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-914-	local_irq_disable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-915-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-916-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-917-	 * Avoid certain doom if a shootdown already occurred; re-registering
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-918-	 * the NMI handler will cause list corruption, modifying the callback
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-919-	 * will do who knows what, etc...
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-920-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-921-	if (WARN_ON_ONCE(crash_ipi_issued))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-922-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-923-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-924-	/* Make a note of crashing cpu. Will be used in NMI callback. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-925-	crashing_cpu = smp_processor_id();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-926-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c:927:	shootdown_callback = callback;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-928-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-929-	atomic_set(&waiting_for_crash_ipi, num_online_cpus() - 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-930-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-931-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-932-	 * Set emergency handler to preempt other handlers.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-933-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-934-	set_emergency_nmi_handler(NMI_LOCAL, crash_nmi_callback);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-935-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-974-	while (1) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-975-		/* If no CPU is preparing crash dump, we simply loop here. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-976-		run_crash_ipi_callback(regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-977-		cpu_relax();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-978-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-979-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-980-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-981-#else /* !CONFIG_SMP */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c:982:void nmi_shootdown_cpus(nmi_shootdown_cb callback)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-983-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-984-	/* No other CPUs to shoot down */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-985-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-986-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-987-static inline void nmi_shootdown_cpus_on_restart(void) { }
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-988-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-989-void run_crash_ipi_callback(struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-990-{
+
+===== 2. ALL NMI SHOOTDOWN CALLERS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-28-typedef void (cpu_emergency_virt_cb)(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-29-#if IS_ENABLED(CONFIG_KVM_X86)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-30-void cpu_emergency_register_virt_callback(cpu_emergency_virt_cb *callback);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-31-void cpu_emergency_unregister_virt_callback(cpu_emergency_virt_cb *callback);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-32-void cpu_emergency_disable_virtualization(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-33-#else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-34-static inline void cpu_emergency_register_virt_callback(cpu_emergency_virt_cb *callback) {}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-35-static inline void cpu_emergency_unregister_virt_callback(cpu_emergency_virt_cb *callback) {}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-36-static inline void cpu_emergency_disable_virtualization(void) {}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-37-#endif /* CONFIG_KVM_X86 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-38-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-39-typedef void (*nmi_shootdown_cb)(int, struct pt_regs*);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h:40:void nmi_shootdown_cpus(nmi_shootdown_cb callback);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-41-void run_crash_ipi_callback(struct pt_regs *regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-42-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/include/asm/reboot.h-43-#endif /* _ASM_X86_REBOOT_H */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-59-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-60-	 * Disable Intel PT to stop its logging
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-61-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-62-	cpu_emergency_stop_pt();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-63-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-64-	kdump_sev_callback();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-65-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-66-	disable_local_APIC();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-67-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-68-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-69-void kdump_nmi_shootdown_cpus(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-70-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c:71:	nmi_shootdown_cpus(kdump_nmi_callback);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-72-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-73-	disable_local_APIC();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-74-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-75-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-76-/* Override the weak function in kernel/panic.c */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-77-void crash_smp_send_stop(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-78-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-79-	static int cpus_stopped;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-80-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-81-	if (cpus_stopped)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-82-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/crash.c-83-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-894-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-895-	return NMI_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-896-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-897-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-898-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-899- * nmi_shootdown_cpus - Stop other CPUs via NMI
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-900- * @callback:	Optional callback to be invoked from the NMI handler
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-901- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-902- * The NMI handler on the remote CPUs invokes @callback, if not
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-903- * NULL, first and then disables virtualization to ensure that
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-904- * INIT is recognized during reboot.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-905- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c:906: * nmi_shootdown_cpus() can only be invoked once. After the first
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-907- * invocation all other CPUs are stuck in crash_nmi_callback() and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-908- * cannot respond to a second NMI.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-909- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c:910:void nmi_shootdown_cpus(nmi_shootdown_cb callback)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-911-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-912-	unsigned long msecs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-913-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-914-	local_irq_disable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-915-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-916-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-917-	 * Avoid certain doom if a shootdown already occurred; re-registering
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-918-	 * the NMI handler will cause list corruption, modifying the callback
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-919-	 * will do who knows what, etc...
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-920-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-921-	if (WARN_ON_ONCE(crash_ipi_issued))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-922-		return;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-945-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-946-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-947-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-948-	 * Leave the nmi callback set, shootdown is a one-time thing.  Clearing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-949-	 * the callback could result in a NULL pointer dereference if a CPU
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-950-	 * (finally) responds after the timeout expires.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-951-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-952-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-953-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-954-static inline void nmi_shootdown_cpus_on_restart(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-955-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-956-	if (!crash_ipi_issued)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c:957:		nmi_shootdown_cpus(NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-958-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-959-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-960-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-961- * Check if the crash dumping IPI got issued and if so, call its callback
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-962- * directly. This function is used when we have already been in NMI handler.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-963- * It doesn't return.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-964- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-965-void run_crash_ipi_callback(struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-966-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-967-	if (crash_ipi_issued)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-968-		crash_nmi_callback(0, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-969-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-970-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-971-/* Override the weak function in kernel/panic.c */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-972-void __noreturn nmi_panic_self_stop(struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-973-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-974-	while (1) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-975-		/* If no CPU is preparing crash dump, we simply loop here. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-976-		run_crash_ipi_callback(regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-977-		cpu_relax();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-978-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-979-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-980-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-981-#else /* !CONFIG_SMP */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c:982:void nmi_shootdown_cpus(nmi_shootdown_cb callback)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-983-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-984-	/* No other CPUs to shoot down */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-985-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-986-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-987-static inline void nmi_shootdown_cpus_on_restart(void) { }
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-988-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-989-void run_crash_ipi_callback(struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-990-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-991-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/reboot.c-992-#endif
+
+===== 3. CRASH CALLBACK EXECUTION =====
+int crashing_cpu = -1;
+
+#if defined(CONFIG_SMP)
+
+static nmi_shootdown_cb shootdown_callback;
+
+static atomic_t waiting_for_crash_ipi;
+static int crash_ipi_issued;
+
+static int crash_nmi_callback(unsigned int val, struct pt_regs *regs)
+{
+	int cpu;
+
+	cpu = raw_smp_processor_id();
+
+	/*
+	 * Don't do anything if this handler is invoked on crashing cpu.
+	 * Otherwise, system will completely hang. Crashing cpu can get
+	 * an NMI if system was initially booted with nmi_watchdog parameter.
+	 */
+	if (cpu == crashing_cpu)
+		return NMI_HANDLED;
+	local_irq_disable();
+
+	if (shootdown_callback)
+		shootdown_callback(cpu, regs);
+
+	/*
+	 * Prepare the CPU for reboot _after_ invoking the callback so that the
+	 * callback can safely use virtualization instructions, e.g. VMCLEAR.
+	 */
+	cpu_emergency_disable_virtualization();
+
+	atomic_dec(&waiting_for_crash_ipi);
+
+	if (smp_ops.stop_this_cpu) {
+		smp_ops.stop_this_cpu();
+		BUG();
+	}
+
+	/* Assume hlt works */
+	halt();
+	for (;;)
+		cpu_relax();
+
+	return NMI_HANDLED;
+}
+
+/**
+ * nmi_shootdown_cpus - Stop other CPUs via NMI
+ * @callback:	Optional callback to be invoked from the NMI handler
+ *
+ * The NMI handler on the remote CPUs invokes @callback, if not
+ * NULL, first and then disables virtualization to ensure that
+ * INIT is recognized during reboot.
+ *
+ * nmi_shootdown_cpus() can only be invoked once. After the first
+ * invocation all other CPUs are stuck in crash_nmi_callback() and
+ * cannot respond to a second NMI.
+ */
+void nmi_shootdown_cpus(nmi_shootdown_cb callback)
+{
+	unsigned long msecs;
+
+	local_irq_disable();
+
+	/*
+	 * Avoid certain doom if a shootdown already occurred; re-registering
+	 * the NMI handler will cause list corruption, modifying the callback
+	 * will do who knows what, etc...
+	 */
+	if (WARN_ON_ONCE(crash_ipi_issued))
+		return;
+
+	/* Make a note of crashing cpu. Will be used in NMI callback. */
+	crashing_cpu = smp_processor_id();
+
+	shootdown_callback = callback;
+
+	atomic_set(&waiting_for_crash_ipi, num_online_cpus() - 1);
+
+	/*
+	 * Set emergency handler to preempt other handlers.
+	 */
+	set_emergency_nmi_handler(NMI_LOCAL, crash_nmi_callback);
+
+	apic_send_IPI_allbutself(NMI_VECTOR);
+
+	/* Kick CPUs looping in NMI context. */
+	WRITE_ONCE(crash_ipi_issued, 1);
+
+	msecs = 1000; /* Wait at most a second for the other cpus to stop */
+	while ((atomic_read(&waiting_for_crash_ipi) > 0) && msecs) {
+		mdelay(1);
+		msecs--;
+	}
+
+	/*
+	 * Leave the nmi callback set, shootdown is a one-time thing.  Clearing
+	 * the callback could result in a NULL pointer dereference if a CPU
+	 * (finally) responds after the timeout expires.
+	 */
+}
+
+static inline void nmi_shootdown_cpus_on_restart(void)
+{
+	if (!crash_ipi_issued)
+		nmi_shootdown_cpus(NULL);
+}
+
+/*
+ * Check if the crash dumping IPI got issued and if so, call its callback
+ * directly. This function is used when we have already been in NMI handler.
+ * It doesn't return.
+ */
+void run_crash_ipi_callback(struct pt_regs *regs)
+{
+	if (crash_ipi_issued)
+		crash_nmi_callback(0, regs);
+}
+
+/* Override the weak function in kernel/panic.c */
+void __noreturn nmi_panic_self_stop(struct pt_regs *regs)
+{
+	while (1) {
+		/* If no CPU is preparing crash dump, we simply loop here. */
+		run_crash_ipi_callback(regs);
+		cpu_relax();
+	}
+}
+
+#else /* !CONFIG_SMP */
+void nmi_shootdown_cpus(nmi_shootdown_cb callback)
+{
+	/* No other CPUs to shoot down */
+}
+
+static inline void nmi_shootdown_cpus_on_restart(void) { }
+
+void run_crash_ipi_callback(struct pt_regs *regs)
+{
+
+===== 4. UV NMI ACTION DISPATCH =====
+	if (main) {
+		pr_emerg("UV: NMI executing crash_kexec on CPU%d\n", cpu);
+		crash_kexec(regs);
+
+		pr_emerg("UV: crash_kexec unexpectedly returned\n");
+		atomic_set(&uv_nmi_kexec_failed, 1);
+
+	} else { /* secondary */
+
+		/* If kdump kernel fails, secondaries will exit this loop */
+		while (atomic_read(&uv_nmi_kexec_failed) == 0) {
+
+			/* Once shootdown cpus starts, they do not return */
+			run_crash_ipi_callback(regs);
+
+			mdelay(10);
+		}
+	}
+}
+
+#ifdef CONFIG_KGDB
+#ifdef CONFIG_KGDB_KDB
+static inline int uv_nmi_kdb_reason(void)
+{
+	return KDB_REASON_SYSTEM_NMI;
+}
+#else /* !CONFIG_KGDB_KDB */
+static inline int uv_nmi_kdb_reason(void)
+{
+	/* Ensure user is expecting to attach gdb remote */
+	if (uv_nmi_action == nmi_act_kgdb)
+		return 0;
+
+	pr_err("UV: NMI error: KDB is not enabled in this kernel\n");
+	return -1;
+}
+#endif /* CONFIG_KGDB_KDB */
+
+/*
+ * Call KGDB/KDB from NMI handler
+ *
+ * Note that if both KGDB and KDB are configured, then the action of 'kgdb' or
+ * 'kdb' has no affect on which is used.  See the KGDB documentation for further
+ * information.
+ */
+static void uv_call_kgdb_kdb(int cpu, struct pt_regs *regs, int master)
+{
+	if (master) {
+		int reason = uv_nmi_kdb_reason();
+		int ret;
+
+		if (reason < 0)
+			return;
+
+		/* Call KGDB NMI handler as MASTER */
+		ret = kgdb_nmicallin(cpu, X86_TRAP_NMI, regs, reason,
+				&uv_nmi_slave_continue);
+		if (ret) {
+			pr_alert("KGDB returned error, is kgdboc set?\n");
+			atomic_set(&uv_nmi_slave_continue, SLAVE_EXIT);
+		}
+	} else {
+		/* Wait for KGDB signal that it's ready for slaves to enter */
+		int sig;
+
+		do {
+			cpu_relax();
+			sig = atomic_read(&uv_nmi_slave_continue);
+		} while (!sig);
+
+		/* Call KGDB as slave */
+		if (sig == SLAVE_CONTINUE)
+			kgdb_nmicallback(cpu, regs);
+	}
+	uv_nmi_sync_exit(master);
+}
+
+#else /* !CONFIG_KGDB */
+static inline void uv_call_kgdb_kdb(int cpu, struct pt_regs *regs, int master)
+{
+	pr_err("UV: NMI error: KGDB is not enabled in this kernel\n");
+}
+#endif /* !CONFIG_KGDB */
+
+/*
+ * UV NMI handler
+ */
+static int uv_handle_nmi(unsigned int reason, struct pt_regs *regs)
+{
+	struct uv_hub_nmi_s *hub_nmi = uv_hub_nmi;
+	int cpu = smp_processor_id();
+	int master = 0;
+	unsigned long flags;
+
+	local_irq_save(flags);
+
+	/* If not a UV System NMI, ignore */
+	if (!this_cpu_read(uv_cpu_nmi.pinging) && !uv_check_nmi(hub_nmi)) {
+		local_irq_restore(flags);
+		return NMI_DONE;
+	}
+
+	/* Indicate we are the first CPU into the NMI handler */
+	master = (atomic_read(&uv_nmi_cpu) == cpu);
+
+	/* If NMI action is "kdump", then attempt to do it */
+	if (uv_nmi_action == nmi_act_kdump) {
+		uv_nmi_kdump(cpu, master, regs);
+
+		/* Unexpected return, revert action to "dump" */
+		if (master)
+			uv_nmi_action = nmi_act_dump;
+	}
+
+	/* Pause as all CPU's enter the NMI handler */
+	uv_nmi_wait(master);
+
+	/* Process actions other than "kdump": */
+	switch (uv_nmi_action) {
+	case nmi_act_health:
+		uv_nmi_action_health(cpu, regs, master);
+		break;
+	case nmi_act_ips:
+	case nmi_act_dump:
+		uv_nmi_dump_state(cpu, regs, master);
+		break;
+	case nmi_act_kdb:
+	case nmi_act_kgdb:
+		uv_call_kgdb_kdb(cpu, regs, master);
+		break;
+	default:
+		if (master)
+			pr_alert("UV: unknown NMI action: %d\n", uv_nmi_action);
+		uv_nmi_sync_exit(master);
+		break;
+	}
+
+	/* Clear per_cpu "in_nmi" flag */
+	this_cpu_write(uv_cpu_nmi.state, UV_NMI_STATE_OUT);
+
+	/* Clear MMR NMI flag on each hub */
+	uv_clear_nmi(cpu);
+
+	/* Clear global flags */
+	if (master) {
+		if (!cpumask_empty(uv_nmi_cpu_mask))
+			uv_nmi_cleanup_mask();
+		atomic_set(&uv_nmi_cpus_in_nmi, -1);
+		atomic_set(&uv_nmi_cpu, -1);
+		atomic_set(&uv_in_nmi, 0);
+		atomic_set(&uv_nmi_kexec_failed, 0);
+		atomic_set(&uv_nmi_slave_continue, SLAVE_CLEAR);
+	}
+
+	uv_nmi_touch_watchdogs();
+	local_irq_restore(flags);
+
+	return NMI_HANDLED;
+}
+
+/*
+ * NMI handler for pulling in CPU's when perf events are grabbing our NMI
+ */
+static int uv_handle_nmi_ping(unsigned int reason, struct pt_regs *regs)
+{
+	int ret;
+
+	this_cpu_inc(uv_cpu_nmi.queries);
+	if (!this_cpu_read(uv_cpu_nmi.pinging)) {
+		local64_inc(&uv_nmi_ping_misses);
+		return NMI_DONE;
+	}
+
+	this_cpu_inc(uv_cpu_nmi.pings);
+	local64_inc(&uv_nmi_ping_count);
+	ret = uv_handle_nmi(reason, regs);
+	this_cpu_write(uv_cpu_nmi.pinging, 0);
+	return ret;
+}
+
+static void uv_register_nmi_notifier(void)
+{
+	if (register_nmi_handler(NMI_UNKNOWN, uv_handle_nmi, 0, "uv"))
+		pr_warn("UV: NMI handler failed to register\n");
+
+	if (register_nmi_handler(NMI_LOCAL, uv_handle_nmi_ping, 0, "uvping"))
+		pr_warn("UV: PING NMI handler failed to register\n");
+}
+
+void uv_nmi_init(void)
+{
+
+===== 5. KGDB NMI CALLBACK =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-214-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-215-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-216-NOKPROBE_SYMBOL(kgdb_skipexception);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-217-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-218-#ifdef CONFIG_SMP
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-219-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-220-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-221- * Default (weak) implementation for kgdb_roundup_cpus
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-222- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-223-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-224-void __weak kgdb_call_nmi_hook(void *ignored)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-225-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-226-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-227-	 * NOTE: get_irq_regs() is supposed to get the registers from
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-228-	 * before the IPI interrupt happened and so is supposed to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-229-	 * show where the processor was.  In some situations it's
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-230-	 * possible we might be called without an IPI, so it might be
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-231-	 * safer to figure out how to make kgdb_breakpoint() work
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-232-	 * properly here.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-233-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c:234:	kgdb_nmicallback(raw_smp_processor_id(), get_irq_regs());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-235-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-236-NOKPROBE_SYMBOL(kgdb_call_nmi_hook);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-237-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-238-static DEFINE_PER_CPU(call_single_data_t, kgdb_roundup_csd) =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-239-	CSD_INIT(kgdb_call_nmi_hook, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-240-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-241-void __weak kgdb_roundup_cpus(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-242-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-243-	call_single_data_t *csd;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-244-	int this_cpu = raw_smp_processor_id();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-245-	int cpu;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-246-	int ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-247-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-248-	for_each_online_cpu(cpu) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-249-		/* No need to roundup ourselves */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-250-		if (cpu == this_cpu)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-251-			continue;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-252-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-253-		csd = &per_cpu(kgdb_roundup_csd, cpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-254-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-858-	if (kgdb_info[ks->cpu].enter_kgdb != 0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-859-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-860-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-861-	return kgdb_cpu_enter(ks, regs, DCPU_WANT_MASTER);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-862-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-863-NOKPROBE_SYMBOL(kgdb_handle_exception);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-864-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-865-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-866- * GDB places a breakpoint at this function to know dynamically loaded objects.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-867- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-868-static int module_event(struct notifier_block *self, unsigned long val,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-869-	void *data)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-870-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-871-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-872-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-873-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-874-static struct notifier_block dbg_module_load_nb = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-875-	.notifier_call	= module_event,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-876-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-877-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c:878:int kgdb_nmicallback(int cpu, void *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-879-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-880-#ifdef CONFIG_SMP
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-881-	struct kgdb_state kgdb_var;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-882-	struct kgdb_state *ks = &kgdb_var;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-883-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-884-	kgdb_info[cpu].rounding_up = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-885-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-886-	memset(ks, 0, sizeof(struct kgdb_state));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-887-	ks->cpu			= cpu;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-888-	ks->linux_regs		= regs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-889-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-890-	if (kgdb_info[ks->cpu].enter_kgdb == 0 &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-891-			raw_spin_is_locked(&dbg_master_lock)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-892-		kgdb_cpu_enter(ks, regs, DCPU_IS_SLAVE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-893-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-894-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-895-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-896-	return 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-897-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/debug/debug_core.c-898-NOKPROBE_SYMBOL(kgdb_nmicallback);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-485-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-486-	 * Reset the BS bit in dr6 (pointed by args->err) to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-487-	 * denote completion of processing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-488-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-489-	(*(unsigned long *)ERR_PTR(args->err)) &= ~DR_STEP;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-490-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-491-	return NOTIFY_STOP;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-492-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-493-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-494-static DECLARE_BITMAP(was_in_debug_nmi, NR_CPUS);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-495-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-496-static int kgdb_nmi_handler(unsigned int cmd, struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-497-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-498-	int cpu;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-499-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-500-	switch (cmd) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-501-	case NMI_LOCAL:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-502-		if (atomic_read(&kgdb_active) != -1) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-503-			/* KGDB CPU roundup */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-504-			cpu = raw_smp_processor_id();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c:505:			kgdb_nmicallback(cpu, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-506-			set_bit(cpu, was_in_debug_nmi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-507-			touch_nmi_watchdog();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-508-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-509-			return NMI_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-510-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-511-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-512-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-513-	case NMI_UNKNOWN:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-514-		cpu = raw_smp_processor_id();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-515-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-516-		if (__test_and_clear_bit(cpu, was_in_debug_nmi))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-517-			return NMI_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-518-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-519-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-520-	default:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-521-		/* do nothing */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-522-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-523-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-524-	return NMI_DONE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/kgdb.c-525-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-902-			return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-903-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-904-		/* Call KGDB NMI handler as MASTER */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-905-		ret = kgdb_nmicallin(cpu, X86_TRAP_NMI, regs, reason,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-906-				&uv_nmi_slave_continue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-907-		if (ret) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-908-			pr_alert("KGDB returned error, is kgdboc set?\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-909-			atomic_set(&uv_nmi_slave_continue, SLAVE_EXIT);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-910-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-911-	} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-912-		/* Wait for KGDB signal that it's ready for slaves to enter */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-913-		int sig;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-914-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-915-		do {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-916-			cpu_relax();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-917-			sig = atomic_read(&uv_nmi_slave_continue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-918-		} while (!sig);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-919-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-920-		/* Call KGDB as slave */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-921-		if (sig == SLAVE_CONTINUE)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c:922:			kgdb_nmicallback(cpu, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-923-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-924-	uv_nmi_sync_exit(master);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-925-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-926-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-927-#else /* !CONFIG_KGDB */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-928-static inline void uv_call_kgdb_kdb(int cpu, struct pt_regs *regs, int master)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-929-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-930-	pr_err("UV: NMI error: KGDB is not enabled in this kernel\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-931-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-932-#endif /* !CONFIG_KGDB */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-933-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-934-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-935- * UV NMI handler
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-936- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-937-static int uv_handle_nmi(unsigned int reason, struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-938-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-939-	struct uv_hub_nmi_s *hub_nmi = uv_hub_nmi;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-940-	int cpu = smp_processor_id();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-941-	int master = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/platform/uv/uv_nmi.c-942-	unsigned long flags;
+
+===== 6. MCE MACHINE CHECK ENTRY =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1540- * Tracing and kprobes are disabled: if we interrupted a kernel context
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1541- * with IF=1, we need to minimize stack usage.  There are also recursion
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1542- * issues: if the machine check was due to a failure of the memory
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1543- * backing the user stack, tracing that reads the user stack will cause
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1544- * potentially infinite recursion.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1545- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1546- * Currently, the #MC handler calls out to a number of external facilities
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1547- * and, therefore, allows instrumentation around them. The optimal thing to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1548- * have would be to do the absolutely minimal work required in #MC context
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1549- * and have instrumentation disabled only around that. Further processing can
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1550- * then happen in process context where instrumentation is allowed. Achieving
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1551- * that requires careful auditing and modifications. Until then, the code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1552- * allows instrumentation temporarily, where required. *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1553- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:1554:noinstr void do_machine_check(struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1555-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1556-	int worst = 0, order, no_way_out, kill_current_task, lmce, taint = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1557-	DECLARE_BITMAP(valid_banks, MAX_NR_BANKS) = { 0 };
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1558-	DECLARE_BITMAP(toclear, MAX_NR_BANKS) = { 0 };
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1559-	struct mce_hw_err *final;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1560-	struct mce_hw_err err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1561-	char *msg = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1562-	struct mce *m;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1563-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1564-	if (unlikely(mce_flags.p5))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1565-		return pentium_machine_check(regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1566-	else if (unlikely(mce_flags.winchip))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1567-		return winchip_machine_check(regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-1568-	else if (unlikely(!mca_cfg.initialized))
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2135-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2136-	irqentry_state_t irq_state;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2137-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2138-	WARN_ON_ONCE(user_mode(regs));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2139-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2140-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2141-	 * Only required when from kernel mode. See
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2142-	 * mce_check_crashing_cpu() for details.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2143-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2144-	if (mca_cfg.initialized && mce_check_crashing_cpu())
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2145-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2146-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2147-	irq_state = irqentry_nmi_enter(regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2148-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:2149:	do_machine_check(regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2150-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2151-	irqentry_nmi_exit(regs, irq_state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2152-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2153-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2154-static __always_inline void exc_machine_check_user(struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2155-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2156-	irqentry_enter_from_user_mode(regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2157-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c:2158:	do_machine_check(regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2159-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2160-	irqentry_exit_to_user_mode(regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2161-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2162-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2163-#ifdef CONFIG_X86_64
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2164-/* MCE hit kernel mode */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2165-DEFINE_IDTENTRY_MCE(exc_machine_check)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2166-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2167-	unsigned long dr7;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2168-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2169-	dr7 = local_db_save();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2170-	exc_machine_check_kernel(regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2171-	local_db_restore(dr7);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/core.c-2172-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-131-	/* Make sure no one reads partially written injectm */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-132-	i->finished = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-133-	mb();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-134-	m->finished = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-135-	/* First set the fields after finished */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-136-	i->extcpu = m->extcpu;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-137-	mb();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-138-	/* Now write record in order, finished last (except above) */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-139-	memcpy(i, m, sizeof(struct mce));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-140-	/* Finally activate it */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-141-	mb();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-142-	i->finished = 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-143-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-144-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c:145:static void raise_poll(struct mce *m)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-146-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-147-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-148-	mce_banks_t b;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-149-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-150-	memset(&b, 0xff, sizeof(mce_banks_t));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-151-	local_irq_save(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-152-	machine_check_poll(0, &b);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-153-	local_irq_restore(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-154-	m->finished = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-155-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-156-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-157-static void raise_exception(struct mce *m, struct pt_regs *pregs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-158-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-159-	struct pt_regs regs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-160-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-161-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-162-	if (!pregs) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-163-		memset(&regs, 0, sizeof(struct pt_regs));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-164-		regs.ip = m->ip;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-165-		regs.cs = m->cs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-166-		pregs = &regs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-167-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c:168:	/* do_machine_check() expects interrupts disabled -- at least */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-169-	local_irq_save(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c:170:	do_machine_check(pregs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-171-	local_irq_restore(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-172-	m->finished = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-173-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-174-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-175-static cpumask_var_t mce_inject_cpumask;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-176-static DEFINE_MUTEX(mce_inject_mutex);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-177-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-178-static int mce_raise_notify(unsigned int cmd, struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-179-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-180-	int cpu = smp_processor_id();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-181-	struct mce *m = this_cpu_ptr(&injectm);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-182-	if (!cpumask_test_cpu(cpu, mce_inject_cpumask))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-183-		return NMI_DONE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-184-	cpumask_clear_cpu(cpu, mce_inject_cpumask);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-185-	if (m->inject_flags & MCJ_EXCEPTION)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-186-		raise_exception(m, regs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-187-	else if (m->status)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c:188:		raise_poll(m);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-189-	return NMI_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-190-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-191-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-192-static void mce_irq_ipi(void *info)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-193-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-194-	int cpu = smp_processor_id();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-195-	struct mce *m = this_cpu_ptr(&injectm);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-196-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-197-	if (cpumask_test_cpu(cpu, mce_inject_cpumask) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-198-			m->inject_flags & MCJ_EXCEPTION) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-199-		cpumask_clear_cpu(cpu, mce_inject_cpumask);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-200-		raise_exception(m, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-201-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-202-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-218-			 * calling irq_enter, but the necessary
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-219-			 * machinery isn't exported currently.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-220-			 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-221-			fallthrough;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-222-		case MCJ_CTX_PROCESS:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-223-			raise_exception(m, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-224-			break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-225-		default:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-226-			pr_info("Invalid MCE context\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-227-			ret = -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-228-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-229-		pr_info("MCE exception done on CPU %d\n", cpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-230-	} else if (m->status) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-231-		pr_info("Starting machine check poll CPU %d\n", cpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c:232:		raise_poll(m);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-233-		pr_info("Machine check poll done on CPU %d\n", cpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-234-	} else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-235-		m->finished = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-236-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-237-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-238-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-239-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-240-static void __maybe_unused raise_mce(struct mce *m)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-241-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-242-	int context = MCJ_CTX(m->inject_flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-243-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-244-	inject_mce(m);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-245-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/kernel/cpu/mce/inject.c-246-	if (context == MCJ_CTX_RANDOM)
+
+===== 7. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
