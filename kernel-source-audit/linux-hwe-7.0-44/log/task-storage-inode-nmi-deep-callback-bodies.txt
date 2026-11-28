@@ -1,0 +1,628 @@
+SOURCE_ROOT=kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source
+NOTE=Static function-body extraction; no runtime instrumentation.
+
+===== arch/x86/kernel/crash.c: kdump_nmi_callback =====
+
+--- source lines 55-67 ---
+55: static void kdump_nmi_callback(int cpu, struct pt_regs *regs)
+56: {
+57: 	crash_save_cpu(regs, cpu);
+58: 
+59: 	/*
+60: 	 * Disable Intel PT to stop its logging
+61: 	 */
+62: 	cpu_emergency_stop_pt();
+63: 
+64: 	kdump_sev_callback();
+65: 
+66: 	disable_local_APIC();
+67: }
+
+===== kernel/debug/debug_core.c: kgdb_cpu_enter =====
+
+--- source lines 571-825 ---
+571: static int kgdb_cpu_enter(struct kgdb_state *ks, struct pt_regs *regs,
+572: 		int exception_state)
+573: {
+574: 	unsigned long flags;
+575: 	int sstep_tries = 100;
+576: 	int error;
+577: 	int cpu;
+578: 	int trace_on = 0;
+579: 	int online_cpus = num_online_cpus();
+580: 	u64 time_left;
+581: 
+582: 	kgdb_info[ks->cpu].enter_kgdb++;
+583: 	kgdb_info[ks->cpu].exception_state |= exception_state;
+584: 
+585: 	if (exception_state == DCPU_WANT_MASTER)
+586: 		atomic_inc(&masters_in_kgdb);
+587: 	else
+588: 		atomic_inc(&slaves_in_kgdb);
+589: 
+590: 	if (arch_kgdb_ops.disable_hw_break)
+591: 		arch_kgdb_ops.disable_hw_break(regs);
+592: 
+593: acquirelock:
+594: 	rcu_read_lock();
+595: 	/*
+596: 	 * Interrupts will be restored by the 'trap return' code, except when
+597: 	 * single stepping.
+598: 	 */
+599: 	local_irq_save(flags);
+600: 
+601: 	cpu = ks->cpu;
+602: 	kgdb_info[cpu].debuggerinfo = regs;
+603: 	kgdb_info[cpu].task = current;
+604: 	kgdb_info[cpu].ret_state = 0;
+605: 	kgdb_info[cpu].irq_depth = hardirq_count() >> HARDIRQ_SHIFT;
+606: 
+607: 	/* Make sure the above info reaches the primary CPU */
+608: 	smp_mb();
+609: 
+610: 	if (exception_level == 1) {
+611: 		if (raw_spin_trylock(&dbg_master_lock))
+612: 			atomic_xchg(&kgdb_active, cpu);
+613: 		goto cpu_master_loop;
+614: 	}
+615: 
+616: 	/*
+617: 	 * CPU will loop if it is a slave or request to become a kgdb
+618: 	 * master cpu and acquire the kgdb_active lock:
+619: 	 */
+620: 	while (1) {
+621: cpu_loop:
+622: 		if (kgdb_info[cpu].exception_state & DCPU_NEXT_MASTER) {
+623: 			kgdb_info[cpu].exception_state &= ~DCPU_NEXT_MASTER;
+624: 			goto cpu_master_loop;
+625: 		} else if (kgdb_info[cpu].exception_state & DCPU_WANT_MASTER) {
+626: 			if (raw_spin_trylock(&dbg_master_lock)) {
+627: 				atomic_xchg(&kgdb_active, cpu);
+628: 				break;
+629: 			}
+630: 		} else if (kgdb_info[cpu].exception_state & DCPU_WANT_BT) {
+631: 			dump_stack();
+632: 			kgdb_info[cpu].exception_state &= ~DCPU_WANT_BT;
+633: 		} else if (kgdb_info[cpu].exception_state & DCPU_IS_SLAVE) {
+634: 			if (!raw_spin_is_locked(&dbg_slave_lock))
+635: 				goto return_normal;
+636: 		} else {
+637: return_normal:
+638: 			/* Return to normal operation by executing any
+639: 			 * hw breakpoint fixup.
+640: 			 */
+641: 			if (arch_kgdb_ops.correct_hw_break)
+642: 				arch_kgdb_ops.correct_hw_break();
+643: 			if (trace_on)
+644: 				tracing_on();
+645: 			kgdb_info[cpu].debuggerinfo = NULL;
+646: 			kgdb_info[cpu].task = NULL;
+647: 			kgdb_info[cpu].exception_state &=
+648: 				~(DCPU_WANT_MASTER | DCPU_IS_SLAVE);
+649: 			kgdb_info[cpu].enter_kgdb--;
+650: 			smp_mb__before_atomic();
+651: 			atomic_dec(&slaves_in_kgdb);
+652: 			dbg_touch_watchdogs();
+653: 			local_irq_restore(flags);
+654: 			rcu_read_unlock();
+655: 			return 0;
+656: 		}
+657: 		cpu_relax();
+658: 	}
+659: 
+660: 	/*
+661: 	 * For single stepping, try to only enter on the processor
+662: 	 * that was single stepping.  To guard against a deadlock, the
+663: 	 * kernel will only try for the value of sstep_tries before
+664: 	 * giving up and continuing on.
+665: 	 */
+666: 	if (atomic_read(&kgdb_cpu_doing_single_step) != -1 &&
+667: 	    (kgdb_info[cpu].task &&
+668: 	     kgdb_info[cpu].task->pid != kgdb_sstep_pid) && --sstep_tries) {
+669: 		atomic_set(&kgdb_active, -1);
+670: 		raw_spin_unlock(&dbg_master_lock);
+671: 		dbg_touch_watchdogs();
+672: 		local_irq_restore(flags);
+673: 		rcu_read_unlock();
+674: 
+675: 		goto acquirelock;
+676: 	}
+677: 
+678: 	if (!kgdb_io_ready(1)) {
+679: 		kgdb_info[cpu].ret_state = 1;
+680: 		goto kgdb_restore; /* No I/O connection, resume the system */
+681: 	}
+682: 
+683: 	/*
+684: 	 * Don't enter if we have hit a removed breakpoint.
+685: 	 */
+686: 	if (kgdb_skipexception(ks->ex_vector, ks->linux_regs))
+687: 		goto kgdb_restore;
+688: 
+689: 	atomic_inc(&ignore_console_lock_warning);
+690: 
+691: 	/* Call the I/O driver's pre_exception routine */
+692: 	if (dbg_io_ops->pre_exception)
+693: 		dbg_io_ops->pre_exception();
+694: 
+695: 	/*
+696: 	 * Get the passive CPU lock which will hold all the non-primary
+697: 	 * CPU in a spin state while the debugger is active
+698: 	 */
+699: 	if (!kgdb_single_step)
+700: 		raw_spin_lock(&dbg_slave_lock);
+701: 
+702: #ifdef CONFIG_SMP
+703: 	/* If send_ready set, slaves are already waiting */
+704: 	if (ks->send_ready)
+705: 		atomic_set(ks->send_ready, 1);
+706: 
+707: 	/* Signal the other CPUs to enter kgdb_wait() */
+708: 	else if ((!kgdb_single_step) && kgdb_do_roundup)
+709: 		kgdb_roundup_cpus();
+710: #endif
+711: 
+712: 	/*
+713: 	 * Wait for the other CPUs to be notified and be waiting for us:
+714: 	 */
+715: 	time_left = MSEC_PER_SEC;
+716: 	while (kgdb_do_roundup && --time_left &&
+717: 	       (atomic_read(&masters_in_kgdb) + atomic_read(&slaves_in_kgdb)) !=
+718: 		   online_cpus)
+719: 		udelay(1000);
+720: 	if (!time_left)
+721: 		pr_crit("Timed out waiting for secondary CPUs.\n");
+722: 
+723: 	/*
+724: 	 * At this point the primary processor is completely
+725: 	 * in the debugger and all secondary CPUs are quiescent
+726: 	 */
+727: 	dbg_deactivate_sw_breakpoints();
+728: 	kgdb_single_step = 0;
+729: 	kgdb_contthread = current;
+730: 	exception_level = 0;
+731: 	trace_on = tracing_is_on();
+732: 	if (trace_on)
+733: 		tracing_off();
+734: 
+735: 	while (1) {
+736: cpu_master_loop:
+737: 		if (dbg_kdb_mode) {
+738: 			kgdb_connected = 1;
+739: 			error = kdb_stub(ks);
+740: 			if (error == -1)
+741: 				continue;
+742: 			kgdb_connected = 0;
+743: 		} else {
+744: 			/*
+745: 			 * This is a brutal way to interfere with the debugger
+746: 			 * and prevent gdb being used to poke at kernel memory.
+747: 			 * This could cause trouble if lockdown is applied when
+748: 			 * there is already an active gdb session. For now the
+749: 			 * answer is simply "don't do that". Typically lockdown
+750: 			 * *will* be applied before the debug core gets started
+751: 			 * so only developers using kgdb for fairly advanced
+752: 			 * early kernel debug can be biten by this. Hopefully
+753: 			 * they are sophisticated enough to take care of
+754: 			 * themselves, especially with help from the lockdown
+755: 			 * message printed on the console!
+756: 			 */
+757: 			if (security_locked_down(LOCKDOWN_DBG_WRITE_KERNEL)) {
+758: 				if (IS_ENABLED(CONFIG_KGDB_KDB)) {
+759: 					/* Switch back to kdb if possible... */
+760: 					dbg_kdb_mode = 1;
+761: 					continue;
+762: 				} else {
+763: 					/* ... otherwise just bail */
+764: 					break;
+765: 				}
+766: 			}
+767: 			error = gdb_serial_stub(ks);
+768: 		}
+769: 
+770: 		if (error == DBG_PASS_EVENT) {
+771: 			dbg_kdb_mode = !dbg_kdb_mode;
+772: 		} else if (error == DBG_SWITCH_CPU_EVENT) {
+773: 			kgdb_info[dbg_switch_cpu].exception_state |=
+774: 				DCPU_NEXT_MASTER;
+775: 			goto cpu_loop;
+776: 		} else {
+777: 			kgdb_info[cpu].ret_state = error;
+778: 			break;
+779: 		}
+780: 	}
+781: 
+782: 	dbg_activate_sw_breakpoints();
+783: 
+784: 	/* Call the I/O driver's post_exception routine */
+785: 	if (dbg_io_ops->post_exception)
+786: 		dbg_io_ops->post_exception();
+787: 
+788: 	atomic_dec(&ignore_console_lock_warning);
+789: 
+790: 	if (!kgdb_single_step) {
+791: 		raw_spin_unlock(&dbg_slave_lock);
+792: 		/* Wait till all the CPUs have quit from the debugger. */
+793: 		while (kgdb_do_roundup && atomic_read(&slaves_in_kgdb))
+794: 			cpu_relax();
+795: 	}
+796: 
+797: kgdb_restore:
+798: 	if (atomic_read(&kgdb_cpu_doing_single_step) != -1) {
+799: 		int sstep_cpu = atomic_read(&kgdb_cpu_doing_single_step);
+800: 		if (kgdb_info[sstep_cpu].task)
+801: 			kgdb_sstep_pid = kgdb_info[sstep_cpu].task->pid;
+802: 		else
+803: 			kgdb_sstep_pid = 0;
+804: 	}
+805: 	if (arch_kgdb_ops.correct_hw_break)
+806: 		arch_kgdb_ops.correct_hw_break();
+807: 	if (trace_on)
+808: 		tracing_on();
+809: 
+810: 	kgdb_info[cpu].debuggerinfo = NULL;
+811: 	kgdb_info[cpu].task = NULL;
+812: 	kgdb_info[cpu].exception_state &=
+813: 		~(DCPU_WANT_MASTER | DCPU_IS_SLAVE);
+814: 	kgdb_info[cpu].enter_kgdb--;
+815: 	smp_mb__before_atomic();
+816: 	atomic_dec(&masters_in_kgdb);
+817: 	/* Free kgdb_active */
+818: 	atomic_set(&kgdb_active, -1);
+819: 	raw_spin_unlock(&dbg_master_lock);
+820: 	dbg_touch_watchdogs();
+821: 	local_irq_restore(flags);
+822: 	rcu_read_unlock();
+823: 
+824: 	return kgdb_info[cpu].ret_state;
+825: }
+
+--- source lines 861-872 ---
+861: 	return kgdb_cpu_enter(ks, regs, DCPU_WANT_MASTER);
+862: }
+863: NOKPROBE_SYMBOL(kgdb_handle_exception);
+864: 
+865: /*
+866:  * GDB places a breakpoint at this function to know dynamically loaded objects.
+867:  */
+868: static int module_event(struct notifier_block *self, unsigned long val,
+869: 	void *data)
+870: {
+871: 	return 0;
+872: }
+
+--- source lines 892-923 ---
+892: 		kgdb_cpu_enter(ks, regs, DCPU_IS_SLAVE);
+893: 		return 0;
+894: 	}
+895: #endif
+896: 	return 1;
+897: }
+898: NOKPROBE_SYMBOL(kgdb_nmicallback);
+899: 
+900: int kgdb_nmicallin(int cpu, int trapnr, void *regs, int err_code,
+901: 							atomic_t *send_ready)
+902: {
+903: #ifdef CONFIG_SMP
+904: 	if (!kgdb_io_ready(0) || !send_ready)
+905: 		return 1;
+906: 
+907: 	if (kgdb_info[cpu].enter_kgdb == 0) {
+908: 		struct kgdb_state kgdb_var;
+909: 		struct kgdb_state *ks = &kgdb_var;
+910: 
+911: 		memset(ks, 0, sizeof(struct kgdb_state));
+912: 		ks->cpu			= cpu;
+913: 		ks->ex_vector		= trapnr;
+914: 		ks->signo		= SIGTRAP;
+915: 		ks->err_code		= err_code;
+916: 		ks->linux_regs		= regs;
+917: 		ks->send_ready		= send_ready;
+918: 		kgdb_cpu_enter(ks, regs, DCPU_WANT_MASTER);
+919: 		return 0;
+920: 	}
+921: #endif
+922: 	return 1;
+923: }
+
+--- source lines 918-939 ---
+918: 		kgdb_cpu_enter(ks, regs, DCPU_WANT_MASTER);
+919: 		return 0;
+920: 	}
+921: #endif
+922: 	return 1;
+923: }
+924: NOKPROBE_SYMBOL(kgdb_nmicallin);
+925: 
+926: static void kgdb_console_write(struct console *co, const char *s,
+927:    unsigned count)
+928: {
+929: 	unsigned long flags;
+930: 
+931: 	/* If we're debugging, or KGDB has not connected, don't try
+932: 	 * and print. */
+933: 	if (!kgdb_connected || atomic_read(&kgdb_active) != -1 || dbg_kdb_mode)
+934: 		return;
+935: 
+936: 	local_irq_save(flags);
+937: 	gdbstub_msg_write(s, count);
+938: 	local_irq_restore(flags);
+939: }
+
+===== arch/x86/kernel/cpu/mce/core.c: do_machine_check =====
+
+--- source lines 1554-1740 ---
+1554: noinstr void do_machine_check(struct pt_regs *regs)
+1555: {
+1556: 	int worst = 0, order, no_way_out, kill_current_task, lmce, taint = 0;
+1557: 	DECLARE_BITMAP(valid_banks, MAX_NR_BANKS) = { 0 };
+1558: 	DECLARE_BITMAP(toclear, MAX_NR_BANKS) = { 0 };
+1559: 	struct mce_hw_err *final;
+1560: 	struct mce_hw_err err;
+1561: 	char *msg = NULL;
+1562: 	struct mce *m;
+1563: 
+1564: 	if (unlikely(mce_flags.p5))
+1565: 		return pentium_machine_check(regs);
+1566: 	else if (unlikely(mce_flags.winchip))
+1567: 		return winchip_machine_check(regs);
+1568: 	else if (unlikely(!mca_cfg.initialized))
+1569: 		return unexpected_machine_check(regs);
+1570: 
+1571: 	if (mce_flags.skx_repmov_quirk && quirk_skylake_repmov())
+1572: 		goto clear;
+1573: 
+1574: 	/*
+1575: 	 * Establish sequential order between the CPUs entering the machine
+1576: 	 * check handler.
+1577: 	 */
+1578: 	order = -1;
+1579: 
+1580: 	/*
+1581: 	 * If no_way_out gets set, there is no safe way to recover from this
+1582: 	 * MCE.
+1583: 	 */
+1584: 	no_way_out = 0;
+1585: 
+1586: 	/*
+1587: 	 * If kill_current_task is not set, there might be a way to recover from this
+1588: 	 * error.
+1589: 	 */
+1590: 	kill_current_task = 0;
+1591: 
+1592: 	/*
+1593: 	 * MCEs are always local on AMD. Same is determined by MCG_STATUS_LMCES
+1594: 	 * on Intel.
+1595: 	 */
+1596: 	lmce = 1;
+1597: 
+1598: 	this_cpu_inc(mce_exception_count);
+1599: 
+1600: 	mce_gather_info(&err, regs);
+1601: 	m = &err.m;
+1602: 	m->tsc = rdtsc();
+1603: 
+1604: 	final = this_cpu_ptr(&hw_errs_seen);
+1605: 	*final = err;
+1606: 
+1607: 	no_way_out = mce_no_way_out(&err, &msg, valid_banks, regs);
+1608: 
+1609: 	barrier();
+1610: 
+1611: 	/*
+1612: 	 * When no restart IP might need to kill or panic.
+1613: 	 * Assume the worst for now, but if we find the
+1614: 	 * severity is MCE_AR_SEVERITY we have other options.
+1615: 	 */
+1616: 	if (!(m->mcgstatus & MCG_STATUS_RIPV))
+1617: 		kill_current_task = 1;
+1618: 	/*
+1619: 	 * Check if this MCE is signaled to only this logical processor,
+1620: 	 * on Intel, Zhaoxin only.
+1621: 	 */
+1622: 	if (m->cpuvendor == X86_VENDOR_INTEL ||
+1623: 	    m->cpuvendor == X86_VENDOR_ZHAOXIN)
+1624: 		lmce = m->mcgstatus & MCG_STATUS_LMCES;
+1625: 
+1626: 	/*
+1627: 	 * Local machine check may already know that we have to panic.
+1628: 	 * Broadcast machine check begins rendezvous in mce_start()
+1629: 	 * Go through all banks in exclusion of the other CPUs. This way we
+1630: 	 * don't report duplicated events on shared banks because the first one
+1631: 	 * to see it will clear it.
+1632: 	 */
+1633: 	if (lmce) {
+1634: 		if (no_way_out)
+1635: 			mce_panic("Fatal local machine check", &err, msg);
+1636: 	} else {
+1637: 		order = mce_start(&no_way_out);
+1638: 	}
+1639: 
+1640: 	taint = __mc_scan_banks(&err, regs, final, toclear, valid_banks, no_way_out, &worst);
+1641: 
+1642: 	if (!no_way_out)
+1643: 		mce_clear_state(toclear);
+1644: 
+1645: 	/*
+1646: 	 * Do most of the synchronization with other CPUs.
+1647: 	 * When there's any problem use only local no_way_out state.
+1648: 	 */
+1649: 	if (!lmce) {
+1650: 		if (mce_end(order) < 0) {
+1651: 			if (!no_way_out)
+1652: 				no_way_out = worst >= MCE_PANIC_SEVERITY;
+1653: 
+1654: 			if (no_way_out)
+1655: 				mce_panic("Fatal machine check on current CPU", &err, msg);
+1656: 		}
+1657: 	} else {
+1658: 		/*
+1659: 		 * If there was a fatal machine check we should have
+1660: 		 * already called mce_panic earlier in this function.
+1661: 		 * Since we re-read the banks, we might have found
+1662: 		 * something new. Check again to see if we found a
+1663: 		 * fatal error. We call "mce_severity()" again to
+1664: 		 * make sure we have the right "msg".
+1665: 		 */
+1666: 		if (worst >= MCE_PANIC_SEVERITY) {
+1667: 			mce_severity(m, regs, &msg, true);
+1668: 			mce_panic("Local fatal machine check!", &err, msg);
+1669: 		}
+1670: 	}
+1671: 
+1672: 	/*
+1673: 	 * Enable instrumentation around the external facilities like task_work_add()
+1674: 	 * (via queue_task_work()), fixup_exception() etc. For now, that is. Fixing this
+1675: 	 * properly would need a lot more involved reorganization.
+1676: 	 */
+1677: 	instrumentation_begin();
+1678: 
+1679: 	if (taint)
+1680: 		add_taint(TAINT_MACHINE_CHECK, LOCKDEP_NOW_UNRELIABLE);
+1681: 
+1682: 	if (worst != MCE_AR_SEVERITY && !kill_current_task)
+1683: 		goto out;
+1684: 
+1685: 	/* Fault was in user mode and we need to take some action */
+1686: 	if ((m->cs & 3) == 3) {
+1687: 		/* If this triggers there is no way to recover. Die hard. */
+1688: 		BUG_ON(!on_thread_stack() || !user_mode(regs));
+1689: 
+1690: 		if (!mce_usable_address(m))
+1691: 			queue_task_work(&err, msg, kill_me_now);
+1692: 		else
+1693: 			queue_task_work(&err, msg, kill_me_maybe);
+1694: 
+1695: 	} else if (m->mcgstatus & MCG_STATUS_SEAM_NR) {
+1696: 		/*
+1697: 		 * Saved RIP on stack makes it look like the machine check
+1698: 		 * was taken in the kernel on the instruction following
+1699: 		 * the entry to SEAM mode. But MCG_STATUS_SEAM_NR indicates
+1700: 		 * that the machine check was taken inside SEAM non-root
+1701: 		 * mode.  CPU core has already marked that guest as dead.
+1702: 		 * It is OK for the kernel to resume execution at the
+1703: 		 * apparent point of the machine check as the fault did
+1704: 		 * not occur there. Mark the page as poisoned so it won't
+1705: 		 * be added to free list when the guest is terminated.
+1706: 		 */
+1707: 		if (mce_usable_address(m)) {
+1708: 			struct page *p = pfn_to_online_page(m->addr >> PAGE_SHIFT);
+1709: 
+1710: 			if (p)
+1711: 				SetPageHWPoison(p);
+1712: 		}
+1713: 	} else {
+1714: 		/*
+1715: 		 * Handle an MCE which has happened in kernel space but from
+1716: 		 * which the kernel can recover: ex_has_fault_handler() has
+1717: 		 * already verified that the rIP at which the error happened is
+1718: 		 * a rIP from which the kernel can recover (by jumping to
+1719: 		 * recovery code specified in _ASM_EXTABLE_FAULT()) and the
+1720: 		 * corresponding exception handler which would do that is the
+1721: 		 * proper one.
+1722: 		 */
+1723: 		if (m->kflags & MCE_IN_KERNEL_RECOV) {
+1724: 			if (!fixup_exception(regs, X86_TRAP_MC, 0, 0))
+1725: 				mce_panic("Failed kernel mode recovery", &err, msg);
+1726: 		}
+1727: 
+1728: 		if (m->kflags & MCE_IN_KERNEL_COPYIN)
+1729: 			queue_task_work(&err, msg, kill_me_never);
+1730: 	}
+1731: 
+1732: out:
+1733: 	/* Given it didn't panic, mark it as recoverable */
+1734: 	hwerr_log_error_type(HWERR_RECOV_OTHERS);
+1735: 
+1736: 	instrumentation_end();
+1737: 
+1738: clear:
+1739: 	mce_wrmsrq(MSR_IA32_MCG_STATUS, 0);
+1740: }
+
+--- source lines 2149-2161 ---
+2149: 	do_machine_check(regs);
+2150: 
+2151: 	irqentry_nmi_exit(regs, irq_state);
+2152: }
+2153: 
+2154: static __always_inline void exc_machine_check_user(struct pt_regs *regs)
+2155: {
+2156: 	irqentry_enter_from_user_mode(regs);
+2157: 
+2158: 	do_machine_check(regs);
+2159: 
+2160: 	irqentry_exit_to_user_mode(regs);
+2161: }
+
+--- source lines 2158-2172 ---
+2158: 	do_machine_check(regs);
+2159: 
+2160: 	irqentry_exit_to_user_mode(regs);
+2161: }
+2162: 
+2163: #ifdef CONFIG_X86_64
+2164: /* MCE hit kernel mode */
+2165: DEFINE_IDTENTRY_MCE(exc_machine_check)
+2166: {
+2167: 	unsigned long dr7;
+2168: 
+2169: 	dr7 = local_db_save();
+2170: 	exc_machine_check_kernel(regs);
+2171: 	local_db_restore(dr7);
+2172: }
+
+===== RELATED CALLS / INDIRECT CALLBACKS =====
+
+--- arch/x86/kernel/crash.c ---
+
+--- kernel/debug/debug_core.c ---
+80: /* Action for the reboot notifier, a global allow kdb to change it */
+224: void __weak kgdb_call_nmi_hook(void *ignored)
+236: NOKPROBE_SYMBOL(kgdb_call_nmi_hook);
+238: static DEFINE_PER_CPU(call_single_data_t, kgdb_roundup_csd) =
+239: 	CSD_INIT(kgdb_call_nmi_hook, NULL);
+243: 	call_single_data_t *csd;
+257: 		 * since smp_call_function_single_async() will block.
+261: 		 * means smp_call_function_single_async() won't block.
+267: 		ret = smp_call_function_single_async(cpu, csd);
+868: static int module_event(struct notifier_block *self, unsigned long val,
+874: static struct notifier_block dbg_module_load_nb = {
+875: 	.notifier_call	= module_event,
+1034: dbg_notify_reboot(struct notifier_block *this, unsigned long code, void *x)
+1055: static struct notifier_block dbg_reboot_notifier = {
+1056: 	.notifier_call		= dbg_notify_reboot,
+1068: 		register_module_notifier(&dbg_module_load_nb);
+1069: 		register_reboot_notifier(&dbg_reboot_notifier);
+1089: 		unregister_reboot_notifier(&dbg_reboot_notifier);
+1090: 		unregister_module_notifier(&dbg_module_load_nb);
+
+--- arch/x86/kernel/cpu/mce/core.c ---
+116:  * CPU/chipset specific EDAC code can register a notifier call here to print
+160: void mce_register_decode_chain(struct notifier_block *nb)
+166: 	blocking_notifier_chain_register(&x86_mce_decoder_chain, nb);
+170: void mce_unregister_decode_chain(struct notifier_block *nb)
+172: 	blocking_notifier_chain_unregister(&x86_mce_decoder_chain, nb);
+503: static void mce_schedule_work(void)
+506: 		schedule_work(&mce_work);
+511: 	mce_schedule_work();
+610: static int mce_early_notifier(struct notifier_block *nb, unsigned long val,
+628: static struct notifier_block early_nb = {
+629: 	.notifier_call	= mce_early_notifier,
+633: static int uc_decode_notifier(struct notifier_block *nb, unsigned long val,
+655: static struct notifier_block mce_uc_nb = {
+656: 	.notifier_call	= uc_decode_notifier,
+660: static int mce_default_notifier(struct notifier_block *nb, unsigned long val,
+674: static struct notifier_block mce_default_nb = {
+675: 	.notifier_call	= mce_default_notifier,
+1907: 	 * when all consumers have been registered on the notifier chain.
+2499: 	mce_schedule_work();
+2838:  *   device_initcall_sync(mcheck_init_device);
+2895: device_initcall_sync(mcheck_init_device);
+2966: 	mce_schedule_work();
+
+===== SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
