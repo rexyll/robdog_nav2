@@ -1,0 +1,241 @@
+===== 1. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
+
+===== 2. REPORT ARENA VIOLATION IMPLEMENTATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-920-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-921-static const struct btf_kfunc_id_set common_kfunc_set = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-922-	.owner = THIS_MODULE,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-923-	.set   = &arena_kfuncs,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-924-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-925-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-926-static int __init kfunc_init(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-927-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-928-	return register_btf_kfunc_id_set(BPF_PROG_TYPE_UNSPEC, &common_kfunc_set);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-929-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-930-late_initcall(kfunc_init);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-931-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:932:void bpf_prog_report_arena_violation(bool write, unsigned long addr, unsigned long fault_ip)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-933-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-934-	struct bpf_stream_stage ss;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-935-	struct bpf_prog *prog;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-936-	u64 user_vm_start;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-937-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-938-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-939-	 * The RCU read lock is held to safely traverse the latch tree, but we
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-940-	 * don't need its protection when accessing the prog, since it will not
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-941-	 * disappear while we are handling the fault.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-942-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-943-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-944-	prog = bpf_prog_ksym_find(fault_ip);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3071- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3072-static inline bool has_current_bpf_ctx(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3073-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3074-	return !!current->bpf_ctx;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3075-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3076-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3077-void notrace bpf_prog_inc_misses_counter(struct bpf_prog *prog);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3078-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3079-void bpf_dynptr_init(struct bpf_dynptr_kern *ptr, void *data,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3080-		     enum bpf_dynptr_type type, u32 offset, u32 size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3081-void bpf_dynptr_set_null(struct bpf_dynptr_kern *ptr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3082-void bpf_dynptr_set_rdonly(struct bpf_dynptr_kern *ptr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h:3083:void bpf_prog_report_arena_violation(bool write, unsigned long addr, unsigned long fault_ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3084-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3085-#else /* !CONFIG_BPF_SYSCALL */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3086-static inline struct bpf_prog *bpf_prog_get(u32 ufd)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3087-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3088-	return ERR_PTR(-EOPNOTSUPP);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3089-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3090-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3091-static inline struct bpf_prog *bpf_prog_get_type_dev(u32 ufd,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3092-						     enum bpf_prog_type type,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3093-						     bool attach_drv)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3094-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3095-	return ERR_PTR(-EOPNOTSUPP);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3360-				   enum bpf_dynptr_type type, u32 offset, u32 size)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3361-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3362-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3363-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3364-static inline void bpf_dynptr_set_null(struct bpf_dynptr_kern *ptr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3365-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3366-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3367-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3368-static inline void bpf_dynptr_set_rdonly(struct bpf_dynptr_kern *ptr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3369-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3370-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3371-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h:3372:static inline void bpf_prog_report_arena_violation(bool write, unsigned long addr,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3373-						   unsigned long fault_ip)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3374-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3375-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3376-#endif /* CONFIG_BPF_SYSCALL */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3377-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3378-static inline bool bpf_net_capable(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3379-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3380-	return capable(CAP_NET_ADMIN) || capable(CAP_SYS_ADMIN);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3381-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3382-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3383-static __always_inline int
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3384-bpf_probe_read_kernel_common(void *dst, u32 size, const void *unsafe_ptr)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1481-	u32 reg = FIELD_GET(FIXUP_REG_MASK, x->fixup);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1482-	u32 insn_len = FIELD_GET(FIXUP_INSN_LEN_MASK, x->fixup);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1483-	bool is_arena = !!(x->fixup & FIXUP_ARENA_ACCESS);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1484-	bool is_write = (reg == DONT_CLEAR);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1485-	unsigned long addr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1486-	s16 off;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1487-	u32 arena_reg;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1488-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1489-	if (is_arena) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1490-		arena_reg = FIELD_GET(FIXUP_ARENA_REG_MASK, x->fixup);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1491-		off = FIELD_GET(DATA_ARENA_OFFSET_MASK, x->data);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1492-		addr = *(unsigned long *)((void *)regs + arena_reg) + off;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:1493:		bpf_prog_report_arena_violation(is_write, addr, regs->ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1494-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1495-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1496-	/* jump over faulting load and clear dest register */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1497-	if (reg != DONT_CLEAR)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1498-		*(unsigned long *)((void *)regs + reg) = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1499-	regs->ip += insn_len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1500-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1501-	return true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1502-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1503-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1504-static void detect_reg_usage(struct bpf_insn *insn, int insn_cnt,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1505-			     bool *regs_used)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1089-bool ex_handler_bpf(const struct exception_table_entry *ex,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1090-		    struct pt_regs *regs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1091-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1092-	int dst_reg = FIELD_GET(BPF_FIXUP_REG_MASK, ex->fixup);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1093-	s16 off = FIELD_GET(BPF_FIXUP_OFFSET_MASK, ex->fixup);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1094-	int arena_reg = FIELD_GET(BPF_FIXUP_ARENA_REG_MASK, ex->fixup);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1095-	bool is_arena = !!(ex->fixup & BPF_ARENA_ACCESS);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1096-	bool is_write = (dst_reg == DONT_CLEAR);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1097-	unsigned long addr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1098-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1099-	if (is_arena) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1100-		addr = regs->regs[arena_reg] + off;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c:1101:		bpf_prog_report_arena_violation(is_write, addr, regs->pc);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1102-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1103-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1104-	if (dst_reg != DONT_CLEAR)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1105-		regs->regs[dst_reg] = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1106-	/* Skip the faulting instruction */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1107-	regs->pc += AARCH64_INSN_SIZE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1108-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1109-	return true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1110-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1111-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1112-/* For accesses to BTF pointers, add an entry to the exception table */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/net/bpf_jit_comp.c-1113-static int add_exception_handler(const struct bpf_insn *insn,
+
+===== 3. ARENA VIOLATION CALLEES =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-927-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-928-	return register_btf_kfunc_id_set(BPF_PROG_TYPE_UNSPEC, &common_kfunc_set);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-929-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-930-late_initcall(kfunc_init);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-931-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:932:void bpf_prog_report_arena_violation(bool write, unsigned long addr, unsigned long fault_ip)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-933-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-934-	struct bpf_stream_stage ss;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-935-	struct bpf_prog *prog;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-936-	u64 user_vm_start;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-937-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1488-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1489-	if (is_arena) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1490-		arena_reg = FIELD_GET(FIXUP_ARENA_REG_MASK, x->fixup);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1491-		off = FIELD_GET(DATA_ARENA_OFFSET_MASK, x->data);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1492-		addr = *(unsigned long *)((void *)regs + arena_reg) + off;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:1493:		bpf_prog_report_arena_violation(is_write, addr, regs->ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1494-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1495-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1496-	/* jump over faulting load and clear dest register */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1497-	if (reg != DONT_CLEAR)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-1498-		*(unsigned long *)((void *)regs + reg) = 0;
+
+===== 4. STORAGE / VFS / LSM REFERENCES IN RELEVANT IMPLEMENTATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:18:	return &cg->bpf_cgrp_storage;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:21:void bpf_cgrp_storage_free(struct cgroup *cgroup)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:26:	local_storage = rcu_dereference(cgroup->bpf_cgrp_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:41:	cgroup_storage = rcu_dereference_check(cgroup->bpf_cgrp_storage,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:50:static void *bpf_cgrp_storage_lookup_elem(struct bpf_map *map, void *key)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:66:static long bpf_cgrp_storage_update_elem(struct bpf_map *map, void *key,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:92:	return bpf_selem_unlink(SELEM(sdata));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:95:static long bpf_cgrp_storage_delete_elem(struct bpf_map *map, void *key)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:126:BPF_CALL_5(bpf_cgrp_storage_get, struct bpf_map *, map, struct cgroup *, cgroup,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:152:BPF_CALL_2(bpf_cgrp_storage_delete, struct bpf_map *, map, struct cgroup *, cgroup)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:167:	.map_lookup_elem = bpf_cgrp_storage_lookup_elem,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:168:	.map_update_elem = bpf_cgrp_storage_update_elem,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:169:	.map_delete_elem = bpf_cgrp_storage_delete_elem,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:176:const struct bpf_func_proto bpf_cgrp_storage_get_proto = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:177:	.func		= bpf_cgrp_storage_get,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:187:const struct bpf_func_proto bpf_cgrp_storage_delete_proto = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_cgrp_storage.c:188:	.func		= bpf_cgrp_storage_delete,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/cgroup.c:20:#include <net/bpf_sk_storage.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/cgroup.c:2517:		return &bpf_sk_storage_get_proto;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/cgroup.c:2519:		return &bpf_sk_storage_delete_proto;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/btf.c:6617:	{ "cachefiles_vfs_error", 0x1 },
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/inode.c:457:		ret = vfs_mkobj(dentry, mode, bpf_mkprog, raw);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/inode.c:460:		ret = vfs_mkobj(dentry, mode, bpf_mkmap, raw);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/inode.c:463:		ret = vfs_mkobj(dentry, mode, bpf_mklink, raw);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/inode.c:554:	int ret = inode_permission(&nop_mnt_idmap, inode, MAY_READ);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/inode.c:819:			opt = vfs_parse_fs_param_source(fc, param);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:56:void bpf_inode_storage_free(struct inode *inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:113:	return bpf_selem_unlink(SELEM(sdata));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:126:BPF_CALL_5(bpf_inode_storage_get, struct bpf_map *, map, struct inode *, inode,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:161:BPF_CALL_2(bpf_inode_storage_delete,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:205:BTF_ID_LIST_SINGLE(bpf_inode_storage_btf_ids, struct, inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:207:const struct bpf_func_proto bpf_inode_storage_get_proto = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:208:	.func		= bpf_inode_storage_get,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:213:	.arg2_btf_id	= &bpf_inode_storage_btf_ids[0],
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:218:const struct bpf_func_proto bpf_inode_storage_delete_proto = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:219:	.func		= bpf_inode_storage_delete,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_inode_storage.c:224:	.arg2_btf_id	= &bpf_inode_storage_btf_ids[0],
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c:2155:		return &bpf_cgrp_storage_get_proto;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c:2157:		return &bpf_cgrp_storage_delete_proto;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c:2170:		return &bpf_task_storage_get_proto;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c:2172:		return &bpf_task_storage_delete_proto;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/Makefile:13:obj-$(CONFIG_BPF_SYSCALL) += bpf_local_storage.o bpf_task_storage.o
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/Makefile:14:obj-${CONFIG_BPF_LSM}	  += bpf_inode_storage.o
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/Makefile:33:obj-$(CONFIG_BPF_SYSCALL) += cgroup_iter.o bpf_cgrp_storage.o
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_lsm.c:14:#include <net/bpf_sk_storage.h>
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_lsm.c:237:		return &bpf_inode_storage_get_proto;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_lsm.c:239:		return &bpf_inode_storage_delete_proto;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_lsm.c:242:		return &bpf_sk_storage_get_proto;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_lsm.c:244:		return &bpf_sk_storage_delete_proto;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c:46:void bpf_task_storage_free(struct task_struct *task)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c:137:	return bpf_selem_unlink(SELEM(sdata));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c:169:BPF_CALL_5(bpf_task_storage_get, struct bpf_map *, map, struct task_struct *,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c:194:BPF_CALL_2(bpf_task_storage_delete, struct bpf_map *, map, struct task_struct *,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c:239:const struct bpf_func_proto bpf_task_storage_get_proto = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c:240:	.func = bpf_task_storage_get,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c:250:const struct bpf_func_proto bpf_task_storage_delete_proto = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_task_storage.c:251:	.func = bpf_task_storage_delete,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:173:	/* bpf_selem_unlink_nofail may have already cleared smap and freed fields. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:263:static void bpf_selem_unlink_storage_nolock_misc(struct bpf_local_storage_elem *selem,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:297:static bool bpf_selem_unlink_storage_nolock(struct bpf_local_storage *local_storage,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:309:	bpf_selem_unlink_storage_nolock_misc(selem, smap, local_storage,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:331:static int bpf_selem_unlink_map(struct bpf_local_storage_elem *selem)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:353:static void bpf_selem_unlink_map_nolock(struct bpf_local_storage_elem *selem)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:388:int bpf_selem_unlink(struct bpf_local_storage_elem *selem)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:412:		err = bpf_selem_unlink_map(selem);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:416:		free_local_storage = bpf_selem_unlink_storage_nolock(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:435:static void bpf_selem_unlink_nofail(struct bpf_local_storage_elem *selem,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:489:					bpf_selem_unlink_storage_nolock_misc(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:609:		bpf_selem_unlink_map_nolock(first_selem);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:739:		bpf_selem_unlink_map_nolock(SELEM(old_sdata));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:740:		bpf_selem_unlink_storage_nolock(local_storage, SELEM(old_sdata),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:833:		bpf_selem_unlink_nofail(selem, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:839:		 * Paired with refcount_dec() in bpf_selem_unlink_nofail()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:920:	 * bpf_sk_storage_clone. Wait for any existing bpf_sk_storage_clone
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:932:	 * by bpf_sk_storage_free() during __sk_destruct().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:941:			bpf_selem_unlink_nofail(selem, b);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:953:	 * e.g. when bpf_sk_storage_free() has unlinked selem from the map
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:959:	 * bpf_selem_unlink_storage_nolock().
