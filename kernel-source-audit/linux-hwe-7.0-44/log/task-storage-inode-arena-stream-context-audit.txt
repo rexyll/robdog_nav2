@@ -1,0 +1,741 @@
+===== 1. STREAM IMPLEMENTATION =====
+// SPDX-License-Identifier: GPL-2.0-only
+/* Copyright (c) 2025 Meta Platforms, Inc. and affiliates. */
+
+#include <linux/bpf.h>
+#include <linux/filter.h>
+#include <linux/bpf_mem_alloc.h>
+#include <linux/gfp.h>
+#include <linux/memory.h>
+#include <linux/mutex.h>
+
+static void bpf_stream_elem_init(struct bpf_stream_elem *elem, int len)
+{
+	init_llist_node(&elem->node);
+	elem->total_len = len;
+	elem->consumed_len = 0;
+}
+
+static struct bpf_stream_elem *bpf_stream_elem_alloc(int len)
+{
+	const int max_len = ARRAY_SIZE((struct bpf_bprintf_buffers){}.buf);
+	struct bpf_stream_elem *elem;
+	size_t alloc_size;
+
+	/*
+	 * Length denotes the amount of data to be written as part of stream element,
+	 * thus includes '\0' byte. We're capped by how much bpf_bprintf_buffers can
+	 * accomodate, therefore deny allocations that won't fit into them.
+	 */
+	if (len < 0 || len > max_len)
+		return NULL;
+
+	alloc_size = offsetof(struct bpf_stream_elem, str[len]);
+	elem = kmalloc_nolock(alloc_size, __GFP_ZERO, -1);
+	if (!elem)
+		return NULL;
+
+	bpf_stream_elem_init(elem, len);
+
+	return elem;
+}
+
+static int __bpf_stream_push_str(struct llist_head *log, const char *str, int len)
+{
+	struct bpf_stream_elem *elem = NULL;
+
+	/*
+	 * Allocate a bpf_prog_stream_elem and push it to the bpf_prog_stream
+	 * log, elements will be popped at once and reversed to print the log.
+	 */
+	elem = bpf_stream_elem_alloc(len);
+	if (!elem)
+		return -ENOMEM;
+
+	memcpy(elem->str, str, len);
+	llist_add(&elem->node, log);
+
+	return 0;
+}
+
+static int bpf_stream_consume_capacity(struct bpf_stream *stream, int len)
+{
+	if (atomic_read(&stream->capacity) >= BPF_STREAM_MAX_CAPACITY)
+		return -ENOSPC;
+	if (atomic_add_return(len, &stream->capacity) >= BPF_STREAM_MAX_CAPACITY) {
+		atomic_sub(len, &stream->capacity);
+		return -ENOSPC;
+	}
+	return 0;
+}
+
+static void bpf_stream_release_capacity(struct bpf_stream *stream, struct bpf_stream_elem *elem)
+{
+	int len = elem->total_len;
+
+	atomic_sub(len, &stream->capacity);
+}
+
+static int bpf_stream_push_str(struct bpf_stream *stream, const char *str, int len)
+{
+	int ret = bpf_stream_consume_capacity(stream, len);
+
+	return ret ?: __bpf_stream_push_str(&stream->log, str, len);
+}
+
+static struct bpf_stream *bpf_stream_get(enum bpf_stream_id stream_id, struct bpf_prog_aux *aux)
+{
+	if (stream_id != BPF_STDOUT && stream_id != BPF_STDERR)
+		return NULL;
+	return &aux->stream[stream_id - 1];
+}
+
+static void bpf_stream_free_elem(struct bpf_stream_elem *elem)
+{
+	kfree_nolock(elem);
+}
+
+static void bpf_stream_free_list(struct llist_node *list)
+{
+	struct bpf_stream_elem *elem, *tmp;
+
+	llist_for_each_entry_safe(elem, tmp, list, node)
+		bpf_stream_free_elem(elem);
+}
+
+static struct llist_node *bpf_stream_backlog_peek(struct bpf_stream *stream)
+{
+	return stream->backlog_head;
+}
+
+static struct llist_node *bpf_stream_backlog_pop(struct bpf_stream *stream)
+{
+	struct llist_node *node;
+
+	node = stream->backlog_head;
+	if (stream->backlog_head == stream->backlog_tail)
+		stream->backlog_head = stream->backlog_tail = NULL;
+	else
+		stream->backlog_head = node->next;
+	return node;
+}
+void bpf_stream_stage_init(struct bpf_stream_stage *ss)
+{
+	init_llist_head(&ss->log);
+	ss->len = 0;
+}
+
+void bpf_stream_stage_free(struct bpf_stream_stage *ss)
+{
+	struct llist_node *node;
+
+	node = llist_del_all(&ss->log);
+	bpf_stream_free_list(node);
+}
+
+int bpf_stream_stage_printk(struct bpf_stream_stage *ss, const char *fmt, ...)
+{
+	struct bpf_bprintf_buffers *buf;
+	va_list args;
+	int ret;
+
+	if (bpf_try_get_buffers(&buf))
+		return -EBUSY;
+
+	va_start(args, fmt);
+	ret = vsnprintf(buf->buf, ARRAY_SIZE(buf->buf), fmt, args);
+	va_end(args);
+	ss->len += ret;
+	/* Exclude NULL byte during push. */
+	ret = __bpf_stream_push_str(&ss->log, buf->buf, ret);
+	bpf_put_buffers();
+	return ret;
+}
+
+int bpf_stream_stage_commit(struct bpf_stream_stage *ss, struct bpf_prog *prog,
+			    enum bpf_stream_id stream_id)
+{
+	struct llist_node *list, *head, *tail;
+	struct bpf_stream *stream;
+	int ret;
+
+	stream = bpf_stream_get(stream_id, prog->aux);
+	if (!stream)
+		return -EINVAL;
+
+	ret = bpf_stream_consume_capacity(stream, ss->len);
+	if (ret)
+		return ret;
+
+	list = llist_del_all(&ss->log);
+	head = tail = list;
+
+	if (!list)
+		return 0;
+	while (llist_next(list)) {
+		tail = llist_next(list);
+		list = tail;
+	}
+	llist_add_batch(head, tail, &stream->log);
+	return 0;
+}
+
+struct dump_stack_ctx {
+	struct bpf_stream_stage *ss;
+	int err;
+};
+
+static bool dump_stack_cb(void *cookie, u64 ip, u64 sp, u64 bp)
+{
+	struct dump_stack_ctx *ctxp = cookie;
+	const char *file = "", *line = "";
+	struct bpf_prog *prog;
+	int num, ret;
+
+	rcu_read_lock();
+	prog = bpf_prog_ksym_find(ip);
+	rcu_read_unlock();
+	if (prog) {
+		ret = bpf_prog_get_file_line(prog, ip, &file, &line, &num);
+		if (ret < 0)
+			goto end;
+		ctxp->err = bpf_stream_stage_printk(ctxp->ss, "%pS\n  %s @ %s:%d\n",
+						    (void *)(long)ip, line, file, num);
+		return !ctxp->err;
+	}
+end:
+	ctxp->err = bpf_stream_stage_printk(ctxp->ss, "%pS\n", (void *)(long)ip);
+	return !ctxp->err;
+}
+
+int bpf_stream_stage_dump_stack(struct bpf_stream_stage *ss)
+{
+	struct dump_stack_ctx ctx = { .ss = ss };
+	int ret;
+
+	ret = bpf_stream_stage_printk(ss, "CPU: %d UID: %d PID: %d Comm: %s\n",
+				      raw_smp_processor_id(), __kuid_val(current_real_cred()->euid),
+				      current->pid, current->comm);
+	if (ret)
+		return ret;
+	ret = bpf_stream_stage_printk(ss, "Call trace:\n");
+	if (ret)
+		return ret;
+	arch_bpf_stack_walk(dump_stack_cb, &ctx);
+	if (ctx.err)
+		return ctx.err;
+	return bpf_stream_stage_printk(ss, "\n");
+}
+
+===== 2. BPF BUFFER IMPLEMENTATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-12-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-13-	init_llist_node(&elem->node);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-14-	elem->total_len = len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-15-	elem->consumed_len = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-16-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-17-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-18-static struct bpf_stream_elem *bpf_stream_elem_alloc(int len)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-19-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c:20:	const int max_len = ARRAY_SIZE((struct bpf_bprintf_buffers){}.buf);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-21-	struct bpf_stream_elem *elem;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-22-	size_t alloc_size;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-23-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-24-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-25-	 * Length denotes the amount of data to be written as part of stream element,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c:26:	 * thus includes '\0' byte. We're capped by how much bpf_bprintf_buffers can
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-27-	 * accomodate, therefore deny allocations that won't fit into them.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-28-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-29-	if (len < 0 || len > max_len)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-30-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-31-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-32-	alloc_size = offsetof(struct bpf_stream_elem, str[len]);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-33-	elem = kmalloc_nolock(alloc_size, __GFP_ZERO, -1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-34-	if (!elem)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-304-	struct llist_node *node;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-305-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-306-	node = llist_del_all(&ss->log);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-307-	bpf_stream_free_list(node);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-308-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-309-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-310-int bpf_stream_stage_printk(struct bpf_stream_stage *ss, const char *fmt, ...)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-311-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c:312:	struct bpf_bprintf_buffers *buf;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-313-	va_list args;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-314-	int ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-315-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-316-	if (bpf_try_get_buffers(&buf))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-317-		return -EBUSY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-318-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-319-	va_start(args, fmt);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-320-	ret = vsnprintf(buf->buf, ARRAY_SIZE(buf->buf), fmt, args);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-321-	va_end(args);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-322-	ss->len += ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-323-	/* Exclude NULL byte during push. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-324-	ret = __bpf_stream_push_str(&ss->log, buf->buf, ret);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c:325:	bpf_put_buffers();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-326-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-327-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-328-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-329-int bpf_stream_stage_commit(struct bpf_stream_stage *ss, struct bpf_prog *prog,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-330-			    enum bpf_stream_id stream_id)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-331-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-332-	struct llist_node *list, *head, *tail;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-333-	struct bpf_stream *stream;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-762-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-763-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-764-	return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-765-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-766-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-767-/* Support executing three nested bprintf helper calls on a given CPU */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-768-#define MAX_BPRINTF_NEST_LEVEL	3
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-769-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c:770:static DEFINE_PER_CPU(struct bpf_bprintf_buffers[MAX_BPRINTF_NEST_LEVEL], bpf_bprintf_bufs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-771-static DEFINE_PER_CPU(int, bpf_bprintf_nest_level);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-772-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c:773:int bpf_try_get_buffers(struct bpf_bprintf_buffers **bufs)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-774-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-775-	int nest_level;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-776-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-777-	preempt_disable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-778-	nest_level = this_cpu_inc_return(bpf_bprintf_nest_level);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-779-	if (WARN_ON_ONCE(nest_level > MAX_BPRINTF_NEST_LEVEL)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-780-		this_cpu_dec(bpf_bprintf_nest_level);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-781-		preempt_enable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-782-		return -EBUSY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-783-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-784-	*bufs = this_cpu_ptr(&bpf_bprintf_bufs[nest_level - 1]);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-785-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-786-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-787-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-788-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c:789:void bpf_put_buffers(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-790-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-791-	if (WARN_ON_ONCE(this_cpu_read(bpf_bprintf_nest_level) == 0))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-792-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-793-	this_cpu_dec(bpf_bprintf_nest_level);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-794-	preempt_enable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-795-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-796-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-797-void bpf_bprintf_cleanup(struct bpf_bprintf_data *data)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-798-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-799-	if (!data->bin_args && !data->buf)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-800-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c:801:	bpf_put_buffers();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-802-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-803-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-804-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-805- * bpf_bprintf_prepare - Generic pass on format strings for bprintf-like helpers
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-806- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-807- * Returns a negative value if fmt is an invalid format string or 0 otherwise.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-808- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-809- * This can be used in two ways:
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-815- * In argument preparation mode, if 0 is returned, safe temporary buffers are
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-816- * allocated and bpf_bprintf_cleanup should be called to free them after use.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-817- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-818-int bpf_bprintf_prepare(const char *fmt, u32 fmt_size, const u64 *raw_args,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-819-			u32 num_args, struct bpf_bprintf_data *data)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-820-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-821-	bool get_buffers = (data->get_bin_args && num_args) || data->get_buf;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-822-	char *unsafe_ptr = NULL, *tmp_buf = NULL, *tmp_buf_end, *fmt_end;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c:823:	struct bpf_bprintf_buffers *buffers = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-824-	size_t sizeof_cur_arg, sizeof_cur_ip;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-825-	int err, i, num_spec = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-826-	u64 cur_arg;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-827-	char fmt_ptype, cur_ip[16], ip_spec[] = "%pXX";
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-828-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-829-	fmt_end = strnchr(fmt, fmt_size, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-830-	if (!fmt_end)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-831-		return -EINVAL;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3871-#define MAX_BPRINTF_VARARGS		12
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3872-#define MAX_BPRINTF_BUF			1024
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3873-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3874-/* Per-cpu temp buffers used by printf-like helpers to store the bprintf binary
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3875- * arguments representation.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3876- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3877-#define MAX_BPRINTF_BIN_ARGS	512
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3878-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h:3879:struct bpf_bprintf_buffers {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3880-	char bin_args[MAX_BPRINTF_BIN_ARGS];
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3881-	char buf[MAX_BPRINTF_BUF];
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3882-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3883-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3884-struct bpf_bprintf_data {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3885-	u32 *bin_args;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3886-	char *buf;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3887-	bool get_bin_args;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3888-	bool get_buf;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3889-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3890-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3891-int bpf_bprintf_prepare(const char *fmt, u32 fmt_size, const u64 *raw_args,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3892-			u32 num_args, struct bpf_bprintf_data *data);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3893-void bpf_bprintf_cleanup(struct bpf_bprintf_data *data);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h:3894:int bpf_try_get_buffers(struct bpf_bprintf_buffers **bufs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h:3895:void bpf_put_buffers(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3896-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3897-void bpf_prog_stream_init(struct bpf_prog *prog);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3898-void bpf_prog_stream_free(struct bpf_prog *prog);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3899-int bpf_prog_stream_read(struct bpf_prog *prog, enum bpf_stream_id stream_id, void __user *buf, int len);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3900-void bpf_stream_stage_init(struct bpf_stream_stage *ss);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3901-void bpf_stream_stage_free(struct bpf_stream_stage *ss);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3902-__printf(2, 3)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-3903-int bpf_stream_stage_printk(struct bpf_stream_stage *ss, const char *fmt, ...);
+
+===== 3. STREAM COMMIT / LOCK / ALLOCATION =====
+28-	 */
+29-	if (len < 0 || len > max_len)
+30-		return NULL;
+31-
+32-	alloc_size = offsetof(struct bpf_stream_elem, str[len]);
+33:	elem = kmalloc_nolock(alloc_size, __GFP_ZERO, -1);
+34-	if (!elem)
+35-		return NULL;
+36-
+37-	bpf_stream_elem_init(elem, len);
+38-
+--
+156-{
+157-	int rem_len = len, cons_len, ret = 0;
+158-	struct bpf_stream_elem *elem = NULL;
+159-	struct llist_node *node;
+160-
+161:	mutex_lock(&stream->lock);
+162-
+163-	while (rem_len) {
+164-		int pos = len - rem_len;
+165-		bool cont;
+166-
+--
+324-	ret = __bpf_stream_push_str(&ss->log, buf->buf, ret);
+325-	bpf_put_buffers();
+326-	return ret;
+327-}
+328-
+329:int bpf_stream_stage_commit(struct bpf_stream_stage *ss, struct bpf_prog *prog,
+330-			    enum bpf_stream_id stream_id)
+331-{
+332-	struct llist_node *list, *head, *tail;
+333-	struct bpf_stream *stream;
+334-	int ret;
+
+===== 4. STACK WALK IMPLEMENTATIONS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3228-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3229-bool __weak bpf_jit_supports_private_stack(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3230-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3231-	return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3232-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3233-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c:3234:void __weak arch_bpf_stack_walk(bool (*consume_fn)(void *cookie, u64 ip, u64 sp, u64 bp), void *cookie)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3235-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3236-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3237-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3238-bool __weak bpf_jit_supports_timed_may_goto(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3239-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3240-	return false;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3384-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3385-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3386-struct bpf_prog *bpf_prog_find_from_stack(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3387-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3388-	struct walk_stack_ctx ctx = {};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3389-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c:3390:	arch_bpf_stack_walk(find_from_stack_cb, &ctx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3391-	return ctx.prog;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3392-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3393-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3394-#endif
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-356-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-357-struct dump_stack_ctx {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-358-	struct bpf_stream_stage *ss;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-359-	int err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-360-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-361-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c:362:static bool dump_stack_cb(void *cookie, u64 ip, u64 sp, u64 bp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-363-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-364-	struct dump_stack_ctx *ctxp = cookie;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-365-	const char *file = "", *line = "";
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-366-	struct bpf_prog *prog;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-367-	int num, ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-368-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-379-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-380-end:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-381-	ctxp->err = bpf_stream_stage_printk(ctxp->ss, "%pS\n", (void *)(long)ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-382-	return !ctxp->err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-383-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-384-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c:385:int bpf_stream_stage_dump_stack(struct bpf_stream_stage *ss)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-386-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-387-	struct dump_stack_ctx ctx = { .ss = ss };
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-388-	int ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-389-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-390-	ret = bpf_stream_stage_printk(ss, "CPU: %d UID: %d PID: %d Comm: %s\n",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-391-				      raw_smp_processor_id(), __kuid_val(current_real_cred()->euid),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-392-				      current->pid, current->comm);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-393-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-394-		return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-395-	ret = bpf_stream_stage_printk(ss, "Call trace:\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-396-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-397-		return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c:398:	arch_bpf_stack_walk(dump_stack_cb, &ctx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-399-	if (ctx.err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-400-		return ctx.err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-401-	return bpf_stream_stage_printk(ss, "\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-402-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3142-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3143-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3144-__bpf_kfunc void bpf_throw(u64 cookie)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3145-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3146-	struct bpf_throw_ctx ctx = {};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3147-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c:3148:	arch_bpf_stack_walk(bpf_stack_walker, &ctx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3149-	WARN_ON_ONCE(!ctx.aux);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3150-	if (ctx.aux)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3151-		WARN_ON_ONCE(!ctx.aux->exception_boundary);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3152-	WARN_ON_ONCE(!ctx.bp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3153-	WARN_ON_ONCE(!ctx.cnt);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3154-	/* Prevent KASAN false positives for CONFIG_KASAN_STACK by unpoisoning
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/kernel/stacktrace.c-431-	struct bpf_unwind_consume_entry_data *data = cookie;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/kernel/stacktrace.c-432-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/kernel/stacktrace.c-433-	return data->consume_entry(data->cookie, state->common.pc, 0,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/kernel/stacktrace.c-434-				   state->common.fp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/kernel/stacktrace.c-435-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/kernel/stacktrace.c-436-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/kernel/stacktrace.c:437:noinline noinstr void arch_bpf_stack_walk(bool (*consume_entry)(void *cookie, u64 ip, u64 sp,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/kernel/stacktrace.c-438-								u64 fp), void *cookie)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/kernel/stacktrace.c-439-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/kernel/stacktrace.c-440-	struct bpf_unwind_consume_entry_data data = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/kernel/stacktrace.c-441-		.consume_entry = consume_entry,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/kernel/stacktrace.c-442-		.cookie = cookie,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/arm64/kernel/stacktrace.c-443-	};
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/s390/net/bpf_jit_comp.c-2982-	 * Exceptions require unwinding support, which is always available,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/s390/net/bpf_jit_comp.c-2983-	 * because the kernel is always built with backchain.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/s390/net/bpf_jit_comp.c-2984-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/s390/net/bpf_jit_comp.c-2985-	return true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/s390/net/bpf_jit_comp.c-2986-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/s390/net/bpf_jit_comp.c-2987-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/s390/net/bpf_jit_comp.c:2988:void arch_bpf_stack_walk(bool (*consume_fn)(void *, u64, u64, u64),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/s390/net/bpf_jit_comp.c-2989-			 void *cookie)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/s390/net/bpf_jit_comp.c-2990-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/s390/net/bpf_jit_comp.c-2991-	unsigned long addr, prev_addr = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/s390/net/bpf_jit_comp.c-2992-	struct unwind_state state;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/s390/net/bpf_jit_comp.c-2993-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/s390/net/bpf_jit_comp.c-2994-	unwind_for_each_frame(&state, NULL, NULL, 0) {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4001-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4002-bool bpf_jit_supports_private_stack(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4003-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4004-	return true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4005-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4006-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c:4007:void arch_bpf_stack_walk(bool (*consume_fn)(void *cookie, u64 ip, u64 sp, u64 bp), void *cookie)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4008-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4009-#if defined(CONFIG_UNWINDER_ORC)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4010-	struct unwind_state state;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4011-	unsigned long addr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4012-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/x86/net/bpf_jit_comp.c-4013-	for (unwind_start(&state, current, NULL, NULL); !unwind_done(&state);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-358-	EMIT(PPC_RAW_BLR());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-359-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-360-	bpf_jit_build_fentry_stubs(image, ctx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-361-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-362-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-363-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c:364: * arch_bpf_stack_walk() - BPF stack walker for PowerPC
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-365- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-366- * Based on arch_stack_walk() from stacktrace.c.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-367- * PowerPC uses stack frames rather than stack pointers. See [1] for
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-368- * the equivalence between frame pointers and stack pointers.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-369- * Additional reference at [2].
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-370- * TODO: refactor with arch_stack_walk()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-371- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-372- * [1]: https://lore.kernel.org/all/20200220115141.2707-1-mpe@ellerman.id.au/
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-373- * [2]: https://lore.kernel.org/bpf/20260122211854.5508-5-adubey@linux.ibm.com/
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-374- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-375-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c:376:void arch_bpf_stack_walk(bool (*consume_fn)(void *, u64, u64, u64), void *cookie)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-377-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-378-	// callback processing always in current context
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-379-	unsigned long sp = current_stack_frame();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-380-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-381-	for (;;) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/arch/powerpc/net/bpf_jit_comp64.c-382-		unsigned long *stack = (unsigned long *) sp;
+
+===== 5. ARENA ADDRESS ACCESSOR =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-750-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-751-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-752-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-753-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-754-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c:755:struct bpf_prog *bpf_prog_ksym_find(unsigned long addr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-756-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-757-	struct bpf_ksym *ksym;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-758-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-759-	WARN_ON_ONCE(!rcu_read_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-760-	ksym = bpf_ksym_find(addr);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-784-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-785-	const struct exception_table_entry *e = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-786-	struct bpf_prog *prog;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-787-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-788-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c:789:	prog = bpf_prog_ksym_find(addr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-790-	if (!prog)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-791-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-792-	if (!prog->aux->num_exentries)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-793-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-794-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3279-	return BPF_MAX_TIMED_LOOPS;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3280-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3281-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3282-/* for configs without MMU or 32-bit */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3283-__weak const struct bpf_map_ops arena_map_ops;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c:3284:__weak u64 bpf_arena_get_user_vm_start(struct bpf_arena *arena)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3285-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3286-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3287-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3288-__weak u64 bpf_arena_get_kern_vm_start(struct bpf_arena *arena)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3289-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3372-	 * The RCU read lock is held to safely traverse the latch tree, but we
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3373-	 * don't need its protection when accessing the prog, since it has an
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3374-	 * active stack frame on the current stack trace, and won't disappear.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3375-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3376-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c:3377:	prog = bpf_prog_ksym_find(ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3378-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3379-	if (!prog)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3380-		return true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3381-	/* Make sure we return the main prog if we found a subprog */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/core.c-3382-	ctxp->prog = prog->aux->main_prog_aux->prog;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-76-u64 bpf_arena_get_kern_vm_start(struct bpf_arena *arena)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-77-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-78-	return arena ? (u64) (long) arena->kern_vm->addr + GUARD_SZ / 2 : 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-79-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-80-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:81:u64 bpf_arena_get_user_vm_start(struct bpf_arena *arena)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-82-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-83-	return arena ? arena->user_vm_start : 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-84-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-85-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-86-static long arena_map_peek_elem(struct bpf_map *map, void *value)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-801-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-802-	bpf_map_memcg_enter(&arena->map, &old_memcg, &new_memcg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-803-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-804-	init_llist_head(&free_pages);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-805-	arena_vm_start = bpf_arena_get_kern_vm_start(arena);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:806:	user_vm_start = bpf_arena_get_user_vm_start(arena);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-807-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-808-	list = llist_del_all(&arena->free_spans);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-809-	llist_for_each(pos, list) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-810-		s = llist_entry(pos, struct arena_free_span, node);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-811-		page_cnt = s->page_cnt;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-939-	 * The RCU read lock is held to safely traverse the latch tree, but we
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-940-	 * don't need its protection when accessing the prog, since it will not
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-941-	 * disappear while we are handling the fault.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-942-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-943-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:944:	prog = bpf_prog_ksym_find(fault_ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-945-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-946-	if (!prog)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-947-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-948-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-949-	/* Use main prog for stream access */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-950-	prog = prog->aux->main_prog_aux->prog;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-951-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:952:	user_vm_start = bpf_arena_get_user_vm_start(prog->aux->arena);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-953-	addr += clear_lo32(user_vm_start);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-954-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-955-	bpf_stream_stage(ss, prog, BPF_STDERR, ({
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-956-		bpf_stream_printk(ss, "ERROR: Arena %s access at unmapped address 0x%lx\n",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-957-				  write ? "WRITE" : "READ", addr);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-365-	const char *file = "", *line = "";
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-366-	struct bpf_prog *prog;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-367-	int num, ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-368-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-369-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c:370:	prog = bpf_prog_ksym_find(ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-371-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-372-	if (prog) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-373-		ret = bpf_prog_get_file_line(prog, ip, &file, &line, &num);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-374-		if (ret < 0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/stream.c-375-			goto end;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3126-	 * The RCU read lock is held to safely traverse the latch tree, but we
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3127-	 * don't need its protection when accessing the prog, since it has an
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3128-	 * active stack frame on the current stack trace, and won't disappear.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3129-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3130-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c:3131:	prog = bpf_prog_ksym_find(ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3132-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3133-	if (!prog)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3134-		return !ctx->cnt;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3135-	ctx->cnt++;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/helpers.c-3136-	if (bpf_is_subprog(prog))
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/verifier.c-21718-		if (!bpf_jit_supports_arena()) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/verifier.c-21719-			verbose(env, "JIT doesn't support arena\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/verifier.c-21720-			return -EOPNOTSUPP;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/verifier.c-21721-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/verifier.c-21722-		env->prog->aux->arena = (void *)map;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/verifier.c:21723:		if (!bpf_arena_get_user_vm_start(env->prog->aux->arena)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/verifier.c-21724-			verbose(env, "arena's user address must be set via map_extra or mmap()\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/verifier.c-21725-			return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/verifier.c-21726-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/verifier.c-21727-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/verifier.c-21728-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-614-void bpf_list_head_free(const struct btf_field *field, void *list_head,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-615-			struct bpf_spin_lock *spin_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-616-void bpf_rb_root_free(const struct btf_field *field, void *rb_root,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-617-		      struct bpf_spin_lock *spin_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-618-u64 bpf_arena_get_kern_vm_start(struct bpf_arena *arena);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h:619:u64 bpf_arena_get_user_vm_start(struct bpf_arena *arena);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-620-int bpf_obj_name_cpy(char *dst, const char *src, unsigned int size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-621-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-622-struct bpf_offload_dev;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-623-struct bpf_offloaded_map;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-624-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1379-int bpf_address_lookup(unsigned long addr, unsigned long *size,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1380-		       unsigned long *off, char *sym);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1381-bool is_bpf_text_address(unsigned long addr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1382-int bpf_get_kallsym(unsigned int symnum, unsigned long *value, char *type,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1383-		    char *sym);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h:1384:struct bpf_prog *bpf_prog_ksym_find(unsigned long addr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1385-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1386-void bpf_prog_kallsyms_add(struct bpf_prog *fp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1387-void bpf_prog_kallsyms_del(struct bpf_prog *fp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1388-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1389-#else /* CONFIG_BPF_JIT */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1436-				  char *type, char *sym)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1437-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1438-	return -ERANGE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1439-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1440-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h:1441:static inline struct bpf_prog *bpf_prog_ksym_find(unsigned long addr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1442-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1443-	return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1444-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1445-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/filter.h-1446-static inline void bpf_prog_kallsyms_add(struct bpf_prog *fp)
+
+===== 6. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
