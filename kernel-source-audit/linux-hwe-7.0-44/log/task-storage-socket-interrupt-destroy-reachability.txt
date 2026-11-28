@@ -1,0 +1,965 @@
+===== 1. SOCK_RCU_FREE FLAG SET/CLEAR =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2699-				       &smc->clcsk_data_ready);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2700-		rcu_assign_sk_user_data(smc->clcsock->sk, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2701-		write_unlock_bh(&smc->clcsock->sk->sk_callback_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2702-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2703-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c:2704:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2705-	sk->sk_max_ack_backlog = backlog;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2706-	sk->sk_ack_backlog = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2707-	sk->sk_state = SMC_LISTEN;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2708-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/smc/af_smc.c-2709-out:
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-474-	sk = sk_alloc(net, PF_PPPOX, GFP_KERNEL, &pppol2tp_sk_proto, kern);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-475-	if (!sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-476-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-477-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-478-	sock_init_data(sock, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c:479:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-480-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-481-	sock->state  = SS_UNCONNECTED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-482-	sock->ops    = &pppol2tp_ops;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-483-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/l2tp/l2tp_ppp.c-484-	sk->sk_backlog_rcv = pppol2tp_backlog_recv;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-820-	sk = sk_alloc(net, PF_RXRPC, GFP_KERNEL, &rxrpc_proto, kern);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-821-	if (!sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-822-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-823-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-824-	sock_init_data(sock, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c:825:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-826-	sk->sk_state		= RXRPC_UNBOUND;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-827-	sk->sk_write_space	= rxrpc_write_space;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-828-	sk->sk_max_ack_backlog	= 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-829-	sk->sk_destruct		= rxrpc_sock_destructor;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rxrpc/af_rxrpc.c-830-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3545-	mptcp_init_sched(msk, mptcp_sk(sk)->sched);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3546-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3547-	/* passive msk is created after the first/MPC subflow */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3548-	msk->subflow_id = 2;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3549-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c:3550:	sock_reset_flag(nsk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3551-	security_inet_csk_clone(nsk, req);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3552-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3553-	/* this can't race with mptcp_close(), as the msk is
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3554-	 * not yet exposted to user-space
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-3555-	 */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4096-		err = PTR_ERR(ssk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4097-		goto unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4098-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4099-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4100-	mptcp_set_state(sk, TCP_LISTEN);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c:4101:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4102-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4103-	lock_sock(ssk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4104-	err = __inet_listen_sk(ssk, backlog);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4105-	release_sock(ssk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mptcp/protocol.c-4106-	mptcp_set_state(sk, inet_sk_state_load(ssk));
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6907-							    dif, sdif,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6908-							    net->ipv4.udp_table, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6909-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6910-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6911-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c:6912:	if (unlikely(sk && !refcounted && !sock_flag(sk, SOCK_RCU_FREE))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6913-		WARN_ONCE(1, "Found non-RCU, unreferenced socket!");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6914-		sk = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6915-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6916-	return sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6917-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6918-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6919-/* bpf_skc_lookup performs the core lookup for different types of sockets,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c:6920: * taking a reference on the socket if it doesn't have the flag SOCK_RCU_FREE.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6921- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6922-static struct sock *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6923-__bpf_skc_lookup(struct sk_buff *skb, struct bpf_sock_tuple *tuple, u32 len,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6924-		 struct net *caller_net, u32 ifindex, u8 proto, u64 netns_id,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6925-		 u64 flags, int sdif)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6976-		 * sock refcnt is decremented to prevent a request_sock leak.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6977-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6978-		if (sk2 != sk) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6979-			sock_gen_put(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6980-			/* Ensure there is no need to bump sk2 refcnt */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c:6981:			if (unlikely(sk2 && !sock_flag(sk2, SOCK_RCU_FREE))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6982-				WARN_ONCE(1, "Found non-RCU, unreferenced socket!");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6983-				return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6984-			}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6985-			sk = sk2;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-6986-		}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7022-		 * sock refcnt is decremented to prevent a request_sock leak.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7023-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7024-		if (sk2 != sk) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7025-			sock_gen_put(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7026-			/* Ensure there is no need to bump sk2 refcnt */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c:7027:			if (unlikely(sk2 && !sock_flag(sk2, SOCK_RCU_FREE))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7028-				WARN_ONCE(1, "Found non-RCU, unreferenced socket!");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7029-				return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7030-			}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7031-			sk = sk2;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7032-		}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7467-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7468-BPF_CALL_1(bpf_get_listener_sock, struct sock *, sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7469-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7470-	sk = sk_to_full_sk(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7471-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c:7472:	if (sk && sk->sk_state == TCP_LISTEN && sock_flag(sk, SOCK_RCU_FREE))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7473-		return (unsigned long)sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7474-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7475-	return (unsigned long)NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7476-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c-7477-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2335-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2336-	return sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2337-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2338-EXPORT_SYMBOL(sk_alloc);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2339-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2340:/* Sockets having SOCK_RCU_FREE will call this function after one RCU
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2341- * grace period. This is the case for UDP sockets and TCP listeners.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2342- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2343-static void __sk_destruct(struct rcu_head *head)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2344-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2345-	struct sock *sk = container_of(head, struct sock, sk_rcu);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2397-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2398-EXPORT_SYMBOL_GPL(sk_net_refcnt_upgrade);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2399-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2400-void sk_destruct(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2401-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2402:	bool use_call_rcu = sock_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2403-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2404-	if (rcu_access_pointer(sk->sk_reuseport_cb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2405-		reuseport_detach_sock(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2406-		use_call_rcu = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2407-	}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2671-	struct sock *sk = skb->sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2672-	bool free;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2673-	int old;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2674-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2675-	if (!sock_flag(sk, SOCK_USE_WRITE_QUEUE)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2676:		if (sock_flag(sk, SOCK_RCU_FREE) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2677-		    sk->sk_write_space == sock_def_write_space) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2678-			rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2679-			free = __refcount_sub_and_test(len, &sk->sk_wmem_alloc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2680-						       &old);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2681-			sock_def_write_space_wfree(sk, old - len);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3635-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3636-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3637-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3638-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3639-/* An optimised version of sock_def_write_space(), should only be called
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:3640: * for SOCK_RCU_FREE sockets under RCU read section and after putting
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3641- * ->sk_wmem_alloc.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3642- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3643-static void sock_def_write_space_wfree(struct sock *sk, int wmem_alloc)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3644-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3645-	/* Do not wake up a writer until he can make "significant"
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1590-	spin_lock(&mrt_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1591-	if (rtnl_dereference(mrt->mroute_sk)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1592-		err = -EADDRINUSE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1593-	} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1594-		rcu_assign_pointer(mrt->mroute_sk, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c:1595:		sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1596-		atomic_inc(&net->ipv6.devconf_all->mc_forwarding);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1597-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1598-	spin_unlock(&mrt_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1599-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1600-	if (!err)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1625-	rtnl_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1626-	ip6mr_for_each_table(mrt, net) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1627-		if (sk == rtnl_dereference(mrt->mroute_sk)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1628-			spin_lock(&mrt_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1629-			RCU_INIT_POINTER(mrt->mroute_sk, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c:1630:			/* Note that mroute_sk had SOCK_RCU_FREE set,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1631-			 * so the RCU grace period before sk freeing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1632-			 * is guaranteed by sk_destruct()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1633-			 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1634-			atomic_dec(&devconf->mc_forwarding);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv6/ip6mr.c-1635-			spin_unlock(&mrt_lock);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-711-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-712-	llc_sap_hold(sap);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-713-	llc_sk(sk)->sap = sap;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-714-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-715-	spin_lock_bh(&sap->sk_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c:716:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-717-	sap->sk_count++;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-718-	sk_nulls_add_node_rcu(sk, laddr_hb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-719-	hlist_add_head(&llc->dev_hash_node, dev_hb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-720-	spin_unlock_bh(&sap->sk_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/llc/llc_conn.c-721-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-414-	atomic_set(&jsk->skb_pending, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-415-	spin_lock_init(&jsk->sk_session_queue_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-416-	INIT_LIST_HEAD(&jsk->sk_session_queue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-417-	spin_lock_init(&jsk->filters_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-418-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c:419:	/* j1939_sk_sock_destruct() depends on SOCK_RCU_FREE flag */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c:420:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-421-	sk->sk_destruct = j1939_sk_sock_destruct;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-422-	sk->sk_protocol = CAN_J1939;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-423-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-424-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/can/j1939/socket.c-425-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-740-			goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-741-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-742-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-743-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-744-	/* Bind lookup runs under RCU, remain live during that. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c:745:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-746-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-747-	sk_add_node_rcu(sk, &net->mctp.binds[hash]);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-748-	rc = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-749-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/mctp/af_mctp.c-750-out:
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-260-			goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-261-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-262-		rs->rs_transport = trans;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-263-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-264-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c:265:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-266-	ret = rds_add_bound(rs, binding_addr, &port, scope_id);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-267-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-268-		rs->rs_transport = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-269-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/rds/bind.c-270-out:
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-127-	pr_debug("found port/ident = %d\n", ident);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-128-	isk->inet_num = ident;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-129-	if (sk_unhashed(sk)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-130-		pr_debug("was not hashed\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-131-		sk_add_node_rcu(sk, hlist);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c:132:		sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-133-		sock_prot_inuse_add(net, sk->sk_prot, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-134-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-135-	spin_unlock(&ping_table.lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-136-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ping.c-137-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-324-			udp_sk(sk)->udp_port_hash = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-325-			udp_sk(sk)->udp_portaddr_hash ^= snum;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-326-			goto fail_unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-327-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-328-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c:329:		sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-330-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-331-		sk_add_node_rcu(sk, &hslot->head);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-332-		hslot->count++;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-333-		sock_prot_inuse_add(sock_net(sk), sk->sk_prot, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c-334-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1221-#if IS_ENABLED(CONFIG_IPV6)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1222-	newsk->sk_v6_daddr = ireq->ir_v6_rmt_addr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1223-	newsk->sk_v6_rcv_saddr = ireq->ir_v6_loc_addr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1224-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1225-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c:1226:	/* listeners have SOCK_RCU_FREE, not the children */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c:1227:	sock_reset_flag(newsk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1228-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1229-	inet_sk(newsk)->mc_list = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1230-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1231-	newsk->sk_mark = inet_rsk(req)->ir_mark;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_connection_sock.c-1232-	atomic64_set(&newsk->sk_cookie,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-95-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-96-	hlist = &h->ht[raw_hashfunc(sock_net(sk), inet_sk(sk)->inet_num)];
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-97-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-98-	spin_lock(&h->lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-99-	sk_add_node_rcu(sk, hlist);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c:100:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-101-	spin_unlock(&h->lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-102-	sock_prot_inuse_add(sock_net(sk), sk->sk_prot, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-103-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-104-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/raw.c-105-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-800-	if (sk->sk_reuseport) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-801-		err = inet_reuseport_add_sock(sk, ilb2);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-802-		if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-803-			goto unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-804-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c:805:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-806-	if (IS_ENABLED(CONFIG_IPV6) && sk->sk_reuseport &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-807-		sk->sk_family == AF_INET6)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-808-		__sk_nulls_add_node_tail_rcu(sk, &ilb2->nulls_head);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-809-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-810-		__sk_nulls_add_node_rcu(sk, &ilb2->nulls_head);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1008-		     * Will use last 4 bytes of packet sent from
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1009-		     * user-space instead.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1010-		     */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1011-	SOCK_FILTER_LOCKED, /* Filter cannot be changed anymore */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1012-	SOCK_SELECT_ERR_QUEUE, /* Wake select on error queue */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h:1013:	SOCK_RCU_FREE, /* wait rcu grace period in sk_destruct() */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1014-	SOCK_TXTIME,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1015-	SOCK_XDP, /* XDP is attached */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1016-	SOCK_TSTAMP_NEW, /* Indicates 64 bit timestamps always */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1017-	SOCK_RCVMARK, /* Receive SO_MARK  ancillary data with packet */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1018-	SOCK_RCVPRIORITY, /* Receive SO_PRIORITY ancillary data with packet */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2994-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2995-static inline bool
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2996-sk_is_refcounted(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2997-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2998-	/* Only full sockets have sk->sk_flags. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h:2999:	return !sk_fullsock(sk) || !sock_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-3000-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-3001-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-3002-static inline bool
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-3003-sk_requests_wifi_status(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-3004-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1879-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1880-	sk->sk_family = PF_XDP;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1881-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1882-	sk->sk_destruct = xsk_destruct;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1883-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c:1884:	sock_set_flag(sk, SOCK_RCU_FREE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1885-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1886-	xs = xdp_sk(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1887-	xs->state = XSK_READY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1888-	xs->max_tx_budget = TX_BATCH_SIZE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/xdp/xsk.c-1889-	mutex_init(&xs->mutex);
+
+===== 2. sk_free CALLERS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bpf/test_run.c-1198-	if (dev && dev != net->loopback_dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bpf/test_run.c-1199-		dev_put(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bpf/test_run.c-1200-	kfree_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bpf/test_run.c-1201-	kfree(data);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bpf/test_run.c-1202-	if (sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bpf/test_run.c:1203:		sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bpf/test_run.c-1204-	kfree(ctx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bpf/test_run.c-1205-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bpf/test_run.c-1206-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bpf/test_run.c-1207-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bpf/test_run.c-1208-static int xdp_convert_md_to_buff(struct xdp_md *xdp_md, struct xdp_buff *xdp)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/packet/af_packet.c-3395-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/packet/af_packet.c-3396-	sock_prot_inuse_add(net, &packet_proto, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/packet/af_packet.c-3397-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/packet/af_packet.c-3398-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/packet/af_packet.c-3399-out_sk_free:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/packet/af_packet.c:3400:	sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/packet/af_packet.c-3401-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/packet/af_packet.c-3402-	return err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/packet/af_packet.c-3403-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/packet/af_packet.c-3404-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/packet/af_packet.c-3405-/*
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/tipc/socket.c-498-	/* Finish initializing socket data structures */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/tipc/socket.c-499-	sock->ops = ops;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/tipc/socket.c-500-	sock_init_data(sock, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/tipc/socket.c-501-	tipc_set_sk_state(sk, TIPC_OPEN);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/tipc/socket.c-502-	if (tipc_sk_insert(tsk)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/tipc/socket.c:503:		sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/tipc/socket.c-504-		pr_warn("Socket create failed; port number exhausted\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/tipc/socket.c-505-		return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/tipc/socket.c-506-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/tipc/socket.c-507-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/tipc/socket.c-508-	/* Ensure tsk is visible before we read own_addr. */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2421-		sock_diag_broadcast_destroy(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2422-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2423-		sk_destruct(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2424-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2425-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2426:void sk_free(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2427-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2428-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2429-	 * We subtract one from sk_wmem_alloc and can know if
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2430-	 * some packets are still in some tx queue.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2431-	 * If not null, sock_wfree() will call __sk_free(sk) later
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2592-		net_enable_timestamp();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2593-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2594-	return newsk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2595-free:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2596-	/* It is still raw copy of parent, so invalidate
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2597:	 * destructor and make plain sk_free()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2598-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2599-	newsk->sk_destruct = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2600-	if (lock)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2601-		bh_unlock_sock(newsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2602:	sk_free(newsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2603-	newsk = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2604-	goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2605-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2606-EXPORT_SYMBOL_GPL(sk_clone);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2607-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2692-		WARN_ON(refcount_sub_and_test(len - 1, &sk->sk_wmem_alloc));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2693-		sk->sk_write_space(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2694-		len = 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2695-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2696-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2697:	 * if sk_wmem_alloc reaches 0, we must finish what sk_free()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2698-	 * could not do because of in-flight packets
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2699-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2700-	if (refcount_sub_and_test(len, &sk->sk_wmem_alloc))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2701-		__sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2702-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2725-	skb->sk = sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2726-	skb->destructor = sock_wfree;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2727-	skb_set_hash_from_sk(skb, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2728-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2729-	 * We used to take a refcount on sk, but following operation
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2730:	 * is enough to guarantee sk_free() won't free this sock until
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2731-	 * all in-flight packets are completed
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2732-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2733-	__refcount_add(skb->truesize, &sk->sk_wmem_alloc, &old_wmem);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2734-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2735-	/* (old_wmem == SK_WMEM_ALLOC_BIAS) if no other TX packet for this socket
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/vmw_vsock/af_vsock.c-47- * state; in fact, we may never receive another packet after the connection
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/vmw_vsock/af_vsock.c-48- * request.  Because of this, we must schedule a cleanup function to run in the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/vmw_vsock/af_vsock.c-49- * future, after some amount of time passes where a connection should have been
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/vmw_vsock/af_vsock.c-50- * established.  This function ensures that the socket is off all lists so it
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/vmw_vsock/af_vsock.c-51- * cannot be retrieved, then drops all references to the socket so it is cleaned
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/vmw_vsock/af_vsock.c:52: * up (sock_put() -> sk_free() -> our sk_destruct implementation).  Note this
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/vmw_vsock/af_vsock.c-53- * function will also cleanup rejected sockets, those that reach the connected
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/vmw_vsock/af_vsock.c-54- * state but leave it before they have been accepted.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/vmw_vsock/af_vsock.c-55- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/vmw_vsock/af_vsock.c-56- * - Lock ordering for pending or accept queue sockets is:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/vmw_vsock/af_vsock.c-57- *
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/netlink/af_netlink.c-709-	nlk->groups = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/netlink/af_netlink.c-710-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/netlink/af_netlink.c-711-	if (!refcount_dec_and_test(&sk->sk_refcnt))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/netlink/af_netlink.c-712-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/netlink/af_netlink.c-713-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/netlink/af_netlink.c:714:	sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/netlink/af_netlink.c-715-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/netlink/af_netlink.c-716-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/netlink/af_netlink.c-717-static int netlink_release(struct socket *sock)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/netlink/af_netlink.c-718-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/netlink/af_netlink.c-719-	struct sock *sk = sock->sk;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-905-	if (sk == NULL)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-906-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-907-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-908-	ax25 = ax25_sk(sk)->cb = ax25_create_cb();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-909-	if (!ax25) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c:910:		sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-911-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-912-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-913-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-914-	sock_init_data(sock, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-915-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-930-	sk = sk_alloc(sock_net(osk), PF_AX25, GFP_ATOMIC, osk->sk_prot, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-931-	if (sk == NULL)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-932-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-933-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-934-	if ((ax25 = ax25_create_cb()) == NULL) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c:935:		sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-936-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-937-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-938-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-939-	switch (osk->sk_type) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-940-	case SOCK_DGRAM:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-941-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-942-	case SOCK_SEQPACKET:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-943-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-944-	default:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c:945:		sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-946-		ax25_cb_put(ax25);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-947-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-948-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-949-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-950-	sock_init_data(NULL, sk);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-977-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-978-	if (oax25->digipeat != NULL) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-979-		ax25->digipeat = kmemdup(oax25->digipeat, sizeof(ax25_digi),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-980-					 GFP_ATOMIC);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-981-		if (ax25->digipeat == NULL) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c:982:			sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-983-			ax25_cb_put(ax25);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-984-			return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-985-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-986-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ax25/af_ax25.c-987-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-512-	if (sk->sk_state == TCP_TIME_WAIT)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-513-		inet_twsk_free(inet_twsk(sk));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-514-	else if (sk->sk_state == TCP_NEW_SYN_RECV)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-515-		reqsk_free(inet_reqsk(sk));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-516-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c:517:		sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-518-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-519-EXPORT_SYMBOL_GPL(sock_gen_put);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-520-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-521-void sock_edemux(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/inet_hashtables.c-522-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1308-		sk = (struct sock *)tp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1309-		smp_mb__before_atomic();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1310-		clear_bit(TSQ_QUEUED, &sk->sk_tsq_flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1311-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1312-		tcp_tsq_handler(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c:1313:		sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1314-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1315-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1316-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1317-#define TCP_DEFERRED_ALL (TCPF_TSQ_DEFERRED |		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1318-			  TCPF_WRITE_TIMER_DEFERRED |	\
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1384-	unsigned long flags, nval, oval;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1385-	struct tsq_work *tsq;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1386-	bool empty;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1387-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1388-	/* Keep one reference on sk_wmem_alloc.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c:1389:	 * Will be released by sk_free() from here or tcp_tsq_workfn()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1390-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1391-	WARN_ON(refcount_sub_and_test(skb->truesize - 1, &sk->sk_wmem_alloc));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1392-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1393-	/* If this softirq is serviced by ksoftirqd, we are likely under stress.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1394-	 * Wait until our queues (qdisc + devices) are drained.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1416-	if (empty)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1417-		queue_work(system_bh_wq, &tsq->work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1418-	local_irq_restore(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1419-	return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1420-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c:1421:	sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1422-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1423-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1424-/* Note: Called under soft irq.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1425- * We can call TCP stack right away, unless socket is owned by user.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c-1426- */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bluetooth/l2cap_sock.c-1931-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bluetooth/l2cap_sock.c-1932-	INIT_LIST_HEAD(&l2cap_pi(sk)->rx_busy);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bluetooth/l2cap_sock.c-1933-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bluetooth/l2cap_sock.c-1934-	chan = l2cap_chan_create();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bluetooth/l2cap_sock.c-1935-	if (!chan) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bluetooth/l2cap_sock.c:1936:		sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bluetooth/l2cap_sock.c-1937-		if (sock)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bluetooth/l2cap_sock.c-1938-			sock->sk = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bluetooth/l2cap_sock.c-1939-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bluetooth/l2cap_sock.c-1940-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/bluetooth/l2cap_sock.c-1941-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/kcm/kcmsock.c-1811-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/kcm/kcmsock.c-1812-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/kcm/kcmsock.c-1813-	/* Allocate a kcm mux, shared between KCM sockets */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/kcm/kcmsock.c-1814-	mux = kmem_cache_zalloc(kcm_muxp, GFP_KERNEL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/kcm/kcmsock.c-1815-	if (!mux) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/kcm/kcmsock.c:1816:		sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/kcm/kcmsock.c-1817-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/kcm/kcmsock.c-1818-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/kcm/kcmsock.c-1819-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/kcm/kcmsock.c-1820-	spin_lock_init(&mux->lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/kcm/kcmsock.c-1821-	spin_lock_init(&mux->rx_lock);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1833-		!spin_is_locked(&sk->sk_lock.slock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1834-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1835-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1836-struct sock *sk_alloc(struct net *net, int family, gfp_t priority,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1837-		      struct proto *prot, int kern);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h:1838:void sk_free(struct sock *sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1839-void sk_net_refcnt_upgrade(struct sock *sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1840-void sk_destruct(struct sock *sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1841-struct sock *sk_clone(const struct sock *sk, const gfp_t priority, bool lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1842-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1843-static inline struct sock *sk_clone_lock(const struct sock *sk, const gfp_t priority)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2002-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2003-/* Ungrab socket and destroy it, if it was the last reference. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2004-static inline void sock_put(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2005-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2006-	if (refcount_dec_and_test(&sk->sk_refcnt))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h:2007:		sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2008-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2009-/* Generic version of sock_put(), dealing with all sockets
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2010- * (TCP_TIMEWAIT, TCP_NEW_SYN_RECV, ESTABLISHED...)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2011- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-2012-void sock_gen_put(struct sock *sk);
+
+===== 3. __sk_free CALLERS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2410-		call_rcu(&sk->sk_rcu, __sk_destruct);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2411-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2412-		__sk_destruct(&sk->sk_rcu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2413-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2414-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2415:static void __sk_free(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2416-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2417-	if (likely(sk->sk_net_refcnt))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2418-		sock_inuse_add(sock_net(sk), -1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2419-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2420-	if (unlikely(sk->sk_net_refcnt && sock_diag_has_destroy_listeners(sk)))
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2426-void sk_free(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2427-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2428-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2429-	 * We subtract one from sk_wmem_alloc and can know if
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2430-	 * some packets are still in some tx queue.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2431:	 * If not null, sock_wfree() will call __sk_free(sk) later
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2432-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2433-	if (refcount_dec_and_test(&sk->sk_wmem_alloc))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2434:		__sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2435-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2436-EXPORT_SYMBOL(sk_free);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2437-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2438-static void sk_init_common(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2439-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2679-			free = __refcount_sub_and_test(len, &sk->sk_wmem_alloc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2680-						       &old);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2681-			sock_def_write_space_wfree(sk, old - len);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2682-			rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2683-			if (unlikely(free))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2684:				__sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2685-			return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2686-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2687-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2688-		/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2689-		 * Keep a reference on sk_wmem_alloc, this will be released
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2696-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2697-	 * if sk_wmem_alloc reaches 0, we must finish what sk_free()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2698-	 * could not do because of in-flight packets
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2699-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2700-	if (refcount_sub_and_test(len, &sk->sk_wmem_alloc))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2701:		__sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2702-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2703-EXPORT_SYMBOL(sock_wfree);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2704-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2705-/* This variant of sock_wfree() is used by TCP,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2706- * since it sets SOCK_USE_WRITE_QUEUE.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2708-void __sock_wfree(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2709-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2710-	struct sock *sk = skb->sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2711-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2712-	if (refcount_sub_and_test(skb->truesize, &sk->sk_wmem_alloc))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2713:		__sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2714-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2715-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2716-void skb_set_owner_w(struct sk_buff *skb, struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2717-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2718-	int old_wmem;
+
+===== 4. sock_wfree IMPLEMENTATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2416-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2417-	if (likely(sk->sk_net_refcnt))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2418-		sock_inuse_add(sock_net(sk), -1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2419-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2420-	if (unlikely(sk->sk_net_refcnt && sock_diag_has_destroy_listeners(sk)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2421-		sock_diag_broadcast_destroy(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2422-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2423-		sk_destruct(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2424-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2425-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2426-void sk_free(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2427-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2428-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2429-	 * We subtract one from sk_wmem_alloc and can know if
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2430-	 * some packets are still in some tx queue.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2431:	 * If not null, sock_wfree() will call __sk_free(sk) later
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2432-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2433-	if (refcount_dec_and_test(&sk->sk_wmem_alloc))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2434-		__sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2435-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2436-EXPORT_SYMBOL(sk_free);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2437-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2438-static void sk_init_common(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2439-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2440-	skb_queue_head_init(&sk->sk_receive_queue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2441-	skb_queue_head_init(&sk->sk_write_queue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2442-	skb_queue_head_init(&sk->sk_error_queue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2443-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2444-	rwlock_init(&sk->sk_callback_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2445-	lockdep_set_class_and_name(&sk->sk_receive_queue.lock,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2446-			af_rlock_keys + sk->sk_family,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2653-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2654-	sk->sk_gso_max_segs = max_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2655-	sk_dst_set(sk, dst);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2656-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2657-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2658-EXPORT_SYMBOL_GPL(sk_setup_caps);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2659-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2660-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2661- *	Simple resource managers for sockets.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2662- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2663-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2664-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2665-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2666- * Write buffer destructor automatically called from kfree_skb.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2667- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2668:void sock_wfree(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2669-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2670-	unsigned int len = skb->truesize;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2671-	struct sock *sk = skb->sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2672-	bool free;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2673-	int old;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2674-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2675-	if (!sock_flag(sk, SOCK_USE_WRITE_QUEUE)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2676-		if (sock_flag(sk, SOCK_RCU_FREE) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2677-		    sk->sk_write_space == sock_def_write_space) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2678-			rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2679-			free = __refcount_sub_and_test(len, &sk->sk_wmem_alloc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2680-						       &old);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2681-			sock_def_write_space_wfree(sk, old - len);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2682-			rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2683-			if (unlikely(free))
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2690-		 * after sk_write_space() call
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2691-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2692-		WARN_ON(refcount_sub_and_test(len - 1, &sk->sk_wmem_alloc));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2693-		sk->sk_write_space(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2694-		len = 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2695-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2696-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2697-	 * if sk_wmem_alloc reaches 0, we must finish what sk_free()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2698-	 * could not do because of in-flight packets
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2699-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2700-	if (refcount_sub_and_test(len, &sk->sk_wmem_alloc))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2701-		__sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2702-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2703-EXPORT_SYMBOL(sock_wfree);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2704-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2705:/* This variant of sock_wfree() is used by TCP,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2706- * since it sets SOCK_USE_WRITE_QUEUE.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2707- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2708:void __sock_wfree(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2709-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2710-	struct sock *sk = skb->sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2711-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2712-	if (refcount_sub_and_test(skb->truesize, &sk->sk_wmem_alloc))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2713-		__sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2714-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2715-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2716-void skb_set_owner_w(struct sk_buff *skb, struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2717-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2718-	int old_wmem;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2719-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2720-	skb_orphan(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2721-#ifdef CONFIG_INET
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2722-	if (unlikely(!sk_fullsock(sk)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2723-		return skb_set_owner_edemux(skb, sk);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3636-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3637-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3638-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3639-/* An optimised version of sock_def_write_space(), should only be called
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3640- * for SOCK_RCU_FREE sockets under RCU read section and after putting
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3641- * ->sk_wmem_alloc.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3642- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3643-static void sock_def_write_space_wfree(struct sock *sk, int wmem_alloc)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3644-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3645-	/* Do not wake up a writer until he can make "significant"
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3646-	 * progress.  --DaveM
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3647-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3648-	if (__sock_writeable(sk, wmem_alloc)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3649-		struct socket_wq *wq = rcu_dereference(sk->sk_wq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3650-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:3651:		/* rely on refcount_sub from sock_wfree() */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3652-		smp_mb__after_atomic();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3653-		if (wq && waitqueue_active(&wq->wait))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3654-			wake_up_interruptible_sync_poll(&wq->wait, EPOLLOUT |
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3655-						EPOLLWRNORM | EPOLLWRBAND);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3656-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3657-		/* Should agree with poll, otherwise some programs break */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3658-		sk_wake_async_rcu(sk, SOCK_WAKE_SPACE, POLL_OUT);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3659-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3660-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3661-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3662-static void sock_def_destruct(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3663-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3664-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3665-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-3666-void sk_send_sigurg(struct sock *sk)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1835-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1836-struct sock *sk_alloc(struct net *net, int family, gfp_t priority,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1837-		      struct proto *prot, int kern);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1838-void sk_free(struct sock *sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1839-void sk_net_refcnt_upgrade(struct sock *sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1840-void sk_destruct(struct sock *sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1841-struct sock *sk_clone(const struct sock *sk, const gfp_t priority, bool lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1842-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1843-static inline struct sock *sk_clone_lock(const struct sock *sk, const gfp_t priority)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1844-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1845-	return sk_clone(sk, priority, true);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1846-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1847-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1848-struct sk_buff *sock_wmalloc(struct sock *sk, unsigned long size, int force,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1849-			     gfp_t priority);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h:1850:void __sock_wfree(struct sk_buff *skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h:1851:void sock_wfree(struct sk_buff *skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1852-struct sk_buff *sock_omalloc(struct sock *sk, unsigned long size,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1853-			     gfp_t priority);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1854-void skb_orphan_partial(struct sk_buff *skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1855-void sock_rfree(struct sk_buff *skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1856-void sock_efree(struct sk_buff *skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1857-#ifdef CONFIG_INET
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1858-void sock_edemux(struct sk_buff *skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1859-void sock_pfree(struct sk_buff *skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1860-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1861-static inline void skb_set_owner_edemux(struct sk_buff *skb, struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1862-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1863-	skb_orphan(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1864-	if (refcount_inc_not_zero(&sk->sk_refcnt)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1865-		skb->sk = sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/net/sock.h-1866-		skb->destructor = sock_edemux;
+
+===== 5. SOCK DIAG DESTROY CALLERS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2413-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2414-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2415-static void __sk_free(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2416-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2417-	if (likely(sk->sk_net_refcnt))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2418-		sock_inuse_add(sock_net(sk), -1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2419-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2420-	if (unlikely(sk->sk_net_refcnt && sock_diag_has_destroy_listeners(sk)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2421:		sock_diag_broadcast_destroy(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2422-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2423-		sk_destruct(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2424-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2425-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2426-void sk_free(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2427-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2428-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2429-	 * We subtract one from sk_wmem_alloc and can know if
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-168-				GFP_KERNEL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-169-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-170-		kfree_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-171-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-172-	sk_destruct(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-173-	kfree(bsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-174-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-175-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c:176:void sock_diag_broadcast_destroy(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-177-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-178-	/* Note, this function is often called from an interrupt context. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-179-	struct broadcast_sk *bsk =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-180-		kmalloc_obj(struct broadcast_sk, GFP_ATOMIC);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-181-	if (!bsk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-182-		return sk_destruct(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-183-	bsk->sk = sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-184-	INIT_WORK(&bsk->work, sock_diag_broadcast_destroy_work);
+
+===== 6. SOCKET DESTRUCT IMPLEMENTATION =====
+/* Sockets having SOCK_RCU_FREE will call this function after one RCU
+ * grace period. This is the case for UDP sockets and TCP listeners.
+ */
+static void __sk_destruct(struct rcu_head *head)
+{
+	struct sock *sk = container_of(head, struct sock, sk_rcu);
+	struct net *net = sock_net(sk);
+	struct sk_filter *filter;
+
+	if (sk->sk_destruct)
+		sk->sk_destruct(sk);
+
+	filter = rcu_dereference_check(sk->sk_filter,
+				       refcount_read(&sk->sk_wmem_alloc) == 0);
+	if (filter) {
+		sk_filter_uncharge(sk, filter);
+		RCU_INIT_POINTER(sk->sk_filter, NULL);
+	}
+
+	sock_disable_timestamp(sk, SK_FLAGS_TIMESTAMP);
+
+#ifdef CONFIG_BPF_SYSCALL
+	bpf_sk_storage_free(sk);
+#endif
+
+	if (atomic_read(&sk->sk_omem_alloc))
+		pr_debug("%s: optmem leakage (%d bytes) detected\n",
+			 __func__, atomic_read(&sk->sk_omem_alloc));
+
+	if (sk->sk_frag.page) {
+		put_page(sk->sk_frag.page);
+		sk->sk_frag.page = NULL;
+	}
+
+	/* We do not need to acquire sk->sk_peer_lock, we are the last user. */
+	put_cred(sk->sk_peer_cred);
+	put_pid(sk->sk_peer_pid);
+
+	if (likely(sk->sk_net_refcnt)) {
+		put_net_track(net, &sk->ns_tracker);
+	} else {
+		__netns_tracker_free(net, &sk->ns_tracker, false);
+		net_passive_dec(net);
+	}
+	sk_prot_free(sk->sk_prot_creator, sk);
+}
+
+void sk_net_refcnt_upgrade(struct sock *sk)
+{
+	struct net *net = sock_net(sk);
+
+	WARN_ON_ONCE(sk->sk_net_refcnt);
+	__netns_tracker_free(net, &sk->ns_tracker, false);
+	net_passive_dec(net);
+	sk->sk_net_refcnt = 1;
+	get_net_track(net, &sk->ns_tracker, GFP_KERNEL);
+	sock_inuse_add(net, 1);
+}
+EXPORT_SYMBOL_GPL(sk_net_refcnt_upgrade);
+
+void sk_destruct(struct sock *sk)
+{
+	bool use_call_rcu = sock_flag(sk, SOCK_RCU_FREE);
+
+	if (rcu_access_pointer(sk->sk_reuseport_cb)) {
+		reuseport_detach_sock(sk);
+		use_call_rcu = true;
+	}
+
+	if (use_call_rcu)
+		call_rcu(&sk->sk_rcu, __sk_destruct);
+	else
+		__sk_destruct(&sk->sk_rcu);
+}
+
+static void __sk_free(struct sock *sk)
+{
+	if (likely(sk->sk_net_refcnt))
+		sock_inuse_add(sock_net(sk), -1);
+
+	if (unlikely(sk->sk_net_refcnt && sock_diag_has_destroy_listeners(sk)))
+		sock_diag_broadcast_destroy(sk);
+	else
+		sk_destruct(sk);
+}
+
+void sk_free(struct sock *sk)
+{
+	/*
+	 * We subtract one from sk_wmem_alloc and can know if
+	 * some packets are still in some tx queue.
+	 * If not null, sock_wfree() will call __sk_free(sk) later
+	 */
+	if (refcount_dec_and_test(&sk->sk_wmem_alloc))
+		__sk_free(sk);
+}
+EXPORT_SYMBOL(sk_free);
+
+static void sk_init_common(struct sock *sk)
+{
+	skb_queue_head_init(&sk->sk_receive_queue);
+
+===== 7. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
