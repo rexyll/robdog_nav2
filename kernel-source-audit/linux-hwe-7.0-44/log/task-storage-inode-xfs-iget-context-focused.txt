@@ -1,0 +1,1528 @@
+===== 1. XFS DIRECT CALLER FUNCTION CONTEXT =====
+
+--- fs/xfs/xfs_icache.c:830-905 ---
+		goto again;
+	}
+	xfs_perag_put(pag);
+	return error;
+}
+
+/*
+ * Get a metadata inode.
+ *
+ * The metafile type must match the file mode exactly, and for files in the
+ * metadata directory tree, it must match the inode's metatype exactly.
+ */
+int
+xfs_trans_metafile_iget(
+	struct xfs_trans	*tp,
+	xfs_ino_t		ino,
+	enum xfs_metafile_type	metafile_type,
+	struct xfs_inode	**ipp)
+{
+	struct xfs_mount	*mp = tp->t_mountp;
+	struct xfs_inode	*ip;
+	umode_t			mode;
+	int			error;
+
+	error = xfs_iget(mp, tp, ino, 0, 0, &ip);
+	if (error == -EFSCORRUPTED || error == -EINVAL)
+		goto whine;
+	if (error)
+		return error;
+
+	if (VFS_I(ip)->i_nlink == 0)
+		goto bad_rele;
+
+	if (metafile_type == XFS_METAFILE_DIR)
+		mode = S_IFDIR;
+	else
+		mode = S_IFREG;
+	if (inode_wrong_type(VFS_I(ip), mode))
+		goto bad_rele;
+	if (xfs_has_metadir(mp)) {
+		if (!xfs_is_metadir_inode(ip))
+			goto bad_rele;
+		if (metafile_type != ip->i_metatype)
+			goto bad_rele;
+	}
+
+	*ipp = ip;
+	return 0;
+bad_rele:
+	xfs_irele(ip);
+whine:
+	xfs_err(mp, "metadata inode 0x%llx type %u is corrupt", ino,
+			metafile_type);
+	xfs_fs_mark_sick(mp, XFS_SICK_FS_METADIR);
+	return -EFSCORRUPTED;
+}
+
+/* Grab a metadata file if the caller doesn't already have a transaction. */
+int
+xfs_metafile_iget(
+	struct xfs_mount	*mp,
+	xfs_ino_t		ino,
+	enum xfs_metafile_type	metafile_type,
+	struct xfs_inode	**ipp)
+{
+	struct xfs_trans	*tp;
+	int			error;
+
+	tp = xfs_trans_alloc_empty(mp);
+	error = xfs_trans_metafile_iget(tp, ino, metafile_type, ipp);
+	xfs_trans_cancel(tp);
+	return error;
+}
+
+/*
+ * Grab the inode for reclaim exclusively.
+
+--- fs/xfs/xfs_itable.c:45-115 ---
+}
+
+/*
+ * Fill out the bulkstat info for a single inode and report it somewhere.
+ *
+ * bc->breq->lastino is effectively the inode cursor as we walk through the
+ * filesystem.  Therefore, we update it any time we need to move the cursor
+ * forward, regardless of whether or not we're sending any bstat information
+ * back to userspace.  If the inode is internal metadata or, has been freed
+ * out from under us, we just simply keep going.
+ *
+ * However, if any other type of error happens we want to stop right where we
+ * are so that userspace will call back with exact number of the bad inode and
+ * we can send back an error code.
+ *
+ * Note that if the formatter tells us there's no space left in the buffer we
+ * move the cursor forward and abort the walk.
+ */
+STATIC int
+xfs_bulkstat_one_int(
+	struct xfs_mount	*mp,
+	struct mnt_idmap	*idmap,
+	struct xfs_trans	*tp,
+	xfs_ino_t		ino,
+	struct xfs_bstat_chunk	*bc)
+{
+	struct user_namespace	*sb_userns = mp->m_super->s_user_ns;
+	struct xfs_inode	*ip;		/* incore inode pointer */
+	struct inode		*inode;
+	struct xfs_bulkstat	*buf = bc->buf;
+	xfs_extnum_t		nextents;
+	int			error = -EINVAL;
+	vfsuid_t		vfsuid;
+	vfsgid_t		vfsgid;
+
+	error = xfs_iget(mp, tp, ino,
+			 (XFS_IGET_DONTCACHE | XFS_IGET_UNTRUSTED),
+			 XFS_ILOCK_SHARED, &ip);
+	if (error == -ENOENT || error == -EINVAL)
+		goto out_advance;
+	if (error)
+		goto out;
+
+	/* Reload the incore unlinked list to avoid failure in inodegc. */
+	if (xfs_inode_unlinked_incomplete(ip)) {
+		error = xfs_inode_reload_unlinked_bucket(tp, ip);
+		if (error) {
+			xfs_iunlock(ip, XFS_ILOCK_SHARED);
+			xfs_force_shutdown(mp, SHUTDOWN_CORRUPT_INCORE);
+			xfs_irele(ip);
+			return error;
+		}
+	}
+
+	ASSERT(ip != NULL);
+	ASSERT(ip->i_imap.im_blkno != 0);
+	inode = VFS_I(ip);
+	vfsuid = i_uid_into_vfsuid(idmap, inode);
+	vfsgid = i_gid_into_vfsgid(idmap, inode);
+
+	/*
+	 * If caller wants files from the metadata directories, push out the
+	 * bare minimum information for enabling scrub.
+	 */
+	if (want_metadir_file(ip, bc->breq)) {
+		memset(buf, 0, sizeof(*buf));
+		buf->bs_ino = ino;
+		buf->bs_gen = inode->i_generation;
+		buf->bs_mode = inode->i_mode & S_IFMT;
+		xfs_bulkstat_health(ip, buf);
+		buf->bs_version = XFS_BULKSTAT_VERSION_V5;
+
+--- fs/xfs/xfs_inode.c:520-625 ---
+		}
+	} else {
+		xfs_ilock(ip1, xfs_lock_inumorder(ip1_mode, 1));
+	}
+}
+
+/*
+ * Lookups up an inode from "name". If ci_name is not NULL, then a CI match
+ * is allowed, otherwise it has to be an exact match. If a CI match is found,
+ * ci_name->name will point to a the actual name (caller must free) or
+ * will be set to NULL if an exact match is found.
+ */
+int
+xfs_lookup(
+	struct xfs_inode	*dp,
+	const struct xfs_name	*name,
+	struct xfs_inode	**ipp,
+	struct xfs_name		*ci_name)
+{
+	xfs_ino_t		inum;
+	int			error;
+
+	trace_xfs_lookup(dp, name);
+
+	if (xfs_is_shutdown(dp->i_mount))
+		return -EIO;
+	if (xfs_ifork_zapped(dp, XFS_DATA_FORK))
+		return -EIO;
+
+	error = xfs_dir_lookup(NULL, dp, name, &inum, ci_name);
+	if (error)
+		goto out_unlock;
+
+	error = xfs_iget(dp->i_mount, NULL, inum, 0, 0, ipp);
+	if (error)
+		goto out_free_name;
+
+	/*
+	 * Fail if a directory entry in the regular directory tree points to
+	 * a metadata file.
+	 */
+	if (XFS_IS_CORRUPT(dp->i_mount, xfs_is_metadir_inode(*ipp))) {
+		xfs_fs_mark_sick(dp->i_mount, XFS_SICK_FS_METADIR);
+		error = -EFSCORRUPTED;
+		goto out_irele;
+	}
+
+	return 0;
+
+out_irele:
+	xfs_irele(*ipp);
+out_free_name:
+	if (ci_name)
+		kfree(ci_name->name);
+out_unlock:
+	*ipp = NULL;
+	return error;
+}
+
+/*
+ * Initialise a newly allocated inode and return the in-core inode to the
+ * caller locked exclusively.
+ *
+ * Caller is responsible for unlocking the inode manually upon return
+ */
+int
+xfs_icreate(
+	struct xfs_trans	*tp,
+	xfs_ino_t		ino,
+	const struct xfs_icreate_args *args,
+	struct xfs_inode	**ipp)
+{
+	struct xfs_mount	*mp = tp->t_mountp;
+	struct xfs_inode	*ip = NULL;
+	int			error;
+
+	/*
+	 * Get the in-core inode with the lock held exclusively to prevent
+	 * others from looking at until we're done.
+	 */
+	error = xfs_iget(mp, tp, ino, XFS_IGET_CREATE, XFS_ILOCK_EXCL, &ip);
+	if (error)
+		return error;
+
+	ASSERT(ip != NULL);
+	xfs_trans_ijoin(tp, ip, 0);
+	xfs_inode_init(tp, args, ip);
+
+	/* now that we have an i_mode we can setup the inode structure */
+	xfs_setup_inode(ip);
+
+	*ipp = ip;
+	return 0;
+}
+
+/* Return dquots for the ids that will be assigned to a new file. */
+int
+xfs_icreate_dqalloc(
+	const struct xfs_icreate_args	*args,
+	struct xfs_dquot		**udqpp,
+	struct xfs_dquot		**gdqpp,
+	struct xfs_dquot		**pdqpp)
+{
+	struct inode			*dir = VFS_I(args->pip);
+	kuid_t				uid = GLOBAL_ROOT_UID;
+	kgid_t				gid = GLOBAL_ROOT_GID;
+
+--- fs/xfs/xfs_inode.c:1535-1590 ---
+ */
+int
+xfs_iunlink_reload_next(
+	struct xfs_trans	*tp,
+	struct xfs_buf		*agibp,
+	xfs_agino_t		prev_agino,
+	xfs_agino_t		next_agino)
+{
+	struct xfs_perag	*pag = agibp->b_pag;
+	struct xfs_mount	*mp = pag_mount(pag);
+	struct xfs_inode	*next_ip = NULL;
+	int			error;
+
+	ASSERT(next_agino != NULLAGINO);
+
+#ifdef DEBUG
+	rcu_read_lock();
+	next_ip = radix_tree_lookup(&pag->pag_ici_root, next_agino);
+	ASSERT(next_ip == NULL);
+	rcu_read_unlock();
+#endif
+
+	xfs_info_ratelimited(mp,
+ "Found unrecovered unlinked inode 0x%x in AG 0x%x.  Initiating recovery.",
+			next_agino, pag_agno(pag));
+
+	/*
+	 * Use an untrusted lookup just to be cautious in case the AGI has been
+	 * corrupted and now points at a free inode.  That shouldn't happen,
+	 * but we'd rather shut down now since we're already running in a weird
+	 * situation.
+	 */
+	error = xfs_iget(mp, tp, xfs_agino_to_ino(pag, next_agino),
+			XFS_IGET_UNTRUSTED, 0, &next_ip);
+	if (error) {
+		xfs_ag_mark_sick(pag, XFS_SICK_AG_AGI);
+		return error;
+	}
+
+	/* If this is not an unlinked inode, something is very wrong. */
+	if (VFS_I(next_ip)->i_nlink != 0) {
+		xfs_ag_mark_sick(pag, XFS_SICK_AG_AGI);
+		error = -EFSCORRUPTED;
+		goto rele;
+	}
+
+	next_ip->i_prev_unlinked = prev_agino;
+	trace_xfs_iunlink_reload_next(next_ip);
+rele:
+	ASSERT(!(inode_state_read_once(VFS_I(next_ip)) & I_DONTCACHE));
+	if (xfs_is_quotacheck_running(mp) && next_ip)
+		xfs_iflags_set(next_ip, XFS_IQUOTAUNCHECKED);
+	xfs_irele(next_ip);
+	return error;
+}
+
+
+--- fs/xfs/xfs_log_recover.c:1725-1770 ---
+{
+	struct xfs_defer_pending	*dfp, *n;
+
+	list_for_each_entry_safe(dfp, n, &log->r_dfops, dfp_list) {
+		struct xfs_log_item	*lip = dfp->dfp_intent;
+
+		if (lip->li_type != intent_type)
+			continue;
+		if (!lip->li_ops->iop_match(lip, intent_id))
+			continue;
+
+		ASSERT(xlog_item_is_intent(lip));
+
+		xfs_defer_cancel_recovery(log->l_mp, dfp);
+	}
+}
+
+int
+xlog_recover_iget(
+	struct xfs_mount	*mp,
+	xfs_ino_t		ino,
+	struct xfs_inode	**ipp)
+{
+	int			error;
+
+	error = xfs_iget(mp, NULL, ino, 0, 0, ipp);
+	if (error)
+		return error;
+
+	error = xfs_qm_dqattach(*ipp);
+	if (error) {
+		xfs_irele(*ipp);
+		return error;
+	}
+
+	if (VFS_I(*ipp)->i_nlink == 0)
+		xfs_iflags_set(*ipp, XFS_IRECOVERY);
+
+	return 0;
+}
+
+/*
+ * Get an inode so that we can recover a log operation.
+ *
+ * Log intent items that target inodes effectively contain a file handle.
+ * Check that the generation number matches the intent item like we do for
+
+--- fs/xfs/xfs_log_recover.c:2700-2760 ---
+	agi = agibp->b_addr;
+	agi->agi_unlinked[bucket] = cpu_to_be32(NULLAGINO);
+	offset = offsetof(xfs_agi_t, agi_unlinked) +
+		 (sizeof(xfs_agino_t) * bucket);
+	xfs_trans_log_buf(tp, agibp, offset,
+			  (offset + sizeof(xfs_agino_t) - 1));
+
+	error = xfs_trans_commit(tp);
+	if (error)
+		goto out_error;
+	return;
+
+out_abort:
+	xfs_trans_cancel(tp);
+out_error:
+	xfs_warn(mp, "%s: failed to clear agi %d. Continuing.", __func__,
+			pag_agno(pag));
+	return;
+}
+
+static int
+xlog_recover_iunlink_bucket(
+	struct xfs_perag	*pag,
+	struct xfs_agi		*agi,
+	int			bucket)
+{
+	struct xfs_mount	*mp = pag_mount(pag);
+	struct xfs_inode	*prev_ip = NULL;
+	struct xfs_inode	*ip;
+	xfs_agino_t		prev_agino, agino;
+	int			error = 0;
+
+	agino = be32_to_cpu(agi->agi_unlinked[bucket]);
+	while (agino != NULLAGINO) {
+		error = xfs_iget(mp, NULL, xfs_agino_to_ino(pag, agino), 0, 0,
+				&ip);
+		if (error)
+			break;
+
+		ASSERT(VFS_I(ip)->i_nlink == 0);
+		ASSERT(VFS_I(ip)->i_mode != 0);
+		xfs_iflags_clear(ip, XFS_IRECOVERY);
+		agino = ip->i_next_unlinked;
+
+		if (prev_ip) {
+			ip->i_prev_unlinked = prev_agino;
+			xfs_irele(prev_ip);
+
+			/*
+			 * Ensure the inode is removed from the unlinked list
+			 * before we continue so that it won't race with
+			 * building the in-memory list here. This could be
+			 * serialised with the agibp lock, but that just
+			 * serialises via lockstepping and it's much simpler
+			 * just to flush the inodegc queue and wait for it to
+			 * complete.
+			 */
+			error = xfs_inodegc_flush(mp);
+			if (error)
+				break;
+		}
+
+--- fs/xfs/scrub/common.c:995-1045 ---
+	xfs_ino_t		inum,
+	struct xfs_buf		**agi_bpp,
+	struct xfs_inode	**ipp)
+{
+	struct xfs_mount	*mp = sc->mp;
+	struct xfs_trans	*tp = sc->tp;
+	struct xfs_perag	*pag;
+	int			error;
+
+	ASSERT(sc->tp != NULL);
+
+again:
+	*agi_bpp = NULL;
+	*ipp = NULL;
+	error = 0;
+
+	if (xchk_should_terminate(sc, &error))
+		return error;
+
+	/*
+	 * Attach the AGI buffer to the scrub transaction to avoid deadlocks
+	 * in the iget cache miss path.
+	 */
+	pag = xfs_perag_get(mp, XFS_INO_TO_AGNO(mp, inum));
+	error = xfs_ialloc_read_agi(pag, tp, 0, agi_bpp);
+	xfs_perag_put(pag);
+	if (error)
+		return error;
+
+	error = xfs_iget(mp, tp, inum, XFS_IGET_NORETRY | XCHK_IGET_FLAGS, 0,
+			ipp);
+	if (error == -EAGAIN) {
+		/*
+		 * The inode may be in core but temporarily unavailable and may
+		 * require the AGI buffer before it can be returned.  Drop the
+		 * AGI buffer and retry the lookup.
+		 *
+		 * Incore lookup will fail with EAGAIN on a cache hit if the
+		 * inode is queued to the inactivation list.  The inactivation
+		 * worker may remove the inode from the unlinked list and hence
+		 * needs the AGI.
+		 *
+		 * Hence xchk_iget_agi() needs to drop the AGI lock on EAGAIN
+		 * to allow inodegc to make progress and move the inode to
+		 * IRECLAIMABLE state where xfs_iget will be able to return it
+		 * again if it can lock the inode.
+		 */
+		xfs_trans_brelse(tp, *agi_bpp);
+		delay(1);
+		goto again;
+	}
+
+--- fs/xfs/scrub/iscan.c:420-535 ---
+ * Grab an inode as part of an inode scan.  While scanning this inode, the
+ * caller must ensure that no other threads can modify the inode until a call
+ * to xchk_iscan_visit succeeds.
+ *
+ * Returns the number of incore inodes grabbed; -EAGAIN if the caller should
+ * call again xchk_iscan_advance; -EBUSY if we couldn't grab an inode;
+ * -ECANCELED if there's a fatal signal pending; or some other negative errno.
+ */
+STATIC int
+xchk_iscan_iget(
+	struct xchk_iscan	*iscan,
+	struct xfs_perag	*pag,
+	struct xfs_buf		*agi_bp,
+	xfs_inofree_t		allocmask,
+	uint8_t			nr_inodes)
+{
+	struct xfs_scrub	*sc = iscan->sc;
+	struct xfs_mount	*mp = sc->mp;
+	xfs_ino_t		ino = iscan->cursor_ino;
+	unsigned int		idx = 0;
+	unsigned int		i;
+	int			error;
+
+	ASSERT(iscan->__inodes[0] == NULL);
+
+	/* Fill the first slot in the inode array. */
+	error = xfs_iget(sc->mp, sc->tp, ino, ISCAN_IGET_FLAGS, 0,
+			&iscan->__inodes[idx]);
+
+	trace_xchk_iscan_iget(iscan, error);
+
+	if (error == -ENOENT || error == -EAGAIN) {
+		xfs_trans_brelse(sc->tp, agi_bp);
+		xfs_perag_put(pag);
+
+		/*
+		 * It's possible that this inode has lost all of its links but
+		 * hasn't yet been inactivated.  If we don't have a transaction
+		 * or it's not writable, flush the inodegc workers and wait.
+		 * If we have a non-empty transaction, we must not block on
+		 * inodegc, which allocates its own transactions.
+		 */
+		if (sc->tp && !(sc->tp->t_flags & XFS_TRANS_NO_WRITECOUNT))
+			xfs_inodegc_push(mp);
+		else
+			xfs_inodegc_flush(mp);
+		return xchk_iscan_iget_retry(iscan, true);
+	}
+
+	if (error == -EINVAL) {
+		xfs_trans_brelse(sc->tp, agi_bp);
+		xfs_perag_put(pag);
+
+		/*
+		 * We thought the inode was allocated, but the inode btree
+		 * lookup failed, which means that it was freed since the last
+		 * time we advanced the cursor.  Back up and try again.  This
+		 * should never happen since still hold the AGI buffer from the
+		 * inobt check, but we need to be careful about infinite loops.
+		 */
+		return xchk_iscan_iget_retry(iscan, false);
+	}
+
+	if (error) {
+		xfs_trans_brelse(sc->tp, agi_bp);
+		xfs_perag_put(pag);
+		return error;
+	}
+	idx++;
+	ino++;
+	allocmask >>= 1;
+
+	/*
+	 * Now that we've filled the first slot in __inodes, try to fill the
+	 * rest of the batch with consecutively ordered inodes.  to reduce the
+	 * number of _iter calls.  Make a bitmap of unallocated inodes from the
+	 * zeroes in the inuse bitmap; these inodes will not be scanned, but
+	 * the _want_live_update predicate will pass through all live updates.
+	 *
+	 * If we can't iget an allocated inode, stop and return what we have.
+	 */
+	mutex_lock(&iscan->lock);
+	iscan->__batch_ino = ino - 1;
+	iscan->__skipped_inomask = 0;
+	mutex_unlock(&iscan->lock);
+
+	for (i = 1; i < nr_inodes; i++, ino++, allocmask >>= 1) {
+		if (!(allocmask & 1)) {
+			ASSERT(!(iscan->__skipped_inomask & (1ULL << i)));
+
+			mutex_lock(&iscan->lock);
+			iscan->cursor_ino = ino;
+			iscan->__skipped_inomask |= (1ULL << i);
+			mutex_unlock(&iscan->lock);
+			continue;
+		}
+
+		ASSERT(iscan->__inodes[idx] == NULL);
+
+		error = xfs_iget(sc->mp, sc->tp, ino, ISCAN_IGET_FLAGS, 0,
+				&iscan->__inodes[idx]);
+		if (error)
+			break;
+
+		mutex_lock(&iscan->lock);
+		iscan->cursor_ino = ino;
+		mutex_unlock(&iscan->lock);
+		idx++;
+	}
+
+	trace_xchk_iscan_iget_batch(sc->mp, iscan, nr_inodes, idx);
+	xfs_trans_brelse(sc->tp, agi_bp);
+	xfs_perag_put(pag);
+	return idx;
+}
+
+
+===== 2. XFS INODEGC / RECLAIM WORK CONTEXT =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-452-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-453-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-454-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-455-/* Make all pending inactivation work start immediately. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-456-static bool
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:457:xfs_inodegc_queue_all(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-458-	struct xfs_mount	*mp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-459-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:460:	struct xfs_inodegc	*gc;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-461-	int			cpu;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-462-	bool			ret = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-463-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-464-	for_each_cpu(cpu, &mp->m_inodegc_cpumask) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-465-		gc = per_cpu_ptr(mp->m_inodegc, cpu);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-472-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-473-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-474-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-475-/* Wait for all queued work and collect errors */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-476-static int
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:477:xfs_inodegc_wait_all(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-478-	struct xfs_mount	*mp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-479-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-480-	int			cpu;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-481-	int			error = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-482-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-483-	flush_workqueue(mp->m_inodegc_wq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-484-	for_each_cpu(cpu, &mp->m_inodegc_cpumask) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:485:		struct xfs_inodegc	*gc;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-486-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-487-		gc = per_cpu_ptr(mp->m_inodegc, cpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-488-		if (gc->error && !error)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-489-			error = gc->error;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-490-		gc->error = 0;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-614-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-615-	 * Do not wait for the workers, because the caller could hold an AGI
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-616-	 * buffer lock.  We're just going to sleep in a loop anyway.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-617-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-618-	if (xfs_is_inodegc_enabled(mp))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:619:		xfs_inodegc_queue_all(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-620-	return -EAGAIN;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-621-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-622-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-623-static int
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-624-xfs_iget_cache_miss(
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1065-	return xfs_is_unmounting(mp) || xfs_has_norecovery(mp) ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1066-	       xfs_is_shutdown(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1067-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1068-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1069-void
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1070:xfs_reclaim_inodes(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1071-	struct xfs_mount	*mp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1072-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1073-	struct xfs_icwalk	icw = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1074-		.icw_flags	= 0,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1075-	};
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1089- * push the AIL here. We also want to proactively free up memory if we can to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1090- * minimise the amount of work memory reclaim has to do so we kick the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1091- * background reclaim if it isn't already scheduled.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1092- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1093-long
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1094:xfs_reclaim_inodes_nr(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1095-	struct xfs_mount	*mp,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1096-	unsigned long		nr_to_scan)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1097-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1098-	struct xfs_icwalk	icw = {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1099-		.icw_flags	= XFS_ICWALK_FLAG_SCAN_LIMIT,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1114-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1115- * Return the number of reclaimable inodes in the filesystem for
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1116- * the shrinker to determine how much to reclaim.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1117- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1118-long
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1119:xfs_reclaim_inodes_count(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1120-	struct xfs_mount	*mp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1121-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1122-	XA_STATE		(xas, &mp->m_groups[XG_TYPE_AG].xa, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1123-	long			reclaimable = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1124-	struct xfs_perag	*pag;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1125-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1126-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1127-	xas_for_each_marked(&xas, pag, ULONG_MAX, XFS_PERAG_RECLAIM_MARK) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1128:		trace_xfs_reclaim_inodes_count(pag, _THIS_IP_);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1129-		reclaimable += pag->pag_ici_reclaimable;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1130-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1131-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1132-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1133-	return reclaimable;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1588-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1589-	error = xfs_icwalk(mp, XFS_ICWALK_BLOCKGC, icw);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1590-	if (error)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1591-		return error;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1592-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1593:	return xfs_inodegc_flush(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1594-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1595-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1596-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1597- * Reclaim all the free space that we can by scheduling the background blockgc
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1598- * and inodegc workers immediately and waiting for them all to clear.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1613-		mod_delayed_work(mp->m_blockgc_wq, &pag->pag_blockgc_work, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1614-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1615-	while ((pag = xfs_perag_grab_next_tag(mp, pag, XFS_ICI_BLOCKGC_TAG)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1616-		flush_delayed_work(&pag->pag_blockgc_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1617-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1618:	return xfs_inodegc_flush(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1619-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1620-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1621-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1622- * Run cow/eofblocks scans on the supplied dquots.  We don't know exactly which
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1623- * quota caused an allocation failure, so we make a best effort by including
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1902-#define xfs_check_delalloc(ip, whichfork)	do { } while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1903-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1904-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1905-/* Schedule the inode for reclaim. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1906-static void
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1907:xfs_inodegc_set_reclaimable(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1908-	struct xfs_inode	*ip)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1909-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1910-	struct xfs_mount	*mp = ip->i_mount;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1911-	struct xfs_perag	*pag;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1912-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1935- * Free all speculative preallocations and possibly even the inode itself.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1936- * This is the last chance to make changes to an otherwise unreferenced file
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1937- * before incore reclamation happens.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1938- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1939-static int
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1940:xfs_inodegc_inactivate(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1941-	struct xfs_inode	*ip)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1942-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1943-	int			error;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1944-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1945-	trace_xfs_inode_inactivating(ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1946-	error = xfs_inactive(ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1947:	xfs_inodegc_set_reclaimable(ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1948-	return error;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1949-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1950-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1951-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1952-void
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1953:xfs_inodegc_worker(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1954-	struct work_struct	*work)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1955-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1956:	struct xfs_inodegc	*gc = container_of(to_delayed_work(work),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1957:						struct xfs_inodegc, work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1958-	struct llist_node	*node = llist_del_all(&gc->list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1959-	struct xfs_inode	*ip, *n;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1960-	struct xfs_mount	*mp = gc->mp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1961-	unsigned int		nofs_flag;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1962-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1963-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1964-	 * Clear the cpu mask bit and ensure that we have seen the latest
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1965-	 * update of the gc structure associated with this CPU. This matches
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1966-	 * with the release semantics used when setting the cpumask bit in
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1967:	 * xfs_inodegc_queue.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1968-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1969-	cpumask_clear_cpu(gc->cpu, &mp->m_inodegc_cpumask);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1970-	smp_mb__after_atomic();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1971-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1972-	WRITE_ONCE(gc->items, 0);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1980-	 * task-wide nofs context for the following operations.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1981-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1982-	nofs_flag = memalloc_nofs_save();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1983-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1984-	ip = llist_entry(node, struct xfs_inode, i_gclist);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1985:	trace_xfs_inodegc_worker(mp, READ_ONCE(gc->shrinker_hits));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1986-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1987-	WRITE_ONCE(gc->shrinker_hits, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1988-	llist_for_each_entry_safe(ip, n, node, i_gclist) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1989-		int	error;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1990-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1991-		xfs_iflags_set(ip, XFS_INACTIVATING);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:1992:		error = xfs_inodegc_inactivate(ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1993-		if (error && !gc->error)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1994-			gc->error = error;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1995-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1996-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-1997-	memalloc_nofs_restore(nofs_flag);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2000-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2001- * Expedite all pending inodegc work to run immediately. This does not wait for
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2002- * completion of the work.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2003- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2004-void
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2005:xfs_inodegc_push(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2006-	struct xfs_mount	*mp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2007-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2008-	if (!xfs_is_inodegc_enabled(mp))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2009-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2010:	trace_xfs_inodegc_push(mp, __return_address);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2011:	xfs_inodegc_queue_all(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2012-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2013-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2014-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2015- * Force all currently queued inode inactivation work to run immediately and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2016- * wait for the work to finish.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2017- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2018-int
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2019:xfs_inodegc_flush(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2020-	struct xfs_mount	*mp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2021-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2022:	xfs_inodegc_push(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2023:	trace_xfs_inodegc_flush(mp, __return_address);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2024:	return xfs_inodegc_wait_all(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2025-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2026-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2027-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2028- * Flush all the pending work and then disable the inode inactivation background
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2029- * workers and wait for them to stop.  Caller must hold sb->s_umount to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2030- * coordinate changes in the inodegc_enabled state.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2031- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2032-void
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2033:xfs_inodegc_stop(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2034-	struct xfs_mount	*mp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2035-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2036-	bool			rerun;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2037-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2038-	if (!xfs_clear_inodegc_enabled(mp))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2039-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2040-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2041-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2042-	 * Drain all pending inodegc work, including inodes that could be
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2043:	 * queued by racing xfs_inodegc_queue or xfs_inodegc_shrinker_scan
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2044-	 * threads that sample the inodegc state just prior to us clearing it.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2045-	 * The inodegc flag state prevents new threads from queuing more
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2046-	 * inodes, so we queue pending work items and flush the workqueue until
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2047-	 * all inodegc lists are empty.  IOWs, we cannot use drain_workqueue
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2048-	 * here because it does not allow other unserialized mechanisms to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2049-	 * reschedule inodegc work while this draining is in progress.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2050-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2051:	xfs_inodegc_queue_all(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2052-	do {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2053-		flush_workqueue(mp->m_inodegc_wq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2054:		rerun = xfs_inodegc_queue_all(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2055-	} while (rerun);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2056-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2057:	trace_xfs_inodegc_stop(mp, __return_address);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2058-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2059-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2060-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2061- * Enable the inode inactivation background workers and schedule deferred inode
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2062- * inactivation work if there is any.  Caller must hold sb->s_umount to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2063- * coordinate changes in the inodegc_enabled state.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2064- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2065-void
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2066:xfs_inodegc_start(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2067-	struct xfs_mount	*mp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2068-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2069-	if (xfs_set_inodegc_enabled(mp))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2070-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2071-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2072:	trace_xfs_inodegc_start(mp, __return_address);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2073:	xfs_inodegc_queue_all(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2074-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2075-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2076-#ifdef CONFIG_XFS_RT
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2077-static inline bool
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2078:xfs_inodegc_want_queue_rt_file(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2079-	struct xfs_inode	*ip)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2080-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2081-	struct xfs_mount	*mp = ip->i_mount;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2082-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2083-	if (!XFS_IS_REALTIME_INODE(ip) || xfs_has_zoned(mp))
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2089-		return true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2090-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2091-	return false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2092-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2093-#else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2094:# define xfs_inodegc_want_queue_rt_file(ip)	(false)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2095-#endif /* CONFIG_XFS_RT */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2096-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2097-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2098- * Schedule the inactivation worker when:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2099- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2100- *  - We've accumulated more than one inode cluster buffer's worth of inodes.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2101- *  - There is less than 5% free space left.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2102- *  - Any of the quotas for this inode are near an enforcement limit.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2103- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2104-static inline bool
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2105:xfs_inodegc_want_queue_work(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2106-	struct xfs_inode	*ip,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2107-	unsigned int		items)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2108-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2109-	struct xfs_mount	*mp = ip->i_mount;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2110-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2114-	if (xfs_compare_freecounter(mp, XC_FREE_BLOCKS,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2115-				mp->m_low_space[XFS_LOWSP_5_PCNT],
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2116-				XFS_FDBLOCKS_BATCH) < 0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2117-		return true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2118-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2119:	if (xfs_inodegc_want_queue_rt_file(ip))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2120-		return true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2121-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2122-	if (xfs_inode_near_dquot_enforcement(ip, XFS_DQTYPE_USER))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2123-		return true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2124-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2147- * transaction) the we don't want to block here as inodegc progress may require
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2148- * filesystem resources we hold to make progress and that could result in a
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2149- * deadlock. Hence we skip out of here if we are in a scoped NOFS context.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2150- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2151-static inline bool
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2152:xfs_inodegc_want_flush_work(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2153-	struct xfs_inode	*ip,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2154-	unsigned int		items,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2155-	unsigned int		shrinker_hits)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2156-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2157-	if (current->flags & PF_MEMALLOC_NOFS)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2170- * Queue a background inactivation worker if there are inodes that need to be
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2171- * inactivated and higher level xfs code hasn't disabled the background
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2172- * workers.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2173- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2174-static void
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2175:xfs_inodegc_queue(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2176-	struct xfs_inode	*ip)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2177-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2178-	struct xfs_mount	*mp = ip->i_mount;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2179:	struct xfs_inodegc	*gc;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2180-	int			items;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2181-	unsigned int		shrinker_hits;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2182-	unsigned int		cpu_nr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2183-	unsigned long		queue_delay = 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2184-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2210-	if (!xfs_is_inodegc_enabled(mp)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2211-		put_cpu();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2212-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2213-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2214-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2215:	if (xfs_inodegc_want_queue_work(ip, items))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2216-		queue_delay = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2217-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2218:	trace_xfs_inodegc_queue(mp, __return_address);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2219-	mod_delayed_work_on(current_cpu(), mp->m_inodegc_wq, &gc->work,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2220-			queue_delay);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2221-	put_cpu();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2222-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2223:	if (xfs_inodegc_want_flush_work(ip, items, shrinker_hits)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2224:		trace_xfs_inodegc_throttle(mp, __return_address);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2225-		flush_delayed_work(&gc->work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2226-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2227-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2228-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2229-/*
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2250-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2251-	ASSERT_ALWAYS(!xfs_iflags_test(ip, XFS_ALL_IRECLAIM_FLAGS));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2252-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2253-	need_inactive = xfs_inode_needs_inactive(ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2254-	if (need_inactive) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2255:		xfs_inodegc_queue(ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2256-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2257-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2258-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2259-	/* Going straight to reclaim, so drop the dquots. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2260-	xfs_qm_dqdetach(ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2261:	xfs_inodegc_set_reclaimable(ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2262-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2263-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2264-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2265- * Register a phony shrinker so that we can run background inodegc sooner when
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2266- * there's memory pressure.  Inactivation does not itself free any memory but
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2273- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2274-#define XFS_INODEGC_SHRINKER_COUNT	(1UL << DEF_PRIORITY)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2275-#define XFS_INODEGC_SHRINKER_BATCH	((XFS_INODEGC_SHRINKER_COUNT / 2) + 1)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2276-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2277-static unsigned long
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2278:xfs_inodegc_shrinker_count(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2279-	struct shrinker		*shrink,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2280-	struct shrink_control	*sc)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2281-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2282-	struct xfs_mount	*mp = shrink->private_data;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2283:	struct xfs_inodegc	*gc;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2284-	int			cpu;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2285-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2286-	if (!xfs_is_inodegc_enabled(mp))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2287-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2288-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2294-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2295-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2296-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2297-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2298-static unsigned long
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2299:xfs_inodegc_shrinker_scan(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2300-	struct shrinker		*shrink,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2301-	struct shrink_control	*sc)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2302-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2303-	struct xfs_mount	*mp = shrink->private_data;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2304:	struct xfs_inodegc	*gc;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2305-	int			cpu;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2306-	bool			no_items = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2307-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2308-	if (!xfs_is_inodegc_enabled(mp))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2309-		return SHRINK_STOP;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2310-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2311:	trace_xfs_inodegc_shrinker_scan(mp, sc, __return_address);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2312-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2313-	for_each_cpu(cpu, &mp->m_inodegc_cpumask) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2314-		gc = per_cpu_ptr(mp->m_inodegc, cpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2315-		if (!llist_empty(&gc->list)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2316-			unsigned int	h = READ_ONCE(gc->shrinker_hits);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2331-	return SHRINK_STOP;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2332-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2333-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2334-/* Register a shrinker so we can accelerate inodegc and throttle queuing. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2335-int
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2336:xfs_inodegc_register_shrinker(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2337-	struct xfs_mount	*mp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2338-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2339-	mp->m_inodegc_shrinker = shrinker_alloc(SHRINKER_NONSLAB,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2340-						"xfs-inodegc:%s",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2341-						mp->m_super->s_id);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2342-	if (!mp->m_inodegc_shrinker)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2343-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2344-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2345:	mp->m_inodegc_shrinker->count_objects = xfs_inodegc_shrinker_count;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:2346:	mp->m_inodegc_shrinker->scan_objects = xfs_inodegc_shrinker_scan;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2347-	mp->m_inodegc_shrinker->seeks = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2348-	mp->m_inodegc_shrinker->batch = XFS_INODEGC_SHRINKER_BATCH;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2349-	mp->m_inodegc_shrinker->private_data = mp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2350-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-2351-	shrinker_register(mp->m_inodegc_shrinker);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-314-DEFINE_EVENT(xfs_perag_class, name,	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-315-	TP_PROTO(const struct xfs_perag *pag, unsigned long caller_ip), \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-316-	TP_ARGS(pag, caller_ip))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-317-DEFINE_PERAG_REF_EVENT(xfs_perag_set_inode_tag);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-318-DEFINE_PERAG_REF_EVENT(xfs_perag_clear_inode_tag);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h:319:DEFINE_PERAG_REF_EVENT(xfs_reclaim_inodes_count);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-320-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-321-TRACE_DEFINE_ENUM(XG_TYPE_AG);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-322-TRACE_DEFINE_ENUM(XG_TYPE_RTG);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-323-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-324-DECLARE_EVENT_CLASS(xfs_group_class,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-505-		__entry->blocks,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-506-		__entry->max_open_zones)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-507-);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-508-#endif /* CONFIG_XFS_RT */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-509-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h:510:TRACE_EVENT(xfs_inodegc_worker,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-511-	TP_PROTO(struct xfs_mount *mp, unsigned int shrinker_hits),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-512-	TP_ARGS(mp, shrinker_hits),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-513-	TP_STRUCT__entry(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-514-		__field(dev_t, dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-515-		__field(unsigned int, shrinker_hits)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-552-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-553-#define DEFINE_FS_EVENT(name)	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-554-DEFINE_EVENT(xfs_fs_class, name,					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-555-	TP_PROTO(struct xfs_mount *mp, void *caller_ip), \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-556-	TP_ARGS(mp, caller_ip))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h:557:DEFINE_FS_EVENT(xfs_inodegc_flush);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h:558:DEFINE_FS_EVENT(xfs_inodegc_push);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h:559:DEFINE_FS_EVENT(xfs_inodegc_start);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h:560:DEFINE_FS_EVENT(xfs_inodegc_stop);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h:561:DEFINE_FS_EVENT(xfs_inodegc_queue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h:562:DEFINE_FS_EVENT(xfs_inodegc_throttle);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-563-DEFINE_FS_EVENT(xfs_fs_sync_fs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-564-DEFINE_FS_EVENT(xfs_blockgc_start);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-565-DEFINE_FS_EVENT(xfs_blockgc_stop);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-566-DEFINE_FS_EVENT(xfs_blockgc_worker);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-567-DEFINE_FS_EVENT(xfs_blockgc_flush_all);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-568-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h:569:TRACE_EVENT(xfs_inodegc_shrinker_scan,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-570-	TP_PROTO(struct xfs_mount *mp, struct shrink_control *sc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-571-		 void *caller_ip),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-572-	TP_ARGS(mp, sc, caller_ip),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-573-	TP_STRUCT__entry(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_trace.h-574-		__field(dev_t, dev)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-442-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-443-	 * Expedite pending inodegc work at the start of a quota reporting
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-444-	 * scan but don't block waiting for it to complete.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-445-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-446-	if (id == 0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c:447:		xfs_inodegc_push(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-448-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-449-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-450-	 * Try to get the dquot. We don't want it allocated on disk, so don't
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-451-	 * set doalloc. If it doesn't exist, we'll get ENOENT back.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-452-	 */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-486-	struct xfs_dquot	*dqp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-487-	int			error;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-488-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-489-	/* Flush inodegc work at the start of a quota reporting scan. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-490-	if (*id == 0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c:491:		xfs_inodegc_push(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-492-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-493-	error = xfs_qm_dqget_next(mp, *id, type, &dqp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-494-	if (error)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-495-		return error;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm_syscalls.c-496-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-620-	xfs_extent_busy_wait_all(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-621-	flush_workqueue(xfs_discard_wq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-622-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-623-	xfs_set_unmounting(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-624-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c:625:	xfs_inodegc_stop(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-626-	cancel_delayed_work_sync(&mp->m_reclaim_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-627-	xfs_ail_push_all_sync(mp->m_ail);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c:628:	xfs_reclaim_inodes(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-629-	xfs_health_unmount(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-630-	xfs_healthmon_unmount(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-631-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-632-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-633-static void
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1013-		xfs_warn(mp, "no log defined");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1014-		error = -EFSCORRUPTED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1015-		goto out_free_rtgroup;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1016-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1017-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c:1018:	error = xfs_inodegc_register_shrinker(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1019-	if (error)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1020-		goto out_fail_wait;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1021-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1022-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1023-	 * If we're resuming quota status, pick up the preliminary qflags from
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1055-		xfs_set_using_logged_xattrs(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1056-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1057-		xfs_clear_using_logged_xattrs(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1058-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1059-	/* Enable background inode inactivation workers. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c:1060:	xfs_inodegc_start(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1061-	xfs_blockgc_start(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1062-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1063-	if (xfs_has_metadir(mp)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1064-		error = xfs_mount_setup_metadir(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1065-		if (error)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1249-	 * Inactivate all inodes that might still be in memory after a log
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1250-	 * intent recovery failure so that reclaim can free them.  Metadata
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1251-	 * inodes and the root directory shouldn't need inactivation, but the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1252-	 * mount failed for some reason, so pull down all the state and flee.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1253-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c:1254:	xfs_inodegc_flush(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1255-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1256-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1257-	 * Flush all inode reclamation work and flush the log.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1258-	 * We have to do this /after/ rtunmount and qm_unmount because those
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1259-	 * two will have scheduled delayed reclaim for the rt/quota inodes.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1306-	 * and discarding CoW fork preallocations can cause shape changes to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1307-	 * the free inode and refcount btrees, respectively, so we must finish
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1308-	 * this before we discard the metadata space reservations.  Metadata
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1309-	 * inodes and the root directory do not require inactivation.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1310-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c:1311:	xfs_inodegc_flush(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1312-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1313-	xfs_blockgc_stop(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1314-	if (!test_bit(XFS_OPSTATE_READONLY, &mp->m_opstate))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1315-		xfs_zone_gc_stop(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.c-1316-	xfs_fs_unreserve_ag_blocks(mp);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_aops.c-789-	 * work not done" condition mentioned above.  To close this race
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_aops.c-790-	 * window, we need to flush any pending inodegc operations to ensure
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_aops.c-791-	 * they have updated the refcountbt records before we try to map the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_aops.c-792-	 * swapfile.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_aops.c-793-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_aops.c:794:	xfs_inodegc_flush(ip->i_mount);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_aops.c-795-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_aops.c-796-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_aops.c-797-	 * Direct the swap code to the correct block device when this file
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_aops.c-798-	 * sits on the RT device.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_aops.c-799-	 */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-838-	 * freeze that does this - we can run this multiple times without issue
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-839-	 * and we won't race with a restart because a restart can only occur
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-840-	 * when the state is either SB_FREEZE_FS or SB_FREEZE_COMPLETE.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-841-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-842-	if (sb->s_writers.frozen == SB_FREEZE_PAGEFAULT) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:843:		xfs_inodegc_stop(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-844-		xfs_blockgc_stop(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-845-		xfs_zone_gc_stop(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-846-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-847-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-848-	return 0;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-924-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-925-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-926-	 * Expedite background inodegc but don't wait. We do not want to block
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-927-	 * here waiting hours for a billion extent file to be truncated.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-928-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:929:	xfs_inodegc_push(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-930-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-931-	st->f_type = XFS_SUPER_MAGIC;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-932-	st->f_namelen = MAXNAMELEN - 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-933-	st->f_bsize = mp->m_sb.sb_blocksize;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-934-	st->f_fsid = u64_to_fsid(huge_encode_dev(mp->m_ddev_targp->bt_dev));
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1013-	 * here, so we can restart safely without racing with a stop in
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1014-	 * xfs_fs_sync_fs().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1015-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1016-	if (ret && !xfs_is_readonly(mp)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1017-		xfs_blockgc_start(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:1018:		xfs_inodegc_start(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1019-		xfs_zone_gc_start(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1020-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1021-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1022-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1023-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1038-	 * filesystem.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1039-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1040-	if (!xfs_is_readonly(mp)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1041-		xfs_zone_gc_start(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1042-		xfs_blockgc_start(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:1043:		xfs_inodegc_start(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1044-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1045-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1046-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1047-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1048-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1181-	       percpu_counter_sum(&mp->m_delalloc_blks) == 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1182-	percpu_counter_destroy(&mp->m_delalloc_blks);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1183-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1184-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1185-static int
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:1186:xfs_inodegc_init_percpu(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1187-	struct xfs_mount	*mp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1188-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:1189:	struct xfs_inodegc	*gc;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1190-	int			cpu;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1191-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:1192:	mp->m_inodegc = alloc_percpu(struct xfs_inodegc);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1193-	if (!mp->m_inodegc)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1194-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1195-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1196-	for_each_possible_cpu(cpu) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1197-		gc = per_cpu_ptr(mp->m_inodegc, cpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1198-		gc->cpu = cpu;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1199-		gc->mp = mp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1200-		init_llist_head(&gc->list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1201-		gc->items = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1202-		gc->error = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:1203:		INIT_DELAYED_WORK(&gc->work, xfs_inodegc_worker);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1204-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1205-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1206-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1207-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1208-static void
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:1209:xfs_inodegc_free_percpu(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1210-	struct xfs_mount	*mp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1211-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1212-	if (!mp->m_inodegc)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1213-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1214-	free_percpu(mp->m_inodegc);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1226-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1227-	xfs_rtmount_freesb(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1228-	xfs_freesb(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1229-	xchk_mount_stats_free(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1230-	free_percpu(mp->m_stats.xs_stats);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:1231:	xfs_inodegc_free_percpu(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1232-	xfs_destroy_percpu_counters(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1233-	xfs_destroy_mount_workqueues(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1234-	xfs_shutdown_devices(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1235-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1236-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1240-	struct shrink_control	*sc)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1241-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1242-	/* Paranoia: catch incorrect calls during mount setup or teardown */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1243-	if (WARN_ON_ONCE(!sb->s_fs_info))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1244-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:1245:	return xfs_reclaim_inodes_count(XFS_M(sb));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1246-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1247-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1248-static long
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1249-xfs_fs_free_cached_objects(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1250-	struct super_block	*sb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1251-	struct shrink_control	*sc)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1252-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:1253:	return xfs_reclaim_inodes_nr(XFS_M(sb), sc->nr_to_scan);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1254-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1255-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1256-static void
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1257-xfs_fs_shutdown(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1258-	struct super_block	*sb)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1718-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1719-	error = xfs_init_percpu_counters(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1720-	if (error)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1721-		goto out_destroy_workqueues;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1722-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:1723:	error = xfs_inodegc_init_percpu(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1724-	if (error)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1725-		goto out_destroy_counters;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1726-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1727-	/* Allocate stats memory before we do operations that might use it */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1728-	mp->m_stats.xs_stats = alloc_percpu(struct xfsstats);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1961- out_free_scrub_stats:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1962-	xchk_mount_stats_free(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1963- out_free_stats:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1964-	free_percpu(mp->m_stats.xs_stats);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1965- out_destroy_inodegc:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:1966:	xfs_inodegc_free_percpu(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1967- out_destroy_counters:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1968-	xfs_destroy_percpu_counters(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1969- out_destroy_workqueues:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1970-	xfs_destroy_mount_workqueues(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-1971- out_shutdown_devices:
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2047-	error = xfs_fs_reserve_ag_blocks(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2048-	if (error && error != -ENOSPC)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2049-		return error;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2050-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2051-	/* Re-enable the background inode inactivation worker. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:2052:	xfs_inodegc_start(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2053-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2054-	/* Restart zone reclaim */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2055-	xfs_zone_gc_start(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2056-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2057-	return 0;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2094-	 * flushed all pending inodegc work when it sync'd the filesystem.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2095-	 * The VFS holds s_umount, so we know that inodes cannot enter
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2096-	 * xfs_fs_destroy_inode during a remount operation.  In readonly mode
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2097-	 * we send inodes straight to reclaim, so no inodes will be queued.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2098-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c:2099:	xfs_inodegc_stop(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2100-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2101-	/* Stop zone reclaim */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2102-	xfs_zone_gc_stop(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2103-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_super.c-2104-	/* Free the per-AG metadata reservation pool. */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2752-			 * serialised with the agibp lock, but that just
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2753-			 * serialises via lockstepping and it's much simpler
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2754-			 * just to flush the inodegc queue and wait for it to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2755-			 * complete.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2756-			 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c:2757:			error = xfs_inodegc_flush(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2758-			if (error)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2759-				break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2760-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2761-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2762-		prev_agino = agino;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2767-		int	error2;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2768-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2769-		ip->i_prev_unlinked = prev_agino;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2770-		xfs_irele(prev_ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2771-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c:2772:		error2 = xfs_inodegc_flush(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2773-		if (error2 && !error)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2774-			return error2;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2775-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2776-	return error;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2777-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.h-58-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.h-59-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.h-60-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.h-61- * Per-cpu deferred inode inactivation GC lists.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.h-62- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.h:63:struct xfs_inodegc {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.h-64-	struct xfs_mount	*mp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.h-65-	struct llist_head	list;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.h-66-	struct delayed_work	work;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.h-67-	int			error;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_mount.h-68-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-49-struct xfs_inode * xfs_inode_alloc(struct xfs_mount *mp, xfs_ino_t ino);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-50-void xfs_inode_free(struct xfs_inode *ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-51-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-52-void xfs_reclaim_worker(struct work_struct *work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-53-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h:54:void xfs_reclaim_inodes(struct xfs_mount *mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h:55:long xfs_reclaim_inodes_count(struct xfs_mount *mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h:56:long xfs_reclaim_inodes_nr(struct xfs_mount *mp, unsigned long nr_to_scan);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-57-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-58-void xfs_inode_mark_reclaimable(struct xfs_inode *ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-59-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-60-int xfs_blockgc_free_dquots(struct xfs_mount *mp, struct xfs_dquot *udqp,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-61-		struct xfs_dquot *gdqp, struct xfs_dquot *pdqp,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-72-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-73-void xfs_blockgc_worker(struct work_struct *work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-74-void xfs_blockgc_stop(struct xfs_mount *mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-75-void xfs_blockgc_start(struct xfs_mount *mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-76-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h:77:void xfs_inodegc_worker(struct work_struct *work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h:78:void xfs_inodegc_push(struct xfs_mount *mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h:79:int xfs_inodegc_flush(struct xfs_mount *mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h:80:void xfs_inodegc_stop(struct xfs_mount *mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h:81:void xfs_inodegc_start(struct xfs_mount *mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h:82:int xfs_inodegc_register_shrinker(struct xfs_mount *mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-83-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.h-84-#endif
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm.c-1588-	 * below that frees mp->m_quotainfo. To avoid this race, flush all the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm.c-1589-	 * pending inodegc operations before we purge the dquots from memory,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm.c-1590-	 * ensuring that background inactivation is idle whilst we turn off
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm.c-1591-	 * quotas.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm.c-1592-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm.c:1593:	xfs_inodegc_flush(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm.c-1594-	xfs_qm_dqpurge_all(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm.c-1595-	goto error_return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm.c-1596-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm.c-1597-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_qm.c-1598-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_zone_space_resv.c-228-	ASSERT(ac->open_zone == NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_zone_space_resv.c-229-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_zone_space_resv.c-230-	error = xfs_dec_freecounter(mp, XC_FREE_RTEXTENTS, count_fsb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_zone_space_resv.c-231-			flags & XFS_ZR_RESERVED);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_zone_space_resv.c-232-	if (error == -ENOSPC && !(flags & XFS_ZR_NOWAIT)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_zone_space_resv.c:233:		xfs_inodegc_flush(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_zone_space_resv.c-234-		error = xfs_dec_freecounter(mp, XC_FREE_RTEXTENTS, count_fsb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_zone_space_resv.c-235-				flags & XFS_ZR_RESERVED);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_zone_space_resv.c-236-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_zone_space_resv.c-237-	if (error == -ENOSPC && (flags & XFS_ZR_GREEDY) && count_fsb > 1)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_zone_space_resv.c-238-		error = xfs_zoned_reserve_extents_greedy(mp, &count_fsb, flags);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/scrub/iscan.c-458-		 * or it's not writable, flush the inodegc workers and wait.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/scrub/iscan.c-459-		 * If we have a non-empty transaction, we must not block on
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/scrub/iscan.c-460-		 * inodegc, which allocates its own transactions.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/scrub/iscan.c-461-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/scrub/iscan.c-462-		if (sc->tp && !(sc->tp->t_flags & XFS_TRANS_NO_WRITECOUNT))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/scrub/iscan.c:463:			xfs_inodegc_push(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/scrub/iscan.c-464-		else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/scrub/iscan.c:465:			xfs_inodegc_flush(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/scrub/iscan.c-466-		return xchk_iscan_iget_retry(iscan, true);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/scrub/iscan.c-467-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/scrub/iscan.c-468-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/scrub/iscan.c-469-	if (error == -EINVAL) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/scrub/iscan.c-470-		xfs_trans_brelse(sc->tp, agi_bp);
+
+===== 3. XFS NMI / ATOMIC CONTEXT MARKERS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-94-	 * XXX: If this didn't occur in transactions, we could drop GFP_NOFAIL
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-95-	 * and return NULL here on ENOMEM.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-96-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:97:	ip = alloc_inode_sb(mp->m_super, xfs_inode_cache, GFP_KERNEL | __GFP_NOFAIL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-98-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-99-	if (inode_init_always(mp->m_super, VFS_I(ip))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-100-		kmem_cache_free(xfs_inode_cache, ip);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-695-	 * write spinlock. Note that we cannot sleep inside the preload
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-696-	 * region.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-697-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:698:	if (radix_tree_preload(GFP_KERNEL | __GFP_NOLOCKDEP)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-699-		error = -EAGAIN;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-700-		goto out_destroy;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-701-	}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c-231-	ASSERT(breq->icount == 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c-232-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c-233-	bc.buf = kzalloc_obj(struct xfs_bulkstat,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c:234:			     GFP_KERNEL | __GFP_RETRY_MAYFAIL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c-235-	if (!bc.buf)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c-236-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c-237-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c-318-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c-319-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c-320-	bc.buf = kzalloc_obj(struct xfs_bulkstat,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c:321:			     GFP_KERNEL | __GFP_RETRY_MAYFAIL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c-322-	if (!bc.buf)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c-323-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_itable.c-324-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-101-	if (nbblks > 1 && log->l_sectBBsize > 1)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-102-		nbblks += log->l_sectBBsize;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-103-	nbblks = round_up(nbblks, log->l_sectBBsize);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c:104:	return kvzalloc(BBTOB(nbblks), GFP_KERNEL | __GFP_RETRY_MAYFAIL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-105-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-106-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-107-/*
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2092-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2093-	struct xlog_recover_item *item;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2094-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c:2095:	item = kzalloc_obj(struct xlog_recover_item, GFP_KERNEL | __GFP_NOFAIL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2096-	INIT_LIST_HEAD(&item->ri_list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2097-	list_add_tail(&item->ri_list, head);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2098-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2133-	old_ptr = item->ri_buf[item->ri_cnt-1].iov_base;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2134-	old_len = item->ri_buf[item->ri_cnt-1].iov_len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2135-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c:2136:	ptr = kvrealloc(old_ptr, len + old_len, GFP_KERNEL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2137-	if (!ptr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2138-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2139-	memcpy(&ptr[old_len], dp, len);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2223-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2224-		item->ri_total = in_f->ilf_size;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2225-		item->ri_buf = kzalloc_objs(*item->ri_buf, item->ri_total,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c:2226:					    GFP_KERNEL | __GFP_NOFAIL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2227-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2228-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2229-	if (item->ri_total <= item->ri_cnt) {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2366-	 * This is a new transaction so allocate a new recovery container to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2367-	 * hold the recovery ops that will follow.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2368-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c:2369:	trans = kzalloc_obj(struct xlog_recover, GFP_KERNEL | __GFP_NOFAIL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2370-	trans->r_log_tid = tid;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2371-	trans->r_lsn = be64_to_cpu(rhead->h_lsn);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_log_recover.c-2372-	INIT_LIST_HEAD(&trans->r_itemq);
+
+===== 4. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
