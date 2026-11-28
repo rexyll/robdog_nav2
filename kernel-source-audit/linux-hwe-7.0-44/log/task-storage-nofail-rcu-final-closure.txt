@@ -1,0 +1,671 @@
+===== 1. RCU DONT MIGRATE IMPLEMENTATION =====
+	preempt_enable();
+}
+
+/* Used by lockdep and tracing: cannot be traced, cannot call lockdep. */
+static inline notrace void rcu_read_unlock_sched_notrace(void)
+	__releases_shared(RCU) __releases_shared(RCU_SCHED)
+{
+	__release_shared(RCU_SCHED);
+	__release_shared(RCU);
+	preempt_enable_notrace();
+}
+
+static __always_inline void rcu_read_lock_dont_migrate(void)
+	__acquires_shared(RCU)
+{
+	if (IS_ENABLED(CONFIG_PREEMPT_RCU))
+		migrate_disable();
+	rcu_read_lock();
+}
+
+static inline void rcu_read_unlock_migrate(void)
+	__releases_shared(RCU)
+{
+	rcu_read_unlock();
+	if (IS_ENABLED(CONFIG_PREEMPT_RCU))
+		migrate_enable();
+}
+
+/**
+ * RCU_INIT_POINTER() - initialize an RCU protected pointer
+ * @p: The pointer to be initialized.
+
+===== 2. RCU READ LOCK HELD IMPLEMENTATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-318-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-319-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-320-static inline void rcu_lock_release(struct lockdep_map *map)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-321-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-322-	lock_release(map, _THIS_IP_);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-323-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-324-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-325-int debug_lockdep_rcu_enabled(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h:326:int rcu_read_lock_held(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-327-int rcu_read_lock_bh_held(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-328-int rcu_read_lock_sched_held(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-329-int rcu_read_lock_any_held(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-330-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-331-#else /* #ifdef CONFIG_DEBUG_LOCK_ALLOC */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-332-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-333-# define rcu_lock_acquire(a)		do { } while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-334-# define rcu_try_lock_acquire(a)	do { } while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-335-# define rcu_lock_release(a)		do { } while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-336-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h:337:static inline int rcu_read_lock_held(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-338-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-339-	return 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-340-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-341-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-342-static inline int rcu_read_lock_bh_held(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-343-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-344-	return 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-345-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-655- * Inserts memory barriers on architectures that require them
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-656- * (currently only the Alpha), prevents the compiler from refetching
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-657- * (and from merging fetches), and, more importantly, documents exactly
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-658- * which pointers are protected by RCU and checks that the pointer is
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-659- * annotated as __rcu.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-660- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-661-#define rcu_dereference_check(p, c) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-662-	__rcu_dereference_check((p), __UNIQUE_ID(rcu), \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h:663:				(c) || rcu_read_lock_held(), __rcu)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-664-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-665-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-666- * rcu_dereference_bh_check() - rcu_dereference_bh with debug checking
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-667- * @p: The pointer to read, prior to dereferencing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-668- * @c: The conditions under which the dereference will take place
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-669- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-670- * This is the RCU-bh counterpart to rcu_dereference_check().  However,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-671- * please note that starting in v5.0 kernels, vanilla RCU grace periods
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-713-				(c) || rcu_read_lock_any_held(), \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-714-				__rcu)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-715-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-716-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-717- * The tracing infrastructure traces RCU (we want that), but unfortunately
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-718- * some of the RCU checks causes tracing to lock up the system.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-719- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-720- * The no-tracing version of rcu_dereference_raw() must not call
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h:721: * rcu_read_lock_held().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-722- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-723-#define rcu_dereference_raw_check(p) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-724-	__rcu_dereference_check((p), __UNIQUE_ID(rcu), 1, __rcu)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-725-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-726-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-727- * rcu_dereference_protected() - fetch RCU pointer when updates prevented
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-728- * @p: The pointer to read, prior to dereferencing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-729- * @c: The conditions under which the dereference will take place
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-243-static inline unsigned long em_cpu_energy(struct em_perf_domain *pd,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-244-				unsigned long max_util, unsigned long sum_util,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-245-				unsigned long allowed_cpu_cap)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-246-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-247-	struct em_perf_table *em_table;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-248-	struct em_perf_state *ps;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-249-	int i;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-250-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h:251:	WARN_ONCE(!rcu_read_lock_held(), "EM: rcu read lock needed\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-252-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-253-	if (!sum_util)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-254-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-255-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-256-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-257-	 * In order to predict the performance state, map the utilization of
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-258-	 * the most utilized CPU of the performance domain to a requested
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/energy_model.h-259-	 * performance, like schedutil. Take also into account that the real
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-272- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-273- * This function is safe to call as long as @ref is between init and exit.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-274- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-275-static inline bool percpu_ref_tryget_live_rcu(struct percpu_ref *ref)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-276-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-277-	unsigned long __percpu *percpu_count;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-278-	bool ret = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-279-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h:280:	WARN_ON_ONCE(!rcu_read_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-281-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-282-	if (likely(__ref_is_percpu(ref, &percpu_count))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-283-		this_cpu_inc(*percpu_count);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-284-		ret = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-285-	} else if (!(ref->percpu_count_ptr & __PERCPU_REF_DEAD)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-286-		ret = atomic_long_inc_not_zero(&ref->data->count);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-287-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/percpu-refcount.h-288-	return ret;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1155- * Returns: skb dst_entry, regardless of reference taken or not.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1156- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1157-static inline struct dst_entry *skb_dst(const struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1158-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1159-	/* If refdst was not refcounted, check we still are in a
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1160-	 * rcu_read_lock section
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1161-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1162-	WARN_ON((skb->_skb_refdst & SKB_DST_NOREF) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h:1163:		!rcu_read_lock_held() &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1164-		!rcu_read_lock_bh_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1165-	return (struct dst_entry *)(skb->_skb_refdst & SKB_DST_PTRMASK);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1166-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1167-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1168-static inline void skb_dst_check_unset(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1169-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1170-	DEBUG_NET_WARN_ON_ONCE((skb->_skb_refdst & SKB_DST_PTRMASK) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1171-			       !(skb->_skb_refdst & SKB_DST_NOREF));
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1227- * Sets skb dst, assuming a reference was not taken on dst.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1228- * If dst entry is cached, we do not take reference and dst_release
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1229- * will be avoided by refdst_drop. If dst entry is not cached, we take
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1230- * reference, so that last dst_release can destroy the dst immediately.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1231- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1232-static inline void skb_dst_set_noref(struct sk_buff *skb, struct dst_entry *dst)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1233-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1234-	skb_dst_check_unset(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h:1235:	WARN_ON(!rcu_read_lock_held() && !rcu_read_lock_bh_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1236-	skb->slow_gro |= !!dst;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1237-	skb->_skb_refdst = (unsigned long)dst | SKB_DST_NOREF;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1238-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1239-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1240-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1241- * skb_dst_is_noref - Test if skb dst isn't refcounted
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1242- * @skb: buffer
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-1243- */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-95-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-96-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-97- * Internal helper. Do not invoke directly.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-98- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-99-static __always_inline __must_check bool __rcuref_put(rcuref_t *ref)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-100-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-101-	int cnt;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-102-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h:103:	RCU_LOCKDEP_WARN(!rcu_read_lock_held() && preemptible(),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-104-			 "suspicious rcuref_put_rcusafe() usage");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-105-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-106-	 * Unconditionally decrease the reference count. The saturation and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-107-	 * dead zones provide enough tolerance for this.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-108-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-109-	cnt = atomic_sub_return_release(1, &ref->refcnt);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-110-	if (likely(cnt >= 0))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcuref.h-111-		return false;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-161- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-162- * Checks debug_lockdep_rcu_enabled() to prevent false positives during boot
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-163- * and while lockdep is disabled.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-164- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-165- * Note that SRCU is based on its own statemachine and it doesn't
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-166- * relies on normal RCU, it can be called from the CPU which
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-167- * is in the idle loop from an RCU point of view or offline.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-168- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h:169:static inline int srcu_read_lock_held(const struct srcu_struct *ssp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-170-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-171-	if (!debug_lockdep_rcu_enabled())
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-172-		return 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-173-	return lock_is_held(&ssp->dep_map);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-174-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-175-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-176-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-177- * Annotations provide deadlock detection for SRCU.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-196-/* Annotates a synchronize_srcu() */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-197-static inline void srcu_lock_sync(struct lockdep_map *map)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-198-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-199-	lock_map_sync(map);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-200-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-201-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-202-#else /* #ifdef CONFIG_DEBUG_LOCK_ALLOC */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-203-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h:204:static inline int srcu_read_lock_held(const struct srcu_struct *ssp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-205-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-206-	return 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-207-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-208-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-209-#define srcu_lock_acquire(m) do { } while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-210-#define srcu_lock_release(m) do { } while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-211-#define srcu_lock_sync(m) do { } while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-212-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-233- * to 1.  The @c argument will normally be a logical expression containing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-234- * lockdep_is_held() calls.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-235- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-236-#define srcu_dereference_check(p, ssp, c)					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-237-({										\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-238-	__srcu_read_lock_must_hold(ssp);					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-239-	__acquire_shared_ctx_lock(RCU);					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-240-	__auto_type __v = __rcu_dereference_check((p), __UNIQUE_ID(rcu),	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h:241:				(c) || srcu_read_lock_held(ssp), __rcu);	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-242-	__release_shared_ctx_lock(RCU);					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-243-	__v;									\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-244-})
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-245-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-246-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-247- * srcu_dereference - fetch SRCU-protected pointer for later dereferencing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-248- * @p: the pointer to fetch and protect for later dereferencing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/srcu.h-249- * @ssp: pointer to the srcu_struct, which is used to check that we
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-318-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-319-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-320-static inline void rcu_lock_release(struct lockdep_map *map)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-321-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-322-	lock_release(map, _THIS_IP_);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-323-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-324-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-325-int debug_lockdep_rcu_enabled(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h:326:int rcu_read_lock_held(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-327-int rcu_read_lock_bh_held(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-328-int rcu_read_lock_sched_held(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-329-int rcu_read_lock_any_held(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-330-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-331-#else /* #ifdef CONFIG_DEBUG_LOCK_ALLOC */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-332-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-333-# define rcu_lock_acquire(a)		do { } while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-334-# define rcu_try_lock_acquire(a)	do { } while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-335-# define rcu_lock_release(a)		do { } while (0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-336-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h:337:static inline int rcu_read_lock_held(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-338-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-339-	return 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-340-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-341-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-342-static inline int rcu_read_lock_bh_held(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-343-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-344-	return 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-345-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-655- * Inserts memory barriers on architectures that require them
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-656- * (currently only the Alpha), prevents the compiler from refetching
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-657- * (and from merging fetches), and, more importantly, documents exactly
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-658- * which pointers are protected by RCU and checks that the pointer is
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-659- * annotated as __rcu.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-660- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-661-#define rcu_dereference_check(p, c) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-662-	__rcu_dereference_check((p), __UNIQUE_ID(rcu), \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h:663:				(c) || rcu_read_lock_held(), __rcu)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-664-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-665-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-666- * rcu_dereference_bh_check() - rcu_dereference_bh with debug checking
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-667- * @p: The pointer to read, prior to dereferencing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-668- * @c: The conditions under which the dereference will take place
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-669- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-670- * This is the RCU-bh counterpart to rcu_dereference_check().  However,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-671- * please note that starting in v5.0 kernels, vanilla RCU grace periods
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-713-				(c) || rcu_read_lock_any_held(), \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-714-				__rcu)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-715-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-716-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-717- * The tracing infrastructure traces RCU (we want that), but unfortunately
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-718- * some of the RCU checks causes tracing to lock up the system.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-719- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-720- * The no-tracing version of rcu_dereference_raw() must not call
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h:721: * rcu_read_lock_held().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-722- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-723-#define rcu_dereference_raw_check(p) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-724-	__rcu_dereference_check((p), __UNIQUE_ID(rcu), 1, __rcu)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-725-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-726-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-727- * rcu_dereference_protected() - fetch RCU pointer when updates prevented
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-728- * @p: The pointer to read, prior to dereferencing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate.h-729- * @c: The conditions under which the dereference will take place
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2455-		   const void *ctx, bpf_prog_run_fn run_prog)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2456-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2457-	const struct bpf_prog_array_item *item;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2458-	const struct bpf_prog *prog;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2459-	struct bpf_run_ctx *old_run_ctx;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2460-	struct bpf_trace_run_ctx run_ctx;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2461-	u32 ret = 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2462-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h:2463:	RCU_LOCKDEP_WARN(!rcu_read_lock_held(), "no rcu lock held");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2464-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2465-	if (unlikely(!array))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2466-		return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2467-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2468-	run_ctx.is_uprobe = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2469-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2470-	migrate_disable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2471-	old_run_ctx = bpf_set_run_ctx(&run_ctx.run_ctx);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2527-	migrate_enable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2528-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2529-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2530-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2531-bool bpf_jit_bypass_spec_v1(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2532-bool bpf_jit_bypass_spec_v4(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2533-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2534-#define bpf_rcu_lock_held() \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h:2535:	(rcu_read_lock_held() || rcu_read_lock_trace_held() || rcu_read_lock_bh_held())
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2536-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2537-#ifdef CONFIG_BPF_SYSCALL
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2538-DECLARE_PER_CPU(int, bpf_prog_active);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2539-extern struct mutex bpf_stats_enabled_mutex;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2540-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2541-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2542- * Block execution of BPF programs attached to instrumentation (perf,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/bpf.h-2543- * kprobes, tracepoints) to prevent deadlocks on map operations as any of
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-373-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-374- * After the initialization objcg->memcg is always pointing at
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-375- * a valid memcg, but can be atomically swapped to the parent memcg.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-376- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-377- * The caller must ensure that the returned memcg won't be released.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-378- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-379-static inline struct mem_cgroup *obj_cgroup_memcg(struct obj_cgroup *objcg)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-380-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h:381:	lockdep_assert_once(rcu_read_lock_held() || lockdep_is_held(&cgroup_mutex));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-382-	return READ_ONCE(objcg->memcg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-383-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-384-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-385-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-386- * __folio_memcg - Get the memory cgroup associated with a non-kmem folio
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-387- * @folio: Pointer to the folio.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-388- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/memcontrol.h-389- * Returns a pointer to the memory cgroup associated with the folio,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-15-#ifdef CONFIG_TASKS_TRACE_RCU
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-16-extern struct srcu_struct rcu_tasks_trace_srcu_struct;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-17-#endif // #ifdef CONFIG_TASKS_TRACE_RCU
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-18-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-19-#if defined(CONFIG_DEBUG_LOCK_ALLOC) && defined(CONFIG_TASKS_TRACE_RCU)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-20-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-21-static inline int rcu_read_lock_trace_held(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-22-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h:23:	return srcu_read_lock_held(&rcu_tasks_trace_srcu_struct);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-24-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-25-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-26-#else // #if defined(CONFIG_DEBUG_LOCK_ALLOC) && defined(CONFIG_TASKS_TRACE_RCU)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-27-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-28-static inline int rcu_read_lock_trace_held(void)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-29-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-30-	return 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rcupdate_trace.h-31-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-454- * @pos:	the type * to use as a loop cursor.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-455- * @head:	the head for your list.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-456- * @member:	the name of the list_head within the struct.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-457- * @cond:	lockdep expression for the lock required to traverse the list.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-458- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-459- * This list-traversal primitive may safely run concurrently with
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-460- * the _rcu list-mutation primitives such as list_add_rcu()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-461- * as long as the traversal is guarded by srcu_read_lock().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h:462: * The lockdep expression srcu_read_lock_held() can be passed as the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-463- * cond argument from read side.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-464- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-465-#define list_for_each_entry_srcu(pos, head, member, cond)		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-466-	for (__list_check_srcu(cond),					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-467-	     pos = list_entry_rcu((head)->next, typeof(*pos), member);	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-468-		&pos->member != (head);					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-469-		pos = list_entry_rcu(pos->member.next, typeof(*pos), member))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-470-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-773- * @pos:	the type * to use as a loop cursor.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-774- * @head:	the head for your list.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-775- * @member:	the name of the hlist_node within the struct.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-776- * @cond:	lockdep expression for the lock required to traverse the list.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-777- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-778- * This list-traversal primitive may safely run concurrently with
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-779- * the _rcu list-mutation primitives such as hlist_add_head_rcu()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-780- * as long as the traversal is guarded by srcu_read_lock().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h:781: * The lockdep expression srcu_read_lock_held() can be passed as the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-782- * cond argument from read side.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-783- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-784-#define hlist_for_each_entry_srcu(pos, head, member, cond)		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-785-	for (__list_check_srcu(cond),					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-786-	     pos = hlist_entry_safe(rcu_dereference_raw(hlist_first_rcu(head)),\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-787-			typeof(*(pos)), member);			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-788-		pos;							\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/rculist.h-789-		pos = hlist_entry_safe(rcu_dereference_raw(hlist_next_rcu(\
+
+===== 3. BPF RCU LOCK HELD =====
+	return ret;
+}
+
+bool bpf_jit_bypass_spec_v1(void);
+bool bpf_jit_bypass_spec_v4(void);
+
+#define bpf_rcu_lock_held() \
+	(rcu_read_lock_held() || rcu_read_lock_trace_held() || rcu_read_lock_bh_held())
+
+#ifdef CONFIG_BPF_SYSCALL
+DECLARE_PER_CPU(int, bpf_prog_active);
+
+===== 4. SOCKET STORAGE FREE =====
+static int bpf_sk_storage_del(struct sock *sk, struct bpf_map *map)
+{
+	struct bpf_local_storage_data *sdata;
+
+	sdata = bpf_sk_storage_lookup(sk, map, false);
+	if (!sdata)
+		return -ENOENT;
+
+	return bpf_selem_unlink(SELEM(sdata));
+}
+
+/* Called by __sk_destruct() & bpf_sk_storage_clone() */
+void bpf_sk_storage_free(struct sock *sk)
+{
+	struct bpf_local_storage *sk_storage;
+	u32 uncharge;
+
+	rcu_read_lock_dont_migrate();
+	sk_storage = rcu_dereference(sk->sk_bpf_storage);
+	if (!sk_storage)
+		goto out;
+
+	uncharge = bpf_local_storage_destroy(sk_storage);
+	if (uncharge)
+		atomic_sub(uncharge, &sk->sk_omem_alloc);
+out:
+	rcu_read_unlock_migrate();
+}
+
+static void bpf_sk_storage_map_free(struct bpf_map *map)
+{
+
+===== 5. SOCKET DESTRUCT DISPATCH =====
+EXPORT_SYMBOL(sk_alloc);
+
+/* Sockets having SOCK_RCU_FREE will call this function after one RCU
+ * grace period. This is the case for UDP sockets and TCP listeners.
+ */
+static void __sk_destruct(struct rcu_head *head)
+{
+	struct sock *sk = container_of(head, struct sock, sk_rcu);
+	struct net *net = sock_net(sk);
+	struct sk_filter *filter;
+
+	if (sk->sk_destruct)
+		sk->sk_destruct(sk);
+
+	filter = rcu_dereference_check(sk->sk_filter,
+				       refcount_read(&sk->sk_wmem_alloc) == 0);
+	if (filter) {
+		sk_filter_uncharge(sk, filter);
+		RCU_INIT_POINTER(sk->sk_filter, NULL);
+	}
+
+	sock_disable_timestamp(sk, SK_FLAGS_TIMESTAMP);
+
+#ifdef CONFIG_BPF_SYSCALL
+	bpf_sk_storage_free(sk);
+#endif
+
+	if (atomic_read(&sk->sk_omem_alloc))
+		pr_debug("%s: optmem leakage (%d bytes) detected\n",
+			 __func__, atomic_read(&sk->sk_omem_alloc));
+
+	if (sk->sk_frag.page) {
+		put_page(sk->sk_frag.page);
+		sk->sk_frag.page = NULL;
+	}
+
+	/* We do not need to acquire sk->sk_peer_lock, we are the last user. */
+	put_cred(sk->sk_peer_cred);
+	put_pid(sk->sk_peer_pid);
+
+	if (likely(sk->sk_net_refcnt)) {
+		put_net_track(net, &sk->ns_tracker);
+	} else {
+		__netns_tracker_free(net, &sk->ns_tracker, false);
+		net_passive_dec(net);
+	}
+	sk_prot_free(sk->sk_prot_creator, sk);
+}
+
+void sk_net_refcnt_upgrade(struct sock *sk)
+{
+
+	WARN_ON_ONCE(sk->sk_net_refcnt);
+	__netns_tracker_free(net, &sk->ns_tracker, false);
+	net_passive_dec(net);
+	sk->sk_net_refcnt = 1;
+	get_net_track(net, &sk->ns_tracker, GFP_KERNEL);
+	sock_inuse_add(net, 1);
+}
+EXPORT_SYMBOL_GPL(sk_net_refcnt_upgrade);
+
+void sk_destruct(struct sock *sk)
+{
+	bool use_call_rcu = sock_flag(sk, SOCK_RCU_FREE);
+
+	if (rcu_access_pointer(sk->sk_reuseport_cb)) {
+		reuseport_detach_sock(sk);
+		use_call_rcu = true;
+	}
+
+	if (use_call_rcu)
+		call_rcu(&sk->sk_rcu, __sk_destruct);
+	else
+		__sk_destruct(&sk->sk_rcu);
+}
+
+static void __sk_free(struct sock *sk)
+{
+	if (likely(sk->sk_net_refcnt))
+		sock_inuse_add(sock_net(sk), -1);
+
+	if (unlikely(sk->sk_net_refcnt && sock_diag_has_destroy_listeners(sk)))
+		sock_diag_broadcast_destroy(sk);
+	else
+		sk_destruct(sk);
+}
+
+void sk_free(struct sock *sk)
+{
+	/*
+	 * We subtract one from sk_wmem_alloc and can know if
+	 * some packets are still in some tx queue.
+	 * If not null, sock_wfree() will call __sk_free(sk) later
+	 */
+	if (refcount_dec_and_test(&sk->sk_wmem_alloc))
+		__sk_free(sk);
+}
+
+===== 6. SOCKET DIAG INTERRUPT FALLBACK =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2406-		use_call_rcu = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2407-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2408-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2409-	if (use_call_rcu)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2410-		call_rcu(&sk->sk_rcu, __sk_destruct);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2411-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2412-		__sk_destruct(&sk->sk_rcu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2413-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2414-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2415-static void __sk_free(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2416-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2417-	if (likely(sk->sk_net_refcnt))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2418-		sock_inuse_add(sock_net(sk), -1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2419-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2420-	if (unlikely(sk->sk_net_refcnt && sock_diag_has_destroy_listeners(sk)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2421:		sock_diag_broadcast_destroy(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2422-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2423-		sk_destruct(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2424-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2425-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2426-void sk_free(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2427-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2428-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2429-	 * We subtract one from sk_wmem_alloc and can know if
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2430-	 * some packets are still in some tx queue.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2431-	 * If not null, sock_wfree() will call __sk_free(sk) later
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2432-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2433-	if (refcount_dec_and_test(&sk->sk_wmem_alloc))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2434-		__sk_free(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2435-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c-2436-EXPORT_SYMBOL(sk_free);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-129-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-130-	rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-131-	handler = rcu_dereference(sock_diag_handlers[family]);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-132-	if (handler && !try_module_get(handler->owner))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-133-		handler = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-134-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-135-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-136-	return handler;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-137-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-138-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-139-static void sock_diag_unlock_handler(const struct sock_diag_handler *handler)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-140-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-141-	module_put(handler->owner);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-142-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-143-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c:144:static void sock_diag_broadcast_destroy_work(struct work_struct *work)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-145-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-146-	struct broadcast_sk *bsk =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-147-		container_of(work, struct broadcast_sk, work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-148-	struct sock *sk = bsk->sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-149-	const struct sock_diag_handler *hndl;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-150-	struct sk_buff *skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-151-	const enum sknetlink_groups group = sock_diag_destroy_group(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-152-	int err = -1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-153-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-154-	WARN_ON(group == SKNLGRP_NONE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-155-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-156-	skb = nlmsg_new(sock_diag_nlmsg_size(), GFP_KERNEL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-157-	if (!skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-158-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-159-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-161-	if (hndl) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-162-		if (hndl->get_info)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-163-			err = hndl->get_info(skb, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-164-		sock_diag_unlock_handler(hndl);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-165-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-166-	if (!err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-167-		nlmsg_multicast(sock_net(sk)->diag_nlsk, skb, 0, group,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-168-				GFP_KERNEL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-169-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-170-		kfree_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-171-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-172-	sk_destruct(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-173-	kfree(bsk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-174-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-175-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c:176:void sock_diag_broadcast_destroy(struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-177-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c:178:	/* Note, this function is often called from an interrupt context. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-179-	struct broadcast_sk *bsk =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-180-		kmalloc_obj(struct broadcast_sk, GFP_ATOMIC);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-181-	if (!bsk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-182-		return sk_destruct(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-183-	bsk->sk = sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c:184:	INIT_WORK(&bsk->work, sock_diag_broadcast_destroy_work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-185-	queue_work(broadcast_wq, &bsk->work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-186-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-187-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-188-void sock_diag_register_inet_compat(const struct sock_diag_inet_compat *ptr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-189-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-190-	xchg(&inet_rcv_compat, RCU_INITIALIZER(ptr));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-191-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-192-EXPORT_SYMBOL_GPL(sock_diag_register_inet_compat);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-193-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-194-void sock_diag_unregister_inet_compat(const struct sock_diag_inet_compat *ptr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-195-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-196-	const struct sock_diag_inet_compat *old;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-197-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-198-	old = unrcu_pointer(xchg(&inet_rcv_compat, NULL));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock_diag.c-199-	WARN_ON_ONCE(old != ptr);
+
+===== 7. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
