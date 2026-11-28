@@ -1,0 +1,1146 @@
+===== 1. RQSPINLOCK NMI ALGORITHM =====
+	 *
+	 * this wait loop must be a load-acquire such that we match the
+	 * store-release that clears the locked bit and create lock
+	 * sequentiality; this is because not all
+	 * clear_pending_set_locked() implementations imply full
+	 * barriers.
+	 */
+	if (val & _Q_LOCKED_MASK) {
+		RES_RESET_TIMEOUT(ts, RES_DEF_TIMEOUT);
+		res_smp_cond_load_acquire(&lock->locked, !VAL || RES_CHECK_TIMEOUT(ts, ret, _Q_LOCKED_MASK));
+	}
+
+	if (ret) {
+		/*
+		 * We waited for the locked bit to go back to 0, as the pending
+		 * waiter, but timed out. We need to clear the pending bit since
+		 * we own it. Once a stuck owner has been recovered, the lock
+		 * must be restored to a valid state, hence removing the pending
+		 * bit is necessary.
+		 *
+		 * *,1,* -> *,0,*
+		 */
+		clear_pending(lock);
+		lockevent_inc(rqspinlock_lock_timeout);
+		goto err_release_entry;
+	}
+
+	/*
+	 * take ownership and clear the pending bit.
+	 *
+	 * 0,1,0 -> 0,0,1
+	 */
+	clear_pending_set_locked(lock);
+	lockevent_inc(lock_pending);
+	return 0;
+
+	/*
+	 * End of pending bit optimistic spinning and beginning of MCS
+	 * queuing.
+	 */
+queue:
+	/*
+	 * Do not queue if we're a waiter and someone is attempting this lock on
+	 * the same CPU. In case of NMIs, this prevents long timeouts where we
+	 * interrupt the pending waiter, and the owner, that will eventually
+	 * signal the head of our queue, both of which are logically but not
+	 * physically part of the queue, hence outside the scope of the idx > 0
+	 * check above for the trylock fallback.
+	 */
+	if (check_deadlock_AA(lock)) {
+		ret = -EDEADLK;
+		goto err_release_entry;
+	}
+
+	lockevent_inc(lock_slowpath);
+	/* Deadlock detection entry already held after failing fast path. */
+	node = this_cpu_ptr(&rqnodes[0].mcs);
+	idx = node->count++;
+	tail = encode_tail(smp_processor_id(), idx);
+
+	trace_contention_begin(lock, LCB_F_SPIN);
+
+	/*
+	 * 4 nodes are allocated based on the assumption that there will
+	 * not be nested NMIs taking spinlocks. That may not be true in
+	 * some architectures even though the chance of needing more than
+	 * 4 nodes will still be extremely unlikely. When that happens,
+	 * we fall back to attempting a trylock operation without using
+	 * any MCS node. Unlike qspinlock which cannot fail, we have the
+	 * option of failing the slow path, and under contention, such a
+	 * trylock spinning will likely be treated unfairly due to lack of
+	 * queueing, hence do not spin.
+	 */
+	if (unlikely(idx >= _Q_MAX_NODES || (in_nmi() && idx > 0))) {
+		lockevent_inc(lock_no_node);
+		if (!queued_spin_trylock(lock)) {
+			ret = -EDEADLK;
+			goto err_release_node;
+		}
+		goto release;
+	}
+
+	node = grab_mcs_node(node, idx);
+
+	/*
+	 * Keep counts of non-zero index values:
+	 */
+	lockevent_cond_inc(lock_use_node2 + idx - 1, idx);
+
+	/*
+	 * Ensure that we increment the head node->count before initialising
+	 * the actual node. If the compiler is kind enough to reorder these
+	 * stores, then an IRQ could overwrite our assignments.
+	 */
+	barrier();
+
+	node->locked = 0;
+	node->next = NULL;
+
+	/*
+	 * We touched a (possibly) cold cacheline in the per-cpu queue node;
+	 * attempt the trylock once more in the hope someone let go while we
+	 * weren't watching.
+	 */
+	if (queued_spin_trylock(lock))
+		goto release;
+
+	/*
+	 * Ensure that the initialisation of @node is complete before we
+	 * publish the updated tail via xchg_tail() and potentially link
+	 * @node into the waitqueue via WRITE_ONCE(prev->next, node) below.
+
+===== 2. LOCK API DEFINITIONS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-364-	struct page *page;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-365-	long kbase, kaddr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-366-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-367-	int ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-368-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-369-	kbase = bpf_arena_get_kern_vm_start(arena);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-370-	kaddr = kbase + (u32)(vmf->address);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-371-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:372:	if (raw_res_spin_lock_irqsave(&arena->spinlock, flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-373-		/* Make a reasonable effort to address impossible case */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-374-		return VM_FAULT_RETRY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-375-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-376-	page = vmalloc_to_page((void *)kaddr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-377-	if (page)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-378-		/* already have a page vmap-ed */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-379-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-380-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-566-	alloc_pages = min(page_cnt, KMALLOC_MAX_CACHE_SIZE / sizeof(struct page *));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-567-	pages = kmalloc_nolock(alloc_pages * sizeof(struct page *), __GFP_ACCOUNT, NUMA_NO_NODE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-568-	if (!pages) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-569-		bpf_map_memcg_exit(old_memcg, new_memcg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-570-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-571-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-572-	data.pages = pages;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-573-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:574:	if (raw_res_spin_lock_irqsave(&arena->spinlock, flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-575-		goto out_free_pages;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-576-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-577-	if (uaddr) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-578-		ret = is_range_tree_set(&arena->rt, pgoff, page_cnt);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-579-		if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-580-			goto out_unlock_free_pages;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-581-		ret = range_tree_clear(&arena->rt, pgoff, page_cnt);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-582-	} else {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-683-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-684-	page_cnt = (uaddr_end - full_uaddr) >> PAGE_SHIFT;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-685-	pgoff = compute_pgoff(arena, uaddr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-686-	bpf_map_memcg_enter(&arena->map, &old_memcg, &new_memcg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-687-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-688-	if (!sleepable)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-689-		goto defer;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-690-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:691:	ret = raw_res_spin_lock_irqsave(&arena->spinlock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-692-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-693-	/* Can't proceed without holding the spinlock so defer the free */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-694-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-695-		goto defer;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-696-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-697-	range_tree_set(&arena->rt, pgoff, page_cnt);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-698-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-699-	init_llist_head(&free_pages);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-757-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-758-	if (uaddr & ~PAGE_MASK)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-759-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-760-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-761-	pgoff = compute_pgoff(arena, uaddr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-762-	if (pgoff + page_cnt > page_cnt_max)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-763-		return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-764-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:765:	if (raw_res_spin_lock_irqsave(&arena->spinlock, flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-766-		return -EBUSY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-767-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-768-	/* Cannot guard already allocated pages. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-769-	ret = is_range_tree_set(&arena->rt, pgoff, page_cnt);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-770-	if (ret) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-771-		ret = -EBUSY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-772-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-773-	}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-789-	struct arena_free_span *s;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-790-	u64 arena_vm_start, user_vm_start;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-791-	struct llist_head free_pages;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-792-	struct page *page;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-793-	unsigned long full_uaddr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-794-	long kaddr, page_cnt, pgoff;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-795-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-796-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c:797:	if (raw_res_spin_lock_irqsave(&arena->spinlock, flags)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-798-		schedule_work(work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-799-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-800-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-801-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-802-	bpf_map_memcg_enter(&arena->map, &old_memcg, &new_memcg);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-803-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-804-	init_llist_head(&free_pages);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/arena.c-805-	arena_vm_start = bpf_arena_get_kern_vm_start(arena);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-335-	struct bpf_local_storage_map_bucket *b;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-336-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-337-	int err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-338-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-339-	local_storage = rcu_dereference_check(selem->local_storage,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-340-					      bpf_rcu_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-341-	smap = rcu_dereference_check(SDATA(selem)->smap, bpf_rcu_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-342-	b = select_bucket(smap, local_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:343:	err = raw_res_spin_lock_irqsave(&b->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-344-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-345-		return err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-346-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-347-	hlist_del_init_rcu(&selem->map_node);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-348-	raw_res_spin_unlock_irqrestore(&b->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-349-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-350-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-351-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-360-		       struct bpf_local_storage_elem *selem)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-361-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-362-	struct bpf_local_storage_map_bucket *b;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-363-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-364-	int err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-365-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-366-	b = select_bucket(smap, local_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-367-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:368:	err = raw_res_spin_lock_irqsave(&b->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-369-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-370-		return err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-371-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-372-	hlist_add_head_rcu(&selem->map_node, &b->list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-373-	raw_res_spin_unlock_irqrestore(&b->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-374-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-375-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-376-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-395-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-396-	if (unlikely(!selem_linked_to_storage_lockless(selem)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-397-		/* selem has already been unlinked from sk */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-398-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-399-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-400-	local_storage = rcu_dereference_check(selem->local_storage,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-401-					      bpf_rcu_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-402-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:403:	err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-404-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-405-		return err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-406-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-407-	if (likely(selem_linked_to_storage(selem))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-408-		/* Always unlink from map before unlinking from local_storage
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-409-		 * because selem will be freed after successfully unlinked from
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-410-		 * the local_storage.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-411-		 */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-441-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-442-	int err, unlink = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-443-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-444-	local_storage = rcu_dereference_check(selem->local_storage, bpf_rcu_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-445-	smap = rcu_dereference_check(SDATA(selem)->smap, bpf_rcu_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-446-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-447-	if (smap) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-448-		b = b ? : select_bucket(smap, local_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:449:		err = raw_res_spin_lock_irqsave(&b->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-450-		if (!err) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-451-			/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-452-			 * Call bpf_obj_free_fields() under b->lock to make sure it is done
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-453-			 * exactly once for an selem. Safe to free special fields immediately
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-454-			 * as no BPF program should be referencing the selem.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-455-			 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-456-			if (likely(selem_linked_to_map(selem))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-457-				hlist_del_init_rcu(&selem->map_node);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-462-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-463-		/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-464-		 * Highly unlikely scenario: resource leak
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-465-		 *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-466-		 * When map_free(selem1), destroy(selem1) and destroy(selem2) are racing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-467-		 * and both selem belong to the same bucket, if destroy(selem2) acquired
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-468-		 * b->lock and block for too long, neither map_free(selem1) and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-469-		 * destroy(selem1) will be able to free the special field associated
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:470:		 * with selem1 as raw_res_spin_lock_irqsave() returns -ETIMEDOUT.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-471-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-472-		WARN_ON_ONCE(err && in_map_free);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-473-		if (!err || in_map_free)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-474-			RCU_INIT_POINTER(SDATA(selem)->smap, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-475-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-476-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-477-	if (local_storage) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:478:		err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-479-		if (!err) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-480-			if (likely(selem_linked_to_storage(selem))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-481-				free_storage = hlist_is_singular_node(&selem->snode,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-482-								      &local_storage->list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-483-				 /*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-484-				  * Okay to skip clearing owner_storage and storage->owner in
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-485-				  * destroy() since the owner is going away. No user or bpf
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-486-				  * programs should be able to reference it.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-522-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-523-	int err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-524-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-525-	/* spinlock is needed to avoid racing with the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-526-	 * parallel delete.  Otherwise, publishing an already
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-527-	 * deleted sdata to the cache will become a use-after-free
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-528-	 * problem in the next bpf_local_storage_lookup().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-529-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:530:	err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-531-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-532-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-533-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-534-	if (selem_linked_to_storage(selem))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-535-		rcu_assign_pointer(local_storage->cache[smap->cache_idx], SDATA(selem));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-536-	raw_res_spin_unlock_irqrestore(&local_storage->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-537-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-538-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-581-	storage->owner = owner;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-582-	storage->mem_charge = sizeof(*storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-583-	storage->use_kmalloc_nolock = smap->use_kmalloc_nolock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-584-	refcount_set(&storage->owner_refcnt, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-585-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-586-	bpf_selem_link_storage_nolock(storage, first_selem);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-587-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-588-	b = select_bucket(smap, storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:589:	err = raw_res_spin_lock_irqsave(&b->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-590-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-591-		goto uncharge;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-592-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-593-	bpf_selem_link_map_nolock(b, first_selem);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-594-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-595-	owner_storage_ptr =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-596-		(struct bpf_local_storage **)owner_storage(smap, owner);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-597-	/* Publish storage to the owner.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-689-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-690-	/* A lookup has just been done before and concluded a new selem is
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-691-	 * needed. The chance of an unnecessary alloc is unlikely.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-692-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-693-	alloc_selem = selem = bpf_selem_alloc(smap, owner, value, swap_uptrs, gfp_flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-694-	if (!alloc_selem)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-695-		return ERR_PTR(-ENOMEM);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-696-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:697:	err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-698-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-699-		goto free_selem;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-700-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-701-	/* Recheck local_storage->list under local_storage->lock */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-702-	if (unlikely(hlist_empty(&local_storage->list))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-703-		/* A parallel del is happening and local_storage is going
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-704-		 * away.  It has just been checked before, so very
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-705-		 * unlikely.  Return instead of retry to keep things
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-718-		copy_map_value_locked(&smap->map, old_sdata->data, value,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-719-				      false);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-720-		selem = SELEM(old_sdata);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-721-		goto unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-722-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-723-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-724-	b = select_bucket(smap, local_storage);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-725-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c:726:	err = raw_res_spin_lock_irqsave(&b->lock, b_flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-727-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-728-		goto unlock;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-729-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-730-	alloc_selem = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-731-	/* First, link the new selem to the map */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-732-	bpf_selem_link_map_nolock(b, selem);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-733-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/bpf_local_storage.c-734-	/* Second, link (and publish) the new selem to local_storage */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-470-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-471-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-472-	len = round_up(size + BPF_RINGBUF_HDR_SZ, 8);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-473-	if (len > ringbuf_total_data_sz(rb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-474-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-475-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-476-	cons_pos = smp_load_acquire(&rb->consumer_pos);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-477-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c:478:	if (raw_res_spin_lock_irqsave(&rb->spinlock, flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-479-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-480-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-481-	pend_pos = rb->pending_pos;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-482-	prod_pos = rb->producer_pos;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-483-	new_prod_pos = prod_pos + len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-484-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-485-	while (pend_pos < prod_pos) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/ringbuf.c-486-		hdr = (void *)rb->data + (pend_pos & rb->mask);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-338-	if (key->prefixlen > trie->max_prefixlen)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-339-		return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-340-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-341-	/* Allocate and fill a new node */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-342-	new_node = lpm_trie_node_alloc(trie, value);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-343-	if (!new_node)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-344-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-345-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c:346:	ret = raw_res_spin_lock_irqsave(&trie->lock, irq_flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-347-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-348-		goto out_free;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-349-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-350-	new_node->prefixlen = key->prefixlen;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-351-	RCU_INIT_POINTER(new_node->child[0], NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-352-	RCU_INIT_POINTER(new_node->child[1], NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-353-	memcpy(new_node->data, key->data, trie->data_size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-354-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-464-	unsigned long irq_flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-465-	unsigned int next_bit;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-466-	size_t matchlen = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-467-	int ret = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-468-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-469-	if (key->prefixlen > trie->max_prefixlen)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-470-		return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-471-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c:472:	ret = raw_res_spin_lock_irqsave(&trie->lock, irq_flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-473-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-474-		return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-475-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-476-	/* Walk the tree looking for an exact key/length match and keeping
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-477-	 * track of the path we traverse.  We will need to know the node
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-478-	 * we wish to delete, and the slot that points to the node we want
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-479-	 * to delete.  We may also need to know the nodes parent and the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/lpm_trie.c-480-	 * slot that contains it.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-94-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-95-static long __queue_map_get(struct bpf_map *map, void *value, bool delete)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-96-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-97-	struct bpf_queue_stack *qs = bpf_queue_stack(map);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-98-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-99-	int err = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-100-	void *ptr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-101-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c:102:	if (raw_res_spin_lock_irqsave(&qs->lock, flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-103-		return -EBUSY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-104-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-105-	if (queue_stack_map_is_empty(qs)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-106-		memset(value, 0, qs->map.value_size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-107-		err = -ENOENT;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-108-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-109-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-110-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-125-static long __stack_map_get(struct bpf_map *map, void *value, bool delete)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-126-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-127-	struct bpf_queue_stack *qs = bpf_queue_stack(map);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-128-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-129-	int err = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-130-	void *ptr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-131-	u32 index;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-132-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c:133:	if (raw_res_spin_lock_irqsave(&qs->lock, flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-134-		return -EBUSY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-135-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-136-	if (queue_stack_map_is_empty(qs)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-137-		memset(value, 0, qs->map.value_size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-138-		err = -ENOENT;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-139-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-140-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-141-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-191-	 * map is full
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-192-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-193-	bool replace = (flags & BPF_EXIST);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-194-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-195-	/* Check supported flags for queue and stack maps */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-196-	if (flags & BPF_NOEXIST || flags > BPF_EXIST)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-197-		return -EINVAL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-198-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c:199:	if (raw_res_spin_lock_irqsave(&qs->lock, irq_flags))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-200-		return -EBUSY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-201-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-202-	if (queue_stack_map_is_full(qs)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-203-		if (!replace) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-204-			err = -E2BIG;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-205-			goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-206-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/queue_stack_maps.c-207-		/* advance tail pointer to overwrite oldest element */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-146-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-147-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-148-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-149-static inline int htab_lock_bucket(struct bucket *b, unsigned long *pflags)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-150-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-151-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-152-	int ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-153-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c:154:	ret = raw_res_spin_lock_irqsave(&b->raw_lock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-155-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-156-		return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-157-	*pflags = flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-158-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-159-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-160-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-161-static inline void htab_unlock_bucket(struct bucket *b, unsigned long flags)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/hashtab.c-162-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-388-	.readunlock     = NULL,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-389-	.name		= "raw_res_spin_lock"
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-390-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-391-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-392-static int torture_raw_res_spin_write_lock_irq(int tid __maybe_unused)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-393-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-394-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-395-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c:396:	raw_res_spin_lock_irqsave(&rqspinlock, flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-397-	cxt.cur_ops->flags = flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-398-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-399-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-400-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-401-static void torture_raw_res_spin_write_unlock_irq(int tid __maybe_unused)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-402-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-403-	raw_res_spin_unlock_irqrestore(&rqspinlock, cxt.cur_ops->flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/locking/locktorture.c-404-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-234-		__ret = res_spin_lock(lock);	   \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-235-		if (__ret)                         \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-236-			preempt_enable();          \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-237-		__ret;                             \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-238-	})
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-239-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-240-#define raw_res_spin_unlock(lock) ({ res_spin_unlock(lock); preempt_enable(); })
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-241-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h:242:#define raw_res_spin_lock_irqsave(lock, flags)    \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-243-	({                                        \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-244-		int __ret;                        \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-245-		local_irq_save(flags);            \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-246-		__ret = raw_res_spin_lock(lock);  \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-247-		if (__ret)                        \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-248-			local_irq_restore(flags); \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-249-		__ret;                            \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/asm-generic/rqspinlock.h-250-	})
+
+===== 3. LOCK ERROR AND TIMEOUT DEFINITIONS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-209-		ts->timeout_end = ts->cur + ts->duration;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-210-		return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-211-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-212-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-213-	time = ktime_get_mono_fast_ns();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-214-	if (time > ts->timeout_end)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c:215:		return -ETIMEDOUT;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-216-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-217-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-218-	 * A millisecond interval passed from last time? Trigger deadlock
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-219-	 * checks.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-220-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-221-	if (prev + NSEC_PER_MSEC < time) {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-315- * @lock: Pointer to queued spinlock structure
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-316- * @val: Current value of the queued spinlock 32-bit word
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-317- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-318- * Return:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-319- * * 0		- Lock was acquired successfully.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-320- * * -EDEADLK	- Lock acquisition failed because of AA/ABBA deadlock.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c:321: * * -ETIMEDOUT - Lock acquisition failed because of timeout.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-322- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-323- * (queue tail, pending bit, lock value)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-324- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-325- *              fast     :    slow                                  :    unlock
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-326- *                       :                                          :
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-327- * uncontended  (0,0,0) -:--> (0,0,1) ------------------------------:--> (*,*,0)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-532-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-533-		/* Link @node into the waitqueue. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-534-		WRITE_ONCE(prev->next, node);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-535-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-536-		val = arch_mcs_spin_lock_contended(&node->locked);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-537-		if (val == RES_TIMEOUT_VAL) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c:538:			ret = -ETIMEDOUT;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-539-			goto waitq_timeout;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-540-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-541-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-542-		/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-543-		 * While waiting for the MCS lock, the next pointer may have
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-544-		 * been set by another lock waiter. We optimistically load
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-685-		for (int i = 0; i < min(RES_NR_HELD, rqh->cnt); i++)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-686-			bpf_stream_printk(ss, "Held lock[%2d] = 0x%px\n", i, rqh->locks[i]);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-687-		bpf_stream_dump_stack(ss);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-688-	}));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-689-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-690-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c:691:#define REPORT_STR(ret) ({ (ret) == -ETIMEDOUT ? "Timeout detected" : "AA or ABBA deadlock detected"; })
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-692-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-693-__bpf_kfunc int bpf_res_spin_lock(struct bpf_res_spin_lock *lock)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-694-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-695-	int ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-696-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/kernel/bpf/rqspinlock.c-697-	BUILD_BUG_ON(sizeof(rqspinlock_t) != sizeof(struct bpf_res_spin_lock));
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-tee.h-53- * TEE environment and waits for a response or until the command times out.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-tee.h-54- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-tee.h-55- * Returns:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-tee.h-56- * 0 if TEE successfully processed the command
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-tee.h-57- * -%ENODEV    if PSP device not available
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-tee.h-58- * -%EINVAL    if invalid input
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-tee.h:59: * -%ETIMEDOUT if TEE command timed out
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-tee.h-60- * -%EBUSY     if PSP device is not responsive
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-tee.h-61- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-tee.h-62-int psp_tee_process_cmd(enum tee_cmd_id cmd_id, void *buf, size_t len,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-tee.h-63-			u32 *status);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-tee.h-64-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-tee.h-65-/**
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sunrpc/sched.h-137-#define RPC_TASK_NETUNREACH_FATAL 0x0040	/* ENETUNREACH is fatal */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sunrpc/sched.h-138-#define RPC_TASK_DYNAMIC	0x0080		/* task was kmalloc'ed */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sunrpc/sched.h-139-#define	RPC_TASK_NO_ROUND_ROBIN	0x0100		/* send requests on "main" xprt */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sunrpc/sched.h-140-#define RPC_TASK_SOFT		0x0200		/* Use soft timeouts */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sunrpc/sched.h-141-#define RPC_TASK_SOFTCONN	0x0400		/* Fail if can't connect */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sunrpc/sched.h-142-#define RPC_TASK_SENT		0x0800		/* message was sent */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sunrpc/sched.h:143:#define RPC_TASK_TIMEOUT	0x1000		/* fail with ETIMEDOUT on timeout */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sunrpc/sched.h-144-#define RPC_TASK_NOCONNECT	0x2000		/* return ENOTCONN if not connected */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sunrpc/sched.h-145-#define RPC_TASK_NO_RETRANS_TIMEOUT	0x4000		/* wait forever for a reply */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sunrpc/sched.h-146-#define RPC_TASK_CRED_NOREF	0x8000		/* No refcount on the credential */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sunrpc/sched.h-147-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sunrpc/sched.h-148-#define RPC_IS_ASYNC(t)		((t)->tk_flags & RPC_TASK_ASYNC)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sunrpc/sched.h-149-#define RPC_IS_SWAPPER(t)	((t)->tk_flags & RPC_TASK_SWAPPER)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-247- * __ssam_retry - Retry request in case of I/O errors or timeouts.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-248- * @request: The request function to execute. Must return an integer.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-249- * @n:       Number of tries.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-250- * @args:    Arguments for the request function.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-251- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-252- * Executes the given request function, i.e. calls @request. In case the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h:253: * request returns %-EREMOTEIO (indicates I/O error) or %-ETIMEDOUT (request
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-254- * or underlying packet timed out), @request will be re-executed again, up to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-255- * @n times in total.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-256- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-257- * Return: Returns the return value of the last execution of @request.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-258- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-259-#define __ssam_retry(request, n, args...)				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-260-	({								\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-261-		int __i, __s = 0;					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-262-									\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-263-		for (__i = (n); __i > 0; __i--) {			\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-264-			__s = request(args);				\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h:265:			if (__s != -ETIMEDOUT && __s != -EREMOTEIO)	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-266-				break;					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-267-		}							\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-268-		__s;							\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-269-	})
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-270-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-271-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-272- * ssam_retry - Retry request in case of I/O errors or timeouts up to three
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-273- * times in total.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-274- * @request: The request function to execute. Must return an integer.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-275- * @args:    Arguments for the request function.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-276- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-277- * Executes the given request function, i.e. calls @request. In case the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h:278: * request returns %-EREMOTEIO (indicates I/O error) or -%ETIMEDOUT (request
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-279- * or underlying packet timed out), @request will be re-executed again, up to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-280- * three times in total.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-281- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-282- * See __ssam_retry() for a more generic macro for this purpose.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-283- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/surface_aggregator/controller.h-284- * Return: Returns the return value of the last execution of @request.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-122- *            read usleep_range() function description for details and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-123- *            limitations.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-124- * @timeout_us: Timeout in us, 0 means never timeout
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-125- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-126- * This is modelled after the readx_poll_timeout macros in linux/iopoll.h.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-127- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h:128: * Returns: 0 on success and -ETIMEDOUT upon a timeout or the regmap_read
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-129- * error return value in case of a error read. In the two former cases,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-130- * the last read value at @addr is stored in @val. Must not be called
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-131- * from atomic context if sleep_us or timeout_us are used.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-132- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-133-#define regmap_read_poll_timeout(map, addr, val, cond, sleep_us, timeout_us) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-134-({ \
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-153- * This is modelled after the readx_poll_timeout_atomic macros in linux/iopoll.h.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-154- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-155- * Note: In general regmap cannot be used in atomic context. If you want to use
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-156- * this macro then first setup your regmap for atomic use (flat or no cache
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-157- * and MMIO regmap).
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-158- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h:159: * Returns: 0 on success and -ETIMEDOUT upon a timeout or the regmap_read
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-160- * error return value in case of a error read. In the two former cases,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-161- * the last read value at @addr is stored in @val.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-162- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-163-#define regmap_read_poll_timeout_atomic(map, addr, val, cond, delay_us, timeout_us) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-164-({ \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-165-	u64 __timeout_us = (timeout_us); \
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-177-			__ret = regmap_read((map), (addr), &(val)); \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-178-			break; \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-179-		} \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-180-		if (__delay_us) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-181-			udelay(__delay_us); \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-182-	} \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h:183:	__ret ?: ((cond) ? 0 : -ETIMEDOUT); \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-184-})
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-185-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-186-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-187- * regmap_field_read_poll_timeout - Poll until a condition is met or timeout
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-188- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-189- * @field: Regmap field to read from
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-193- *            read usleep_range() function description for details and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-194- *            limitations.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-195- * @timeout_us: Timeout in us, 0 means never timeout
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-196- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-197- * This is modelled after the readx_poll_timeout macros in linux/iopoll.h.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-198- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h:199: * Returns: 0 on success and -ETIMEDOUT upon a timeout or the regmap_field_read
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-200- * error return value in case of a error read. In the two former cases,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-201- * the last read value at @addr is stored in @val. Must not be called
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-202- * from atomic context if sleep_us or timeout_us are used.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-203- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-204-#define regmap_field_read_poll_timeout(field, val, cond, sleep_us, timeout_us) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/regmap.h-205-({ \
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/phy.h-1797- * @sleep_us: Maximum time to sleep between reads in us (0 tight-loops). Please
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/phy.h-1798- *            read usleep_range() function description for details and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/phy.h-1799- *            limitations.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/phy.h-1800- * @timeout_us: Timeout in us, 0 means never timeout
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/phy.h-1801- * @sleep_before_read: if it is true, sleep @sleep_us before read.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/phy.h-1802- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/phy.h:1803: * Returns: 0 on success and -ETIMEDOUT upon a timeout. In either
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/phy.h-1804- * case, the last read value at @args is stored in @val. Must not
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/phy.h-1805- * be called from atomic context if sleep_us or timeout_us are used.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/phy.h-1806- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/phy.h-1807-#define phy_read_mmd_poll_timeout(phydev, devaddr, regnum, val, cond, \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/phy.h-1808-				  sleep_us, timeout_us, sleep_before_read) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/phy.h-1809-({ \
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-25- * @timeout_us: Timeout in us, 0 means never timeout
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-26- * @sleep_before_op: if it is true, sleep @sleep_us before operation.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-27- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-28- * When available, you'll probably want to use one of the specialized
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-29- * macros defined below rather than this macro directly.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-30- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h:31: * Returns: 0 on success and -ETIMEDOUT upon a timeout. Must not
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-32- * be called from atomic context if sleep_us or timeout_us are used.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-33- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-34-#define poll_timeout_us(op, cond, sleep_us, timeout_us, sleep_before_op) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-35-({ \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-36-	u64 __timeout_us = (timeout_us); \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-37-	unsigned long __sleep_us = (sleep_us); \
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-48-		op; \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-49-		if (cond) { \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-50-			___ret = 0; \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-51-			break; \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-52-		} \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-53-		if (__expired) { \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h:54:			___ret = -ETIMEDOUT; \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-55-			break; \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-56-		} \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-57-		if (__sleep_us) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-58-			usleep_range((__sleep_us >> 2) + 1, __sleep_us); \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-59-		cpu_relax(); \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-60-	} \
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-77- * timekeeping is suspended, at the expense of an underestimation of wall clock
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-78- * time, which is rather minimal with a non-zero delay_us.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-79- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-80- * When available, you'll probably want to use one of the specialized
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-81- * macros defined below rather than this macro directly.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-82- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h:83: * Returns: 0 on success and -ETIMEDOUT upon a timeout.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-84- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-85-#define poll_timeout_us_atomic(op, cond, delay_us, timeout_us, \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-86-			       delay_before_op) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-87-({ \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-88-	u64 __timeout_us = (timeout_us); \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-89-	s64 __left_ns = __timeout_us * NSEC_PER_USEC; \
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-102-		op; \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-103-		if (cond) { \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-104-			___ret = 0; \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-105-			break; \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-106-		} \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-107-		if (__expired) { \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h:108:			___ret = -ETIMEDOUT; \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-109-			break; \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-110-		} \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-111-		if (__delay_us) { \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-112-			udelay(__delay_us); \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-113-			if (__timeout_us) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-114-				__left_ns -= __delay_ns; \
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-133- * @sleep_before_read: if it is true, sleep @sleep_us before read.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-134- * @args: arguments for @op poll
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-135- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-136- * When available, you'll probably want to use one of the specialized
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-137- * macros defined below rather than this macro directly.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-138- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h:139: * Returns: 0 on success and -ETIMEDOUT upon a timeout. In either
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-140- * case, the last read value at @args is stored in @val. Must not
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-141- * be called from atomic context if sleep_us or timeout_us are used.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-142- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-143-#define read_poll_timeout(op, val, cond, sleep_us, timeout_us, \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-144-			  sleep_before_read, args...) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-145-	poll_timeout_us((val) = op(args), cond, sleep_us, timeout_us, sleep_before_read)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-161- * timekeeping is suspended, at the expense of an underestimation of wall clock
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-162- * time, which is rather minimal with a non-zero delay_us.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-163- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-164- * When available, you'll probably want to use one of the specialized
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-165- * macros defined below rather than this macro directly.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-166- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h:167: * Returns: 0 on success and -ETIMEDOUT upon a timeout. In either
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-168- * case, the last read value at @args is stored in @val.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-169- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-170-#define read_poll_timeout_atomic(op, val, cond, sleep_us, timeout_us, \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-171-				 sleep_before_read, args...) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-172-	poll_timeout_us_atomic((val) = op(args), cond, sleep_us, timeout_us, sleep_before_read)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-173-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-182- *            limitations.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-183- * @timeout_us: Timeout in us, 0 means never timeout
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-184- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-185- * When available, you'll probably want to use one of the specialized
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-186- * macros defined below rather than this macro directly.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-187- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h:188: * Returns: 0 on success and -ETIMEDOUT upon a timeout. In either
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-189- * case, the last read value at @addr is stored in @val. Must not
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-190- * be called from atomic context if sleep_us or timeout_us are used.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-191- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-192-#define readx_poll_timeout(op, addr, val, cond, sleep_us, timeout_us)	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-193-	read_poll_timeout(op, val, cond, sleep_us, timeout_us, false, addr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-194-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-203- *            limitations.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-204- * @timeout_us: Timeout in us, 0 means never timeout
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-205- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-206- * When available, you'll probably want to use one of the specialized
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-207- * macros defined below rather than this macro directly.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-208- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h:209: * Returns: 0 on success and -ETIMEDOUT upon a timeout. In either
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-210- * case, the last read value at @addr is stored in @val.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-211- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-212-#define readx_poll_timeout_atomic(op, addr, val, cond, delay_us, timeout_us) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-213-	read_poll_timeout_atomic(op, val, cond, delay_us, timeout_us, false, addr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-214-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/iopoll.h-215-#define readb_poll_timeout(addr, val, cond, delay_us, timeout_us) \
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-260- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-261- * Upon a successful return from this function, preemption and local interrupts
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-262- * are disabled (plus previous interrupt state is saved), so the caller must
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-263- * not sleep, and is advised to release the hwspinlock as soon as possible.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-264- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-265- * Returns 0 when the @hwlock was successfully taken, and an appropriate
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h:266: * error code otherwise (most notably an -ETIMEDOUT if the @hwlock is still
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-267- * busy after @timeout msecs). The function will never sleep.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-268- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-269-static inline int hwspin_lock_timeout_irqsave(struct hwspinlock *hwlock,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-270-				unsigned int to, unsigned long *flags)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-271-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-272-	return __hwspin_lock_timeout(hwlock, to, HWLOCK_IRQSTATE, flags);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-283- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-284- * Upon a successful return from this function, preemption and local interrupts
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-285- * are disabled so the caller must not sleep, and is advised to release the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-286- * hwspinlock as soon as possible.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-287- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-288- * Returns 0 when the @hwlock was successfully taken, and an appropriate
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h:289: * error code otherwise (most notably an -ETIMEDOUT if the @hwlock is still
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-290- * busy after @timeout msecs). The function will never sleep.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-291- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-292-static inline
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-293-int hwspin_lock_timeout_irq(struct hwspinlock *hwlock, unsigned int to)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-294-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-295-	return __hwspin_lock_timeout(hwlock, to, HWLOCK_IRQ, NULL);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-306- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-307- * Caution: User must protect the routine of getting hardware lock with mutex
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-308- * or spinlock to avoid dead-lock, that will let user can do some time-consuming
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-309- * or sleepable operations under the hardware lock.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-310- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-311- * Returns 0 when the @hwlock was successfully taken, and an appropriate
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h:312: * error code otherwise (most notably an -ETIMEDOUT if the @hwlock is still
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-313- * busy after @timeout msecs). The function will never sleep.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-314- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-315-static inline
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-316-int hwspin_lock_timeout_raw(struct hwspinlock *hwlock, unsigned int to)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-317-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-318-	return __hwspin_lock_timeout(hwlock, to, HWLOCK_RAW, NULL);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-328- * be released, but give up when @timeout msecs have elapsed.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-329- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-330- * This function shall be called only from an atomic context and the timeout
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-331- * value shall not exceed a few msecs.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-332- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-333- * Returns 0 when the @hwlock was successfully taken, and an appropriate
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h:334: * error code otherwise (most notably an -ETIMEDOUT if the @hwlock is still
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-335- * busy after @timeout msecs). The function will never sleep.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-336- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-337-static inline
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-338-int hwspin_lock_timeout_in_atomic(struct hwspinlock *hwlock, unsigned int to)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-339-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-340-	return __hwspin_lock_timeout(hwlock, to, HWLOCK_IN_ATOMIC, NULL);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-353- * so the caller must not sleep, and is advised to release the hwspinlock
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-354- * as soon as possible.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-355- * This is required in order to minimize remote cores polling on the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-356- * hardware interconnect.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-357- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-358- * Returns 0 when the @hwlock was successfully taken, and an appropriate
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h:359: * error code otherwise (most notably an -ETIMEDOUT if the @hwlock is still
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-360- * busy after @timeout msecs). The function will never sleep.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-361- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-362-static inline
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-363-int hwspin_lock_timeout(struct hwspinlock *hwlock, unsigned int to)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-364-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/hwspinlock.h-365-	return __hwspin_lock_timeout(hwlock, to, 0, NULL);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-34- * with the platform.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-35- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-36- * Returns:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-37- *  0:           success
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-38- *  -%EBUSY:     mailbox in recovery or in use
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-39- *  -%ENODEV:    driver not bound with PSP device
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h:40: *  -%ETIMEDOUT: request timed out
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-41- *  -%EIO:       unknown error (see kernel log)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-42- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-43-int psp_send_platform_access_msg(enum psp_platform_access_msg, struct psp_request *req);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-44-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-45-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-46- * psp_ring_platform_doorbell() - Ring platform doorbell
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-49- * platform doorbell with a message.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-50- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-51- * Returns:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-52- *  0:           success
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-53- *  -%EBUSY:     mailbox in recovery or in use
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-54- *  -%ENODEV:    driver not bound with PSP device
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h:55: *  -%ETIMEDOUT: request timed out
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-56- *  -%EIO:       error will be stored in result argument
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-57- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-58-int psp_ring_platform_doorbell(int msg, u32 *result);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-59-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-60-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-platform-access.h-61- * psp_check_platform_access_status() - Checks whether platform features is ready
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-916- * @args: struct sev_platform_init_args to pass in arguments
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-917- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-918- * Returns:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-919- * 0 if the SEV successfully processed the command
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-920- * -%ENODEV    if the SEV device is not available
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-921- * -%ENOTSUPP  if the SEV does not support SEV
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h:922: * -%ETIMEDOUT if the SEV command timed out
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-923- * -%EIO       if the SEV returned a non-zero return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-924- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-925-int sev_platform_init(struct sev_platform_init_args *args);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-926-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-927-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-928- * sev_platform_status - perform SEV PLATFORM_STATUS command
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-931- * @error: SEV command return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-932- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-933- * Returns:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-934- * 0 if the SEV successfully processed the command
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-935- * -%ENODEV    if the SEV device is not available
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-936- * -%ENOTSUPP  if the SEV does not support SEV
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h:937: * -%ETIMEDOUT if the SEV command timed out
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-938- * -%EIO       if the SEV returned a non-zero return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-939- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-940-int sev_platform_status(struct sev_user_data_status *status, int *error);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-941-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-942-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-943- * sev_issue_cmd_external_user - issue SEV command by other driver with a file
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-953- * @error: SEV command return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-954- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-955- * Returns:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-956- * 0 if the SEV successfully processed the command
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-957- * -%ENODEV    if the SEV device is not available
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-958- * -%ENOTSUPP  if the SEV does not support SEV
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h:959: * -%ETIMEDOUT if the SEV command timed out
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-960- * -%EIO       if the SEV returned a non-zero return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-961- * -%EINVAL    if the SEV file descriptor is not valid
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-962- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-963-int sev_issue_cmd_external_user(struct file *filep, unsigned int id,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-964-				void *data, int *error);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-965-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-970- * @sev_ret: sev command return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-971- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-972- * Returns:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-973- * 0 if the sev successfully processed the command
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-974- * -%ENODEV    if the sev device is not available
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-975- * -%ENOTSUPP  if the sev does not support SEV
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h:976: * -%ETIMEDOUT if the sev command timed out
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-977- * -%EIO       if the sev returned a non-zero return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-978- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-979-int sev_guest_deactivate(struct sev_data_deactivate *data, int *error);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-980-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-981-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-982- * sev_guest_activate - perform SEV ACTIVATE command
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-985- * @sev_ret: sev command return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-986- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-987- * Returns:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-988- * 0 if the sev successfully processed the command
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-989- * -%ENODEV    if the sev device is not available
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-990- * -%ENOTSUPP  if the sev does not support SEV
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h:991: * -%ETIMEDOUT if the sev command timed out
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-992- * -%EIO       if the sev returned a non-zero return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-993- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-994-int sev_guest_activate(struct sev_data_activate *data, int *error);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-995-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-996-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-997- * sev_guest_df_flush - perform SEV DF_FLUSH command
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-999- * @sev_ret: sev command return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1000- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1001- * Returns:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1002- * 0 if the sev successfully processed the command
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1003- * -%ENODEV    if the sev device is not available
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1004- * -%ENOTSUPP  if the sev does not support SEV
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h:1005: * -%ETIMEDOUT if the sev command timed out
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1006- * -%EIO       if the sev returned a non-zero return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1007- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1008-int sev_guest_df_flush(int *error);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1009-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1010-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1011- * sev_guest_decommission - perform SEV DECOMMISSION command
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1014- * @sev_ret: sev command return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1015- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1016- * Returns:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1017- * 0 if the sev successfully processed the command
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1018- * -%ENODEV    if the sev device is not available
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1019- * -%ENOTSUPP  if the sev does not support SEV
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h:1020: * -%ETIMEDOUT if the sev command timed out
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1021- * -%EIO       if the sev returned a non-zero return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1022- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1023-int sev_guest_decommission(struct sev_data_decommission *data, int *error);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1024-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1025-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1026- * sev_do_cmd - issue an SEV or an SEV-SNP command
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1030- * @psp_ret: SEV command return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1031- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1032- * Returns:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1033- * 0 if the SEV device successfully processed the command
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1034- * -%ENODEV    if the PSP device is not available
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1035- * -%ENOTSUPP  if PSP device does not support SEV
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h:1036: * -%ETIMEDOUT if the SEV command timed out
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1037- * -%EIO       if PSP device returned a non-zero return code
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1038- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1039-int sev_do_cmd(int cmd, void *data, int *psp_ret);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1040-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1041-void *psp_copy_user_blob(u64 uaddr, u32 len);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/psp-sev.h-1042-void *snp_alloc_firmware_page(gfp_t mask);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mmc/core.h-92-	int			error;		/* command error */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mmc/core.h-93-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mmc/core.h-94-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mmc/core.h-95- * Standard errno values are used for errors, but some have specific
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mmc/core.h-96- * meaning in the MMC layer:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mmc/core.h-97- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mmc/core.h:98: * ETIMEDOUT    Card took too long to respond
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mmc/core.h-99- * EILSEQ       Basic format problem with the received or sent data
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mmc/core.h-100- *              (e.g. CRC check failed, incorrect opcode in response
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mmc/core.h-101- *              or bad end bit)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mmc/core.h-102- * EINVAL       Request cannot be performed because of restrictions
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mmc/core.h-103- *              in hardware and/or the driver
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mmc/core.h-104- * ENOMEDIUM    Host can determine that the slot is empty and is
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-314-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-315-	void __iomem *reg = addr + offset;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-316-	u32 tmp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-317-	int ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-318-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-319-	ret = readl_poll_timeout_atomic(reg, tmp, tmp & mask, 1, 10 * USEC_PER_MSEC);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h:320:	if (unlikely(ret == -ETIMEDOUT)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-321-		pr_err_ratelimited("%s timeout...\n", reg_s);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-322-		return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-323-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-324-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-325-	if (val)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-326-		*val = tmp;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-333-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-334-	void __iomem *reg = addr + offset;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-335-	u32 val;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-336-	int ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-337-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-338-	ret = readl_poll_timeout(reg, val, val & mask, 1, 10 * USEC_PER_MSEC);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h:339:	if (unlikely(ret == -ETIMEDOUT)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-340-		pr_err_ratelimited("%s timeout...\n", reg_s);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-341-		return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-342-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-343-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-344-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/irqchip/arm-gic-v5.h-345-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-44-			return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-45-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-46-		if (cmd & PMC_PMBM_SLAVE_ERR)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-47-			return -EIO;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-48-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-49-		if (cmd & PMC_PMBM_TIMEOUT)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h:50:			return -ETIMEDOUT;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-51-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-52-		udelay(1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-53-	} while (timeout-- > 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-54-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h:55:	return -ETIMEDOUT;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-56-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-57-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-58-static inline int bpcm_rd(void __iomem *master, unsigned int addr,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-59-			  u32 off, u32 *val)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-60-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/reset/bcm63xx_pmb.h-61-	int ret = 0;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mailbox/riscv-rpmi-message.h-75-		return -EFAULT;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mailbox/riscv-rpmi-message.h-76-	case RPMI_ERR_ALREADY:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mailbox/riscv-rpmi-message.h-77-		return -EALREADY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mailbox/riscv-rpmi-message.h-78-	case RPMI_ERR_BUSY:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mailbox/riscv-rpmi-message.h-79-		return -EBUSY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mailbox/riscv-rpmi-message.h-80-	case RPMI_ERR_TIMEOUT:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mailbox/riscv-rpmi-message.h:81:		return -ETIMEDOUT;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mailbox/riscv-rpmi-message.h-82-	case RPMI_ERR_IO:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mailbox/riscv-rpmi-message.h-83-		return -ECOMM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mailbox/riscv-rpmi-message.h-84-	case RPMI_ERR_FAILED:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mailbox/riscv-rpmi-message.h-85-	case RPMI_ERR_NOTSUPP:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mailbox/riscv-rpmi-message.h-86-	case RPMI_ERR_NO_DATA:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/mailbox/riscv-rpmi-message.h-87-	case RPMI_ERR_EXTENSION:
+
+===== 4. ALL LOCAL STORAGE LOCK CALLS =====
+343:	err = raw_res_spin_lock_irqsave(&b->lock, flags);
+368:	err = raw_res_spin_lock_irqsave(&b->lock, flags);
+403:	err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+449:		err = raw_res_spin_lock_irqsave(&b->lock, flags);
+470:		 * with selem1 as raw_res_spin_lock_irqsave() returns -ETIMEDOUT.
+478:		err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+530:	err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+589:	err = raw_res_spin_lock_irqsave(&b->lock, flags);
+697:	err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+726:	err = raw_res_spin_lock_irqsave(&b->lock, b_flags);
+
+===== 5. PUBLIC UNLINK PATCH CONTEXT =====
+
+===== 6. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
