@@ -1,0 +1,349 @@
+===== 1. XFS IG​ET CACHE MISS IMPLEMENTATION =====
+	return -EAGAIN;
+}
+
+static int
+xfs_iget_cache_miss(
+	struct xfs_mount	*mp,
+	struct xfs_perag	*pag,
+	xfs_trans_t		*tp,
+	xfs_ino_t		ino,
+	struct xfs_inode	**ipp,
+	int			flags,
+	int			lock_flags)
+{
+	struct xfs_inode	*ip;
+	int			error;
+	xfs_agino_t		agino = XFS_INO_TO_AGINO(mp, ino);
+
+	ip = xfs_inode_alloc(mp, ino);
+	if (!ip)
+		return -ENOMEM;
+
+	/*
+	 * Set XFS_INEW as early as possible so that the health code won't pass
+	 * the inode to the fserror code if the ondisk inode cannot be loaded.
+	 * We're going to free the xfs_inode immediately if that happens, which
+	 * would lead to UAF problems.
+	 */
+	xfs_iflags_set(ip, XFS_INEW);
+
+	error = xfs_imap(pag, tp, ip->i_ino, &ip->i_imap, flags);
+	if (error)
+		goto out_destroy;
+
+	/*
+	 * For version 5 superblocks, if we are initialising a new inode, we
+	 * simply build the new inode core with a random generation number.
+	 *
+	 * For version 4 (and older) superblocks, log recovery is dependent on
+	 * the i_flushiter field being initialised from the current on-disk
+	 * value and hence we must also read the inode off disk even when
+	 * initializing new inodes.
+	 */
+	if (xfs_has_v3inodes(mp) && (flags & XFS_IGET_CREATE)) {
+		VFS_I(ip)->i_generation = get_random_u32();
+	} else {
+		struct xfs_buf		*bp;
+
+		error = xfs_imap_to_bp(mp, tp, &ip->i_imap, &bp);
+		if (error)
+			goto out_destroy;
+
+		error = xfs_inode_from_disk(ip,
+				xfs_buf_offset(bp, ip->i_imap.im_boffset));
+		if (!error)
+			xfs_buf_set_ref(bp, XFS_INO_REF);
+		else
+			xfs_inode_mark_sick(ip, XFS_SICK_INO_CORE);
+		xfs_trans_brelse(tp, bp);
+
+		if (error)
+			goto out_destroy;
+	}
+
+	trace_xfs_iget_miss(ip);
+
+	/*
+	 * Check the inode free state is valid. This also detects lookup
+	 * racing with unlinks.
+	 */
+	error = xfs_iget_check_free_state(ip, flags);
+	if (error)
+		goto out_destroy;
+
+	/*
+	 * Preload the radix tree so we can insert safely under the
+	 * write spinlock. Note that we cannot sleep inside the preload
+	 * region.
+	 */
+	if (radix_tree_preload(GFP_KERNEL | __GFP_NOLOCKDEP)) {
+		error = -EAGAIN;
+		goto out_destroy;
+	}
+
+	/*
+	 * Because the inode hasn't been added to the radix-tree yet it can't
+	 * be found by another thread, so we can do the non-sleeping lock here.
+	 */
+	if (lock_flags) {
+		if (!xfs_ilock_nowait(ip, lock_flags))
+			BUG();
+	}
+
+	/*
+	 * These values must be set before inserting the inode into the radix
+	 * tree as the moment it is inserted a concurrent lookup (allowed by the
+	 * RCU locking mechanism) can find it and that lookup must see that this
+	 * is an inode currently under construction (i.e. that XFS_INEW is set).
+	 * The ip->i_flags_lock that protects the XFS_INEW flag forms the
+	 * memory barrier that ensures this detection works correctly at lookup
+	 * time.
+	 */
+	if (flags & XFS_IGET_DONTCACHE)
+		d_mark_dontcache(VFS_I(ip));
+	ip->i_udquot = NULL;
+	ip->i_gdquot = NULL;
+	ip->i_pdquot = NULL;
+
+	/* insert the new inode */
+	spin_lock(&pag->pag_ici_lock);
+	error = radix_tree_insert(&pag->pag_ici_root, agino, ip);
+	if (unlikely(error)) {
+		WARN_ON(error != -EEXIST);
+		XFS_STATS_INC(mp, xs_ig_dup);
+		error = -EAGAIN;
+		goto out_preload_end;
+	}
+	spin_unlock(&pag->pag_ici_lock);
+	radix_tree_preload_end();
+
+	*ipp = ip;
+	return 0;
+
+out_preload_end:
+	spin_unlock(&pag->pag_ici_lock);
+	radix_tree_preload_end();
+	if (lock_flags)
+		xfs_iunlock(ip, lock_flags);
+out_destroy:
+	__destroy_inode(VFS_I(ip));
+	xfs_inode_free(ip);
+	return error;
+}
+
+/*
+ * Look up an inode by number in the given file system.  The inode is looked up
+ * in the cache held in each AG.  If the inode is found in the cache, initialise
+
+===== 2. XFS IG​ET CACHE MISS CALLERS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-616-	 * buffer lock.  We're just going to sleep in a loop anyway.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-617-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-618-	if (xfs_is_inodegc_enabled(mp))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-619-		xfs_inodegc_queue_all(mp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-620-	return -EAGAIN;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-621-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-622-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-623-static int
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:624:xfs_iget_cache_miss(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-625-	struct xfs_mount	*mp,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-626-	struct xfs_perag	*pag,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-627-	xfs_trans_t		*tp,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-628-	xfs_ino_t		ino,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-629-	struct xfs_inode	**ipp,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-630-	int			flags,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-631-	int			lock_flags)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-632-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-800-	} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-801-		rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-802-		if (flags & XFS_IGET_INCORE) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-803-			error = -ENODATA;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-804-			goto out_error_or_again;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-805-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-806-		XFS_STATS_INC(mp, xs_ig_missed);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-807-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:808:		error = xfs_iget_cache_miss(mp, pag, tp, ino, &ip,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-809-							flags, lock_flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-810-		if (error)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-811-			goto out_error_or_again;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-812-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-813-	xfs_perag_put(pag);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-814-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-815-	*ipp = ip;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-816-
+
+===== 3. XFS IG​ET MAIN DISPATCH =====
+609-	return error;
+610-
+611-out_inodegc_flush:
+612-	spin_unlock(&ip->i_flags_lock);
+613-	rcu_read_unlock();
+614-	/*
+615-	 * Do not wait for the workers, because the caller could hold an AGI
+616-	 * buffer lock.  We're just going to sleep in a loop anyway.
+617-	 */
+618-	if (xfs_is_inodegc_enabled(mp))
+619-		xfs_inodegc_queue_all(mp);
+620-	return -EAGAIN;
+621-}
+622-
+623-static int
+624:xfs_iget_cache_miss(
+625-	struct xfs_mount	*mp,
+626-	struct xfs_perag	*pag,
+627-	xfs_trans_t		*tp,
+628-	xfs_ino_t		ino,
+629-	struct xfs_inode	**ipp,
+630-	int			flags,
+631-	int			lock_flags)
+632-{
+633-	struct xfs_inode	*ip;
+634-	int			error;
+635-	xfs_agino_t		agino = XFS_INO_TO_AGINO(mp, ino);
+636-
+637-	ip = xfs_inode_alloc(mp, ino);
+638-	if (!ip)
+639-		return -ENOMEM;
+--
+751-}
+752-
+753-/*
+754- * Look up an inode by number in the given file system.  The inode is looked up
+755- * in the cache held in each AG.  If the inode is found in the cache, initialise
+756- * the vfs inode if necessary.
+757- *
+758- * If it is not in core, read it in from the file system's device, add it to the
+759- * cache and initialise the vfs inode.
+760- *
+761- * The inode is locked according to the value of the lock_flags parameter.
+762- * Inode lookup is only done during metadata operations and not as part of the
+763- * data IO path. Hence we only allow locking of the XFS_ILOCK during lookup.
+764- */
+765-int
+766:xfs_iget(
+767-	struct xfs_mount	*mp,
+768-	struct xfs_trans	*tp,
+769-	xfs_ino_t		ino,
+770-	uint			flags,
+771-	uint			lock_flags,
+772-	struct xfs_inode	**ipp)
+773-{
+774-	struct xfs_inode	*ip;
+775-	struct xfs_perag	*pag;
+776-	xfs_agino_t		agino;
+777-	int			error;
+778-
+779-	ASSERT((lock_flags & (XFS_IOLOCK_EXCL | XFS_IOLOCK_SHARED)) == 0);
+780-
+781-	/* reject inode numbers outside existing AGs */
+--
+793-	rcu_read_lock();
+794-	ip = radix_tree_lookup(&pag->pag_ici_root, agino);
+795-
+796-	if (ip) {
+797-		error = xfs_iget_cache_hit(pag, ip, ino, flags, lock_flags);
+798-		if (error)
+799-			goto out_error_or_again;
+800-	} else {
+801-		rcu_read_unlock();
+802-		if (flags & XFS_IGET_INCORE) {
+803-			error = -ENODATA;
+804-			goto out_error_or_again;
+805-		}
+806-		XFS_STATS_INC(mp, xs_ig_missed);
+807-
+808:		error = xfs_iget_cache_miss(mp, pag, tp, ino, &ip,
+809-							flags, lock_flags);
+810-		if (error)
+811-			goto out_error_or_again;
+812-	}
+813-	xfs_perag_put(pag);
+814-
+815-	*ipp = ip;
+816-
+817-	/*
+818-	 * If we have a real type for an on-disk inode, we can setup the inode
+819-	 * now.	 If it's a new inode being created, xfs_init_new_inode will
+820-	 * handle it.
+821-	 */
+822-	if (xfs_iflags_test(ip, XFS_INEW) && VFS_I(ip)->i_mode != 0)
+823-		xfs_setup_existing_inode(ip);
+
+===== 4. DIRECT DESTROY CALLERS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-360-		inode->free_inode = ops->free_inode;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-361-		i_callback(&inode->i_rcu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-362-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-363-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-364-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-365-	return inode;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-366-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-367-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c:368:void __destroy_inode(struct inode *inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-369-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-370-	BUG_ON(inode_has_buffers(inode));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-371-	inode_detach_wb(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-372-	security_inode_free(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-373-	fsnotify_inode_delete(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-374-	locks_free_lock_context(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-375-	if (!inode->i_nlink) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-376-		WARN_ON(atomic_long_read(&inode->i_sb->s_remove_count) == 0);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-387-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-388-EXPORT_SYMBOL(__destroy_inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-389-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-390-static void destroy_inode(struct inode *inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-391-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-392-	const struct super_operations *ops = inode->i_sb->s_op;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-393-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-394-	BUG_ON(!list_empty(&inode->i_lru));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c:395:	__destroy_inode(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-396-	if (ops->destroy_inode) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-397-		ops->destroy_inode(inode);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-398-		if (!ops->free_inode)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-399-			return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-400-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-401-	inode->free_inode = ops->free_inode;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-402-	call_rcu(&inode->i_rcu, i_callback);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/inode.c-403-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-740-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-741-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-742-out_preload_end:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-743-	spin_unlock(&pag->pag_ici_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-744-	radix_tree_preload_end();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-745-	if (lock_flags)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-746-		xfs_iunlock(ip, lock_flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-747-out_destroy:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c:748:	__destroy_inode(VFS_I(ip));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-749-	xfs_inode_free(ip);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-750-	return error;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-751-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-752-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-753-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-754- * Look up an inode by number in the given file system.  The inode is looked up
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-755- * in the cache held in each AG.  If the inode is found in the cache, initialise
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/fs/xfs/xfs_icache.c-756- * the vfs inode if necessary.
+
+===== 5. NMI CONTEXT MARKERS =====
+94-	 * XXX: If this didn't occur in transactions, we could drop GFP_NOFAIL
+95-	 * and return NULL here on ENOMEM.
+96-	 */
+97:	ip = alloc_inode_sb(mp->m_super, xfs_inode_cache, GFP_KERNEL | __GFP_NOFAIL);
+98-
+99-	if (inode_init_always(mp->m_super, VFS_I(ip))) {
+100-		kmem_cache_free(xfs_inode_cache, ip);
+--
+695-	 * write spinlock. Note that we cannot sleep inside the preload
+696-	 * region.
+697-	 */
+698:	if (radix_tree_preload(GFP_KERNEL | __GFP_NOLOCKDEP)) {
+699-		error = -EAGAIN;
+700-		goto out_destroy;
+701-	}
+
+===== 6. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
