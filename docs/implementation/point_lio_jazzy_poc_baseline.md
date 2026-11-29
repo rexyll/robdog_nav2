@@ -454,3 +454,81 @@ Driver2 `lddc.cpp` 通过 `create_publisher(topic, queue_size)` 使用 ROS 2 默
 - 因此现阶段不能把内部 P 作为经过验证的 Pose/Twist covariance，更不能据此发布可信 base_link Odometry 或连接 robot_localization/Nav2。
 - 下一阶段顺序：先设计 reset atomicity 修复与测试；再推导并实现 SO(3) covariance reset Jacobian；再补 covariance health checks 和稳定更新；最后才做 noise calibration / consistency validation 与 adapter prototype。
 - 上游来源固定为 Point-LIO commit 97b0042e397ec71c327966abebff9b4b7e2c154a，重点文件：src/parameters.cpp、src/laserMapping.cpp、src/Estimator.cpp、include/common_lib.h、include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp、include/IKFoM/IKFoM_toolkit/mtk/types/SOn.hpp。
+
+
+## 13. Reset atomicity contract 与验证设计（本项目受控 adapter/fork 边界）
+
+本节把 §12.4 的固定上游缺陷转化为可实现、可故障注入的契约。当前仓库尚无 Point-LIO estimator adapter / ESEKF reset implementation；本节是设计与测试规范，不表示修复已经实现或测试通过。固定第三方 pin 不修改。
+
+### 13.1 Reset 的状态边界与成功条件
+
+一次 reset 必须被视为 estimator epoch 的整体切换，而不是若干互不相关的赋值。至少包含：
+
+- 活动滤波器完整状态 x 与完整协方差 P：input 模式 24 DOF / 24×24，output 模式 30 DOF / 30×30；不得只清零位置、速度或姿态子块。
+- 与状态相关的初始化/传播上下文：IMU processor 内部状态、IMU 输入缓存与时间游标、初始化样本窗口/标志、LiDAR/IMU 时间对齐状态、当前 scan 与点云队列、局部 map/ikd-tree 或等效地图状态、首帧/首包标志、累计计数器和输出节流状态。
+- estimator epoch/generation 与输出有效性：reset 前已排队的旧 epoch 数据不能在 reset 后重新进入新 epoch；reset 完成前不得发布任何估计输出。
+- 模式策略：use_imu_as_input 当前值必须在一次 reset 事务内固定。活动 filter 必须重置；非活动 filter 必须明确采取“同步重置”或“标记 invalid，切换前强制完整初始化”之一，禁止保留旧状态并在模式切换时静默复用。
+
+只有在上述状态全部进入同一个新 epoch、所有必需初始化完成且质量检查通过后，reset 才能返回成功并允许发布。重置后首帧初始化所需的 gravity、LiDAR-IMU extrinsic、IMU bias 等配置/估计量必须有明确来源：经批准的静态标定可按配置重新应用；从上一 epoch 学得的量不得无说明地继承。不能把默认构造值自动视为设备正确标定值。
+
+### 13.2 事务边界与并发可见性
+
+推荐在项目自己的 adapter 中实现 reset coordinator，而不是散落调用 filter API：
+
+1. 进入 reset barrier：暂停输入消费与输出发布；取得覆盖 filter 状态、P、缓存、时间游标和 map/scan 的同一生命周期锁，或采用等价的单线程 executor/barrier 保证。增加 epoch generation，并使旧 generation 的回调/队列项失效。
+2. 构造 candidate reset context：按固定模式创建完整 fresh state、P prior 和空的 ancillary context；校验维度、有限值、对称性、PSD、参数来源与模式一致性。不要先修改活动对象再做可能失败的配置解析。
+3. 在 barrier 内提交：调用活动 filter 的完整 state reset（固定上游 API 候选为 change_x(fresh_state)）和 covariance reset（change_P(fresh_P)），同时替换/清空 ancillary context。两者必须对外不可分割；不能让 publisher、callback 或其他线程观察到只完成一半的中间态。
+4. 完成后校验：读取回状态与 P（或通过受控接口验证），逐字段/逐元素与 candidate 比对容差；验证 ancillary context 为空且时间/epoch 已更新；验证输出有效标志仍为 false，直到新 epoch 初始化 Gate 通过。
+5. 释放 barrier 并进入 WAITING_FOR_INITIALIZATION。只有初始化完成、状态/P 健康检查通过后才进入 TRACKING 并重新允许发布。
+
+重要边界：如果 Point-LIO filter 的 change_x() / change_P() 本身没有提供强异常保证，不能宣称两次 API 调用构成底层原子事务。原子性由外层 barrier + “发布关闭”实现；任一步骤失败都转入 FAULTED/INVALID，保持输出关闭并要求完整重新初始化。不要通过恢复旧 P 或继续使用旧状态来“回滚”，因为其内部一致性此时未被证明。
+
+### 13.3 Reset 状态机与失败语义
+
+最小状态机：
+
+- TRACKING：当前 epoch 已初始化且输出有效。
+- RESETTING：barrier 已建立，输入/发布关闭，正在构造/提交 reset context。
+- WAITING_FOR_INITIALIZATION：reset commit 完成，x/P/context 属于新 epoch，但新数据初始化尚未通过；输出仍关闭。
+- FAULTED：reset 中任一步失败、超时、校验失败或无法确认状态；输出永久关闭，直到显式执行受控 recovery/reinitialize。
+
+合法主路径：TRACKING → RESETTING → WAITING_FOR_INITIALIZATION → TRACKING。任何 RESETTING 失败都进入 FAULTED，不得返回旧 TRACKING。重复 reset 在 RESETTING / FAULTED 中应被拒绝或按明确的 generation-fenced restart policy 处理；不得并发执行两个 reset。WAITING_FOR_INITIALIZATION 中再次 reset 可以开始新的 generation，但必须先使前一 generation 的输入/初始化样本全部失效。
+
+输出接口应携带 epoch/generation 或在 adapter 内部严格过滤旧 epoch；若 ROS 消息本身不承载 generation，则发布端必须在同一 barrier/单线程 executor 内确保旧回调不会越过 reset 边界。
+
+### 13.4 可执行测试矩阵（实现 adapter 后的强制 Gate）
+
+测试 harness 必须是纯逻辑、无 ROS graph、无传感器、无 Lite3 SDK、无运动命令依赖；使用 fake filter / fake IMU processor / fake map context 和确定性输入。对 input 与 output 两种状态模型分别执行，不可只测一种。
+
+| ID | 场景 | 注入/断言 |
+|---|---|---|
+| RST-01 | 完整状态清零/重建 | 将每个 state 分量设为不同非零哨兵值（含 pos、SO3、LiDAR-IMU extrinsic、vel、omg/acc、gravity、bg、ba）；reset 后检查所有字段与 fresh-state policy 一致 |
+| RST-02 | 完整 P 重建 | 将 P 每个对角与可用交叉项设为非零哨兵值；reset 后逐元素检查与对应 input/output prior 一致，维度正确、finite、symmetric、PSD |
+| RST-03 | x/P 一致性 | 旧 x 与旧 P 均非零；检查 reset 后不可能出现旧 x + 新 P、新 x + 旧 P，且新 epoch 不可在 commit 前输出 |
+| RST-04 | 提交步骤故障注入 | 在 change_x 前/后、change_P 前/后、IMU reset、queue clear、map reset、epoch commit 每个边界注入失败；每次都必须进入 FAULTED 且输出为零 |
+| RST-05 | 并发/排队旧数据 | reset barrier 前排队的 IMU/LiDAR/callback 在新 epoch 被丢弃；reset 与 publish/input 竞争时无半状态可见 |
+| RST-06 | 重复与并发 reset | 连续 reset、同时触发 reset、reset 期间再次请求；只允许一个提交者，generation 单调且无旧 generation 泄漏 |
+| RST-07 | 首帧初始化 | reset 后在 initialization Gate 通过前不发布；Gate 通过后只用新 epoch 样本初始化，并验证必要 gravity/bias/extrinsic policy |
+| RST-08 | 模式切换 | use_imu_as_input=false/true 分别 reset；模式切换后非活动 filter 不得复用旧状态，维度/状态字段/P prior 必须匹配目标模式 |
+| RST-09 | 时间与缓存清理 | IMU input_in、时间游标、同步缓存、scan queue、点云队列、map、初始化窗口全部清空；旧时间戳/旧 generation 数据被拒绝 |
+| RST-10 | Reset 后健康检查 | 注入 NaN/Inf、非对称/非 PSD prior、错误维度、非法参数；在提交前拒绝或进入 FAULTED，不得开启输出 |
+| RST-11 | 失败后恢复 | FAULTED 不能直接恢复 TRACKING；只有完整重新构造新 epoch、校验并重新初始化才恢复 |
+| RST-12 | 两种状态模型回归 | input 24D 与 output 30D 的字段映射、P 维度、默认/标定字段策略均逐项断言，避免只覆盖默认 output 模式 |
+
+测试需报告每个 case 的模式、epoch、注入点、旧/新 x/P 摘要、输出计数和失败原因；禁止仅用“函数返回 true”作为原子性证据。
+
+### 13.5 当前仓库测试基础与实现边界
+
+- 当前 navigation/ubx_rtcm_stream 是独立 C++17/CMake/CTest 工程，已具备 fake transport、生命周期状态机、并发竞争和故障边界测试模式；它可作为测试组织方式参考，但不应把定位 reset 代码塞入 GNSS transport 库。
+- src/robodog_gnss_transport 使用 ament_cmake_gtest；GNSS quality/time 包有 pytest 测试目录。这说明仓库有 CTest、GTest 与 pytest 的既有测试经验。
+- 目前树中没有 Point-LIO estimator adapter、ESEKF 类型封装或 localization reset implementation；现阶段不能写出会真实调用 change_x/change_P 的集成测试，也不能把 fake filter 测试误称为 Point-LIO regression test。
+- 推荐在未来受控 adapter package 中把状态重建/epoch 状态机做成独立 C++17 纯逻辑单元，使用 fake filter seam + CTest/GTest 验证 RST-01..RST-12；Point-LIO 类型映射另设 compile-time/contract tests；固定 upstream integration test 仅在隔离、固定 pin 的 disposable workspace 中运行。
+- 本轮只完成契约与测试设计；没有新增测试代码、没有执行 build/CTest/pytest、没有修改固定 Point-LIO 源码、没有启动 ROS/传感器/运动控制。测试 Gate 状态为 **未实现 / 未运行**。
+
+### 13.6 后续顺序与准入 Gate
+
+1. 在受控 adapter 实现前先冻结 fresh-state policy：哪些状态回默认、哪些标定参数从可信配置重载、哪些必须重新初始化；分别明确 input/output 模式。
+2. 定义可注入的 filter seam（reset_state、reset_covariance、readback、generation）与 ancillary context reset seam；实现 reset coordinator 和故障注入。
+3. 先通过 RST-01..RST-12 的纯逻辑测试，再在固定 Point-LIO pin 的隔离工作区做编译/集成测试；任何失败保持输出关闭。
+4. 完成 reset 之后，再推进 SO(3) covariance tangent reset Jacobian 推导/数值测试；随后 covariance health checks 与噪声一致性工作。
+5. 在 reset Gate 通过前，不发布可信 Odometry covariance，不接 robot_localization/Nav2，不启动 MID-360/Lite3 设备链，不发布运动指令。
