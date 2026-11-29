@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.354
+- 文档版本：v0.3.355
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,21 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## ROS 2 Reset Interfaces 与无 Backend Fail-Closed 服务端第一版实现（2026-11-29 / v0.3.355）
+
+- 新增 ROSIDL 包 `src/robodog_localization_interfaces`：
+  - `srv/ResetEstimator.srv`：request_id、expected_epoch、target_mode、calibration_profile_id、initialization_policy_id；response 提供 accepted、request_id、current_epoch、phase、output_enabled、reason。请求不接受客户端写入 filter state/covariance 或标定/初始化审批布尔值。
+  - `msg/LocalizationStatus.msg`：固定 mode/phase 数值常量、stamp、epoch、mode、phase、output_enabled、backend_connected、reset_backend_available、active_request_id、last_error_code。
+- `robodog_localization_ros` 已依赖接口包并新增 reset service server（默认 `/robodog_localization_adapter/reset_estimator`）和 transient-local status publisher（默认 `/localization/status`）。Reset service 在 lifecycle configure 时创建，cleanup 时销毁；diagnostics/status publisher 在 activate 时启用，deactivate 时关闭。
+- 当前 no-backend shell 将 epoch 固定为 0、mode=UNSPECIFIED、phase=UNINITIALIZED、output_enabled=false。服务依次校验 request ID（1–128 bytes）、target mode、expected epoch；格式/模式/epoch 错误分别返回 `INVALID_REQUEST_ID`、`UNSUPPORTED_MODE`、`STALE_EPOCH`，其余合法请求返回 `BACKEND_UNAVAILABLE`。所有拒绝均不修改 epoch/phase/output gate，不创建 candidate、不调用 ResetCoordinator/backend。
+- 实现进程内 request ID 去重缓存：最多保留 256 个最近插入的不同 ID；同 ID 同 payload 返回缓存 response；同 ID 不同 payload 返回 `IDEMPOTENCY_CONFLICT`。缓存不跨进程重启，不等同 durable exactly-once。当前 SingleThreadedExecutor 且无 reset transaction，因此尚未实现 backend 场景下的 BUSY 队列/serialized reset barrier。
+- 扩展 launch integration test，覆盖 diagnostics/status、初始 epoch/mode/phase/output gate、empty/oversized ID、未知 mode、stale epoch、backend unavailable、duplicate/idempotency conflict，以及 publisher graph 只包含 diagnostics 和 LocalizationStatus（不含 Odometry/TF/motion publisher）。具体代码已提交，测试结果以 CI 为准。
+- 专用 `Localization ROS adapter CI` 已将接口包路径纳入 push/PR trigger；由 adapter 包依赖自动纳入接口包构建，继续在 Ubuntu 22.04/Humble 和 Ubuntu 24.04/Jazzy 双矩阵运行。当前这轮 CI 对提交 `5ff53a59` 的两个 job 曾观测为 in_progress，尚未取得最终结论；不能标记为 CI 通过。
+- 关键代码/接口提交：service shell `a641eb6`；依赖/CMake `da81fbc`、`9bf6555`；integration tests `ba7bbb2`、参数修正 `a8719ad`；CI/launch/README `5ff53a5`、`f5e0a9a`、`ba28c61`；接口定义文件已分别创建于同一提交链。契约与包目录说明已同步更新。
+- **尚未由用户 VM 拉取、重新构建或运行新 service/status 集成**；此前通过的 VM 证据仅覆盖旧 diagnostics-only 节点。下一步先检查本轮 Humble/Jazzy CI；通过后让用户在隔离 build 目录重新 build/test 并验证 service/status topic。若 CI 失败，先按首个真实编译/测试错误修复，再要求 VM 验证。
+- 下一阶段（待本版验证通过）再实现 test-only fake backend adapter：把 ResetCoordinator 注入生命周期服务端，验证 state→covariance→context→readback 层次、失败 FAULTED、output gate、generation fencing 与 initialization gate。真实 Point-LIO backend 仍后置，生产输出保持关闭。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；不修改固定 Point-LIO upstream pin；不触碰 VM 仓库内未提交文件及 kernel audit 资产。
 
 ## ROS 2 Reset 控制面契约设计基线建立（2026-11-29 / v0.3.354）
 
