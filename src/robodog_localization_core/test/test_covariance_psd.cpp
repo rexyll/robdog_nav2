@@ -18,7 +18,7 @@ void check(bool condition, const char * label)
 {
   if (!condition) {
     ++failures;
-    std::cerr << "FAIL: " << label << '\\n';
+    std::cerr << "FAIL: " << label << '\n';
   }
 }
 
