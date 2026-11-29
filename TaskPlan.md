@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.365
+- 文档版本：v0.3.366
 - 更新日期：2026-11-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,14 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Typed quality gate 首轮 CI 编译错误定位与修复（2026-11-29 / v0.3.366）
+
+- 首轮 CI：ROS 2 package CI run 46265606372 success；Localization ROS adapter CI run 46265606388 failure（Humble/Jammy 与 Jazzy/Noble 均在 core 编译阶段失败）。
+- 日志已定位为 header 声明中误写入字面量 `\\n`，导致编译器报告 stray '\\'，不是质量门 evaluator 的类型/算法错误。
+- 已在 `reset_coordinator.hpp` 修正为真实换行，提交 `43b2749`。本轮尚未获得修复后的 CI 结果，也尚未由用户 VM 编译/运行；不能标记 typed gate 通过。
+- 下一步检查修复提交触发的 Humble/Jazzy adapter CI；若仍失败，依据两套 job 的真实编译/测试日志继续修复。通过后用户 VM 在新独立目录完成 standalone core CMake/CTest 和 ROS 三包 colcon build/test。
+- 仅 `nav` 分支；不创建分支、不合并 `main`；不触碰用户 VM 未提交资料、kernel audit 资产和旧构建目录。
 
 ## Typed initialization quality gate core prototype（2026-11-29 / v0.3.365）
 
