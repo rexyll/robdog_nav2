@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.368
+- 文档版本：v0.3.369
 - 更新日期：2026-11-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,19 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Typed gate 防重放/新鲜度强化：CI + 用户 VM 验证通过（2026-11-29 / v0.3.369）
+
+- 用户在 Ubuntu 24.04 / ROS 2 Jazzy VM 将 `nav` 快进到 `a73db88` 后，完成本轮加固代码的独立验证：
+  - core 独立目录 `/tmp/robodog_nav2_quality_gate_hardened_core_20261129`：CMake configure/build 成功，CTest 2/2 passed。
+  - ROS 独立目录 `/tmp/robodog_nav2_quality_gate_hardened_ros_20261129`：core、interfaces、ROS adapter 三包构建成功；四个 launch tests 均通过，且每个主测试实际执行 `Ran 1 test / OK`；CTest 4/4 passed；colcon test-result 汇总 8 tests、0 errors、0 failures、0 skipped。
+  - 用户工作区状态显示既有 `.gitignore` 修改、`kernel-source-audit/linux-hwe-7.0-44/` 未跟踪审计资产与 `log/` 文件仍保留；没有执行清理、覆盖或提交。
+- 加固提交 `102662c` 的 GitHub Actions 已确认成功：
+  - [Localization ROS adapter CI #38](https://github.com/rexyll/robdog_nav2/actions/runs/46266989275)：success。
+  - [ROS 2 package CI #714](https://github.com/rexyll/robdog_nav2/actions/runs/46266989226)：success。
+- 证据边界：这轮 CI + VM 结果验证 ROS-independent core、ROS interfaces 与 test-only fake backend 的构建和测试，包括 epoch 内 evidence sequence 防重放、A→B→A 重放拒绝、可信 evaluation timestamp 派生 sample age、clock domain/time reversal 检查，以及 sensor identity mismatch fail-closed。仍不代表真实 Point-LIO backend、MID-360/IMU 数据采集、硬件时间同步、标定、生产 covariance profile 或真机定位已验证。
+- 下一阶段转向固定 Point-LIO pin（`97b0042e397ec71c327966abebff9b4b7e2c154a`）的真实接口盘点与内部 evidence collector 设计：先只读审查实际源码，确定 IMU/LiDAR 时间戳、初始化/收敛状态、状态向量/协方差、reset/context/readback 可用接口及其线程/生命周期语义；建立“实际字段—质量门字段—来源/时钟域—可验证测试”的映射表。不得臆造 Point-LIO 不存在的字段或阈值，不修改 pin，不开放生产 TRACKING/Odometry/TF/Nav2 输出。
+- 仅 `nav` 分支；不创建分支、不合并 `main`；继续保留用户 VM 未提交资料、kernel audit 资产和所有既有验证目录。
 
 ## Typed gate 防重放/新鲜度边界强化（2026-11-29 / v0.3.368）
 
