@@ -1,0 +1,1730 @@
+===== 1. napi_consume_skb DEFINITION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1495-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1496-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1497-void napi_skb_free_stolen_head(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1498-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1499-	if (unlikely(skb->slow_gro)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1500-		nf_reset_ct(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1501-		skb_dst_drop(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1502-		skb_ext_put(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1503-		skb_orphan(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1504-		skb->slow_gro = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1505-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1506-	napi_skb_cache_put(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1507-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1508-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1509-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:1510: * napi_consume_skb() - consume skb in NAPI context, try to feed skb cache
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1511- * @skb: buffer to free
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1512- * @budget: NAPI budget
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1513- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1514- * Non-zero @budget must come from the @budget argument passed by the core
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1515- * to a NAPI poll function. Note that core may pass budget of 0 to NAPI poll
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1516- * for example when polling for netpoll / netconsole.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1517- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1518- * Passing @budget of 0 is safe from any context, it turns this function
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1519- * into dev_consume_skb_any().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1520- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:1521:void napi_consume_skb(struct sk_buff *skb, int budget)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1522-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1523-	if (unlikely(!budget || !skb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1524-		dev_consume_skb_any(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1525-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1526-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1527-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1528-	DEBUG_NET_WARN_ON_ONCE(!in_softirq());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1529-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1530-	if (skb->alloc_cpu != smp_processor_id() && !skb_shared(skb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1531-		skb_release_head_state(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1532-		return skb_attempt_defer_free(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1533-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1534-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1535-	if (!skb_unref(skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1536-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1537-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1538-	/* if reaching here SKB is ready to free */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1539-	trace_consume_skb(skb, __builtin_return_address(0));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1540-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1541-	/* if SKB is a clone, don't handle this case */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1542-	if (skb->fclone != SKB_FCLONE_UNAVAILABLE) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1543-		__kfree_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1544-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1545-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1546-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1547-	skb_release_all(skb, SKB_CONSUMED);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1548-	napi_skb_cache_put(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1549-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1550-EXPORT_SYMBOL(napi_consume_skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1551-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1552-/* Make sure a field is contained by headers group */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1553-#define CHECK_SKB_FIELD(field) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1554-	BUILD_BUG_ON(offsetof(struct sk_buff, field) !=		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1555-		     offsetof(struct sk_buff, headers.field));	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1556-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1557-static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1558-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1559-	new->tstamp		= old->tstamp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1560-	/* We do not copy old->sk */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1561-	new->dev		= old->dev;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1562-	memcpy(new->cb, old->cb, sizeof(old->cb));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1563-	skb_dst_copy(new, old);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1564-	__skb_ext_copy(new, old);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1565-	__nf_copy(new, old, false);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1566-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1567-	/* Note : this field could be in the headers group.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1568-	 * It is not yet because we do not want to have a 16 bit hole
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1569-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1570-	new->queue_mapping = old->queue_mapping;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1571-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1572-	memcpy(&new->headers, &old->headers, sizeof(new->headers));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1573-	CHECK_SKB_FIELD(protocol);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1574-	CHECK_SKB_FIELD(csum);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1575-	CHECK_SKB_FIELD(hash);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1576-	CHECK_SKB_FIELD(priority);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1577-	CHECK_SKB_FIELD(skb_iif);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1578-	CHECK_SKB_FIELD(vlan_proto);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1579-	CHECK_SKB_FIELD(vlan_tci);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1580-	CHECK_SKB_FIELD(transport_header);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1581-	CHECK_SKB_FIELD(network_header);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1582-	CHECK_SKB_FIELD(mac_header);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1583-	CHECK_SKB_FIELD(inner_protocol);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1584-	CHECK_SKB_FIELD(inner_transport_header);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1585-	CHECK_SKB_FIELD(inner_network_header);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1586-	CHECK_SKB_FIELD(inner_mac_header);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1587-	CHECK_SKB_FIELD(mark);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1588-#ifdef CONFIG_NETWORK_SECMARK
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1589-	CHECK_SKB_FIELD(secmark);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1590-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1591-#ifdef CONFIG_NET_RX_BUSY_POLL
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1592-	CHECK_SKB_FIELD(napi_id);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1593-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1594-	CHECK_SKB_FIELD(alloc_cpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1595-#ifdef CONFIG_XPS
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1596-	CHECK_SKB_FIELD(sender_cpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1597-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1598-#ifdef CONFIG_NET_SCHED
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1599-	CHECK_SKB_FIELD(tc_index);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1600-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1601-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1602-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1603-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1604-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1605- * You should not add any new code to this function.  Add it to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1606- * __copy_skb_header above instead.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-764-	skb_mark_for_recycle(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-765-	skb_reserve(skb, xdp->data_meta - xdp->data_hard_start);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-766-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-767-	memcpy(__skb_put(skb, len), xdp->data_meta, LARGEST_ALIGN(len));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-768-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-769-	metalen = xdp->data - xdp->data_meta;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-770-	if (metalen > 0) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-771-		skb_metadata_set(skb, metalen);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-772-		__skb_pull(skb, metalen);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-773-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-774-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-775-	skb_record_rx_queue(skb, rxq->queue_index);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-776-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-777-	if (unlikely(xdp_buff_has_frags(xdp)) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-778-	    unlikely(!xdp_copy_frags_from_zc(skb, xdp, pp))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c:779:		napi_consume_skb(skb, true);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-780-		skb = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-781-		goto out;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-782-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-783-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-784-	xsk_buff_free(xdp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-785-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-786-	skb->protocol = eth_type_trans(skb, rxq->dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-787-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-788-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-789-	local_unlock_nested_bh(&system_page_pool.bh_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-790-	return skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-791-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-792-EXPORT_SYMBOL_GPL(xdp_build_skb_from_zc);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-793-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-794-struct sk_buff *__xdp_build_skb_from_frame(struct xdp_frame *xdpf,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-795-					   struct sk_buff *skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-796-					   struct net_device *dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-797-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-798-	struct skb_shared_info *sinfo = xdp_get_shared_info_from_frame(xdpf);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-799-	unsigned int headroom, frame_size;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-800-	void *hard_start;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-801-	u8 nr_frags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-802-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-803-	/* xdp frags frame */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-804-	if (unlikely(xdp_frame_has_frags(xdpf)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-805-		nr_frags = sinfo->nr_frags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-806-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-807-	/* Part of headroom was reserved to xdpf */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-808-	headroom = sizeof(*xdpf) + xdpf->headroom;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-809-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-810-	/* Memory size backing xdp_frame data already have reserved
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-811-	 * room for build_skb to place skb_shared_info in tailroom.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-812-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-813-	frame_size = xdpf->frame_sz;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-814-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-815-	hard_start = xdpf->data - headroom;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-816-	skb = build_skb_around(skb, hard_start, frame_size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-817-	if (unlikely(!skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-818-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-819-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-820-	skb_reserve(skb, headroom);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-821-	__skb_put(skb, xdpf->len);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-822-	if (xdpf->metasize)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-823-		skb_metadata_set(skb, xdpf->metasize);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-824-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-825-	if (unlikely(xdp_frame_has_frags(xdpf)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-826-		xdp_update_skb_frags_info(skb, nr_frags, sinfo->xdp_frags_size,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-827-					  nr_frags * xdpf->frame_sz,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-828-					  xdp_frame_get_skb_flags(xdpf));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-829-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-830-	/* Essential SKB info: protocol and skb->dev */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-831-	skb->protocol = eth_type_trans(skb, dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-832-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-833-	/* Optional SKB info, currently missing:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-834-	 * - HW checksum info		(skb->ip_summed)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-835-	 * - HW RX hash			(skb_set_hash)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-836-	 * - RX ring dev queue index	(skb_record_rx_queue)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-837-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-838-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-839-	if (xdpf->mem_type == MEM_TYPE_PAGE_POOL)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-840-		skb_mark_for_recycle(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-841-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-842-	/* Allow SKB to reuse area used by xdp_frame */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-843-	xdp_scrub_frame(xdpf);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-844-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-845-	return skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-846-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-847-EXPORT_SYMBOL_GPL(__xdp_build_skb_from_frame);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-848-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-849-struct sk_buff *xdp_build_skb_from_frame(struct xdp_frame *xdpf,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-850-					 struct net_device *dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-851-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-852-	struct sk_buff *skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-853-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-854-	skb = kmem_cache_alloc(net_hotdata.skbuff_cache, GFP_ATOMIC);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-855-	if (unlikely(!skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-856-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-857-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-858-	memset(skb, 0, offsetof(struct sk_buff, tail));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-859-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-860-	return __xdp_build_skb_from_frame(xdpf, skb, dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-861-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-862-EXPORT_SYMBOL_GPL(xdp_build_skb_from_frame);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-863-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/xdp.c-864-struct xdp_frame *xdpf_clone(struct xdp_frame *xdpf)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6822-	struct llist_node *free_list;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6823-	struct sk_buff *skb, *next;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6824-	struct skb_defer_node *sdn;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6825-	int node;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6826-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6827-	for_each_node(node) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6828-		sdn = this_cpu_ptr(net_hotdata.skb_defer_nodes) + node;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6829-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6830-		if (llist_empty(&sdn->defer_list))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6831-			continue;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6832-		atomic_long_set(&sdn->defer_count, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6833-		free_list = llist_del_all(&sdn->defer_list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6834-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6835-		llist_for_each_entry_safe(skb, next, free_list, ll_node) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6836-			prefetch(next);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:6837:			napi_consume_skb(skb, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6838-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6839-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6840-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6841-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6842-#if defined(CONFIG_NET_RX_BUSY_POLL)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6843-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6844-static void __busy_poll_stop(struct napi_struct *napi, bool skip_schedule)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6845-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6846-	if (!skip_schedule) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6847-		gro_normal_list(&napi->gro);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6848-		__napi_schedule(napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6849-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6850-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6851-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6852-	/* Flush too old packets. If HZ < 1000, flush all packets */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6853-	gro_flush_normal(&napi->gro, HZ >= 1000);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6854-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6855-	clear_bit(NAPI_STATE_SCHED, &napi->state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6856-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6857-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6858-enum {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6859-	NAPI_F_PREFER_BUSY_POLL	= 1,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6860-	NAPI_F_END_ON_RESCHED	= 2,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6861-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6862-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6863-static void busy_poll_stop(struct napi_struct *napi, void *have_poll_lock,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6864-			   unsigned flags, u16 budget)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6865-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6866-	struct bpf_net_context __bpf_net_ctx, *bpf_net_ctx;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6867-	bool skip_schedule = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6868-	unsigned long timeout;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6869-	int rc;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6870-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6871-	/* Busy polling means there is a high chance device driver hard irq
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6872-	 * could not grab NAPI_STATE_SCHED, and that NAPI_STATE_MISSED was
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6873-	 * set in napi_schedule_prep().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6874-	 * Since we are about to call napi->poll() once more, we can safely
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6875-	 * clear NAPI_STATE_MISSED.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6876-	 *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6877-	 * Note: x86 could use a single "lock and ..." instruction
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6878-	 * to perform these two clear_bit()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6879-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6880-	clear_bit(NAPI_STATE_MISSED, &napi->state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6881-	clear_bit(NAPI_STATE_IN_BUSY_POLL, &napi->state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6882-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6883-	local_bh_disable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6884-	bpf_net_ctx = bpf_net_ctx_set(&__bpf_net_ctx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6885-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6886-	if (flags & NAPI_F_PREFER_BUSY_POLL) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6887-		napi->defer_hard_irqs_count = napi_get_defer_hard_irqs(napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6888-		timeout = napi_get_gro_flush_timeout(napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6889-		if (napi->defer_hard_irqs_count && timeout) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6890-			hrtimer_start(&napi->timer, ns_to_ktime(timeout), HRTIMER_MODE_REL_PINNED);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6891-			skip_schedule = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6892-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6893-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6894-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6895-	/* All we really want here is to re-enable device interrupts.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6896-	 * Ideally, a new ndo_busy_poll_stop() could avoid another round.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6897-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6898-	rc = napi->poll(napi, budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6899-	/* We can't gro_normal_list() here, because napi->poll() might have
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6900-	 * rearmed the napi (napi_complete_done()) in which case it could
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6901-	 * already be running on another CPU.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6902-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6903-	trace_napi_poll(napi, rc, budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6904-	netpoll_poll_unlock(have_poll_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6905-	if (rc == budget)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6906-		__busy_poll_stop(napi, skip_schedule);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6907-	bpf_net_ctx_clear(bpf_net_ctx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6908-	local_bh_enable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6909-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6910-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6911-static void __napi_busy_loop(unsigned int napi_id,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6912-		      bool (*loop_end)(void *, unsigned long),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6913-		      void *loop_end_arg, unsigned flags, u16 budget)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6914-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6915-	unsigned long start_time = loop_end ? busy_loop_current_time() : 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6916-	int (*napi_poll)(struct napi_struct *napi, int budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6917-	struct bpf_net_context __bpf_net_ctx, *bpf_net_ctx;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6918-	void *have_poll_lock = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6919-	struct napi_struct *napi;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6920-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6921-	WARN_ON_ONCE(!rcu_read_lock_held());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6922-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3523-void *__napi_alloc_frag_align(unsigned int fragsz, unsigned int align_mask);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3524-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3525-static inline void *napi_alloc_frag(unsigned int fragsz)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3526-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3527-	return __napi_alloc_frag_align(fragsz, ~0u);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3528-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3529-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3530-static inline void *napi_alloc_frag_align(unsigned int fragsz,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3531-					  unsigned int align)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3532-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3533-	WARN_ON_ONCE(!is_power_of_2(align));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3534-	return __napi_alloc_frag_align(fragsz, -align);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3535-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3536-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3537-struct sk_buff *napi_alloc_skb(struct napi_struct *napi, unsigned int length);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h:3538:void napi_consume_skb(struct sk_buff *skb, int budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3539-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3540-void napi_skb_free_stolen_head(struct sk_buff *skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3541-void __napi_kfree_skb(struct sk_buff *skb, enum skb_drop_reason reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3542-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3543-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3544- * __dev_alloc_pages - allocate page for network Rx
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3545- * @gfp_mask: allocation priority. Set __GFP_NOMEMALLOC if not for network Rx
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3546- * @order: size of the allocation
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3547- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3548- * Allocate a new page.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3549- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3550- * %NULL is returned if there is no free memory.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3551-*/
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3552-static inline struct page *__dev_alloc_pages_noprof(gfp_t gfp_mask,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3553-					     unsigned int order)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3554-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3555-	/* This piece of code contains several assumptions.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3556-	 * 1.  This is for device Rx, therefore a cold page is preferred.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3557-	 * 2.  The expectation is the user wants a compound page.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3558-	 * 3.  If requesting a order 0 page it will not be compound
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3559-	 *     due to the check to see if order has a value in prep_new_page
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3560-	 * 4.  __GFP_MEMALLOC is ignored if __GFP_NOMEMALLOC is set due to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3561-	 *     code in gfp_to_alloc_flags that should be enforcing this.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3562-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3563-	gfp_mask |= __GFP_COMP | __GFP_MEMALLOC;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3564-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3565-	return alloc_pages_node_noprof(NUMA_NO_NODE, gfp_mask, order);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3566-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3567-#define __dev_alloc_pages(...)	alloc_hooks(__dev_alloc_pages_noprof(__VA_ARGS__))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3568-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3569-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3570- * This specialized allocator has to be a macro for its allocations to be
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3571- * accounted separately (to have a separate alloc_tag).
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3572- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3573-#define dev_alloc_pages(_order) __dev_alloc_pages(GFP_ATOMIC | __GFP_NOWARN, _order)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3574-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3575-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3576- * __dev_alloc_page - allocate a page for network Rx
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3577- * @gfp_mask: allocation priority. Set __GFP_NOMEMALLOC if not for network Rx
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3578- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3579- * Allocate a new page.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3580- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3581- * %NULL is returned if there is no free memory.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3582- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3583-static inline struct page *__dev_alloc_page_noprof(gfp_t gfp_mask)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3584-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3585-	return __dev_alloc_pages_noprof(gfp_mask, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3586-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3587-#define __dev_alloc_page(...)	alloc_hooks(__dev_alloc_page_noprof(__VA_ARGS__))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3588-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3589-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3590- * This specialized allocator has to be a macro for its allocations to be
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3591- * accounted separately (to have a separate alloc_tag).
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3592- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3593-#define dev_alloc_page()	dev_alloc_pages(0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3594-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3595-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3596- * dev_page_is_reusable - check whether a page can be reused for network Rx
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3597- * @page: the page to test
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3598- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3599- * A page shouldn't be considered for reusing/recycling if it was allocated
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3600- * under memory pressure or at a distant memory node.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3601- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3602- * Returns: false if this page should be returned to page allocator, true
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3603- * otherwise.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3604- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3605-static inline bool dev_page_is_reusable(const struct page *page)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3606-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3607-	return likely(page_to_nid(page) == numa_mem_id() &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3608-		      !page_is_pfmemalloc(page));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3609-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3610-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3611-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3612- *	skb_propagate_pfmemalloc - Propagate pfmemalloc if skb is allocated after RX page
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3613- *	@page: The page that was allocated from skb_alloc_page
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3614- *	@skb: The skb that may need pfmemalloc set
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3615- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3616-static inline void skb_propagate_pfmemalloc(const struct page *page,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3617-					    struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3618-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3619-	if (page_is_pfmemalloc(page))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3620-		skb->pfmemalloc = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3621-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3622-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/skbuff.h-3623-/**
+
+===== 2. NAPI BUDGET ZERO CALLERS =====
+
+===== 3. NETPOLL TX CLEANUP PATHS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-49-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-50-#define MAX_SKB_SIZE							\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-51-	(sizeof(struct ethhdr) +					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-52-	 sizeof(struct iphdr) +						\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-53-	 sizeof(struct udphdr) +					\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-54-	 MAX_UDP_CHUNK)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-55-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-56-static void zap_completion_queue(void);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-57-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-58-static unsigned int carrier_timeout = 4;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-59-module_param(carrier_timeout, uint, 0644);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-60-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:61:static netdev_tx_t netpoll_start_xmit(struct sk_buff *skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-62-				      struct net_device *dev,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-63-				      struct netdev_queue *txq)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-64-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-65-	netdev_tx_t status = NETDEV_TX_OK;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-66-	netdev_features_t features;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-67-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-68-	features = netif_skb_features(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-69-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-70-	if (skb_vlan_tag_present(skb) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-71-	    !vlan_hw_offload_capable(features, skb->vlan_proto)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-72-		skb = __vlan_hwaccel_push_inside(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-73-		if (unlikely(!skb)) {
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-103-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-104-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-105-		local_irq_save(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-106-		/* check if skb->queue_mapping is still valid */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-107-		q_index = skb_get_queue_mapping(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-108-		if (unlikely(q_index >= dev->real_num_tx_queues)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-109-			q_index = q_index % dev->real_num_tx_queues;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-110-			skb_set_queue_mapping(skb, q_index);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-111-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-112-		txq = netdev_get_tx_queue(dev, q_index);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-113-		HARD_TX_LOCK(dev, txq, smp_processor_id());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-114-		if (netif_xmit_frozen_or_stopped(txq) ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:115:		    !dev_xmit_complete(netpoll_start_xmit(skb, dev, txq))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-116-			skb_queue_head(&npinfo->txq, skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-117-			HARD_TX_UNLOCK(dev, txq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-118-			local_irq_restore(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-119-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-120-			schedule_delayed_work(&npinfo->tx_work, HZ/10);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-121-			return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-122-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-123-		HARD_TX_UNLOCK(dev, txq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-124-		local_irq_restore(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-125-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-126-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-127-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-164-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-165-	struct napi_struct *napi;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-166-	int cpu = smp_processor_id();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-167-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-168-	list_for_each_entry_rcu(napi, &dev->napi_list, dev_list) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-169-		if (cmpxchg(&napi->poll_owner, -1, cpu) == -1) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-170-			poll_one_napi(napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-171-			smp_store_release(&napi->poll_owner, -1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-172-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-173-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-174-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-175-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:176:void netpoll_poll_dev(struct net_device *dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-177-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-178-	struct netpoll_info *ni = rcu_dereference_bh(dev->npinfo);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-179-	const struct net_device_ops *ops;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-180-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-181-	/* Don't do any rx activity if the dev_lock mutex is held
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-182-	 * the dev_open/close paths use this to block netpoll activity
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-183-	 * while changing device state
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-184-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-185-	if (!ni || down_trylock(&ni->dev_lock))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-186-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-187-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-188-	/* Some drivers will take the same locks in poll and xmit,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-194-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-195-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-196-	ops = dev->netdev_ops;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-197-	if (ops->ndo_poll_controller)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-198-		ops->ndo_poll_controller(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-199-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-200-	poll_napi(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-201-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-202-	up(&ni->dev_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-203-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-204-	zap_completion_queue();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-205-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:206:EXPORT_SYMBOL(netpoll_poll_dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-207-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:208:void netpoll_poll_disable(struct net_device *dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-209-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-210-	struct netpoll_info *ni;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-211-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-212-	might_sleep();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-213-	ni = rtnl_dereference(dev->npinfo);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-214-	if (ni)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-215-		down(&ni->dev_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-216-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-217-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:218:void netpoll_poll_enable(struct net_device *dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-219-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-220-	struct netpoll_info *ni;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-221-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-222-	ni = rtnl_dereference(dev->npinfo);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-223-	if (ni)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-224-		up(&ni->dev_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-225-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-226-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-227-static void refill_skbs(struct netpoll *np)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-228-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-229-	struct sk_buff_head *skb_pool;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-230-	struct sk_buff *skb;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-275-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-276-	zap_completion_queue();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-277-repeat:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-278-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-279-	skb = alloc_skb(len, GFP_ATOMIC);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-280-	if (!skb) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-281-		skb = skb_dequeue(&np->skb_pool);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-282-		schedule_work(&np->refill_wq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-283-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-284-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-285-	if (!skb) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-286-		if (++count < 10) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:287:			netpoll_poll_dev(np->dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-288-			goto repeat;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-289-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-290-		return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-291-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-292-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-293-	refcount_set(&skb->users, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-294-	skb_reserve(skb, reserve);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-295-	return skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-296-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-297-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-298-static int netpoll_owner_active(struct net_device *dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-299-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-300-	struct napi_struct *napi;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-301-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-302-	list_for_each_entry_rcu(napi, &dev->napi_list, dev_list) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-303-		if (READ_ONCE(napi->poll_owner) == smp_processor_id())
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-304-			return 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-305-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-306-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-307-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-308-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-309-/* call with IRQ disabled */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:310:static netdev_tx_t __netpoll_send_skb(struct netpoll *np, struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-311-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-312-	netdev_tx_t status = NETDEV_TX_BUSY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-313-	netdev_tx_t ret = NET_XMIT_DROP;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-314-	struct net_device *dev;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-315-	unsigned long tries;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-316-	/* It is up to the caller to keep npinfo alive. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-317-	struct netpoll_info *npinfo;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-318-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-319-	lockdep_assert_irqs_disabled();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-320-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-321-	dev = np->dev;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-322-	rcu_read_lock();
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-329-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-330-	/* don't get messages out of order, and no recursion */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-331-	if (skb_queue_len(&npinfo->txq) == 0 && !netpoll_owner_active(dev)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-332-		struct netdev_queue *txq;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-333-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-334-		txq = netdev_core_pick_tx(dev, skb, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-335-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-336-		/* try until next clock tick */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-337-		for (tries = jiffies_to_usecs(1)/USEC_PER_POLL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-338-		     tries > 0; --tries) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-339-			if (HARD_TX_TRYLOCK(dev, txq)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-340-				if (!netif_xmit_stopped(txq))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:341:					status = netpoll_start_xmit(skb, dev, txq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-342-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-343-				HARD_TX_UNLOCK(dev, txq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-344-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-345-				if (dev_xmit_complete(status))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-346-					break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-347-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-348-			}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-349-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-350-			/* tickle device maybe there is some cleanup */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:351:			netpoll_poll_dev(np->dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-352-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-353-			udelay(USEC_PER_POLL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-354-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-355-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-356-		WARN_ONCE(!irqs_disabled(),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:357:			"netpoll_send_skb_on_dev(): %s enabled interrupts in poll (%pS)\n",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-358-			dev->name, dev->netdev_ops->ndo_start_xmit);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-359-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-360-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-361-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-362-	if (!dev_xmit_complete(status)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-363-		skb_queue_tail(&npinfo->txq, skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-364-		schedule_delayed_work(&npinfo->tx_work,0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-365-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-366-	ret = NETDEV_TX_OK;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-367-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-368-	rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-369-	return ret;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-385-					      &np->remote_ip.in6,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-386-					      udp_len, IPPROTO_UDP,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-387-					      csum_partial(udph, udp_len, 0));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-388-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-389-		udph->check = csum_tcpudp_magic(np->local_ip.ip,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-390-						np->remote_ip.ip,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-391-						udp_len, IPPROTO_UDP,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-392-						csum_partial(udph, udp_len, 0));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-393-	if (udph->check == 0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-394-		udph->check = CSUM_MANGLED_0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-395-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-396-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:397:netdev_tx_t netpoll_send_skb(struct netpoll *np, struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-398-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-399-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-400-	netdev_tx_t ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-401-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-402-	if (unlikely(!np)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-403-		dev_kfree_skb_irq(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-404-		ret = NET_XMIT_DROP;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-405-	} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-406-		local_irq_save(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:407:		ret = __netpoll_send_skb(np, skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-408-		local_irq_restore(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-409-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-410-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-411-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:412:EXPORT_SYMBOL(netpoll_send_skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-413-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-414-static void push_ipv6(struct netpoll *np, struct sk_buff *skb, int len)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-415-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-416-	struct ipv6hdr *ip6h;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-417-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-418-	skb_push(skb, sizeof(struct ipv6hdr));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-419-	skb_reset_network_header(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-420-	ip6h = ipv6_hdr(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-421-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-422-	/* ip6h->version = 6; ip6h->priority = 0; */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-423-	*(unsigned char *)ip6h = 0x60;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-424-	ip6h->flow_lbl[0] = 0;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-484-	struct ethhdr *eth;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-485-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-486-	eth = skb_push(skb, ETH_HLEN);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-487-	skb_reset_mac_header(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-488-	ether_addr_copy(eth->h_source, np->dev->dev_addr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-489-	ether_addr_copy(eth->h_dest, np->remote_mac);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-490-	if (np->ipv6)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-491-		eth->h_proto = htons(ETH_P_IPV6);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-492-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-493-		eth->h_proto = htons(ETH_P_IP);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-494-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-495-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:496:int netpoll_send_udp(struct netpoll *np, const char *msg, int len)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-497-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-498-	int total_len, ip_len, udp_len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-499-	struct sk_buff *skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-500-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-501-	if (!IS_ENABLED(CONFIG_PREEMPT_RT))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-502-		WARN_ON_ONCE(!irqs_disabled());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-503-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-504-	udp_len = len + sizeof(struct udphdr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-505-	if (np->ipv6)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-506-		ip_len = udp_len + sizeof(struct ipv6hdr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-507-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-508-		ip_len = udp_len + sizeof(struct iphdr);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-516-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-517-	skb_copy_to_linear_data(skb, msg, len);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-518-	skb_put(skb, len);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-519-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-520-	push_udp(np, skb, len);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-521-	if (np->ipv6)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-522-		push_ipv6(np, skb, len);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-523-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-524-		push_ipv4(np, skb, len);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-525-	push_eth(np, skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-526-	skb->dev = np->dev;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-527-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:528:	return (int)netpoll_send_skb(np, skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-529-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c:530:EXPORT_SYMBOL(netpoll_send_udp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-531-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-532-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-533-static void skb_pool_flush(struct netpoll *np)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-534-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-535-	struct sk_buff_head *skb_pool;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-536-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-537-	cancel_work_sync(&np->refill_wq);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-538-	skb_pool = &np->skb_pool;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-539-	skb_queue_purge_reason(skb_pool, SKB_CONSUMED);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-540-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-541-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/netpoll.c-542-static void refill_skbs_work_handler(struct work_struct *work)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1675-	if (!netif_device_present(dev)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1676-		/* may be detached because parent is runtime-suspended */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1677-		if (dev->dev.parent)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1678-			pm_runtime_resume(dev->dev.parent);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1679-		if (!netif_device_present(dev))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1680-			return -ENODEV;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1681-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1682-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1683-	/* Block netpoll from trying to do any rx path servicing.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1684-	 * If we don't do this there is a chance ndo_poll_controller
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1685-	 * or ndo_poll may be running while we open the device
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1686-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:1687:	netpoll_poll_disable(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1688-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1689-	ret = call_netdevice_notifiers_extack(NETDEV_PRE_UP, dev, extack);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1690-	ret = notifier_to_errno(ret);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1691-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1692-		return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1693-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1694-	set_bit(__LINK_STATE_START, &dev->state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1695-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1696-	netdev_ops_assert_locked(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1697-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1698-	if (ops->ndo_validate_addr)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1699-		ret = ops->ndo_validate_addr(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1700-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1701-	if (!ret && ops->ndo_open)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1702-		ret = ops->ndo_open(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1703-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:1704:	netpoll_poll_enable(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1705-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1706-	if (ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1707-		clear_bit(__LINK_STATE_START, &dev->state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1708-	else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1709-		netif_set_up(dev, true);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1710-		dev_set_rx_mode(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1711-		dev_activate(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1712-		add_device_randomness(dev->dev_addr, dev->addr_len);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1713-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1714-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1715-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1716-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1732-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1733-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1734-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1735-static void __dev_close_many(struct list_head *head)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1736-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1737-	struct net_device *dev;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1738-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1739-	ASSERT_RTNL();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1740-	might_sleep();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1741-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1742-	list_for_each_entry(dev, head, close_list) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1743-		/* Temporarily disable netpoll until the interface is down */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:1744:		netpoll_poll_disable(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1745-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1746-		call_netdevice_notifiers(NETDEV_GOING_DOWN, dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1747-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1748-		clear_bit(__LINK_STATE_START, &dev->state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1749-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1750-		/* Synchronize to scheduled poll. We cannot touch poll list, it
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1751-		 * can be even on different cpu. So just clear netif_running().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1752-		 *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1753-		 * dev->stop() will invoke napi_disable() on all of it's
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1754-		 * napi_struct instances on this device.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1755-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1756-		smp_mb__after_atomic(); /* Commit netif_running(). */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1766-		 *	Only if device is UP
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1767-		 *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1768-		 *	We allow it to be called even after a DETACH hot-plug
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1769-		 *	event.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1770-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1771-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1772-		netdev_ops_assert_locked(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1773-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1774-		if (ops->ndo_stop)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1775-			ops->ndo_stop(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1776-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1777-		netif_set_up(dev, false);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:1778:		netpoll_poll_enable(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1779-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1780-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1781-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1782-static void __dev_close(struct net_device *dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1783-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1784-	LIST_HEAD(single);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1785-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1786-	list_add(&dev->close_list, &single);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1787-	__dev_close_many(&single);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1788-	list_del(&single);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1789-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-1790-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6892-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6893-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6894-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6895-	/* All we really want here is to re-enable device interrupts.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6896-	 * Ideally, a new ndo_busy_poll_stop() could avoid another round.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6897-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6898-	rc = napi->poll(napi, budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6899-	/* We can't gro_normal_list() here, because napi->poll() might have
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6900-	 * rearmed the napi (napi_complete_done()) in which case it could
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6901-	 * already be running on another CPU.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6902-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6903-	trace_napi_poll(napi, rc, budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:6904:	netpoll_poll_unlock(have_poll_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6905-	if (rc == budget)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6906-		__busy_poll_stop(napi, skip_schedule);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6907-	bpf_net_ctx_clear(bpf_net_ctx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6908-	local_bh_enable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6909-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6910-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6911-static void __napi_busy_loop(unsigned int napi_id,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6912-		      bool (*loop_end)(void *, unsigned long),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6913-		      void *loop_end_arg, unsigned flags, u16 budget)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6914-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6915-	unsigned long start_time = loop_end ? busy_loop_current_time() : 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6916-	int (*napi_poll)(struct napi_struct *napi, int budget);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6944-				   NAPIF_STATE_IN_BUSY_POLL)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6945-				if (flags & NAPI_F_PREFER_BUSY_POLL)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6946-					set_bit(NAPI_STATE_PREFER_BUSY_POLL, &napi->state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6947-				goto count;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6948-			}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6949-			if (cmpxchg(&napi->state, val,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6950-				    val | NAPIF_STATE_IN_BUSY_POLL |
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6951-					  NAPIF_STATE_SCHED) != val) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6952-				if (flags & NAPI_F_PREFER_BUSY_POLL)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6953-					set_bit(NAPI_STATE_PREFER_BUSY_POLL, &napi->state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6954-				goto count;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6955-			}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:6956:			have_poll_lock = netpoll_poll_lock(napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6957-			napi_poll = napi->poll;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6958-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6959-		work = napi_poll(napi, budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6960-		trace_napi_poll(napi, work, budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6961-		gro_normal_list(&napi->gro);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6962-count:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6963-		if (work > 0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6964-			__NET_ADD_STATS(dev_net(napi->dev),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6965-					LINUX_MIB_BUSYPOLLRXPACKETS, work);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6966-		skb_defer_free_flush();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6967-		bpf_net_ctx_clear(bpf_net_ctx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-6968-		local_bh_enable();
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7758-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7759-	return work;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7760-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7761-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7762-static int napi_poll(struct napi_struct *n, struct list_head *repoll)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7763-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7764-	bool do_repoll = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7765-	void *have;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7766-	int work;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7767-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7768-	list_del_init(&n->poll_list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7769-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:7770:	have = netpoll_poll_lock(n);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7771-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7772-	work = __napi_poll(n, &do_repoll);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7773-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7774-	if (do_repoll) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7775-#if defined(CONFIG_DEBUG_NET)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7776-		if (unlikely(!napi_is_scheduled(n)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7777-			pr_crit("repoll requested for device %s %ps but napi is not scheduled.\n",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7778-				n->dev->name, n->poll);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7779-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7780-		list_add_tail(&n->poll_list, repoll);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7781-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:7782:	netpoll_poll_unlock(have);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7783-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7784-	return work;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7785-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7786-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7787-static int napi_thread_wait(struct napi_struct *napi)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7788-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7789-	set_current_state(TASK_INTERRUPTIBLE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7790-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7791-	while (!kthread_should_stop()) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7792-		/* Testing SCHED_THREADED bit here to make sure the current
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7793-		 * kthread owns this napi and could poll on this napi.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7794-		 * Testing SCHED bit is not enough because SCHED bit might be
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7816-	struct softnet_data *sd;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7817-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7818-	for (;;) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7819-		bool repoll = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7820-		void *have;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7821-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7822-		local_bh_disable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7823-		bpf_net_ctx = bpf_net_ctx_set(&__bpf_net_ctx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7824-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7825-		sd = this_cpu_ptr(&softnet_data);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7826-		sd->in_napi_threaded_poll = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7827-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:7828:		have = netpoll_poll_lock(napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7829-		__napi_poll(napi, &repoll);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:7830:		netpoll_poll_unlock(have);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7831-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7832-		sd->in_napi_threaded_poll = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7833-		barrier();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7834-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7835-		if (sd_has_rps_ipi_waiting(sd)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7836-			local_irq_disable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7837-			net_rps_action_and_irq_enable(sd);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7838-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7839-		skb_defer_free_flush();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7840-		bpf_net_ctx_clear(bpf_net_ctx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7841-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-7842-		/* When busy poll is enabled, the old packets are not flushed in
+
+===== 4. INTEL NAPI POLL CALLBACK REGISTRATION =====
+--- i40e ---
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2723-	 * if we are exiting busy poll.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2724-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2725-	if (q_vector->in_busy_poll) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2726-		itr_val = i40e_buildreg_itr(itr_idx, interval, true);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2727-		q_vector->in_busy_poll = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2728-	} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2729-		itr_val = i40e_buildreg_itr(itr_idx, interval, false);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2730-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2731-	wr32(hw, I40E_PFINT_DYN_CTLN(q_vector->reg_idx), itr_val);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2732-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2733-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2734-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:2735: * i40e_napi_poll - NAPI polling Rx/Tx cleanup routine
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2736- * @napi: napi struct with our devices info in it
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2737- * @budget: amount of work driver is allowed to do this pass, in packets
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2738- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2739- * This function will clean all queues associated with a q_vector.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2740- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2741- * Returns the amount of work done
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2742- **/
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:2743:int i40e_napi_poll(struct napi_struct *napi, int budget)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2744-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2745-	struct i40e_q_vector *q_vector =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2746-			       container_of(napi, struct i40e_q_vector, napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2747-	struct i40e_vsi *vsi = q_vector->vsi;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2748-	struct i40e_ring *ring;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2749-	bool tx_clean_complete = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2750-	bool rx_clean_complete = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2751-	unsigned int tx_cleaned = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2752-	unsigned int rx_cleaned = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2753-	bool clean_complete = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2754-	bool arm_wb = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2755-	int budget_per_ring;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2794-	i40e_for_each_ring(ring, q_vector->rx) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2795-		int cleaned = ring->xsk_pool ?
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2796-			      i40e_clean_rx_irq_zc(ring, budget_per_ring) :
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2797-			      i40e_clean_rx_irq(ring, budget_per_ring, &rx_cleaned);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2798-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2799-		work_done += cleaned;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2800-		/* if we clean as many as budgeted, we must not be done */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2801-		if (cleaned >= budget_per_ring)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2802-			clean_complete = rx_clean_complete = false;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2803-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2804-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2805-	if (!i40e_enabled_xdp_vsi(vsi))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:2806:		trace_i40e_napi_poll(napi, q_vector, budget, budget_per_ring, rx_cleaned,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2807-				     tx_cleaned, rx_clean_complete, tx_clean_complete);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2808-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2809-	/* If work not completed, return budget and polling will return */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2810-	if (!clean_complete) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2811-		int cpu_id = smp_processor_id();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2812-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2813-		/* It is possible that the interrupt affinity has changed but,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2814-		 * if the cpu is pegged at 100%, polling will never exit while
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2815-		 * traffic continues and the interrupt will be stuck on this
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2816-		 * cpu.  We check to make sure affinity is correct before we
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2817-		 * continue to poll, otherwise we must stop polling so the
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-2818-		 * interrupt can move to the correct cpu.
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-48-#define i40e_trace(trace_name, args...) I40E_TRACE_NAME(trace_name)(args)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-49-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-50-#define i40e_trace_enabled(trace_name) I40E_TRACE_NAME(trace_name##_enabled)()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-51-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-52-/* Events common to PF and VF. Corresponding versions will be defined
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-53- * for both, named trace_i40e_* and trace_i40evf_*. The i40e_trace()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-54- * macro above will select the right trace point name for the driver
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-55- * being built from shared code.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-56- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-57-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-58-#define NO_DEV "(i40e no_device)"
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-59-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h:60:TRACE_EVENT(i40e_napi_poll,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-61-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-62-	TP_PROTO(struct napi_struct *napi, struct i40e_q_vector *q, int budget,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-63-		 int budget_per_ring, unsigned int rx_cleaned, unsigned int tx_cleaned,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-64-		 bool rx_clean_complete, bool tx_clean_complete),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-65-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-66-	TP_ARGS(napi, q, budget, budget_per_ring, rx_cleaned, tx_cleaned,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-67-		rx_clean_complete, tx_clean_complete),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-68-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-69-	TP_STRUCT__entry(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-70-		__field(int, budget)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-71-		__field(int, budget_per_ring)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-72-		__field(unsigned int, rx_cleaned)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-86-		__entry->rx_cleaned = rx_cleaned;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-87-		__entry->tx_cleaned = tx_cleaned;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-88-		__entry->rx_clean_complete = rx_clean_complete;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-89-		__entry->tx_clean_complete = tx_clean_complete;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-90-		__entry->irq_num = q->irq_num;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-91-		__entry->curr_cpu = smp_processor_id();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-92-		__assign_str(qname);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-93-		__assign_str(dev_name);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-94-		__assign_bitmask(irq_affinity, cpumask_bits(&q->affinity_mask),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-95-				 nr_cpumask_bits);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-96-	),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-97-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h:98:	TP_printk("i40e_napi_poll on dev %s q %s irq %d irq_mask %s curr_cpu %d "
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-99-		  "budget %d bpr %d rx_cleaned %u tx_cleaned %u "
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-100-		  "rx_clean_complete %d tx_clean_complete %d",
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-101-		__get_str(dev_name), __get_str(qname), __entry->irq_num,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-102-		__get_bitmask(irq_affinity), __entry->curr_cpu, __entry->budget,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-103-		__entry->budget_per_ring, __entry->rx_cleaned, __entry->tx_cleaned,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-104-		__entry->rx_clean_complete, __entry->tx_clean_complete)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-105-);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-106-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-107-/* Events related to a vsi & ring */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-108-DECLARE_EVENT_CLASS(
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-109-	i40e_tx_template,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_trace.h-110-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-459-#define i40e_rx_pg_size(_ring) (PAGE_SIZE << i40e_rx_pg_order(_ring))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-460-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-461-bool i40e_alloc_rx_buffers(struct i40e_ring *rxr, u16 cleaned_count);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-462-netdev_tx_t i40e_lan_xmit_frame(struct sk_buff *skb, struct net_device *netdev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-463-u16 i40e_lan_select_queue(struct net_device *netdev, struct sk_buff *skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-464-			  struct net_device *sb_dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-465-void i40e_clean_tx_ring(struct i40e_ring *tx_ring);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-466-void i40e_clean_rx_ring(struct i40e_ring *rx_ring);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-467-int i40e_setup_tx_descriptors(struct i40e_ring *tx_ring);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-468-int i40e_setup_rx_descriptors(struct i40e_ring *rx_ring);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-469-void i40e_free_tx_resources(struct i40e_ring *tx_ring);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-470-void i40e_free_rx_resources(struct i40e_ring *rx_ring);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h:471:int i40e_napi_poll(struct napi_struct *napi, int budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-472-void i40e_force_wb(struct i40e_vsi *vsi, struct i40e_q_vector *q_vector);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-473-u32 i40e_get_tx_pending(struct i40e_ring *ring, bool in_sw);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-474-void i40e_detect_recover_hung(struct i40e_pf *pf);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-475-int __i40e_maybe_stop_tx(struct i40e_ring *tx_ring, int size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-476-bool __i40e_chk_linearize(struct sk_buff *skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-477-int i40e_xdp_xmit(struct net_device *dev, int n, struct xdp_frame **frames,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-478-		  u32 flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-479-bool i40e_is_non_eop(struct i40e_ring *rx_ring,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-480-		     union i40e_rx_desc *rx_desc);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-481-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-482-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.h-483- * i40e_get_head - Retrieve head from head writeback
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4075-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4076- * i40e_msix_clean_rings - MSIX mode Interrupt Handler
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4077- * @irq: interrupt number
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4078- * @data: pointer to a q_vector
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4079- **/
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4080-static irqreturn_t i40e_msix_clean_rings(int irq, void *data)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4081-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4082-	struct i40e_q_vector *q_vector = data;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4083-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4084-	if (!q_vector->tx.ring && !q_vector->rx.ring)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4085-		return IRQ_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4086-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c:4087:	napi_schedule_irqoff(&q_vector->napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4088-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4089-	return IRQ_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4090-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4091-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4092-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4093- * i40e_irq_affinity_notify - Callback for affinity changes
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4094- * @notify: context as to what irq was changed
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4095- * @mask: the new affinity mask
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4096- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4097- * This is a callback function used by the irq_set_affinity_notifier function
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4098- * so that we may register to receive changes to the irq affinity masks.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4099- **/
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4310-		dev_dbg(&pf->pdev->dev, "cleared PE_CRITERR\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4311-		set_bit(__I40E_CORE_RESET_REQUESTED, pf->state);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4312-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4313-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4314-	/* only q0 is used in MSI/Legacy mode, and none are used in MSIX */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4315-	if (icr0 & I40E_PFINT_ICR0_QUEUE_0_MASK) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4316-		struct i40e_vsi *vsi = i40e_pf_get_main_vsi(pf);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4317-		struct i40e_q_vector *q_vector = vsi->q_vectors[0];
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4318-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4319-		/* We do not have a way to disarm Queue causes while leaving
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4320-		 * interrupt enabled for all other causes, ideally
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4321-		 * interrupt should be disabled while we are in NAPI but
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c:4322:		 * this is not a performance path and napi_schedule()
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4323-		 * can deal with rescheduling.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4324-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c-4325-		if (!test_bit(__I40E_DOWN, pf->state))
+--- ixgbe ---
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-863-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-864-	/* setup affinity mask and node */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-865-	if (cpu != -1)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-866-		cpumask_set_cpu(cpu, &q_vector->affinity_mask);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-867-	q_vector->numa_node = node;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-868-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-869-#ifdef CONFIG_IXGBE_DCA
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-870-	/* initialize CPU for DCA */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-871-	q_vector->cpu = -1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-872-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-873-#endif
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-874-	/* initialize NAPI */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c:875:	netif_napi_add(adapter->netdev, &q_vector->napi, ixgbe_poll);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-876-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-877-	/* tie q_vector and adapter together */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-878-	adapter->q_vector[v_idx] = q_vector;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-879-	q_vector->adapter = adapter;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-880-	q_vector->v_idx = v_idx;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-881-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-882-	/* initialize work limits */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-883-	q_vector->tx.work_limit = adapter->tx_work_limit;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-884-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-885-	/* Initialize setting for adaptive ITR */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-886-	q_vector->tx.itr = IXGBE_ITR_ADAPTIVE_MAX_USECS |
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_lib.c-887-			   IXGBE_ITR_ADAPTIVE_LATENCY;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3553-		ixgbe_irq_enable(adapter, false, false);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3554-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3555-	return IRQ_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3556-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3557-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3558-static irqreturn_t ixgbe_msix_clean_rings(int irq, void *data)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3559-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3560-	struct ixgbe_q_vector *q_vector = data;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3561-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3562-	/* EIAM disabled interrupts (on this vector) for us */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3563-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3564-	if (q_vector->rx.ring || q_vector->tx.ring)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:3565:		napi_schedule_irqoff(&q_vector->napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3566-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3567-	return IRQ_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3568-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3569-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3570-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3571- * ixgbe_poll - NAPI Rx polling callback
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3572- * @napi: structure for representing this polling device
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3573- * @budget: how many packets driver is allowed to clean
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3574- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3575- * This function is used for legacy and MSI, NAPI mode
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3576- **/
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3577-int ixgbe_poll(struct napi_struct *napi, int budget)
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3763-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3764-		ixgbe_check_overtemp_event(adapter, eicr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3765-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3766-	default:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3767-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3768-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3769-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3770-	ixgbe_check_fan_failure(adapter, eicr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3771-	if (unlikely(eicr & IXGBE_EICR_TIMESYNC))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3772-		ixgbe_ptp_check_pps_event(adapter);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3773-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3774-	/* would disable interrupts here but EIAM disabled it */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:3775:	napi_schedule_irqoff(&q_vector->napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3776-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3777-	/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3778-	 * re-enable link(maybe) and non-queue interrupts, no flush.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3779-	 * ixgbe_poll will re-enable the queue interrupts
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3780-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3781-	if (!test_bit(__IXGBE_DOWN, &adapter->state))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3782-		ixgbe_irq_enable(adapter, false, false);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3783-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3784-	return IRQ_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3785-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3786-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-3787-/**
+--- ice ---
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-499- * @irq: interrupt number
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-500- * @data: pointer to a q_vector
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-501- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-502-static irqreturn_t ice_msix_clean_rings(int __always_unused irq, void *data)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-503-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-504-	struct ice_q_vector *q_vector = (struct ice_q_vector *)data;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-505-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-506-	if (!q_vector->tx.tx_ring && !q_vector->rx.rx_ring)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-507-		return IRQ_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-508-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-509-	q_vector->total_events++;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-510-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c:511:	napi_schedule(&q_vector->napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-512-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-513-	return IRQ_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-514-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-515-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-516-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-517- * ice_vsi_alloc_stat_arrays - Allocate statistics arrays
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-518- * @vsi: VSI pointer
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-519- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-520-static int ice_vsi_alloc_stat_arrays(struct ice_vsi *vsi)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-521-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-522-	struct ice_vsi_stats *vsi_stat;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-523-	struct ice_pf *pf = vsi->back;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2842- * This function is only called in the driver's load path. Registering the NAPI
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2843- * handler is done in ice_vsi_alloc_q_vector() for all other cases (i.e. resume,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2844- * reset/rebuild, etc.)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2845- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2846-void ice_napi_add(struct ice_vsi *vsi)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2847-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2848-	int v_idx;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2849-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2850-	if (!vsi->netdev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2851-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2852-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2853-	ice_for_each_q_vector(vsi, v_idx)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c:2854:		netif_napi_add_config(vsi->netdev,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2855-				      &vsi->q_vectors[v_idx]->napi,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c:2856:				      ice_napi_poll,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2857-				      v_idx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2858-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2859-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2860-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2861- * ice_vsi_release - Delete a VSI and free its resources
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2862- * @vsi: the VSI being removed
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2863- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2864- * Returns 0 on success or < 0 on error
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2865- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2866-int ice_vsi_release(struct ice_vsi *vsi)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2867-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_lib.c-2868-	struct ice_pf *pf;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-146-		goto err_free_q_vector;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-147-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-148-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-149-skip_alloc:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-150-	q_vector->reg_idx = q_vector->irq.index;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-151-	q_vector->vf_reg_idx = q_vector->irq.index;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-152-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-153-	/* This will not be called in the driver load path because the netdev
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-154-	 * will not be created yet. All other cases with register the NAPI
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-155-	 * handler here (i.e. resume, reset/rebuild, etc.)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-156-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-157-	if (vsi->netdev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c:158:		netif_napi_add_config(vsi->netdev, &q_vector->napi,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c:159:				      ice_napi_poll, v_idx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-160-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-161-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-162-	/* tie q_vector and VSI together */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-163-	vsi->q_vectors[v_idx] = q_vector;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-164-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-165-	return 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-166-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-167-err_free_q_vector:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-168-	kfree(q_vector);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-169-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-170-	return err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_base.c-171-}
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2903-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2904-	for (i = 0; i < vsi->tc_cfg.numtc; i++)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2905-		max_txqs[i] = vsi->num_txq;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2906-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2907-	/* change number of XDP Tx queues to 0 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2908-	vsi->num_xdp_txq = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2909-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2910-	return ice_cfg_vsi_lan(vsi->port_info, vsi->idx, vsi->tc_cfg.ena_tc,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2911-			       max_txqs);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2912-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2913-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2914-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c:2915: * ice_vsi_rx_napi_schedule - Schedule napi on RX queues from VSI
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2916- * @vsi: VSI to schedule napi on
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2917- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c:2918:static void ice_vsi_rx_napi_schedule(struct ice_vsi *vsi)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2919-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2920-	int i;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2921-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2922-	ice_for_each_rxq(vsi, i) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2923-		struct ice_rx_ring *rx_ring = vsi->rx_rings[i];
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2924-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2925-		if (READ_ONCE(rx_ring->xsk_pool))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c:2926:			napi_schedule(&rx_ring->q_vector->napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2927-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2928-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2929-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2930-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2931- * ice_vsi_determine_xdp_res - figure out how many Tx qs can XDP have
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2932- * @vsi: VSI to determine the count of XDP Tx qs
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2933- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2934- * returns 0 if Tx qs count is higher than at least half of CPU count,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2935- * -ENOMEM otherwise
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2936- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2937-int ice_vsi_determine_xdp_res(struct ice_vsi *vsi)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-2938-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3020-	} else if (ice_is_xdp_ena_vsi(vsi) && !prog) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3021-		xdp_features_clear_redirect_target(vsi->netdev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3022-		xdp_ring_err = ice_destroy_xdp_rings(vsi, ICE_XDP_CFG_FULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3023-		if (xdp_ring_err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3024-			NL_SET_ERR_MSG_MOD(extack, "Freeing XDP Tx resources failed");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3025-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3026-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3027-resume_if:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3028-	if (if_running)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3029-		ret = ice_up(vsi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3030-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3031-	if (!ret && prog)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c:3032:		ice_vsi_rx_napi_schedule(vsi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3033-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3034-	return (ret || xdp_ring_err) ? -ENOMEM : 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3035-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3036-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3037-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3038- * ice_xdp_safe_mode - XDP handler for safe mode
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3039- * @dev: netdevice
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3040- * @xdp: XDP command
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3041- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3042-static int ice_xdp_safe_mode(struct net_device __always_unused *dev,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3043-			     struct netdev_bpf *xdp)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c-3044-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1246-	 * specifying ICE_ITR_NONE, which will vary in adaptive (AIM) mode and
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1247-	 * be static in non-adaptive mode (user configured)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1248-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1249-	wr32(&vsi->back->hw, GLINT_DYN_CTL(q_vector->reg_idx),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1250-	     FIELD_PREP(GLINT_DYN_CTL_ITR_INDX_M, ICE_ITR_NONE) |
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1251-	     FIELD_PREP(GLINT_DYN_CTL_INTENA_MSK_M, 1) |
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1252-	     FIELD_PREP(GLINT_DYN_CTL_WB_ON_ITR_M, 1));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1253-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1254-	q_vector->wb_on_itr = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1255-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1256-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1257-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:1258: * ice_napi_poll - NAPI polling Rx/Tx cleanup routine
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1259- * @napi: napi struct with our devices info in it
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1260- * @budget: amount of work driver is allowed to do this pass, in packets
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1261- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1262- * This function will clean all queues associated with a q_vector.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1263- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1264- * Returns the amount of work done
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1265- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:1266:int ice_napi_poll(struct napi_struct *napi, int budget)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1267-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1268-	struct ice_q_vector *q_vector =
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1269-				container_of(napi, struct ice_q_vector, napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1270-	struct ice_tx_ring *tx_ring;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1271-	struct ice_rx_ring *rx_ring;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1272-	bool clean_complete = true;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1273-	int budget_per_ring;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1274-	int work_done = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1275-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1276-	/* Since the actual Tx work is minimal, we can give the Tx a larger
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1277-	 * budget and be more aggressive about cleaning up the Tx descriptors.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-1278-	 */
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.h-455-bool ice_alloc_rx_bufs(struct ice_rx_ring *rxr, unsigned int cleaned_count);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.h-456-netdev_tx_t ice_start_xmit(struct sk_buff *skb, struct net_device *netdev);
+--- igb ---
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1188-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1189-		new_q_vector = kzalloc(size, GFP_KERNEL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1190-		if (new_q_vector)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1191-			kfree_rcu(q_vector, rcu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1192-		q_vector = new_q_vector;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1193-	} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1194-		memset(q_vector, 0, size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1195-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1196-	if (!q_vector)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1197-		return -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1198-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1199-	/* initialize NAPI */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:1200:	netif_napi_add_config(adapter->netdev, &q_vector->napi, igb_poll,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1201-			      v_idx);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1202-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1203-	/* tie q_vector and adapter together */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1204-	adapter->q_vector[v_idx] = q_vector;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1205-	q_vector->adapter = adapter;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1206-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1207-	/* initialize work limits */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1208-	q_vector->tx.work_limit = adapter->tx_work_limit;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1209-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1210-	/* initialize ITR configuration */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1211-	q_vector->itr_register = adapter->io_addr + E1000_EITR(0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-1212-	q_vector->itr_val = IGB_START_ITR;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7148-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7149-	writel(itr_val, q_vector->itr_register);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7150-	q_vector->set_itr = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7151-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7152-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7153-static irqreturn_t igb_msix_ring(int irq, void *data)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7154-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7155-	struct igb_q_vector *q_vector = data;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7156-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7157-	/* Write the ITR value calculated from the previous interrupt. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7158-	igb_write_itr(q_vector);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7159-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:7160:	napi_schedule(&q_vector->napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7161-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7162-	return IRQ_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7163-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7164-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7165-#ifdef CONFIG_IGB_DCA
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7166-static void igb_update_tx_dca(struct igb_adapter *adapter,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7167-			      struct igb_ring *tx_ring,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7168-			      int cpu)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7169-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7170-	struct e1000_hw *hw = &adapter->hw;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7171-	u32 txctrl = dca3_get_tag(tx_ring->dev, cpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-7172-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8189-		adapter->stats.doosync++;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8190-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8191-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8192-	if (icr & (E1000_ICR_RXSEQ | E1000_ICR_LSC)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8193-		hw->mac.get_link_status = 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8194-		if (!test_bit(__IGB_DOWN, &adapter->state))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8195-			mod_timer(&adapter->watchdog_timer, jiffies + 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8196-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8197-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8198-	if (icr & E1000_ICR_TS)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8199-		igb_tsync_interrupt(adapter);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8200-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:8201:	napi_schedule(&q_vector->napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8202-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8203-	return IRQ_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8204-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8205-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8206-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8207- *  igb_intr - Legacy Interrupt Handler
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8208- *  @irq: interrupt number
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8209- *  @data: pointer to a network interface device structure
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8210- **/
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8211-static irqreturn_t igb_intr(int irq, void *data)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8212-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8213-	struct igb_adapter *adapter = data;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8235-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8236-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8237-	if (icr & (E1000_ICR_RXSEQ | E1000_ICR_LSC)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8238-		hw->mac.get_link_status = 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8239-		/* guard against interrupt when we're going down */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8240-		if (!test_bit(__IGB_DOWN, &adapter->state))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8241-			mod_timer(&adapter->watchdog_timer, jiffies + 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8242-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8243-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8244-	if (icr & E1000_ICR_TS)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8245-		igb_tsync_interrupt(adapter);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8246-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:8247:	napi_schedule(&q_vector->napi);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8248-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8249-	return IRQ_HANDLED;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8250-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8251-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8252-static void igb_ring_irq_enable(struct igb_q_vector *q_vector)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8253-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8254-	struct igb_adapter *adapter = q_vector->adapter;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8255-	struct e1000_hw *hw = &adapter->hw;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8256-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8257-	if ((q_vector->rx.ring && (adapter->rx_itr_setting & 3)) ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8258-	    (!q_vector->rx.ring && (adapter->tx_itr_setting & 3))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8259-		if ((adapter->num_q_vectors == 1) && !adapter->vf_data)
+
+===== 5. NAPI SCHEDULING AND EXECUTION CONTEXT =====
+7683-	list_del_rcu(&napi->dev_list);
+7684-	napi_free_frags(napi);
+7685-
+7686-	gro_cleanup(&napi->gro);
+7687-
+7688-	if (napi->thread) {
+7689-		kthread_stop(napi->thread);
+7690-		napi->thread = NULL;
+7691-	}
+7692-}
+7693-EXPORT_SYMBOL(__netif_napi_del_locked);
+7694-
+7695:static int __napi_poll(struct napi_struct *n, bool *repoll)
+7696-{
+7697-	int work, weight;
+7698-
+7699-	weight = n->weight;
+7700-
+7701-	/* This NAPI_STATE_SCHED test is for avoiding a race
+7702-	 * with netpoll's poll_napi().  Only the entity which
+7703-	 * obtains the lock and sees NAPI_STATE_SCHED set will
+7704-	 * actually make the ->poll() call.  Therefore we avoid
+7705-	 * accidentally calling ->poll() when NAPI is not scheduled.
+7706-	 */
+7707-	work = 0;
+7708-	if (napi_is_scheduled(n)) {
+7709-		work = n->poll(n, weight);
+7710-		trace_napi_poll(n, work, weight);
+7711-
+7712-		xdp_do_check_flushed(n);
+7713-	}
+7714-
+7715-	if (unlikely(work > weight))
+7716-		netdev_err_once(n->dev, "NAPI poll function %pS returned %d, exceeding its budget of %d.\n",
+7717-				n->poll, work, weight);
+7718-
+7719-	if (likely(work < weight))
+7720-		return work;
+7721-
+7722-	/* Drivers must not modify the NAPI state if they
+7723-	 * consume the entire weight.  In such cases this code
+7724-	 * still "owns" the NAPI instance and therefore can
+7725-	 * move the instance around on the list at-will.
+7726-	 */
+7727-	if (unlikely(napi_disable_pending(n))) {
+7728-		napi_complete(n);
+7729-		return work;
+7730-	}
+7731-
+7732-	/* The NAPI context has more processing work, but busy-polling
+7733-	 * is preferred. Exit early.
+7734-	 */
+7735-	if (napi_prefer_busy_poll(n)) {
+7736-		if (napi_complete_done(n, work)) {
+7737-			/* If timeout is not set, we need to make sure
+7738-			 * that the NAPI is re-scheduled.
+7739-			 */
+7740-			napi_schedule(n);
+7741-		}
+7742-		return work;
+7743-	}
+7744-
+7745-	/* Flush too old packets. If HZ < 1000, flush all packets */
+7746-	gro_flush_normal(&n->gro, HZ >= 1000);
+7747-
+7748-	/* Some drivers may have called napi_schedule
+7749-	 * prior to exhausting their budget.
+7750-	 */
+7751-	if (unlikely(!list_empty(&n->poll_list))) {
+7752-		pr_warn_once("%s: Budget exhausted after napi rescheduled\n",
+7753-			     n->dev ? n->dev->name : "backlog");
+7754-		return work;
+7755-	}
+7756-
+7757-	*repoll = true;
+7758-
+7759-	return work;
+7760-}
+7761-
+7762-static int napi_poll(struct napi_struct *n, struct list_head *repoll)
+7763-{
+7764-	bool do_repoll = false;
+7765-	void *have;
+--
+7878-			want_busy_poll = false;
+7879-
+7880-		if (want_busy_poll != in_busy_poll)
+7881-			assign_bit(NAPI_STATE_IN_BUSY_POLL, &napi->state,
+7882-				   want_busy_poll);
+7883-
+7884-		napi_threaded_poll_loop(napi, want_busy_poll ? &last_qs : NULL);
+7885-	}
+7886-
+7887-	return 0;
+7888-}
+7889-
+7890:static __latent_entropy void net_rx_action(void)
+7891-{
+7892-	struct softnet_data *sd = this_cpu_ptr(&softnet_data);
+7893-	unsigned long time_limit = jiffies +
+7894-		usecs_to_jiffies(READ_ONCE(net_hotdata.netdev_budget_usecs));
+7895-	struct bpf_net_context __bpf_net_ctx, *bpf_net_ctx;
+7896-	int budget = READ_ONCE(net_hotdata.netdev_budget);
+7897-	LIST_HEAD(list);
+7898-	LIST_HEAD(repoll);
+7899-
+7900-	bpf_net_ctx = bpf_net_ctx_set(&__bpf_net_ctx);
+7901-start:
+7902-	sd->in_net_rx_action = true;
+7903-	local_irq_disable();
+7904-	list_splice_init(&sd->poll_list, &list);
+7905-	local_irq_enable();
+7906-
+7907-	for (;;) {
+7908-		struct napi_struct *n;
+7909-
+7910-		skb_defer_free_flush();
+7911-
+7912-		if (list_empty(&list)) {
+7913-			if (list_empty(&repoll)) {
+7914-				sd->in_net_rx_action = false;
+7915-				barrier();
+7916-				/* We need to check if ____napi_schedule()
+7917-				 * had refilled poll_list while
+7918-				 * sd->in_net_rx_action was true.
+7919-				 */
+7920-				if (!list_empty(&sd->poll_list))
+7921-					goto start;
+7922-				if (!sd_has_rps_ipi_waiting(sd))
+7923-					goto end;
+7924-			}
+7925-			break;
+7926-		}
+7927-
+7928-		n = list_first_entry(&list, struct napi_struct, poll_list);
+7929-		budget -= napi_poll(n, &repoll);
+7930-
+7931-		/* If softirq window is exhausted then punt.
+7932-		 * Allow this to run for 2 jiffies since which will allow
+7933-		 * an average latency of 1.5/HZ.
+7934-		 */
+7935-		if (unlikely(budget <= 0 ||
+7936-			     time_after_eq(jiffies, time_limit))) {
+7937-			/* Pairs with READ_ONCE() in softnet_seq_show() */
+7938-			WRITE_ONCE(sd->time_squeeze, sd->time_squeeze + 1);
+7939-			break;
+7940-		}
+7941-	}
+7942-
+7943-	local_irq_disable();
+7944-
+7945-	list_splice_tail_init(&sd->poll_list, &list);
+7946-	list_splice_tail(&repoll, &list);
+7947-	list_splice(&list, &sd->poll_list);
+7948-	if (!list_empty(&sd->poll_list))
+7949-		__raise_softirq_irqoff(NET_RX_SOFTIRQ);
+7950-	else
+7951-		sd->in_net_rx_action = false;
+7952-
+7953-	net_rps_action_and_irq_enable(sd);
+7954-end:
+7955-	bpf_net_ctx_clear(bpf_net_ctx);
+7956-}
+7957-
+7958-struct netdev_adjacent {
+7959-	struct net_device *dev;
+7960-	netdevice_tracker dev_tracker;
+
+===== 6. HARDIRQ DEFERRED SKB RELEASE =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3430-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3431-	if (test_and_clear_bit(__QUEUE_STATE_DRV_XOFF, &dev_queue->state)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3432-		struct Qdisc *q;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3433-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3434-		rcu_read_lock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3435-		q = rcu_dereference(dev_queue->qdisc);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3436-		__netif_schedule(q);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3437-		rcu_read_unlock();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3438-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3439-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3440-EXPORT_SYMBOL(netif_tx_wake_queue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3441-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:3442:void dev_kfree_skb_irq_reason(struct sk_buff *skb, enum skb_drop_reason reason)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3443-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3444-	unsigned long flags;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3445-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3446-	if (unlikely(!skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3447-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3448-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3449-	if (likely(refcount_read(&skb->users) == 1)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3450-		smp_rmb();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3451-		refcount_set(&skb->users, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3452-	} else if (likely(!refcount_dec_and_test(&skb->users))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3453-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3454-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3455-	get_kfree_skb_cb(skb)->reason = reason;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3456-	local_irq_save(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3457-	skb->next = __this_cpu_read(softnet_data.completion_queue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3458-	__this_cpu_write(softnet_data.completion_queue, skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3459-	raise_softirq_irqoff(NET_TX_SOFTIRQ);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3460-	local_irq_restore(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3461-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3462-EXPORT_SYMBOL(dev_kfree_skb_irq_reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3463-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:3464:void dev_kfree_skb_any_reason(struct sk_buff *skb, enum skb_drop_reason reason)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3465-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3466-	if (in_hardirq() || irqs_disabled())
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3467-		dev_kfree_skb_irq_reason(skb, reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3468-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3469-		kfree_skb_reason(skb, reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3470-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3471-EXPORT_SYMBOL(dev_kfree_skb_any_reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3472-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3473-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3474-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3475- * netif_device_detach - mark device as removed
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3476- * @dev: network device
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3477- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3478- * Mark device as removed from system and therefore no longer available.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3479- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3480-void netif_device_detach(struct net_device *dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3481-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3482-	if (test_and_clear_bit(__LINK_STATE_PRESENT, &dev->state) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3483-	    netif_running(dev)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3484-		netif_tx_stop_all_queues(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3485-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3486-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3487-EXPORT_SYMBOL(netif_device_detach);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3488-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3489-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3490- * netif_device_attach - mark device as attached
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3491- * @dev: network device
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3492- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3493- * Mark device as attached from system and restart if needed.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3494- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3495-void netif_device_attach(struct net_device *dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3496-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3497-	if (!test_and_set_bit(__LINK_STATE_PRESENT, &dev->state) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3498-	    netif_running(dev)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3499-		netif_tx_wake_all_queues(dev);
+
+===== 7. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
