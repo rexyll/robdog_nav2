@@ -162,6 +162,7 @@ private:
   ResetPhase phase_{ResetPhase::Uninitialized};
   EstimatorMode mode_{EstimatorMode::Output30};
   bool output_enabled_{false};
+  std::string last_initialization_evidence_window_id_;
 };
 
 }  // namespace robodog_localization
