@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.351
+- 文档版本：v0.3.352
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,17 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## ROS 2 定位适配器在用户 Jazzy VM 构建与 launch 启动通过（2026-11-29 / v0.3.352）
+
+- 用户在 Ubuntu 24.04 / ROS 2 Jazzy VM 使用隔离目录 `/tmp/robodog_nav2_build`，权限检查通过：`/tmp` 为标准 1777 sticky directory，构建目录由普通用户 `earl` 拥有，写入测试通过；无需 sudo。
+- 首次构建命令因 `--log-base` 放在 `build` 子命令之后而被 colcon 参数解析器拒绝；调整为全局参数位于 `colcon` 后、`build` 前后，随后构建成功。该错误与文件权限无关。
+- 用户实际执行：`colcon --log-base "$BUILD_ROOT/log" build --packages-up-to robodog_localization_ros --build-base "$BUILD_ROOT/build" --install-base "$BUILD_ROOT/install"`；结果 `robodog_localization_core` 与 `robodog_localization_ros` 均 Finished，Summary: 2 packages finished。
+- `$BUILD_ROOT/install/setup.bash` 存在且 source 成功；`ros2 pkg prefix robodog_localization_ros` 返回 `/tmp/robodog_nav2_build/install/robodog_localization_ros`。
+- 用户实际运行 `ros2 launch robodog_localization_ros localization_adapter.launch.py`，launch 正常启动并报告 `localization_adapter_node` process started（PID 91195）。这证明当前 VM 的构建、安装空间加载、包发现和 launch 启动链路通过。
+- **尚未验证 lifecycle configure/activate/deactivate/cleanup、diagnostics 内容及 publisher graph。** launch 进程仍需保持运行；下一步在第二个终端重新 source Jazzy 与 `/tmp/robodog_nav2_build/install/setup.bash`（shell 环境变量不跨终端继承），执行 lifecycle 和 diagnostics 验证。预期只发布 DiagnosticArray，不得出现 Odometry、TF 或运动命令 publisher。
+- 该 VM 证据仅覆盖 Jazzy x86 VM 软件构建与节点启动，不代表 Point-LIO backend、真实传感器、Lite3 SDK、ARM64 或真机行为已验证。临时构建位于 /tmp，系统重启或清理后可能消失；不将其作为长期产物。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；不修改固定 Point-LIO upstream pin；不触碰 VM 仓库内未提交文件及 kernel audit 资产。
 
 ## ROS 2 定位适配层第一阶段骨架已建立（2026-11-29 / v0.3.350）
 
