@@ -1,0 +1,213 @@
+===== 1. reuseport_add_sock ALL CALLERS =====
+
+===== 2. TCP CHILD INITIALIZATION COMPLETE =====
+	return true;
+}
+
+static void inet_clone_ulp(const struct request_sock *req, struct sock *newsk,
+			   const gfp_t priority)
+{
+	struct inet_connection_sock *icsk = inet_csk(newsk);
+
+	if (!icsk->icsk_ulp_ops)
+		return;
+
+	icsk->icsk_ulp_ops->clone(req, newsk, priority);
+}
+
+/**
+ *	inet_csk_clone_lock - clone an inet socket, and lock its clone
+ *	@sk: the socket to clone
+ *	@req: request_sock
+ *	@priority: for allocation (%GFP_KERNEL, %GFP_ATOMIC, etc)
+ *
+ *	Caller must unlock socket even in error path (bh_unlock_sock(newsk))
+ */
+struct sock *inet_csk_clone_lock(const struct sock *sk,
+				 const struct request_sock *req,
+				 const gfp_t priority)
+{
+	struct sock *newsk = sk_clone_lock(sk, priority);
+	struct inet_connection_sock *newicsk;
+	const struct inet_request_sock *ireq;
+	struct inet_sock *newinet;
+
+	if (!newsk)
+		return NULL;
+
+	newicsk = inet_csk(newsk);
+	newinet = inet_sk(newsk);
+	ireq = inet_rsk(req);
+
+	newicsk->icsk_bind_hash = NULL;
+	newicsk->icsk_bind2_hash = NULL;
+
+	newinet->inet_dport = ireq->ir_rmt_port;
+	newinet->inet_num = ireq->ir_num;
+	newinet->inet_sport = htons(ireq->ir_num);
+
+	newsk->sk_bound_dev_if = ireq->ir_iif;
+
+	newsk->sk_daddr = ireq->ir_rmt_addr;
+	newsk->sk_rcv_saddr = ireq->ir_loc_addr;
+	newinet->inet_saddr = ireq->ir_loc_addr;
+
+#if IS_ENABLED(CONFIG_IPV6)
+	newsk->sk_v6_daddr = ireq->ir_v6_rmt_addr;
+	newsk->sk_v6_rcv_saddr = ireq->ir_v6_loc_addr;
+#endif
+
+	/* listeners have SOCK_RCU_FREE, not the children */
+	sock_reset_flag(newsk, SOCK_RCU_FREE);
+
+	inet_sk(newsk)->mc_list = NULL;
+
+	newsk->sk_mark = inet_rsk(req)->ir_mark;
+	atomic64_set(&newsk->sk_cookie,
+		     atomic64_read(&inet_rsk(req)->ir_cookie));
+
+	newicsk->icsk_retransmits = 0;
+	newicsk->icsk_backoff	  = 0;
+	newicsk->icsk_probes_out  = 0;
+	newicsk->icsk_probes_tstamp = 0;
+
+	/* Deinitialize accept_queue to trap illegal accesses. */
+	memset(&newicsk->icsk_accept_queue, 0,
+	       sizeof(newicsk->icsk_accept_queue));
+
+	inet_sk_set_state(newsk, TCP_SYN_RECV);
+
+	inet_clone_ulp(req, newsk, priority);
+
+	security_inet_csk_clone(newsk, req);
+
+	return newsk;
+}
+
+/*
+ * At this point, there should be no process reference to this
+ * socket, and thus no user references at all.  Therefore we
+ * can assume the socket waitqueue is inactive and nobody will
+ * try to jump onto it.
+ */
+void inet_csk_destroy_sock(struct sock *sk)
+{
+	WARN_ON(sk->sk_state != TCP_CLOSE);
+	WARN_ON(!sock_flag(sk, SOCK_DEAD));
+
+	/* It cannot be in hash table! */
+	WARN_ON(!sk_unhashed(sk));
+
+	/* If it has not 0 inet_sk(sk)->inet_num, it must be bound */
+	WARN_ON(inet_sk(sk)->inet_num && !inet_csk(sk)->icsk_bind_hash);
+
+	sk->sk_prot->destroy(sk);
+
+	sk_stream_kill_queues(sk);
+
+	xfrm_sk_free_policy(sk);
+
+	tcp_orphan_count_dec();
+
+	sock_put(sk);
+}
+EXPORT_SYMBOL(inet_csk_destroy_sock);
+
+void inet_csk_prepare_for_destroy_sock(struct sock *sk)
+{
+	/* The below has to be done to allow calling inet_csk_destroy_sock */
+	sock_set_flag(sk, SOCK_DEAD);
+
+===== 3. TCP CHILD DESTRUCTION CALLERS =====
+
+===== 4. SOCK DIAG DESTROY GROUP DEFINITIONS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-22-	SK_MEMINFO_OPTMEM,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-23-	SK_MEMINFO_BACKLOG,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-24-	SK_MEMINFO_DROPS,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-25-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-26-	SK_MEMINFO_VARS,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-27-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-28-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-29-enum sknetlink_groups {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h:30:	SKNLGRP_NONE,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h:31:	SKNLGRP_INET_TCP_DESTROY,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h:32:	SKNLGRP_INET_UDP_DESTROY,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h:33:	SKNLGRP_INET6_TCP_DESTROY,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h:34:	SKNLGRP_INET6_UDP_DESTROY,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h:35:	__SKNLGRP_MAX,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-36-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h:37:#define SKNLGRP_MAX	(__SKNLGRP_MAX - 1)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-38-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-39-enum {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-40-	SK_DIAG_BPF_STORAGE_REQ_NONE,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-41-	SK_DIAG_BPF_STORAGE_REQ_MAP_FD,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-42-	__SK_DIAG_BPF_STORAGE_REQ_MAX,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-43-};
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-44-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-45-#define SK_DIAG_BPF_STORAGE_REQ_MAX	(__SK_DIAG_BPF_STORAGE_REQ_MAX - 1)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-46-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-47-enum {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-48-	SK_DIAG_BPF_STORAGE_REP_NONE,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/uapi/linux/sock_diag.h-49-	SK_DIAG_BPF_STORAGE,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-47-int sock_diag_check_cookie(struct sock *sk, const __u32 *cookie);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-48-void sock_diag_save_cookie(struct sock *sk, __u32 *cookie);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-49-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-50-int sock_diag_put_meminfo(struct sock *sk, struct sk_buff *skb, int attr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-51-int sock_diag_put_filterinfo(bool may_report_filterinfo, struct sock *sk,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-52-			     struct sk_buff *skb, int attrtype);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-53-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-54-static inline
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h:55:enum sknetlink_groups sock_diag_destroy_group(const struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-56-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-57-	switch (sk->sk_family) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-58-	case AF_INET:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-59-		if (sk->sk_type == SOCK_RAW)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h:60:			return SKNLGRP_NONE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-61-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-62-		switch (sk->sk_protocol) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-63-		case IPPROTO_TCP:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h:64:			return SKNLGRP_INET_TCP_DESTROY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-65-		case IPPROTO_UDP:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h:66:			return SKNLGRP_INET_UDP_DESTROY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-67-		default:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h:68:			return SKNLGRP_NONE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-69-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-70-	case AF_INET6:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-71-		if (sk->sk_type == SOCK_RAW)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h:72:			return SKNLGRP_NONE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-73-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-74-		switch (sk->sk_protocol) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-75-		case IPPROTO_TCP:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h:76:			return SKNLGRP_INET6_TCP_DESTROY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-77-		case IPPROTO_UDP:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h:78:			return SKNLGRP_INET6_UDP_DESTROY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-79-		default:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h:80:			return SKNLGRP_NONE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-81-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-82-	default:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h:83:		return SKNLGRP_NONE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-84-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-85-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-86-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-87-static inline
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-88-bool sock_diag_has_destroy_listeners(const struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-89-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-90-	const struct net *n = sock_net(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h:91:	const enum sknetlink_groups group = sock_diag_destroy_group(sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-92-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h:93:	return group != SKNLGRP_NONE && n->diag_nlsk &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-94-		netlink_has_listeners(n->diag_nlsk, group);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-95-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-96-void sock_diag_broadcast_destroy(struct sock *sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-97-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-98-int sock_diag_destroy(struct sock *sk, int err);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/include/linux/sock_diag.h-99-#endif
+
+===== 5. SOCK DIAG LISTENER CONDITION =====
+
+===== 6. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
