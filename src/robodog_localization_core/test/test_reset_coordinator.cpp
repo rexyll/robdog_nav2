@@ -59,8 +59,11 @@ struct FakeBackend final : ResetBackend
     const std::vector<double> & covariance, std::uint64_t epoch) override
   {
     readback_called = true;
+    // Simulate a backend that reports success but returns one corrupted field.
+    if (mismatch_state && !actual_state.empty()) actual_state[0] += 1.0;
+    if (mismatch_covariance && !actual_covariance.empty()) actual_covariance[0] += 1.0;
+    if (mismatch_epoch) ++actual_epoch;
     return fail_at != "readback" &&
-      !mismatch_state && !mismatch_covariance && !mismatch_epoch &&
       actual_mode == mode && actual_state == state &&
       actual_covariance == covariance && actual_epoch == epoch;
   }
