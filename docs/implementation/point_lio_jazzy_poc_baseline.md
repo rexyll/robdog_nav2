@@ -206,3 +206,67 @@ P2 目标：使用 Point-LIO 固定 ROS 2 Jazzy port，对 UrbanLoco 香港序�
 - [ ] 安装至 Lite3 后进行受控运动 POC 和真值评测。
 
 **阶段判断：** 已达到固定来源、可复现 x86_64 软件构建和 P2 工具验证基线；未达到实际 UrbanLoco bag 回放、Orin ARM64、MID-360 时间链或 Lite3 四足实机定位验收。
+
+
+## 9. 构建与轨迹采集脚本只读审计（2026-11-29）
+
+本节为源码静态审计，不表示在用户 VM 或目标设备上运行过这些脚本。
+
+### 9.1 `prepare_point_lio_intel_ros2.sh`
+
+已确认行为：
+- 默认 workspace 为 `$HOME/robodog_nav2_ws`，可由第一个参数覆盖；创建 `WORKSPACE/src`，在不存在时 clone Point-LIO，并 checkout 固定 upstream commit。
+- 从固定 Intel raw URL 下载 3 个 patch 到 `mktemp` 目录，按顺序 `git am`；将 patch lock 写入 Point-LIO clone 的 `.git`。
+- 不运行 apt/rosdep、不 build、不安装系统依赖、不启动 ROS 节点、不下载数据集、不发运动命令。
+- 对 Point-LIO 现存 checkout 检查精确 HEAD、dirty worktree 和 lock 内容，拒绝 reset/覆盖未知源码。
+
+静态风险/限制：
+- `mkdir -p` 和首次 clone 会创建/写入 workspace；因此它不是纯只读命令。只允许在用户明确指定的隔离 POC workspace 使用。
+- 首次 clone 中断可能留下不完整目录；重试会因缺少有效 `.git` checkout 而 fail closed，需要人工检查，不可自动删除后重试。
+- 上游 branch 名仅用于 clone 初始获取，最终 HEAD 仍校验固定 commit；实际 patch 下载依赖 GitHub raw 可用性，lock 记录来源 commit 与 patch 名称，但未独立保存下载 patch SHA256。
+- Point-LIO 之外的 workspace 内容不做全量审计；脚本不会清理它们。
+
+### 9.2 `build_point_lio_jazzy.sh`
+
+**不是只读/无副作用脚本，不应在用户 VM 上未经授权执行。** 静态可见操作：
+- clone/checkout Livox ROS Driver2 与 Livox SDK2 固定版本；
+- SDK2 source 放在 `${WORKSPACE}_external/Livox-SDK2`，但在该路径存在时会执行 `git checkout --detach <pin>`，没有先检查 dirty worktree；
+- 使用 CMake build SDK2，安装到全局 `/usr/local`，并执行 `ldconfig`；非 root 时调用 `sudo`；
+- 将 Driver2 的 `package_ROS2.xml` 复制覆盖其工作树的 `package.xml`；
+- 执行 `rosdep init`（忽略 init 失败）、`rosdep update`、`apt-get update` 和 `rosdep install`，可能修改系统 apt/rosdep 状态并安装系统依赖；
+- Driver2 的 `./build.sh jazzy` 会进一步构建/安装 ROS packages；脚本随后 source workspace install 并检查 package prefix/executable。
+- SDK2 源码放在整个 colcon workspace 外、并检查 colcon 只发现两个目标 ROS packages，是已修复的 package-discovery 防护。
+
+静态风险/待改进：
+1. SDK2/Driver2 已存在时均缺少一致的 dirty-tree 拒绝策略；尤其 SDK2 checkout 可能切换 HEAD，不能把“有固定 commit 检查”误解为保护了本地修改。
+2. Driver2 的 `package.xml` 是由 `package_ROS2.xml` 覆盖的 tracked file；当前脚本未保存原文件哈希/备份，也未在结束时校验修改范围。
+3. `rosdep init` 使用 `|| true` 会掩盖失败原因；后续 rosdep install 可能才暴露问题。需要区分“已初始化”与“已存在 source list”。
+4. `/usr/local` 安装与系统 apt/rosdep 修改是全局副作用，不适合直接在用户日常 VM 或已有工作空间执行；应改为隔离容器/显式安装前置授权，或提供完整 preflight/dry-run 和 uninstall/manifest。
+5. 缺少构建产物/系统修改 manifest（SDK2 install files、apt packages、rosdep state、source SHA、compiler/CMake versions）；目前 CI job ephemeral 降低了持久污染风险，但不能外推为用户 VM 安全。
+6. 未审计并固定 Driver2 内部 `build.sh` 的全部行为之前，不能承诺该脚本只做当前可见的 colcon build/install。
+
+### 9.3 `record_point_lio_odometry_tum.py`
+
+当前 recorder 只订阅默认 `/aft_mapped_to_init` 的 `nav_msgs/Odometry`，写出 TUM pose 七字段，并计数相邻 duplicate/backward stamps。它没有记录：
+- `header.frame_id` / `child_frame_id`；
+- pose/twist covariance、输入 topic/QoS、ROS time mode、source/session provenance；
+- 零/非法时间戳、非有限 pose、非单位 quaternion、无效 covariance 的拒绝计数；
+- 丢样估计、接收时刻与测量时刻差、bag/source manifest。
+
+订阅使用 RELIABLE QoS；若 Point-LIO publisher 为 BEST_EFFORT，可能 QoS incompatible 而收不到数据。当前 recorder 不应作为正式评估采集器，须先通过发布端 QoS 与 frame/time/covariance 审计并增强 metadata/provenance。输出目录/文件由 `open(..., "w")` 创建或截断，使用前必须由操作者确认目标路径。
+
+### 9.4 当前可声明的 POC 状态
+
+- P1 x86_64 Jazzy 与通用原生 ARM64 Ubuntu 24.04/Jazzy CI build 已通过；不是用户 VM build，也不是 Jetson Orin/JetPack build。
+- UrbanLoco standalone DB3 已做 storage/topic/CDR 诊断，但来源/原始 ROS1 转换链未证实；正式 P2 replay/APE/RPE 仍 blocked。
+- 真实 MID-360 的 CustomMsg per-point time、LiDAR/IMU/PTP 对齐、外参、Orin 资源和 Lite3 运动场景均未验证。
+- 因此当前状态仍是固定来源 + 通用架构 build baseline，不是可部署定位模块。
+
+### 9.5 下一步准入顺序
+
+1. 为 build 脚本增加独立 preflight：检查所有现存 repo 的 origin/HEAD/dirty 状态、目标目录、sudo/全局安装意图、apt/rosdep 状态；默认只报告、不修改。
+2. 将 SDK2 安装前缀改为 workspace-local 或隔离容器优先；若必须 `/usr/local`，要求显式 opt-in 并生成安装 manifest。
+3. 固定 Driver2 的 ROS2 manifest 变更（备份/哈希/patch），避免隐式覆盖；审计上游 `build.sh`。
+4. 增强 TUM recorder 的 QoS 可配置/兼容检测、frame/time/covariance/finite-value 检查和 provenance sidecar。
+5. 先解决 UrbanLoco 数据来源 Gate，再运行 P2 离线回放；之后才计划 Jetson + MID-360 L4 台架。
+
