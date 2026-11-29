@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.369
+- 文档版本：v0.3.370
 - 更新日期：2026-11-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,18 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## 固定 Point-LIO backend 真实证据字段映射审计（2026-11-29 / v0.3.370）
+
+- 已按固定 upstream `hku-mars/Point-LIO@97b0042e397ec71c327966abebff9b4b7e2c154a` 只读核对 `common_lib.h`、`Estimator.cpp`、`laserMapping.cpp`、`IMU_Processing.h/.cpp`、`parameters.cpp` 和 IKFoM `esekfom.hpp`；来源、字段和接口映射详见 [Point-LIO backend evidence mapping](docs/localization/point_lio_backend_evidence_mapping.md)。
+- 已确认同进程 ESEKF 对象有 `get_x/get_P/change_x/change_P`，分别支持 24D input 与 30D output 状态；没有 ROS 外部可直接读取的 epoch/snapshot API，未来 collector/reset facade 必须位于 Point-LIO 同一进程并受统一处理/输出 barrier 保护。
+- 实际 IMU 初始化只有固定 `MAX_INI_COUNT=100` 样本计数，内部累计 mean_acc/mean_gyr；没有公开窗口方差/静止检测/偏置质量报告，`after_imu_init_` 不能解释为质量门通过；mean_gyr 与 init_iter_num 为 private，且审计路径未发现将 mean_gyr 写入 gyro-bias state 的初始化动作。
+- 实际 LiDAR 路径提供 map point-count 条件、measurement update accepted/invalid 与 transient effective correspondence count；`init_map` 不等于收敛，`update_iterated_dyn_share_modified()` 仅执行一次且 true 只代表 measurement callback valid，不是 convergence。没有可直接使用的已验证 estimator convergence/inlier ratio/residual summary。
+- 固定 upstream rosbag reset 路径存在 x/P 不一致：重置 P 但没有调用 active filter `change_x()`；此外 queues/time cursors/map staging/IMU context 的全量 epoch reset 尚未证明。此前 §12.4 的缺陷由本轮源码映射再次确认，必须通过同进程 facade 完整重置并逐项 readback。
+- 重要决策：不将 100-sample IMU flag、map initialized、单次 update success 冒充生产质量证据；不臆造 Point-LIO 不存在的 convergence 字段/阈值。host monotonic receive time、设备身份/session、clock domain、calibration hash 和 evidence sequence 由可信项目 adapter 负责采集/绑定。
+- 当前仍没有用户 VM 的 Point-LIO POC workspace 或真实传感器数据；本轮仅为固定源码静态审计。Intel ROS 2 patch 的实际 executor/thread ownership 仍待只读审查后才能选择 mutex/callback-group 方案。
+- 下一步：审查固定 Intel ROS 2 patch 的 main-loop/executor/publisher lifecycle；随后在 Point-LIO 同进程内建立 runtime facade，先实现 24D/30D x+P+context 原子 reset/readback 与逐阶段故障注入，输出保持关闭。再增加 adapter-side sample counters/monotonic timestamps 和真实 update metrics instrumentation；生产 covariance/calibration/quality thresholds 未获实测批准前不开放 TRACKING/Odometry/TF/Nav2。
+- 本轮只在 `nav` 分支新增文档，不修改 Point-LIO pin，不创建分支、不合并 `main`；保留 VM 未提交资料、kernel audit 资产与既有验证目录。
 
 ## Typed gate 防重放/新鲜度强化：CI + 用户 VM 验证通过（2026-11-29 / v0.3.369）
 
