@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.344
+- 文档版本：v0.3.345
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -2477,6 +2477,21 @@
 - 当前只完成数学推导和静态审计，尚未实现/测试 adapter；仍不发布完整可信 base_link odometry，不接 EKF/Nav2，不启动设备或运动控制。
 - 本轮只读固定 upstream 源码与 ROS 消息/REP 语义；未构建、未运行节点、未改动 VM。仅 nav 分支，不创建新分支、不合并 main。
 
+
+## robodog_localization_core 首个 reset coordinator 实现（2026-11-29 / v0.3.345）
+
+- 新增独立 ROS-independent C++17 工程 `src/robodog_localization_core`，包含 CMake/CTest、package.xml、ResetCoordinator API、实现和 fake-backend 测试。
+- 当前 API 支持 24 DOF input / 30 DOF output 两种状态维度；candidate 校验 state/covariance 尺寸、finite、协方差对称性与保守 LDLᵀ 半正定检查。
+- ResetCoordinator 状态机包含 UNINITIALIZED、RESETTING、WAITING_FOR_INITIALIZATION、TRACKING、FAULTED；reset 先关闭输出，再按 filter state → covariance → context → readback 顺序提交。任何阶段失败进入 FAULTED，不回滚、不自动恢复；只有 initialization quality gate 通过才允许当前 epoch 输出。
+- generation gate 仅允许 TRACKING 状态下的当前 epoch，拒绝旧 epoch。模式切换通过新 candidate 完整 reset，不复用旧 filter state/P。
+- 测试已覆盖 24/30 DOF happy path、输出门控、过期 generation、提交阶段故障注入、重复 reset、初始化 Gate 失败、模式切换、维度/NaN/非对称/负方差/缺少 covariance provenance、FAULTED 禁止重试。
+- **重要边界：本轮只写入 GitHub，未在本地/VM 编译或运行 CTest；不能声称代码已通过编译或测试。** FakeBackend 的 readback 目前只提供成功/失败 seam，尚未验证逐字段/逐元素真实回读；RST-05 并发队列竞争、RST-06 多线程并发调用、RST-09 对真实 IMU/scan/map context 的逐项清空、RST-12 等完整覆盖仍需后续补齐。
+- covariance PSD 检查目前是无外部线代依赖的保守 LDLᵀ 实现，采用固定数值容差且不做 pivoting；后续必须用独立参考实现/随机矩阵测试核验，必要时引入经过审查的数值库。它不是生产 covariance 质量模型，也没有量纲/量级 Gate。
+- 当前 candidate 的标定/初始化资格由显式布尔门控表示，尚未引入逐字段 provenance、设备身份和 calibration hash 结构；生产模式仅允许 ApprovedProfile + 两个 Gate 为 true，但这些标志目前由调用者负责提供，不能视为真实标定验证。
+- Backend 回调在 coordinator mutex 保护期间执行；backend 实现不得重入同一 coordinator。后续可评估 barrier/executor 设计以减少锁持有时间并补充并发测试。
+- 未接入 ROS 2、Point-LIO、robot_localization、传感器 SDK、Gazebo 或 Lite3；未启动节点、未发布 Odometry/TF/运动指令；未修改用户 VM。
+- 下一步先补齐纯逻辑测试：独立 PSD oracle 与边界矩阵、readback mismatch、逐阶段故障/上下文哨兵、并发 reset 与 generation fencing；再在用户 VM 执行 standalone CMake/CTest 验证，确认后才进入 ROS adapter。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；固定 Point-LIO pin 不变。
 
 ## Estimator epoch fresh-state policy 冻结（2026-11-29 / v0.3.344）
 
