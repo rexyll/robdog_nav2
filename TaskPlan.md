@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.338
+- 文档版本：v0.3.339
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -65,6 +65,15 @@
 - 对每路输入建立矩阵：传感器/数据源、测量物理量、measurement timestamp 与 clock domain、host monotonic receive time、frame/外参、单位、协方差/不确定度、质量状态、更新频率、延迟/乱序、dropout/reconnect、authority、下游消费方、证据等级与待确认项。
 - GNSS 继续保持 fail-closed：trusted leap source allowlist 为空；没有 NavSatFix publisher 和 EKF handoff；没有 F9P 实物/真实 UBX/RTCM 数据；不启动 USB transport、不发布定位输入、不接入 EKF。
 - 仅 `nav` 分支；不创建新分支、不合并 `main`；保留 VM 未提交文件和审计目录。
+
+## Point-LIO Odometry twist/covariance 发布缺口补充（2026-11-29 / v0.3.339）
+
+- 进一步检查固定 Point-LIO upstream `97b0042e397ec71c327966abebff9b4b7e2c154a` 的 `set_posestamp()` 和 Intel ROS2 patch `0001`：`set_posestamp()` 只写 pose.position 与 pose.orientation；没有写 Odometry twist.linear/angular，也没有写 pose/twist covariance。发布的 `/aft_mapped_to_init` 因此包含默认零 twist 和零 covariance。
+- Point-LIO 内部 ESEKF 有速度状态和 covariance，不代表 ROS Odometry 已导出；当前 ROS 发布链未做内部速度/协方差到 ROS 消息的映射。禁止把该 topic 当作完整可信 Nav2 odometry 或 robot_localization 输入。
+- 已修订 `docs/implementation/point_lio_jazzy_poc_baseline.md` §10.3/§10.5，明确 pose/twist/covariance 全部要单独审计/映射。
+- 后续若要使用 Point-LIO 输出，需要独立设计状态适配器：核对内部状态变量定义/坐标系/参考点/误差状态协方差排列，完成 body/base_link lever arm Jacobian 与 covariance 传播，填入合理 twist 和 pose/twist covariance；若无法从当前实现可靠取得，不得猜测常数或填零掩盖未知。
+- 本轮只读固定 upstream 源码与 patch；未运行构建/测试/ROS 节点，未改变用户 VM。
+- 仅 `nav` 分支；不创建分支、不合并 `main`；实机运动保持 fail-closed。
 
 ## Livox Driver2 build.sh 与 Point-LIO ROS 输出契约审计（2026-11-29 / v0.3.338）
 
