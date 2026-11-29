@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.337
+- 文档版本：v0.3.338
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -65,6 +65,18 @@
 - 对每路输入建立矩阵：传感器/数据源、测量物理量、measurement timestamp 与 clock domain、host monotonic receive time、frame/外参、单位、协方差/不确定度、质量状态、更新频率、延迟/乱序、dropout/reconnect、authority、下游消费方、证据等级与待确认项。
 - GNSS 继续保持 fail-closed：trusted leap source allowlist 为空；没有 NavSatFix publisher 和 EKF handoff；没有 F9P 实物/真实 UBX/RTCM 数据；不启动 USB transport、不发布定位输入、不接入 EKF。
 - 仅 `nav` 分支；不创建新分支、不合并 `main`；保留 VM 未提交文件和审计目录。
+
+## Livox Driver2 build.sh 与 Point-LIO ROS 输出契约审计（2026-11-29 / v0.3.338）
+
+- 对固定 Livox Driver2 commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 的 `build.sh` 做了源码级审计：从 `<ws>/src/livox_ros_driver2` 执行时，`../../build`、`../../devel`、`../../install` 对应整个 workspace 的同名目录，脚本会 `rm -rf` 删除；同时删除/替换 `src/CMakeLists.txt`（若存在）、覆盖 Driver2 `package.xml`、临时复制 `launch_ROS2` 到 `launch`，build 后删除 `launch`，不恢复原 package.xml。属于高风险 destructive workspace script。CI 的 disposable workspace 不代表用户长期 workspace 安全。禁止在用户已有 workspace 执行该上游入口。
+- 当前项目 `build_point_lio_jazzy.sh` 调用上述入口，故即使 P1 CI 已通过，也不得在用户 VM 的长期 workspace 直接执行。下一步必须提供 disposable workspace/container 隔离或实现经验证的非破坏性 Driver2 build flow，并验证 ROS2 manifest/launch/install 行为。
+- 固定 MID-360 launch 示例默认 xfer_format=1、10Hz、frame_id=livox_frame、默认 BD code livox0000000001；均是上游示例值，不能直接用于实机。Driver2 publisher 使用默认 QoS；IMU frame 固定 livox_frame，IMU covariance 字段未在源码路径填充，零值不是真实噪声模型。
+- 固定 Intel Point-LIO Patch 0001 的 ROS2 odometry 输出为 `/aft_mapped_to_init`，frame `camera_init`、child `body`；stamp 为 time_current 或 lidar_end_time，并广播同一 `camera_init→body` TF。ROS Odometry publish path 没有填充 pose/twist covariance，尽管内部 ESEKF covariance 存在；不得把 ROS 输出零 covariance 当可信估计不确定度。
+- Point-LIO 输入 subscription 使用默认可靠 QoS（depth 200000）；odometry publisher 默认 QoS depth 1000。TUM recorder 的 RELIABLE QoS 与该 odom publisher 默认 profile 理论兼容，但 recorder 仍缺少 frame/covariance/finite pose/quaternion/measurement-age/provenance 验证。
+- 详细源码审计见 `docs/implementation/point_lio_jazzy_poc_baseline.md` 第 10 节。
+- 阻断项：Driver2 build destructive behavior 隔离；Livox IMU covariance/方向/单位确认；Point-LIO ROS covariance 映射；`camera_init/body` 到项目 `odom/base_link` frame adapter；唯一 TF authority；真实 bag/ROS graph QoS、stamp、frame、数据年龄验证。
+- 本轮只读取固定上游 raw source 与 patch；没有执行脚本、build、apt/rosdep、启动驱动/节点或连接传感器；无 VM 文件变更。
+- 仅 `nav` 分支；不创建分支、不合并 `main`；真机控制继续 fail-closed。
 
 ## Point-LIO 构建脚本与轨迹采集器静态审计（2026-11-29 / v0.3.337）
 
