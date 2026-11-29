@@ -27,7 +27,18 @@ install(DIRECTORY launch
 
 if(BUILD_TESTING)
   find_package(launch_testing_ament_cmake REQUIRED)
+  add_executable(localization_adapter_fake_backend_test_node src/localization_adapter_node.cpp)
+  target_compile_features(localization_adapter_fake_backend_test_node PRIVATE cxx_std_17)
+  target_compile_definitions(localization_adapter_fake_backend_test_node PRIVATE
+    ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND=1)
+  target_compile_options(localization_adapter_fake_backend_test_node PRIVATE
+    -Wall -Wextra -Wpedantic -Wconversion)
+  target_link_libraries(localization_adapter_fake_backend_test_node
+    robodog_localization_core::robodog_localization_core)
+  ament_target_dependencies(localization_adapter_fake_backend_test_node
+    diagnostic_msgs rclcpp rclcpp_lifecycle robodog_localization_interfaces)
   add_launch_test(test/test_localization_adapter.launch.py TIMEOUT 60)
+  add_launch_test(test/test_localization_adapter_fake_backend.launch.py TIMEOUT 60)
 endif()
 
 ament_package()
