@@ -30,7 +30,7 @@ class LocalizationAdapterNode final : public rclcpp_lifecycle::LifecycleNode
 {
 public:
   using CandidateResolver = std::function<bool(
-    const ResetEstimator::Request &, robodog_localization::ResetCandidate &, std::string &)>;
+    const robodog_localization_interfaces::srv::ResetEstimator::Request &, robodog_localization::ResetCandidate &, std::string &)>;
 
   explicit LocalizationAdapterNode(
     const rclcpp::NodeOptions & options,
@@ -206,6 +206,9 @@ private:
       }
     }
 
+    response.current_epoch = epoch_;
+    response.phase = phase_;
+    response.output_enabled = output_enabled_;
     last_error_code_ = response.reason;
     cache_reset_response(request.request_id, fingerprint, response);
     publish_status();
@@ -261,9 +264,11 @@ private:
 
     diagnostic_msgs::msg::DiagnosticStatus status;
     status.name = "robodog_localization_ros/backend";
-    status.hardware_id = "not_connected";
-    status.level = diagnostic_msgs::msg::DiagnosticStatus::WARN;
-    status.message = "backend_not_connected; estimator_output_disabled";
+    status.hardware_id = coordinator_ ? "test_backend_injected" : "not_connected";
+    status.level = coordinator_ ? diagnostic_msgs::msg::DiagnosticStatus::OK :
+      diagnostic_msgs::msg::DiagnosticStatus::WARN;
+    status.message = coordinator_ ? "reset_backend_available; estimator_output_gated" :
+      "backend_not_connected; estimator_output_disabled";
 
     const auto add_value = [&status](std::string key, std::string value) {
         diagnostic_msgs::msg::KeyValue item;
