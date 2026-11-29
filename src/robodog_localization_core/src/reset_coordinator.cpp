@@ -127,6 +127,7 @@ bool ResetCoordinator::reset(const ResetCandidate & candidate)
 
   epoch_ = next_epoch;
   mode_ = candidate.mode;
+  last_initialization_evidence_window_id_.clear();
   phase_ = ResetPhase::WaitingForInitialization;
   return true;
 }
@@ -257,8 +258,20 @@ InitializationGateResult ResetCoordinator::complete_initialization(
     return InitializationGateResult{
       InitializationGateCode::InvalidEvidence, "NOT_WAITING_FOR_INITIALIZATION", false};
   }
+  if (epoch != epoch_) {
+    return InitializationGateResult{
+      InitializationGateCode::EpochMismatch, "EPOCH_MISMATCH", false};
+  }
+  if (evidence.evidence_window_id.empty() ||
+    evidence.evidence_window_id == last_initialization_evidence_window_id_)
+  {
+    return InitializationGateResult{
+      InitializationGateCode::InvalidEvidence, "REPLAYED_OR_EMPTY_EVIDENCE_WINDOW", false};
+  }
+  // Consume each evidence window exactly once, including rejected windows.
+  last_initialization_evidence_window_id_ = evidence.evidence_window_id;
   const auto result = evaluate_initialization_quality(mode_, epoch, policy, evidence);
-  if (!result.accepted || epoch != epoch_) {
+  if (!result.accepted) {
     if (result.code == InitializationGateCode::CalibrationMismatch ||
       result.code == InitializationGateCode::CovarianceUnhealthy ||
       result.code == InitializationGateCode::ReadbackMismatch)
