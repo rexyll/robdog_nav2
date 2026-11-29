@@ -138,10 +138,10 @@ int main()
     if (mismatch == std::string("covariance")) backend.mismatch_covariance = true;
     if (mismatch == std::string("epoch")) backend.mismatch_epoch = true;
     ResetCoordinator coordinator(backend);
-    check(!coordinator.reset(candidate()), "readback mismatch rejected: " + mismatch);
+    check(!coordinator.reset(candidate()), std::string("readback mismatch rejected: ") + mismatch);
     const auto s = coordinator.snapshot();
     check(s.phase == ResetPhase::Faulted && !s.output_enabled,
-      "readback mismatch faults closed: " + mismatch);
+      std::string("readback mismatch faults closed: ") + mismatch);
   }
 
   // Concurrent callers are serialized: exactly one reset may establish the
