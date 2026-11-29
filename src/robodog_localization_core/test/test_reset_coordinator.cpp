@@ -1,11 +1,13 @@
 #include "robodog_localization_core/reset_coordinator.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <initializer_list>
 #include <limits>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace robodog_localization;
@@ -27,15 +29,41 @@ struct FakeBackend final : ResetBackend
   bool covariance_called{false};
   bool context_called{false};
   bool readback_called{false};
-  bool reset_filter_state(EstimatorMode, const std::vector<double> &) override
-  { state_called = true; return fail_at != "state"; }
-  bool reset_covariance(EstimatorMode, const std::vector<double> &) override
-  { covariance_called = true; return fail_at != "covariance"; }
-  bool reset_context(std::uint64_t) override
-  { context_called = true; return fail_at != "context"; }
-  bool verify_readback(EstimatorMode, const std::vector<double> &,
-    const std::vector<double> &, std::uint64_t) override
-  { readback_called = true; return fail_at != "readback"; }
+  bool mismatch_state{false};
+  bool mismatch_covariance{false};
+  bool mismatch_epoch{false};
+  EstimatorMode actual_mode{EstimatorMode::Output30};
+  std::vector<double> actual_state;
+  std::vector<double> actual_covariance;
+  std::uint64_t actual_epoch{0};
+  bool reset_filter_state(EstimatorMode mode, const std::vector<double> & state) override
+  {
+    state_called = true;
+    actual_mode = mode;
+    actual_state = state;
+    return fail_at != "state";
+  }
+  bool reset_covariance(EstimatorMode, const std::vector<double> & covariance) override
+  {
+    covariance_called = true;
+    actual_covariance = covariance;
+    return fail_at != "covariance";
+  }
+  bool reset_context(std::uint64_t epoch) override
+  {
+    context_called = true;
+    actual_epoch = epoch;
+    return fail_at != "context";
+  }
+  bool verify_readback(EstimatorMode mode, const std::vector<double> & state,
+    const std::vector<double> & covariance, std::uint64_t epoch) override
+  {
+    readback_called = true;
+    return fail_at != "readback" &&
+      !mismatch_state && !mismatch_covariance && !mismatch_epoch &&
+      actual_mode == mode && actual_state == state &&
+      actual_covariance == covariance && actual_epoch == epoch;
+  }
 };
 ResetCandidate candidate(EstimatorMode mode = EstimatorMode::Output30)
 {
@@ -97,6 +125,52 @@ int main()
   // RST-04: failures at each sequential commit/readback boundary fault closed.
   for (const auto & stage : {"state", "covariance", "context", "readback"}) {
     reset_failure_test(stage);
+  }
+
+  // Readback mismatch is distinct from a transport/backend error: each
+  // committed component must match the requested epoch exactly.
+  for (const auto & mismatch : {"state", "covariance", "epoch"}) {
+    FakeBackend backend;
+    if (mismatch == std::string("state")) backend.mismatch_state = true;
+    if (mismatch == std::string("covariance")) backend.mismatch_covariance = true;
+    if (mismatch == std::string("epoch")) backend.mismatch_epoch = true;
+    ResetCoordinator coordinator(backend);
+    check(!coordinator.reset(candidate()), "readback mismatch rejected: " + mismatch);
+    const auto s = coordinator.snapshot();
+    check(s.phase == ResetPhase::Faulted && !s.output_enabled,
+      "readback mismatch faults closed: " + mismatch);
+  }
+
+  // Concurrent callers are serialized: exactly one reset may establish the
+  // pending epoch; all other callers observe WAITING_FOR_INITIALIZATION.
+  {
+    FakeBackend backend;
+    ResetCoordinator coordinator(backend);
+    std::atomic<bool> start{false};
+    std::atomic<int> accepted{0};
+    std::vector<std::thread> callers;
+    for (int i = 0; i < 8; ++i) {
+      callers.emplace_back([&]() {
+        while (!start.load(std::memory_order_acquire)) {
+          std::this_thread::yield();
+        }
+        if (coordinator.reset(candidate())) {
+          accepted.fetch_add(1, std::memory_order_relaxed);
+        }
+      });
+    }
+    start.store(true, std::memory_order_release);
+    for (auto & caller : callers) caller.join();
+    const auto s = coordinator.snapshot();
+    check(accepted.load() == 1, "concurrent reset admits exactly one caller");
+    check(s.epoch == 1 && s.phase == ResetPhase::WaitingForInitialization &&
+      !s.output_enabled, "concurrent reset leaves one closed pending epoch");
+    check(coordinator.complete_initialization(s.epoch, true),
+      "concurrent reset epoch can initialize");
+    check(coordinator.accepts_generation(s.epoch),
+      "concurrent reset current generation accepted after initialization");
+    check(!coordinator.accepts_generation(0),
+      "concurrent reset stale generation rejected");
   }
 
   // RST-05 / RST-06: old generation and duplicate/retry paths are fenced.
