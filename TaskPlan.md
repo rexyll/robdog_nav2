@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.358
+- 文档版本：v0.3.359
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,19 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Jazzy VM Reset service/status 实际运行验证通过（2026-11-29 / v0.3.359）
+
+- 用户 VM 已从隔离安装空间 `/tmp/robodog_nav2_reset_ctrl_build/install` source 并启动 `robodog_localization_ros`。本次消息未附 colcon build/test 完整日志，因此本条只记录实际可观察到的运行时验证，不补记本轮 VM build/test 结果；此前 CI Humble/Jazzy 的构建与 launch integration test 通过记录仍有效。
+- Lifecycle 初始状态为 `unconfigured [1]`；configure、activate 均返回 `Transitioning successful`。激活后 `/localization/status` 实际输出：epoch=0、mode=0（UNSPECIFIED）、phase=0（UNINITIALIZED）、output_enabled=false、backend_connected=false、reset_backend_available=false。
+- 服务类型可被 ROS graph 发现：`robodog_localization_interfaces/srv/ResetEstimator`。调用 `/robodog_localization_adapter/reset_estimator`，request_id=`vm-reset-check-001`、expected_epoch=0、target_mode=1，实际 response：accepted=false、current_epoch=0、phase=0、output_enabled=false、reason=`BACKEND_UNAVAILABLE`。
+- 请求后再次读取 `/localization/status`，epoch/mode/phase/output/backend flags 均未变化，`last_error_code=BACKEND_UNAVAILABLE`。证明当前 no-backend service 的拒绝路径在 Jazzy VM 上可运行，并且没有因请求而打开输出门控或推进 epoch。
+- `ros2 node info` 确认业务 publishers 仅为 `/diagnostics/robodog_localization` 与 `/localization/status`；其余为 ROS 参数事件、lifecycle transition、rosout 基础设施。service server 列表包含 reset_estimator 与标准 lifecycle/parameter/type-description 服务。未观察到 Odometry、TF 或 motion command publisher/action。
+- 用户随后执行 deactivate 与 cleanup，两次均返回 `Transitioning successful`。
+- 终端粘贴中 reset service 命令与后续 `ros2 node info` 命令有字符拼接/显示错乱，但 service request/response 和 node info 均有完整有效输出；不影响以上证据。请求返回前的 “waiting for service to become available...” 是 ROS CLI 等待服务发现，不是请求失败。
+- **结论：Jazzy VM 上 lifecycle + LocalizationStatus + Reset service 的 no-backend fail-closed 运行路径已得到用户实机（VM）证据。** 尚未证明真实 estimator backend、ResetCoordinator 端到端接入、profile/policy resolver、serialized reset barrier、Point-LIO state/covariance/context reset/readback、generation fencing、初始化门控、Odometry/TF、ARM64 或真机安全。
+- 下一步进入 test-only fake backend 集成：先在 adapter 中建立明确的 backend 注入边界与测试替身，不让 ROS client 传入 state/covariance/审批字段；覆盖 coordinator reset 顺序、部分失败转 FAULTED、output gate 保持关闭、generation stale rejection、成功 reset 后仍需 initialization gate 才能 TRACKING。完成 fake backend 证据后，再设计 pinned Point-LIO backend。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；不修改固定 Point-LIO upstream pin；不触碰 VM 未提交审计资产。
 
 ## ROS Reset Interfaces/服务端 Humble 与 Jazzy CI 实际断言通过（2026-11-29 / v0.3.358）
 
