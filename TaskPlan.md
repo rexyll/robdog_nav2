@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.321
+- 文档版本：v0.3.322
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -36,6 +36,15 @@
 - `robodog_bringup`：L2 build + launch + mock topic/diagnostics + read-only command isolation 验证通过；ROS graph 节点唯一性 Gate 待诊断。
 - 下一步先消除/解释重复 `robot_state_publisher`，再实现独立的 mock TF/localization fixture；明确 `map`、`odom`、`base_link` 唯一发布者、frame 与时间语义、静止测试假设及失效行为。不要把当前 `mock_odom` 或空 JointState 接入 Nav2。
 - 真实运动输出继续保持禁用；本轮结果只适用于当前 x86_64 VM，不外推到目标 ARM64 平台或真机。
+
+### 重复 robot_state_publisher 根因确认（2026-11-29）
+
+- 用户提供 `pgrep -af robot_state_publisher`，确认有两个真实 OS 进程：PID `40228`（较早启动，params file `/tmp/launch_params_fkfo6brb`）与 PID `43082`（本轮 mock_bringup 启动，params file `/tmp/launch_params_llf9jwa3`）。
+- `/tf` 和 `/tf_static` 的 publisher count 均为 2；每个 topic 上两个 endpoint 的 GID 分别对应不同进程实例。故重复节点不是单纯 ROS graph 缓存；两个实例在同一默认 ROS domain（`ROS_DOMAIN_ID` 未设置）中运行。
+- 当前 bringup launch 只声明一次 description include，暂不修改 launch。最可能原因是先前独立启动的 description launch 未关闭，但仍需查看父进程/launch 进程关系后再安全停止旧 launch。
+- 下一步：用户先在原先独立启动 description 的终端按 Ctrl-C 正常关闭旧 launch（如果该终端仍可用）；若无法定位原终端，先提供 `ps -o pid,ppid,pgid,sid,lstart,etime,stat,args -p 40228,43082`、`pstree -aps 40228` 与 `pgrep -af 'ros2 launch.*(description|mock_bringup)' ` 输出，再决定只终止旧 launch 父进程。不要直接 kill 当前 bringup 的 PID 43082。
+- 旧实例关闭后重新检查 `ros2 node list`、`ros2 topic info /tf --verbose`、`ros2 topic info /tf_static --verbose`，预期各只有一个 `robot_state_publisher` 与一个 publisher endpoint。随后才进入 TF/localization fixture 实现。
+
 
 ## 本轮进展：bringup 依赖构建通过与 setuptools 警告清理（2026-11-29 / v0.3.320）
 
