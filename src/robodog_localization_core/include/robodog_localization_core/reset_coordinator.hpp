@@ -32,6 +32,97 @@ struct ResetSnapshot
   bool output_enabled{false};
 };
 
+enum class InitializationGateCode
+{
+  Accepted,
+  InvalidPolicy,
+  EpochMismatch,
+  InvalidEvidence,
+  TestEvidenceNotAllowed,
+  SensorIdentityMismatch,
+  CalibrationMismatch,
+  InsufficientImuSamples,
+  InsufficientLidarData,
+  StaleOrDisorderedSamples,
+  ClockUnsynchronized,
+  ImuQualityRejected,
+  LidarQualityRejected,
+  EstimatorNotConverged,
+  CovarianceUnhealthy,
+  ReadbackMismatch
+};
+
+// Immutable local bringup policy. Production thresholds must be sourced from
+// approved device/backend evidence; no production policy is provided by default.
+struct InitializationQualityPolicy
+{
+  std::string policy_id;
+  std::string version;
+  std::string imu_device_id;
+  std::string lidar_device_id;
+  std::string calibration_hash;
+  bool production_approved{false};
+  bool test_only{true};
+  std::uint64_t minimum_imu_samples{0};
+  std::uint64_t minimum_lidar_scans{0};
+  std::uint64_t minimum_lidar_points{0};
+  std::uint64_t maximum_sample_age_ns{0};
+  std::uint64_t maximum_imu_gap_ns{0};
+  std::uint64_t maximum_clock_uncertainty_ns{0};
+  double maximum_gyro_mean_rad_s{0.0};
+  double maximum_gyro_stddev_rad_s{0.0};
+  double acceleration_magnitude_mps2{0.0};
+  double acceleration_magnitude_tolerance_mps2{0.0};
+  double maximum_acceleration_stddev_mps2{0.0};
+  double maximum_lidar_registration_residual{0.0};
+  double minimum_lidar_inlier_ratio{0.0};
+};
+
+struct InitializationEvidence
+{
+  std::uint64_t epoch{0};
+  std::string evidence_window_id;
+  std::string imu_device_id;
+  std::string lidar_device_id;
+  std::string calibration_hash;
+  std::string clock_domain_id;
+  bool test_only{true};
+  std::uint64_t imu_sample_count{0};
+  std::uint64_t lidar_scan_count{0};
+  std::uint64_t lidar_point_count{0};
+  std::uint64_t first_sample_stamp_ns{0};
+  std::uint64_t last_sample_stamp_ns{0};
+  std::uint64_t maximum_sample_age_ns{0};
+  std::uint64_t maximum_imu_gap_ns{0};
+  std::uint64_t clock_uncertainty_ns{0};
+  bool clock_synchronized{false};
+  double gyro_mean_norm_rad_s{0.0};
+  double gyro_stddev_max_rad_s{0.0};
+  double acceleration_mean_magnitude_mps2{0.0};
+  double acceleration_stddev_max_mps2{0.0};
+  bool lidar_converged{false};
+  double lidar_registration_residual{0.0};
+  double lidar_inlier_ratio{0.0};
+  bool estimator_converged{false};
+  bool covariance_healthy{false};
+  std::size_t state_dimension{0};
+  std::size_t covariance_dimension{0};
+  std::uint64_t readback_epoch{0};
+};
+
+struct InitializationGateResult
+{
+  InitializationGateCode code{InitializationGateCode::InvalidEvidence};
+  std::string reason;
+  bool accepted{false};
+};
+
+InitializationGateResult evaluate_initialization_quality(
+  EstimatorMode mode,
+  std::uint64_t expected_epoch,
+  const InitializationQualityPolicy & policy,
+  const InitializationEvidence & evidence);
+
 class ResetBackend
 {
 public:
@@ -52,7 +143,7 @@ public:
   // A reset always closes output first. Any partial backend failure is terminal
   // for this coordinator instance: it enters Faulted and never rolls back.
   bool reset(const ResetCandidate & candidate);
-  bool complete_initialization(std::uint64_t epoch, bool quality_gate_passed);
+  InitializationGateResult complete_initialization(\n    std::uint64_t epoch, const InitializationQualityPolicy & policy,\n    const InitializationEvidence & evidence);
   bool accepts_generation(std::uint64_t generation) const;
   ResetSnapshot snapshot() const;
 
