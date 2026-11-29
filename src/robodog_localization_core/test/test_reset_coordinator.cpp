@@ -348,6 +348,22 @@ int main()
     check(evaluate_initialization_quality(mode, 7, policy, unsynchronized).code ==
       InitializationGateCode::ClockUnsynchronized,
       "typed quality gate rejects unsynchronized clocks");
+    auto wrong_clock_domain = good;
+    wrong_clock_domain.clock_domain_id = "different-monotonic-domain";
+    check(evaluate_initialization_quality(mode, 7, policy, wrong_clock_domain).code ==
+      InitializationGateCode::ClockUnsynchronized,
+      "typed quality gate rejects mismatched clock domain");
+    auto stale_by_monotonic_time = good;
+    stale_by_monotonic_time.evaluation_stamp_ns =
+      stale_by_monotonic_time.last_sample_stamp_ns + 1000000001ULL;
+    check(evaluate_initialization_quality(mode, 7, policy, stale_by_monotonic_time).code ==
+      InitializationGateCode::StaleOrDisorderedSamples,
+      "typed quality gate derives sample age from monotonic timestamps");
+    auto time_reversal = good;
+    time_reversal.evaluation_stamp_ns = time_reversal.last_sample_stamp_ns - 1U;
+    check(evaluate_initialization_quality(mode, 7, policy, time_reversal).code ==
+      InitializationGateCode::InvalidEvidence,
+      "typed quality gate rejects evaluation time before last sample");
     auto nonfinite = good;
     nonfinite.gyro_mean_norm_rad_s = std::numeric_limits<double>::quiet_NaN();
     check(evaluate_initialization_quality(mode, 7, policy, nonfinite).code ==
@@ -382,13 +398,24 @@ int main()
     check(coordinator.complete_initialization(
       epoch, quality_policy(EstimatorMode::Output30),
       replay_with_modified_metrics).code == InitializationGateCode::InvalidEvidence,
-      "replay guard rejects reuse of consumed evidence window");
+      "replay guard rejects immediate reuse of evidence sequence");
+    auto second_window = quality_evidence(epoch, EstimatorMode::Output30);
+    second_window.evidence_window_id = "synthetic-window-002";
+    second_window.evidence_window_sequence = 2;
+    second_window.estimator_converged = false;
+    check(!coordinator.complete_initialization(
+      epoch, quality_policy(EstimatorMode::Output30), second_window).accepted,
+      "replay guard consumes next not-ready sequence");
+    check(coordinator.complete_initialization(
+      epoch, quality_policy(EstimatorMode::Output30),
+      replay_with_modified_metrics).code == InitializationGateCode::InvalidEvidence,
+      "replay guard rejects old sequence after a newer window was consumed");
     auto fresh_window = quality_evidence(epoch, EstimatorMode::Output30);
-    fresh_window.evidence_window_id = "synthetic-window-002";
-    fresh_window.evidence_window_sequence = 2;
+    fresh_window.evidence_window_id = "synthetic-window-003";
+    fresh_window.evidence_window_sequence = 3;
     check(coordinator.complete_initialization(
       epoch, quality_policy(EstimatorMode::Output30), fresh_window).accepted,
-      "replay guard accepts a fresh evidence window");
+      "replay guard accepts strictly increasing fresh evidence sequence");
   }
 
   // RST-07: failed initialization gate cannot enable output.
