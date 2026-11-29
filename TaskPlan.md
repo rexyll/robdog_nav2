@@ -1,3 +1,5 @@
+# RobDog 完整导航模块项目总任务计划（唯一进度台账）
+
 ## 本轮 bringup runtime 验证与重复节点待诊断（2026-11-29 / v0.3.321）
 
 ### 已验证（用户 VM，Ubuntu 24.04.5 / ROS 2 Jazzy / x86_64）
@@ -22,8 +24,6 @@
 - `robodog_bringup`：L2 build + launch + mock topic/diagnostics + read-only command isolation 验证通过；ROS graph 节点唯一性 Gate 待诊断。
 - 下一步先消除/解释重复 `robot_state_publisher`，再实现独立的 mock TF/localization fixture；明确 `map`、`odom`、`base_link` 唯一发布者、frame 与时间语义、静止测试假设及失效行为。不要把当前 `mock_odom` 或空 JointState 接入 Nav2。
 - 真实运动输出继续保持禁用；本轮结果只适用于当前 x86_64 VM，不外推到目标 ARM64 平台或真机。
-
-# RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
 - 文档版本：v0.3.321
 - 更新日期：2026-11-29
