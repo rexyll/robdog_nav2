@@ -380,3 +380,23 @@ Driver2 `lddc.cpp` 通过 `create_publisher(topic, queue_size)` 使用 ROS 2 默
 - 进入实现前必须冻结：实际 use_imu_as_input 模式；固定 upstream/Intel patch SHA；IMU/LiDAR 轴向和单位；IMU 与 LiDAR 时间对齐；外参 T^I_L；IMU→Lite3 base_link 实测刚体变换；协方差状态索引自动化断言；ROS fixed-axis covariance 变换单测；twist child-frame 和 lever-arm 单测；TF 单一 authority。
 - 默认 output 模式可优先做 pose/twist/covariance adapter 原型，但必须先验证 P 的初始化、传播、更新、重置和有效性；不允许用常数、零值或经验小数填补缺失 covariance。
 - 未通过上述 Gate 前，维持现有 fail-closed：不发布可被下游误认为完整可靠的 base_link odometry，不接 EKF/Nav2，不发布运动指令，不启动真实 MID-360 或 Lite3 控制接口。
+
+
+### 11.7 Twist covariance Jacobian 与数值准入检查补充
+
+令固定 output 模式状态误差顺序中的相关子向量为 [delta_theta_I, delta_v_W, delta_omega_I]，其中 delta_theta_I 是右乘局部姿态误差，v_W 是 camera_init 系速度，omega_I 是 IMU/body 系角速度。
+
+- 对 child=body=IMU，定义 v_I=R_WI^T*v_W。twist 输出 y=[v_I, omega_I] 的一阶 Jacobian 非零块为：
+  - J(v_I, delta_theta_I) = [v_I]_x；
+  - J(v_I, delta_v_W) = R_WI^T；
+  - J(omega_I, delta_omega_I) = I。
+  因而从完整 30×30 P 计算 P_twist = J_twist * P * J_twist^T，必须保留姿态/速度/角速度的交叉协方差。
+- 对 base_link，令 R_BI=R_IB^T，v_I=R_WI^T*v_W，r_IB 为 IMU 到 base 原点的 IMU 系向量。输出 y=[v_B,omega_B]，其中 v_B=R_BI*(v_I + omega_I×r_IB)，omega_B=R_BI*omega_I。对应 Jacobian 非零块为：
+  - J(v_B, delta_theta_I)=R_BI*[v_I]_x；
+  - J(v_B, delta_v_W)=R_BI*R_WI^T；
+  - J(v_B, delta_omega_I)=-R_BI*[r_IB]_x；
+  - J(omega_B, delta_omega_I)=R_BI。
+  其余状态列为零（若外参/lever-arm 视为精确常量）；若其不确定度不可忽略，必须扩展 Jacobian 并加入对应 covariance/cross-covariance。
+- 上述推导采用 Point-LIO 固定 SO(3) 右扰动和刚体速度关系；最终实现必须用有限差分/自动微分对 Jacobian 做独立数值核验，并测试零 lever arm、纯平移、纯旋转、非单位姿态、非零 IMU-base 平移等边界场景。
+- ESEKF 的 covariance 是算法内部局部误差协方差，不是天然可信的传感器噪声模型。适配器每帧至少应拒绝非有限值、非对称超阈值、非半正定/显著负特征值、异常量级、时间戳倒退/过期、姿态非正交或四元数未归一化的输出；阈值必须有测试依据。固定代码的 ROS 发布路径没有完成这些校验。
+- 固定 config/avia.yaml 是 Avia 示例配置，不是 MID-360 标定参数；其中过程噪声参数不可直接复制到目标硬件。目标 MID-360 的 IMU 噪声、bias random walk、LiDAR point covariance、外参、时间 offset 必须来自设备规格/标定和真实数据验证。
