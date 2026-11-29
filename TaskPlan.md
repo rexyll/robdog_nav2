@@ -1,8 +1,8 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.361
+- 文档版本：v0.3.362
 - 更新日期：2026-11-29
-- 默认分支：`main`
+- 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
 - 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
 - **本体技术预选：DEEP Robotics Lite3 Venture**（未采购，待供应商确认）。
@@ -11,6 +11,23 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## ROS Reset adapter 故障阶段矩阵与 operation trace（2026-11-29 / v0.3.362）
+
+- 在 src/robodog_localization_ros/src/localization_adapter_node.cpp 为 BUILD_TESTING 专用 fake backend 增加内部 operation trace 与 readback 结果诊断字段：test_operation_trace、test_readback_matches。生产 executable 不编译这些诊断接口，生产 ROS service/消息接口没有增加可注入状态或故障的客户端字段。
+- fake backend 增加 test-only 故障编译变体：state 写入失败、covariance 写入失败、readback backend failure、readback state mismatch；既有 context failure 变体保留。
+- 新增 test_localization_adapter_reset_failure_matrix.launch.py，在隔离 service/status/diagnostics topic 下启动五个测试节点，逐个发起 reset 并断言：
+  - state failure 的 trace 仅为 state；
+  - covariance failure 的 trace 为 state,covariance；
+  - context failure 的 trace 为 state,covariance,context；
+  - readback backend failure 和 readback mismatch 的 trace 均完整到 readback；
+  - 每种部分失败均返回 RESET_BACKEND_FAILURE、epoch=0、phase=FAULTED、output_enabled=false；
+  - readback backend failure 区分读回值相符但 backend 返回失败，readback mismatch 则必须报告值不匹配。
+- 代码提交：fake backend trace/readback diagnostics d3b3ada；CMake test-only failure variants 0226df3；ROS failure matrix launch test e15f43a。均仅提交到 nav。
+- 验证状态：本条仅记录 GitHub 写入，不代表编译或测试通过。需要检查 Humble/Jazzy CI 是否实际运行 matrix launch test（Ran 1 test 且所有断言通过），随后用户 VM 在新的独立 /tmp 构建目录执行 build/test。不得覆盖或清理此前的 /tmp/robodog_nav2_reset_coordinator_20261129。
+- 若 matrix 通过，再补 operation trace 的正向成功路径断言（准确顺序 state,covariance,context,readback 且 readback_matches=true），随后设计受控 initialization quality-gate 输入契约；在质量门未完成前，不增加生产 TRACKING/输出开放入口。
+- 当前仍无真实 Point-LIO ResetBackend、真实 MID-360 标定/传感器队列清理/readback、Odometry/TF/Nav2 输出；test-only fake backend 不构成真实估计器证据。
+- 仅 nav 分支；不创建新分支、不合并 main；不修改 Point-LIO 固定 upstream pin；不触碰 VM 未提交审计文件与 Linux kernel audit 资产。
 
 ## ResetCoordinator ROS adapter fake backend 集成 Humble/Jazzy CI 通过（2026-11-29 / v0.3.361）
 
