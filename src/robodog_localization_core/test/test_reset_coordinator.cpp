@@ -32,6 +32,13 @@ struct FakeBackend final : ResetBackend
   bool mismatch_state{false};
   bool mismatch_covariance{false};
   bool mismatch_epoch{false};
+  std::vector<std::string> events;
+  std::uint64_t imu_processor_generation{77};
+  std::uint64_t timestamp_cursor{88};
+  std::uint64_t initialization_window_generation{99};
+  std::uint64_t scan_queue_generation{111};
+  std::uint64_t map_generation{222};
+  std::uint64_t context_epoch{0};
   EstimatorMode actual_mode{EstimatorMode::Output30};
   std::vector<double> actual_state;
   std::vector<double> actual_covariance;
@@ -39,6 +46,7 @@ struct FakeBackend final : ResetBackend
   bool reset_filter_state(EstimatorMode mode, const std::vector<double> & state) override
   {
     state_called = true;
+    events.emplace_back("state");
     actual_mode = mode;
     actual_state = state;
     return fail_at != "state";
@@ -46,12 +54,25 @@ struct FakeBackend final : ResetBackend
   bool reset_covariance(EstimatorMode, const std::vector<double> & covariance) override
   {
     covariance_called = true;
+    events.emplace_back("covariance");
     actual_covariance = covariance;
     return fail_at != "covariance";
   }
   bool reset_context(std::uint64_t epoch) override
   {
     context_called = true;
+    events.emplace_back("context");
+    context_epoch = epoch;
+    // Reset every epoch-scoped cache/queue/processor sentinel.
+    imu_processor_generation = 0;
+    timestamp_cursor = 0;
+    initialization_window_generation = 0;
+    if (fail_at == "context_partial") {
+      // Model a backend that fails after only part of its context was cleared.
+      return false;
+    }
+    scan_queue_generation = 0;
+    map_generation = 0;
     actual_epoch = epoch;
     return fail_at != "context";
   }
@@ -59,13 +80,17 @@ struct FakeBackend final : ResetBackend
     const std::vector<double> & covariance, std::uint64_t epoch) override
   {
     readback_called = true;
+    events.emplace_back("readback");
     // Simulate a backend that reports success but returns one corrupted field.
     if (mismatch_state && !actual_state.empty()) actual_state[0] += 1.0;
     if (mismatch_covariance && !actual_covariance.empty()) actual_covariance[0] += 1.0;
     if (mismatch_epoch) ++actual_epoch;
     return fail_at != "readback" &&
       actual_mode == mode && actual_state == state &&
-      actual_covariance == covariance && actual_epoch == epoch;
+      actual_covariance == covariance && actual_epoch == epoch &&
+      context_epoch == epoch && imu_processor_generation == 0 &&
+      timestamp_cursor == 0 && initialization_window_generation == 0 &&
+      scan_queue_generation == 0 && map_generation == 0;
   }
 };
 ResetCandidate candidate(EstimatorMode mode = EstimatorMode::Output30)
@@ -174,6 +199,43 @@ int main()
       "concurrent reset current generation accepted after initialization");
     check(!coordinator.accepts_generation(0),
       "concurrent reset stale generation rejected");
+  }
+
+
+  // Context lifecycle contract: every epoch-scoped processor, cursor, queue,
+  // and map sentinel must be cleared between covariance commit and readback.
+  {
+    FakeBackend backend;
+    ResetCoordinator coordinator(backend);
+    check(coordinator.reset(candidate()), "context sentinel reset succeeds");
+    check(backend.events == std::vector<std::string>(
+      {"state", "covariance", "context", "readback"}),
+      "context reset ordering is state/covariance/context/readback");
+    check(backend.imu_processor_generation == 0 &&
+      backend.timestamp_cursor == 0 &&
+      backend.initialization_window_generation == 0 &&
+      backend.scan_queue_generation == 0 &&
+      backend.map_generation == 0,
+      "all epoch-scoped context sentinels cleared");
+  }
+  {
+    FakeBackend backend;
+    backend.fail_at = "context_partial";
+    ResetCoordinator coordinator(backend);
+    check(!coordinator.reset(candidate()),
+      "partial context cleanup failure rejected");
+    const auto s = coordinator.snapshot();
+    check(s.phase == ResetPhase::Faulted && !s.output_enabled,
+      "partial context cleanup failure remains fail-closed");
+    check(backend.imu_processor_generation == 0 &&
+      backend.timestamp_cursor == 0 &&
+      backend.initialization_window_generation == 0 &&
+      backend.scan_queue_generation == 111 &&
+      backend.map_generation == 222,
+      "partial cleanup leaves observable stale sentinels for diagnosis");
+    check(backend.events == std::vector<std::string>(
+      {"state", "covariance", "context"}),
+      "readback is not attempted after partial context cleanup failure");
   }
 
   // RST-05 / RST-06: old generation and duplicate/retry paths are fenced.
