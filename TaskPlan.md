@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.340
+- 文档版本：v0.3.341
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -2467,3 +2467,12 @@
 - 已给出 IMU→base_link lever-arm 位姿、速度和协方差 Jacobian 推导；base 线速度必须含 omega × r_IB。output 模式可从完整 30×30 covariance 通过 Jacobian 传播 pose/twist；input 模式没有独立 omg 状态，角速度 covariance 不能只靠 24×24 P 直接取得。
 - 结论：数学上存在 adapter 路径，但现有 ROS2 patch 未实现 twist/covariance，且 IMU/LiDAR/base_link 标定、时间同步、P 有效性和自动化协方差测试仍未通过。不得把当前零 twist/零 covariance 当作有效数据；不接 EKF/Nav2，不启动真实设备，不发布运动指令。
 - 本轮只读固定 upstream 源码与 ROS REP/消息语义；未构建、未运行节点、未改动 VM。仅 nav 分支；不创建新分支、不合并 main。
+
+
+## Point-LIO Twist covariance Jacobian 与数值准入补充（2026-11-29 / v0.3.341）
+
+- 在 POC §11.7 补充 output 状态下 IMU/body 与 base_link 两种 child frame 的 twist Jacobian。明确线速度世界系→child frame 旋转、姿态误差对 child-frame 速度的导数，以及 IMU→base lever arm 的 omega×r 项；twist covariance 必须通过完整 30×30 P 传播并保留姿态/速度/角速度 cross-covariance。
+- 增加 Jacobian 有限差分/自动微分核验、边界用例、P finite/symmetric/PSD/量级检查、时间戳和姿态合法性检查要求。
+- 固定 config/avia.yaml 是 Avia 示例，不是 MID-360 参数；其噪声参数不能未经设备规格、标定和真实数据验证直接沿用。
+- 当前只完成数学推导和静态审计，尚未实现/测试 adapter；仍不发布完整可信 base_link odometry，不接 EKF/Nav2，不启动设备或运动控制。
+- 本轮只读固定 upstream 源码与 ROS 消息/REP 语义；未构建、未运行节点、未改动 VM。仅 nav 分支，不创建新分支、不合并 main。
