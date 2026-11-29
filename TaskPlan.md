@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.325
+- 文档版本：v0.3.326
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,23 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## 本轮 mock TF 默认关闭行为复核（2026-11-29 / v0.3.326）
+
+### 用户 VM 实测结果
+
+- 用户在停止 opt-in bringup 后，以默认参数启动 `robodog_bringup mock_bringup.launch.py`，检查节点列表仅有 `/lite3_topic_contract_monitor`、`/mock_lite3_state_publisher`、`/robot_state_publisher`；`mock_map_odom_tf_publisher` 与 `mock_odom_base_tf_publisher` 均不存在。
+- `ros2 topic info /tf --verbose` 显示 Publisher count = 1，唯一 endpoint 为 `robot_state_publisher`。相较 opt-in 模式的 3 个 endpoint，两个 synthetic TF broadcaster 已退出。
+- `timeout 3s ros2 topic echo /tf --once` 未捕获消息，与当前 URDF 只有孤立 `base_link`、没有 joint 的模型结构一致。
+- 结论：`start_mock_tf` 默认关闭行为在用户 VM（Ubuntu 24.04.5 / ROS 2 Jazzy / x86_64）验证通过；默认 bringup 不会隐式注入 synthetic `map -> odom` 或 `odom -> base_link`。
+
+### 当前 Gate 状态
+
+- 默认关闭 / publisher isolation：通过。
+- opt-in 节点启动与 TF consumer 最终解析 `map -> base_link`：已有用户实测证据。
+- opt-in 模式的 transform 字段、两条 edge 的实际内容及合并发布频率：尚未收到实测输出，仍待补齐。
+- `robodog_tf_fixture` 完整 L2 Gate 暂不整体标记完成；待补齐 opt-in 内容/频率证据后再关闭。
+- 仅 `nav` 分支，不创建新分支、不合并 `main`。identity transform 仍仅是静止软件连通性 fixture，不代表真实定位或里程计；真实定位/里程计上线前必须关闭对应 mock authority。
 
 ## 本轮 synthetic TF opt-in 运行时连通性实测（2026-11-29 / v0.3.325）
 
