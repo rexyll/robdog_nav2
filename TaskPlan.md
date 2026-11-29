@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.341
+- 文档版本：v0.3.342
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -2476,3 +2476,16 @@
 - 固定 config/avia.yaml 是 Avia 示例，不是 MID-360 参数；其噪声参数不能未经设备规格、标定和真实数据验证直接沿用。
 - 当前只完成数学推导和静态审计，尚未实现/测试 adapter；仍不发布完整可信 base_link odometry，不接 EKF/Nav2，不启动设备或运动控制。
 - 本轮只读固定 upstream 源码与 ROS 消息/REP 语义；未构建、未运行节点、未改动 VM。仅 nav 分支，不创建新分支、不合并 main。
+
+
+## Point-LIO ESEKF covariance 生命周期与 reset 一致性审计（2026-11-29 / v0.3.342）
+
+- 固定 Point-LIO upstream 97b0042e397ec71c327966abebff9b4b7e2c154a 的 P 初始化为源码硬编码先验：input P 为 0.1I（gravity 1e-4，bias 1e-3）；output P 为 0.01I（gravity 1e-4，bias 1e-3）。不是 MID-360/Lite3 实测标定协方差。
+- ESEKF predict 使用 P=F P F^T + Q dt²；input/output Q 的非零状态块和参数名已审计，但配置未说明完整单位/统计含义。dt² 与连续白噪声 dt 离散项的适用条件不同，必须先闭合噪声建模假设，不能直接判定对错。
+- 两种动态测量 update 的 maximum_iter 均固定为 1；LiDAR/IMU update 使用简化 covariance update 和直接 inverse，未发现统一的 finite/symmetry/PSD/condition-number checks、Joseph form 或更新后对称化。
+- LiDAR measurement noise 当前是统一 scalar laser_point_cov；cov_p/cov_R 动态权重代码在固定源码中注释掉。output IMU update 的 HPHT 也直接 inverse。
+- SO(3) 右乘 boxplus 状态注入后未发现显式 covariance tangent reset Jacobian。必须基于固定误差定义推导并数值验证。
+- **高优先级缺陷：rosbag reset 分支重置活动滤波器 P，却只重置临时 state_in/state_out 变量，没有调用 kf_input.change_x()/kf_output.change_x()。固定 src 全量检索未发现这些临时变量被回写 filter。首帧只重新设置部分 rot/gravity/acc，旧 pos/vel/omg/bias/extrinsic 可能保留，形成“旧状态 + 新先验协方差”。修复前不得把 reset 后 P 当作有效协方差。**
+- Avia YAML 与 parameters.cpp 默认噪声参数差异显著；没有 MID-360 covariance profile。必须建立实际参数快照、单位/统计解释、Allan variance/静止数据/点云残差和 NEES/NIS/Monte Carlo 一致性验证。
+- 本轮只做固定上游源码静态审计与文档记录，未改上游算法代码、未构建、未运行节点、未触碰 VM/硬件。仅 nav 分支，不创建新分支、不合并 main。
+- 下一步：先设计并实现 reset atomicity 修复测试（只在本项目受控 adapter/fork 评估，不直接改第三方固定 pin）；再完成 SO(3) covariance reset Jacobian 推导和测试；再增加 covariance health checks；最后才允许噪声标定与 adapter 原型。
