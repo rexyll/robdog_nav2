@@ -400,3 +400,57 @@ Driver2 `lddc.cpp` 通过 `create_publisher(topic, queue_size)` 使用 ROS 2 默
 - 上述推导采用 Point-LIO 固定 SO(3) 右扰动和刚体速度关系；最终实现必须用有限差分/自动微分对 Jacobian 做独立数值核验，并测试零 lever arm、纯平移、纯旋转、非单位姿态、非零 IMU-base 平移等边界场景。
 - ESEKF 的 covariance 是算法内部局部误差协方差，不是天然可信的传感器噪声模型。适配器每帧至少应拒绝非有限值、非对称超阈值、非半正定/显著负特征值、异常量级、时间戳倒退/过期、姿态非正交或四元数未归一化的输出；阈值必须有测试依据。固定代码的 ROS 发布路径没有完成这些校验。
 - 固定 config/avia.yaml 是 Avia 示例配置，不是 MID-360 标定参数；其中过程噪声参数不可直接复制到目标硬件。目标 MID-360 的 IMU 噪声、bias random walk、LiDAR point covariance、外参、时间 offset 必须来自设备规格/标定和真实数据验证。
+
+
+## 12. ESEKF covariance 生命周期与 reset 一致性审计（固定 upstream 97b0042e397ec71c327966abebff9b4b7e2c154a）
+
+审计范围：固定 Point-LIO 源码的 covariance 初始化、IMU propagation、LiDAR/IMU measurement update、rosbag reset、噪声参数来源。只读静态审计；未运行或修改上游代码。
+
+### 12.1 初始化协方差是硬编码先验，不是设备标定结果
+
+- src/parameters.cpp::reset_cov() 将 24×24 P 初始化为 0.1*I，再将 gravity 的 3×3 block（索引 21）设为 1e-4，将 bg/ba 的 6×6 block（索引 15..20）设为 1e-3。
+- reset_cov_output() 将 30×30 P 初始化为 0.01*I，将 gravity block（索引 21）设为 1e-4，将 bg/ba block（索引 24..29）设为 1e-3。position、rotation、LiDAR-IMU extrinsic、velocity、omg、acc 等其余状态都沿用 0.01 对角先验。
+- 这两套初始化值是源码常量，不从传感器噪声标定、静止初始化窗口、MID-360 数据或 Lite3 机身状态推导。不能把它们当成目标设备经验证的不确定度。
+- 启动时先调用 init_dyn_share_modified_*，再 change_P(P_init)。MTK manifold index 列表由 init 函数构建；后续 reset 若替换状态，应使用 ESEKF 的 change_x() 路径以确保状态和 manifold bookkeeping 同步。
+
+### 12.2 预测阶段：Q 语义和离散化单位尚未闭合
+
+- esekfom.hpp::predict() 在 prop_cov=true 时执行 P = F*P*F^T + Q*(dt*dt)。状态传播与协方差传播由独立 bool 参数控制，Point-LIO 主循环按 IMU 采样、点时间和 prop_at_freq_of_imu 组合调用。
+- input 模式 Q 的非零块：rotation index 3 使用 gyr_cov_input；velocity index 12 使用 acc_cov_input；gyro bias index 15 使用 b_gyr_cov；accel bias index 18 使用 b_acc_cov。
+- output 模式 Q 的非零块：velocity index 12 使用 vel_cov；omg index 15 使用 gyr_cov_output；acc index 18 使用 acc_cov_output；gyro/accel bias index 24/27 使用 b_gyr_cov/b_acc_cov。
+- Q 采用 dt² 而非显式连续白噪声常见的 dt 离散项；这不应在未理解其“每区间等效噪声/输入噪声”建模假设前直接判定为错误，但当前参数名、配置注释和单位不足以确认 Q 的物理量纲。必须追溯模型推导，确定 Q 是噪声方差、噪声密度还是离散输入方差，再做 dt 扫描与 Monte Carlo covariance consistency 验证。
+- process_noise_cov_input/output 只设置上述对角块；没有参数合法性检查，也没有对 Q 的有限值、对称性、半正定性或数值量级进行 Gate。
+- predict() 使用当前状态计算过程模型 Jacobian，并用 F*P*F^T + Q*dt² 更新；源码没有在每次传播后执行 P 对称化或 PSD 检查。若 dt 非有限、负值或过大，调用端也没有统一 covariance fail-closed guard。
+
+### 12.3 测量更新：单次线性化、简化协方差更新和数值检查缺口
+
+- init_dyn_share_modified_2h() 与 init_dyn_share_modified_3h() 都将 maximum_iter 固定为 1。因此 update_iterated_dyn_share_modified() 与 update_iterated_dyn_share_IMU() 名称虽含 iterated，固定提交实际每次只执行一次更新，不是多次重线性化迭代。
+- LiDAR update 从 P 的前 12 维相关块构造 PHT/HPHT/K，采用标量 M_Noise，并以 P = P - K*H*P 的形式更新协方差。该形式在精确算术、对称 P 和正定 measurement noise 下可与标准 Kalman covariance update 等价；但实现直接使用矩阵 inverse，没有检查 HPHT 可逆性、条件数、有限值或噪声正值，也没有 Joseph form、更新后对称化和 PSD 检查。
+- LiDAR h_model_input/output 将 M_Noise 设为统一 laser_point_cov 标量。传入的 cov_p/cov_R 相关测量不确定度权重代码在固定源码中被注释；因此当前有效点残差没有按点距离、点云测量协方差和姿态/位置不确定度动态调整 measurement noise。
+- output 模式 IMU update 使用 H 对 omg/bg 与 acc/ba 的组合关系构造 PHT、HP、HPHT，再执行 P -= K*HP；HPHT 直接 inverse，无 singular/finite/PSD guard，也没有 Joseph form 或更新后 covariance health check。
+- 两种 update 在状态 manifold 注入 x_.boxplus(dx_) 后，没有看到对 SO(3) 局部误差协方差执行显式 reset Jacobian/coordinate reset。由于 SO3::boxplus 是右乘重traction，必须按该误差定义推导注入后的 tangent covariance reset 变换，并用数值实验验证；在这项核验完成前，不能默认长期累积的姿态 cross-covariance 始终处于一致切空间。
+- P update 后没有统一的 finite/symmetric/PSD/condition-number validation。即使某一帧更新返回成功，也不代表 P 已满足可发布的数值质量要求。
+
+### 12.4 rosbag reset 路径存在状态与协方差不一致（高优先级）
+
+- src/laserMapping.cpp reset 分支在 flg_reset 时调用 p_imu->Reset()，清理点云并执行 kf_input.change_P(P_init) 或 kf_output.change_P(P_init_output)。
+- 同一分支将全局临时变量 state_in/state_out 赋为默认构造状态，但没有将其传给 kf_input.change_x() / kf_output.change_x()；固定源码全仓 src 文件检索未发现 state_in/state_out 被用于其他状态回写，也未发现 reset 路径调用 change_x()。
+- 因此实际 filter 内部 kf_input.x_ / kf_output.x_ 没有被完整恢复为默认状态，而 P_ 已被恢复为全新先验。后续首帧初始化只重设 rot/gravity（output 模式还会在 IMU 初始化分支重设 acc），不能据此证明旧 pos、vel、omg、bg、ba 及估计外参都已清零。
+- 这会产生“旧状态 + 新先验协方差”的不一致，可能让 reset 后状态沿用上一段 bag 的位置/速度/偏置，同时 covariance 却假定状态刚刚重新初始化。该路径是源码可见的高优先级 reset correctness defect，不是单纯缺少日志。
+- 修复前置条件：reset 应原子化地重置活动滤波器的 x 与 P，使用 kf_input.change_x(fresh_state_input) / kf_output.change_x(fresh_state_output)（或经过验证的等价实现），然后重新应用 gravity、LiDAR-IMU extrinsic、IMU 初始化结果；同时重置 IMU input_in、时间游标、初始化窗口和 map/scan 状态。未活动滤波器也应明确保持/重置策略，避免切换 use_imu_as_input 时带入旧状态。
+- 该修复尚未实施；本轮只记录缺陷，不改动 Point-LIO 上游代码或用户仓库运行代码。
+
+### 12.5 参数配置不能作为 MID-360 的 covariance profile
+
+- parameters.cpp 默认 use_imu_as_input=false；默认 vel_cov=20、gyr_cov_output=0.1、acc_cov_output=0.1、bias covariance=1e-4、imu measurement covariance=0.1、laser_point_cov=0.1。
+- 固定 config/avia.yaml 示例将 gyr_cov_output 设为 1000、acc_cov_output 设为 500，b_gyr_cov/b_acc_cov 为 0.0001，imu_meas_acc_cov/imu_meas_omg_cov 为 0.1，laser_meas_cov 为 0.01；该 YAML 未显式提供 vel_cov，因此由参数默认值补足。
+- 同一参数在默认值与 Avia 示例 YAML 中可相差多个数量级；这说明运行时参数来源必须完整归档，不能只看源码默认值或只看某个示例 YAML。Avia 示例不是 MID-360 标定 profile。
+- 这些 covariance/noise 参数的单位和统计含义未由配置完整说明。必须通过传感器数据手册、实测 Allan variance/静止数据、LiDAR 残差统计、bag 时间间隔和 NEES/NIS/Monte Carlo 检验建立目标设备 profile；不得直接沿用 Avia 数值。
+
+### 12.6 当前准入结论
+
+- 当前 ESEKF P 有固定初始化值、可追踪的传播和更新公式，但其物理噪声单位/离散化假设、SO(3) 注入后的 covariance reset、数值稳定性检查、measurement noise 统计模型均未闭合。
+- rosbag reset 路径的 filter state/P 不一致属于必须先修复并回归验证的缺陷。
+- 因此现阶段不能把内部 P 作为经过验证的 Pose/Twist covariance，更不能据此发布可信 base_link Odometry 或连接 robot_localization/Nav2。
+- 下一阶段顺序：先设计 reset atomicity 修复与测试；再推导并实现 SO(3) covariance reset Jacobian；再补 covariance health checks 和稳定更新；最后才做 noise calibration / consistency validation 与 adapter prototype。
+- 上游来源固定为 Point-LIO commit 97b0042e397ec71c327966abebff9b4b7e2c154a，重点文件：src/parameters.cpp、src/laserMapping.cpp、src/Estimator.cpp、include/common_lib.h、include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp、include/IKFoM/IKFoM_toolkit/mtk/types/SOn.hpp。
