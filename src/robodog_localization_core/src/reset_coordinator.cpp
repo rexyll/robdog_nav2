@@ -127,7 +127,7 @@ bool ResetCoordinator::reset(const ResetCandidate & candidate)
 
   epoch_ = next_epoch;
   mode_ = candidate.mode;
-  last_initialization_evidence_window_id_.clear();
+  last_initialization_evidence_window_sequence_ = 0U;
   phase_ = ResetPhase::WaitingForInitialization;
   return true;
 }
@@ -146,7 +146,7 @@ InitializationGateResult evaluate_initialization_quality(
     };
   if (policy.policy_id.empty() || policy.version.empty() ||
     policy.imu_device_id.empty() || policy.lidar_device_id.empty() ||
-    policy.calibration_hash.empty() || policy.minimum_imu_samples == 0U ||
+    policy.calibration_hash.empty() || policy.clock_domain_id.empty() || policy.minimum_imu_samples == 0U ||
     policy.minimum_lidar_scans == 0U || policy.minimum_lidar_points == 0U ||
     policy.maximum_sample_age_ns == 0U || policy.maximum_imu_gap_ns == 0U ||
     policy.maximum_clock_uncertainty_ns == 0U ||
@@ -181,10 +181,13 @@ InitializationGateResult evaluate_initialization_quality(
   if (evidence.calibration_hash != policy.calibration_hash) {
     return reject(InitializationGateCode::CalibrationMismatch, "CALIBRATION_HASH_MISMATCH");
   }
-  if (evidence.evidence_window_id.empty() || evidence.clock_domain_id.empty() ||
-    evidence.imu_sample_count == 0U || evidence.lidar_scan_count == 0U ||
-    evidence.lidar_point_count == 0U ||
-    evidence.last_sample_stamp_ns < evidence.first_sample_stamp_ns)
+  if (evidence.evidence_window_id.empty() || evidence.evidence_window_sequence == 0U ||
+    evidence.clock_domain_id.empty() || evidence.imu_sample_count == 0U ||
+    evidence.lidar_scan_count == 0U || evidence.lidar_point_count == 0U ||
+    evidence.first_sample_stamp_ns == 0U || evidence.last_sample_stamp_ns == 0U ||
+    evidence.evaluation_stamp_ns == 0U ||
+    evidence.last_sample_stamp_ns < evidence.first_sample_stamp_ns ||
+    evidence.evaluation_stamp_ns < evidence.last_sample_stamp_ns)
   {
     return reject(InitializationGateCode::InvalidEvidence, "INVALID_EVIDENCE");
   }
@@ -198,7 +201,12 @@ InitializationGateResult evaluate_initialization_quality(
     return reject(
       InitializationGateCode::InsufficientLidarData, "INSUFFICIENT_LIDAR_DATA");
   }
-  if (evidence.maximum_sample_age_ns > policy.maximum_sample_age_ns ||
+  if (evidence.clock_domain_id != policy.clock_domain_id) {
+    return reject(InitializationGateCode::ClockUnsynchronized, "CLOCK_DOMAIN_MISMATCH");
+  }
+  const std::uint64_t sample_age_ns =
+    evidence.evaluation_stamp_ns - evidence.last_sample_stamp_ns;
+  if (sample_age_ns > policy.maximum_sample_age_ns ||
     evidence.maximum_imu_gap_ns > policy.maximum_imu_gap_ns)
   {
     return reject(
@@ -262,14 +270,14 @@ InitializationGateResult ResetCoordinator::complete_initialization(
     return InitializationGateResult{
       InitializationGateCode::EpochMismatch, "EPOCH_MISMATCH", false};
   }
-  if (evidence.evidence_window_id.empty() ||
-    evidence.evidence_window_id == last_initialization_evidence_window_id_)
+  if (evidence.evidence_window_id.empty() || evidence.evidence_window_sequence == 0U ||
+    evidence.evidence_window_sequence <= last_initialization_evidence_window_sequence_)
   {
     return InitializationGateResult{
-      InitializationGateCode::InvalidEvidence, "REPLAYED_OR_EMPTY_EVIDENCE_WINDOW", false};
+      InitializationGateCode::InvalidEvidence, "REPLAYED_OR_OUT_OF_ORDER_EVIDENCE_WINDOW", false};
   }
-  // Consume each evidence window exactly once, including rejected windows.
-  last_initialization_evidence_window_id_ = evidence.evidence_window_id;
+  // Consume each monotonically numbered evidence window exactly once, including rejected windows.
+  last_initialization_evidence_window_sequence_ = evidence.evidence_window_sequence;
   const auto result = evaluate_initialization_quality(mode_, epoch, policy, evidence);
   if (!result.accepted) {
     if (result.code == InitializationGateCode::CalibrationMismatch ||
