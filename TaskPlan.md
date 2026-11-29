@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.367
+- 文档版本：v0.3.368
 - 更新日期：2026-11-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,16 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Typed gate 防重放/新鲜度边界强化（2026-11-29 / v0.3.368）
+
+- 基于 v0.3.367 VM/CI 通过后的代码审查，发现此前仅记忆最近一个 evidence window ID，存在 A→B→A 旧窗口重放可能；同时仅依赖 evidence 上报的 `maximum_sample_age_ns`，没有由可信时钟直接计算 age。
+- 已改为每个 reset epoch 内由内部 adapter 赋值的严格递增 `evidence_window_sequence`，coordinator 只接受大于上次已消费序号的窗口；任何已消费窗口（包括曾被拒绝的窗口）都不能通过后续重放。新 reset epoch 才清零序号。
+- evidence 新增 `evaluation_stamp_ns`，policy 固定预期 `clock_domain_id`。evaluator 直接验证 `evaluation_stamp_ns >= last_sample_stamp_ns`，并计算两者差值与最大样本 age 比较；不同 clock domain 拒绝。移除依赖 evidence 声称的最大样本 age。
+- 传感器身份不匹配现已与 calibration hash、covariance health、readback mismatch 一样触发 FAULTED/output disabled；普通数据不足或未收敛仍停留等待态。
+- 新增测试覆盖 A→B→A 乱序重放、单调序号递增、evaluation time 派生样本 age、时间倒退、clock domain mismatch。代码提交：`7e61ae8`、`fb33516`、`c041506`、`a57bef3`、`102662c`；契约更新 `4d4498a`。
+- 本轮强化代码**尚未由用户 VM 验证**；部分 CI 在运行中，后续须以最新 head 的 Humble/Jazzy CI 和新的独立 VM 构建/测试结果为准。此前 v0.3.367 的 VM/CI 结果仅覆盖当时的 `7400eb6`。
+- 仅 `nav` 分支；不创建分支、不合并 `main`；固定 Point-LIO pin 不变；不触碰 VM 未提交资料、kernel audit 资产和既有验证目录。
 
 ## Typed initialization quality gate 首轮 CI + VM 验证通过（2026-11-29 / v0.3.367）
 
