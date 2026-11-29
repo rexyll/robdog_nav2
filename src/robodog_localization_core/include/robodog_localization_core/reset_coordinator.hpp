@@ -10,7 +10,7 @@ namespace robodog_localization
 {
 
 enum class EstimatorMode { Input24, Output30 };
-enum class ResetPhase { Tracking, Resetting, WaitingForInitialization, Faulted };
+enum class ResetPhase { Uninitialized, Tracking, Resetting, WaitingForInitialization, Faulted };
 enum class CovarianceProvenance { ApprovedProfile, SyntheticTestFixture, Unavailable };
 
 struct ResetCandidate
@@ -27,7 +27,7 @@ struct ResetCandidate
 struct ResetSnapshot
 {
   std::uint64_t epoch{0};
-  ResetPhase phase{ResetPhase::Faulted};
+  ResetPhase phase{ResetPhase::Uninitialized};
   EstimatorMode mode{EstimatorMode::Output30};
   bool output_enabled{false};
 };
