@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.350
+- 文档版本：v0.3.351
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -18,8 +18,8 @@
 - 新节点激活后以 1 Hz 发布 `diagnostic_msgs/DiagnosticArray`，明确报告 `backend_connected=false`、`reset_backend_available=false`、`estimator_output_enabled=false`、`odometry_published=false`、`tf_published=false`、`motion_commands_published=false`。WARN 是当前未接入后端的预期状态，不是定位算法运行失败。
 - 保持 `robodog_localization_core` ROS-independent：新增 standalone CMake install/export package config，ROS 包通过导出的 `robodog_localization_core::robodog_localization_core` target 链接，不向核心引入 ROS 头文件或运行时依赖。
 - 新增 launch 与 README，说明 lifecycle 手动转换、诊断观察方法和明确安全边界。该节点不创建 Odometry/Pose/Twist/TF/Nav2 输入，不产生合成测量，不启动 Point-LIO/传感器/Gazebo，不发布运动命令。
-- **当前验证状态：代码已写入 GitHub `nav` 分支，尚未在用户 VM/CI 完成全新 colcon 构建、lifecycle 转换和 topic 检查；不得标记为构建或运行通过。** 本轮没有访问或修改用户 VM。
-- 后续验证先在 VM 运行 `colcon list` 确认包识别，再全新构建 `robodog_localization_ros` 及其依赖，检查 lifecycle configure/activate/deactivate/cleanup 和诊断字段；确认无 Odometry/TF/cmd_vel publisher。若 CMake package export 或 colcon 依赖排序失败，先修复构建集成，不绕过依赖。
+- **CI 验证：** GitHub Actions `Localization ROS adapter CI` 在 Ubuntu 22.04/ROS 2 Humble 与 Ubuntu 24.04/ROS 2 Jazzy 两个矩阵均成功；从 colcon 依赖顺序构建并安装 `robodog_localization_core`（含导出的 CMake target/config）和 `robodog_localization_ros`，随后 lifecycle launch test **1/1 passed**。测试实际执行 configure→activate，收到 WARN 诊断并逐项检查 backend/reset/output/Odometry/TF/motion-command 标志，确认节点唯一 publisher 是 diagnostics topic，再执行 deactivate→cleanup。运行记录：`https://github.com/rexyll/robdog_nav2/actions/runs/46257345322`。
+- **用户 VM 验证仍待执行：** CI 不替代用户 Jazzy VM 的独立构建/运行。下一步由用户在 VM 拉取 `nav`，使用隔离的 `/tmp` build/install/log 路径执行 `colcon build`、`colcon test`，再实际启动 lifecycle 节点核对 diagnostics 和 publisher graph；不清理仓库现有 build/log，也不启动传感器或运动节点。
 - 后续实现顺序：定义 ROS reset 请求/响应契约与 epoch/generation 状态消息；实现 executor/barrier 与输入/输出 gate；实现可注入的 backend seam 和故障/读回测试；再只读审计固定 Point-LIO pin 的真实对象/队列/锁结构，设计具体 backend。生产 backend 未实现前保持输出关闭。
 - 仅 `nav` 分支；不创建新分支、不合并 `main`；不修改固定 Point-LIO upstream pin；不触碰 VM 未提交文件和内核审计资产。
 
