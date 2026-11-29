@@ -6,6 +6,7 @@ import launch_ros.actions
 import launch_testing
 import pytest
 import rclpy
+from diagnostic_msgs.msg import DiagnosticArray
 from lifecycle_msgs.msg import Transition
 from lifecycle_msgs.srv import ChangeState
 from robodog_localization_interfaces.msg import LocalizationStatus
@@ -77,12 +78,41 @@ class TestInjectedFakeBackend(unittest.TestCase):
         self.transition(Transition.TRANSITION_CONFIGURE)
         self.transition(Transition.TRANSITION_ACTIVATE)
 
+        diagnostics_messages = []
+        diagnostics_subscription = self.node.create_subscription(
+            DiagnosticArray, "/diagnostics/robodog_localization",
+            lambda message: diagnostics_messages.append(message), 10
+        )
+
         accepted = self.reset("fake-reset-001")
         assert accepted.accepted
         assert accepted.current_epoch == 1
         assert accepted.phase == LocalizationStatus.PHASE_WAITING_FOR_INITIALIZATION
         assert not accepted.output_enabled
         assert accepted.reason == "RESET_COMMITTED_WAITING_FOR_INITIALIZATION"
+
+        # A successful reset must execute all backend stages in order and
+        # verify the exact state/covariance/epoch readback before committing.
+        deadline = time.monotonic() + 5.0
+        observed_diagnostics = {}
+        while time.monotonic() < deadline:
+            rclpy.spin_once(self.node, timeout_sec=0.1)
+            for message in diagnostics_messages:
+                for diagnostic in message.status:
+                    if diagnostic.name == "robodog_localization_ros/backend":
+                        observed_diagnostics = {
+                            item.key: item.value for item in diagnostic.values
+                        }
+            if (
+                observed_diagnostics.get("test_operation_trace") ==
+                "state,covariance,context,readback" and
+                observed_diagnostics.get("test_readback_matches") == "true"
+            ):
+                break
+        assert observed_diagnostics.get("test_operation_trace") == (
+            "state,covariance,context,readback"
+        )
+        assert observed_diagnostics.get("test_readback_matches") == "true"
 
         duplicate = self.reset("fake-reset-001")
         assert duplicate.accepted
@@ -126,6 +156,7 @@ class TestInjectedFakeBackend(unittest.TestCase):
         assert status.backend_connected
         assert status.reset_backend_available
         self.node.destroy_subscription(subscription)
+        self.node.destroy_subscription(diagnostics_subscription)
 
         self.transition(Transition.TRANSITION_DEACTIVATE)
         self.transition(Transition.TRANSITION_CLEANUP)
