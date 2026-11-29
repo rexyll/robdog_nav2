@@ -95,3 +95,33 @@ Mock TF 仅用于隔离的软件链路测试。切换到真实 estimator 时必�
 7. 真实数据的 bag schema、真值来源、APE/RPE、延迟/丢包/恢复测试和安全停止 Gate。
 
 在以上 Gate 关闭前，Nav2 运动控制链不得使用未验证传感器状态驱动真机。
+
+
+## 7. Lite3 Venture 公开 SDK 字段能力边界（2026-11-29 复核）
+
+本节依据仓库内 `docs/implementation/lite3_public_sdk_field_audit.md`、`docs/implementation/lite3_vendor_sdk_integration_assessment.md` 和 `docs/interfaces/lite3_vendor_confirmation_matrix.md`。范围仅为公开固定版本资料，不代表目标 Venture SKU/固件的完整私有能力。
+
+| SDK 数据源 | 已确认公开字段/语义 | 可用于什么 | 明确不能据此声称什么 | 进入定位链前的 Gate |
+|---|---|---|---|---|
+| Motion SDK RobotData | IMU、12 个关节状态、足端接触力、设备 tick/timestamp（公开接口审计） | 原始诊断；经标定后可用于关节/接触状态研究 | 不能仅凭关节角与接触力恢复可信 base xyz/linear velocity | 目标固件字段、关节顺序/方向、单位、时钟、采样时间和足端 frame/力单位确认 |
+| DRDDS `ImuData` / `/IMU_DATA` | roll/pitch/yaw、omega xyz、acc xyz | 规范化 IMU 候选输入 | 不能假定角度单位、轴向、姿态协方差、采样时钟与 frame 已满足 REP-145/robot_localization | 目标消息版本、单位/轴向、四元数转换、采样时刻、clock mapping、噪声与偏置标定 |
+| DRDDS `JointsData` / `/JOINTS_DATA` | 关节数据数组；公开字段结构包含 16 个 JointData 项 | 规范化关节遥测候选 | 不能把数组长度直接等同于 12 个运动关节，也不能猜测索引到 URDF joint name 的映射 | 目标 SKU 的关节映射表、字段有效性、单位、方向和时间语义 |
+| `RobotStatus` | 10Hz；command/source/state、安全模式、timeout/rejected counters、joint/IMU stamp、telemetry_fresh、joints、base_rpy、base_angular_velocity | 健康诊断、SDK 状态监控、数据 freshness 监督 | 当前公开定义没有 base xyz、base linear velocity、pose/twist covariance；不是完整 Odometry | 目标固件实际发布频率/字段、各 stamp 的 clock domain、状态与数据 freshness 一致性 |
+| 足端接触力 | 四足接触力数据；字段/单位/坐标和采样时刻需按目标版本确认 | 保留原始接触测量；未来研究 contact/slip estimator | 接触力本身不是足端位置、足端速度或机身里程计；不能猜测 contact confidence/slip flag | 力的坐标系、符号、单位、零点、足序、采样时刻及厂商是否提供 slip/contact quality |
+| Legacy Lite3_ROS `/leg_odom2` | 旧 Foxy transfer 代码存在标准 Odometry 发布路径 | 历史接口参考；帮助识别厂商可能存在的旧状态输出 | 不证明当前 Venture sdk_deploy/固件提供同一接口；其 steady-clock stamp、child_frame_id 和 covariance 还有审计风险 | 厂商确认目标固件支持情况；对真实数据时间戳、frame、covariance、融合来源逐项重验 |
+
+### 7.1 对 Local State Estimator 的直接结论
+
+1. 当前公开 sdk_deploy 证据下，Lite3 只能作为 IMU、joint、contact 和 RobotStatus 遥测来源候选；不能作为已验证的完整 local odometry 来源。
+2. V-06/V-07/V-08/V-10/V-11/V-12/V-28/V-29/V-32 仍是关键供应商确认项。尤其要区分“公开消息没定义”与“目标固件绝对不存在”：后者尚无证据。
+3. 不从 `base_rpy` 与 `base_angular_velocity` 推导平移；不对加速度做无约束二次积分；不以关节/接触力伪造 base pose 或 twist。
+4. 即使未来获得厂商 legged odometry，也必须确认它是否已融合 Lite3 IMU、关节和接触数据。已融合的源不可将相同原始测量作为独立观测重复输入 EKF。
+5. 如果厂商确认没有可信 legged odometry，下一候选是 MID-360 + 同设备 IMU 的 Point-LIO POC；它仍需完成当前 VM 可复现 build、公开 bag 真值回放、时间同步/外参检查和 Orin 台架验证，不能因为软件设计已存在就当成可用 odom。
+6. 在厂商确认前，Lite3 的 raw telemetry 仅进入隔离诊断/离线测试，不接 Nav2 的 localization 或 motion control。
+
+### 7.2 厂商接口接入安全约束
+
+- `sdk_deploy/lite3_transfer` 的启动与 SDK mode 服务可能改变 SDK/运动控制权状态，不是默认无副作用的只读订阅。
+- 没有厂商书面只读 bring-up SOP、SDK mode 状态图和遥控器/物理急停操作流程时，不在真机上启动 transfer、调用 SDK_MODE、切换 stand/rl_control/damping 或发布命令。
+- 当前项目 `robodog_lite3_bridge` 仍是 mock/read-only scaffold；telemetry envelope validator 不实现 UDP、序列化、DRDDS 或 vendor SDK。
+
