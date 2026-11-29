@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.356
+- 文档版本：v0.3.357
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,15 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## launch_testing 实际断言执行与 publisher graph 断言修正（2026-11-29 / v0.3.357）
+
+- 将 launch test 类改为 `unittest.TestCase` 后，run `46260583225`（Humble/Jazzy）已实际执行 `test_lifecycle_reset_control_and_fail_closed_status`，日志各显示 `Ran 1 test`。接口包与 core/ROS adapter 三包构建均成功。
+- 两个发行版实际测试均在最后的 publisher graph 严格等值断言失败（源文件 line 198），此前 lifecycle、diagnostics/status、Reset service 返回、epoch/phase/output gate、request ID 长度、unsupported mode、stale epoch、backend unavailable、duplicate response 和 ID conflict 断言均已通过并推进至 publisher 检查。
+- 原断言要求节点 publisher map **仅且恰好等于** diagnostics 与 LocalizationStatus 两项；但 ROS 2 节点图可能包含参数事件、生命周期转换、rosout 等 infrastructure endpoints。用户先前实际 `ros2 node info` 已观察到这些基础设施项，因此不应将它们误判为定位输出，也不应依赖 graph 中只有业务 publisher 的假设。
+- 已将测试改为：必须存在 diagnostics 和 LocalizationStatus 两个准确 topic/type；同时显式拒绝 `/odom`、`/tf`、`/cmd_vel` 等约定 topic，以及 `nav_msgs/Odometry`、Pose/Twist、`tf2_msgs/TFMessage` 等输出类型。修正提交 `0c0115c62b66e56eeb76e299d87cb7a44a42e00d`。
+- 本次调整还未得到新 CI 结果；上轮 CI 失败不能标为通过。新的 push 已再次触发 Humble/Jazzy adapter CI，必须以该轮实际 `Ran 1 test` 且测试通过为准。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；不修改固定 Point-LIO pin，不触碰 VM 未提交审计资产。
 
 ## launch_testing 测试发现问题识别与修正（2026-11-29 / v0.3.356）
 
