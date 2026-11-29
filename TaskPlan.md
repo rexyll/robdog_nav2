@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.348
+- 文档版本：v0.3.349
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -2562,3 +2562,14 @@
 - 新增文件/修改：`test/test_covariance_psd.cpp`、`test/test_reset_coordinator.cpp`、`CMakeLists.txt`。提交链：context sentinel `16559f0`；PSD oracle `0b4232d`；换行修复 `e682f24`、`4f0b73b`；CTest 注册 `cc0b973`。以上新增测试尚未由用户 VM 拉取、编译或执行，状态为 **代码已提交，VM 验证待执行**。
 - 下一步用户 VM 必须清空独立 /tmp build 目录后重新配置/编译，确认两个 CTest target 均为本次新构建，再运行 CTest 和重复测试。若 Jacobi oracle 与生产 LDLᵀ 出现分歧，先定位算法/数值容差原因，不放宽断言。
 - 纯逻辑 Gate 通过后，才进入 ROS 2/Point-LIO adapter 设计与实现；当前仍未接入 ROS、Point-LIO、robot_localization 或真机，未发布 Odometry/TF/运动指令。仅 `nav` 分支；不创建分支、不合并 `main`；固定 Point-LIO pin 不变；不触碰 VM 未提交资产。
+
+
+## Context sentinel 与独立 PSD oracle 的 VM 验证通过（2026-11-29 / v0.3.349）
+
+- 用户上传的完整 VM 执行记录确认已从 `c04c3c3` fast-forward 至 `59cad32`，先删除独立临时 build 目录，再完成全新 CMake configure 和完整编译；两个测试可执行文件均成功链接。
+- 首轮 CTest：`reset_coordinator_tests` **Passed**；`covariance_psd_oracle_tests` **Passed**；总计 **2/2 passed，0 failures**。
+- 用户随后执行 `ctest --repeat until-fail:100`；日志中两个测试均进入 repeat 序列且均通过，最终 **100% tests passed，0 failures**。本轮测试输出来自全新构建，不存在旧二进制误判问题。
+- 本次实际验证范围：FakeBackend context sentinel 清理顺序与部分清理失败 fail-closed；state/covariance/epoch readback mismatch；8 线程 reset 竞争；Jacobi 独立特征值 oracle 与生产 LDLᵀ 对 24/30 DOF Gram、zero、rank-one、已知 indefinite 矩阵的交叉检查。
+- 结论：`robodog_localization_core` 的**独立纯逻辑回归阶段达到当前 Gate**，可以进入 ROS 2 adapter/Point-LIO 集成原型。该结论不代表真实 Point-LIO filter/context 已经实现统一 reset，也不代表真实 ESEKF readback、传感器时间队列、ROS executor 并发或真机安全已验证。
+- 下一阶段优先建立 ROS 2 lifecycle/adapter 边界和可替换 backend seam：输入/输出门控、epoch/generation 消息隔离、状态与协方差维度转换、时间/队列/map context 清理、底层 readback、故障状态发布。先实现不发布运动命令的 adapter prototype 和 ROS 2 单元/集成测试，再针对固定 Point-LIO pin 编写具体 backend；禁止将 FakeBackend 结果冒充 Point-LIO 验证。
+- 用户记录中的第二条重复命令是 `--repeat until-fail:100`，不是 `--output-on-failure:100`；重复测试已实际运行。固定 Point-LIO upstream pin 不变；仅 `nav` 分支；不创建新分支、不合并 `main`；不触碰 VM 未提交审计资产。
