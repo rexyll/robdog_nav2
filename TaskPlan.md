@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.319
+- 文档版本：v0.3.320
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -10,6 +10,14 @@
 - **机载计算预选：NVIDIA Jetson AGX Orin Developer Kit。**
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
+## 本轮进展：bringup 依赖构建通过与 setuptools 警告清理（2026-11-29 / v0.3.320）
+
+- 用户 VM 执行 `colcon build --packages-up-to robodog_bringup`，退出码 0；`robodog_description`、`robodog_lite3_bridge`、`robodog_bringup` 三个包均完成构建和安装。
+- 构建输出中的 `UserWarning: Unknown distribution option: 'tests_require'` 来自 `robodog_lite3_bridge/setup.py` 的旧式 setuptools 配置，不是编译失败；未导致本次构建失败。
+- 已在 `nav` 分支删除 `setup.py` 中过时的 `tests_require=["pytest"]` 参数；保留 `extras_require={"test": ["pytest"]}`，测试依赖声明继续通过 extras 保留。修复提交：`e3584d335918648c02eb37f989a4589f730c0579`。
+- bringup runtime 尚未验证；下一步同步该修复后重建，再启动 `mock_bringup.launch.py` 检查节点、mock topics、diagnostics 和无运动命令发布者。
+- 本次只构建了 bringup 的依赖链（3 个包），不代表全 workspace 的 7 个构建单元全部构建/测试通过。
+
 ## 本轮进展：description runtime 验证、workspace 扫描隔离与 bringup 骨架（2026-11-29 / v0.3.319）
 
 ### 已完成
