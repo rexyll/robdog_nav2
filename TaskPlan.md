@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.336
+- 文档版本：v0.3.337
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -65,6 +65,19 @@
 - 对每路输入建立矩阵：传感器/数据源、测量物理量、measurement timestamp 与 clock domain、host monotonic receive time、frame/外参、单位、协方差/不确定度、质量状态、更新频率、延迟/乱序、dropout/reconnect、authority、下游消费方、证据等级与待确认项。
 - GNSS 继续保持 fail-closed：trusted leap source allowlist 为空；没有 NavSatFix publisher 和 EKF handoff；没有 F9P 实物/真实 UBX/RTCM 数据；不启动 USB transport、不发布定位输入、不接入 EKF。
 - 仅 `nav` 分支；不创建新分支、不合并 `main`；保留 VM 未提交文件和审计目录。
+
+## Point-LIO 构建脚本与轨迹采集器静态审计（2026-11-29 / v0.3.337）
+
+- 已只读审计 `scripts/prepare_point_lio_intel_ros2.sh`、`scripts/build_point_lio_jazzy.sh`、`scripts/record_point_lio_odometry_tum.py`、x86/ARM64/P0/P2 workflows 与 POC baseline。
+- 固定来源已记录：Point-LIO upstream `97b0042e397ec71c327966abebff9b4b7e2c154a`；Intel reference `decbb06fc1b746b229957b66b92ab972e1f05609`；3 个 patch；Livox Driver2 `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`；Livox SDK2 `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`。
+- prepare 脚本会创建 workspace/clone/download/apply patches，但不安装系统依赖或 build；Point-LIO checkout 有 HEAD/dirty/lock 检查。它不是纯只读操作，首次 clone 中断会留下待人工检查的目录；patch lock 没有独立 patch SHA256。
+- build 脚本具有明显系统副作用：clone/checkout Driver2/SDK2；SDK2 CMake install 到全局 `/usr/local` 并运行 `ldconfig`；覆盖 Driver2 tracked `package.xml`；运行 rosdep init/update/install、apt-get update；调用 Driver2 `build.sh jazzy`。现存 SDK2/Driver2 checkout 缺少一致 dirty-tree guard，SDK2 checkout 会切换 HEAD。未执行此脚本，未对用户 VM 做任何修改。
+- build workflow 在临时 CI 环境中 x86_64 Jazzy P1 和通用原生 ARM64 Ubuntu 24.04/Jazzy build 已通过；ARM64 CI 不等于 Jetson AGX Orin/JetPack 实机验证。Livox Driver2 内部 `build.sh` 尚需单独审计，不能过度承诺脚本副作用边界。
+- TUM recorder 目前只输出 pose 七字段，未记录 frame/child_frame、covariance、time mode、source provenance、接收延迟和丢样；固定 RELIABLE QoS 可能与 BEST_EFFORT publisher 不兼容；未检查时间戳/pose/quaternion/covariance 有效性。输出文件以 `w` 模式创建/截断。
+- 详细审计与改进要求见 `docs/implementation/point_lio_jazzy_poc_baseline.md` 第 9 节。
+- 下一步：先静态审计 Livox Driver2 的 `build.sh`、launch/config 与 Point-LIO 输出 QoS/frame/covariance/TF/时间戳；随后设计 build preflight/dry-run、SDK2 workspace-local/隔离安装、manifest 变更保护和 recorder metadata/QoS 改进。不得在未授权前运行安装脚本、apt/rosdep、构建或启动节点。
+- P2 UrbanLoco DB3 来源 Gate 仍阻塞；不得把用户 DB3 诊断当作官方原始 ROS1 bag 或完整回放通过。MID-360 L4 和 Lite3 L5 未完成。
+- 仅 `nav` 分支；无 VM 命令、无安装、无系统修改、无真机接入、无运动命令；不创建分支、不合并 `main`。
 
 ## Lite3 公开 SDK 能力边界与本体里程计准入结论（2026-11-29 / v0.3.336）
 
