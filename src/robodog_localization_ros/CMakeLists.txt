@@ -37,6 +37,8 @@ if(BUILD_TESTING)
     robodog_localization_core::robodog_localization_core)
   ament_target_dependencies(localization_adapter_fake_backend_test_node
     diagnostic_msgs rclcpp rclcpp_lifecycle robodog_localization_interfaces)
+  install(TARGETS localization_adapter_fake_backend_test_node
+    DESTINATION lib/${PROJECT_NAME})
   add_launch_test(test/test_localization_adapter.launch.py TIMEOUT 60)
   add_launch_test(test/test_localization_adapter_fake_backend.launch.py TIMEOUT 60)
 endif()
