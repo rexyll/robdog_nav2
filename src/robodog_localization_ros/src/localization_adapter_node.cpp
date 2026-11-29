@@ -105,9 +105,10 @@ private:
         handle_reset_request(*request, *response);
       });
 
-    RCLCPP_WARN(
-      get_logger(),
-      "Localization backend is not connected; estimator outputs remain unavailable");
+    if (!coordinator_) {
+      RCLCPP_WARN(
+        get_logger(), "Localization backend is not connected; estimator outputs remain unavailable");
+    }
     return CallbackReturn::SUCCESS;
   }
 
@@ -219,8 +220,10 @@ private:
     if (!coordinator_) return;
     const auto snapshot = coordinator_->snapshot();
     epoch_ = snapshot.epoch;
-    mode_ = snapshot.mode == robodog_localization::EstimatorMode::Input24 ?
-      LocalizationStatus::MODE_INPUT_24 : LocalizationStatus::MODE_OUTPUT_30;
+    if (snapshot.epoch > 0U) {
+      mode_ = snapshot.mode == robodog_localization::EstimatorMode::Input24 ?
+        LocalizationStatus::MODE_INPUT_24 : LocalizationStatus::MODE_OUTPUT_30;
+    }
     switch (snapshot.phase) {
       case robodog_localization::ResetPhase::Uninitialized:
         phase_ = LocalizationStatus::PHASE_UNINITIALIZED; break;
@@ -265,10 +268,15 @@ private:
     diagnostic_msgs::msg::DiagnosticStatus status;
     status.name = "robodog_localization_ros/backend";
     status.hardware_id = coordinator_ ? "test_backend_injected" : "not_connected";
-    status.level = coordinator_ ? diagnostic_msgs::msg::DiagnosticStatus::OK :
-      diagnostic_msgs::msg::DiagnosticStatus::WARN;
-    status.message = coordinator_ ? "reset_backend_available; estimator_output_gated" :
-      "backend_not_connected; estimator_output_disabled";
+    const bool backend_ready = static_cast<bool>(coordinator_);
+    const bool reset_available = backend_ready &&
+      coordinator_->snapshot().phase != robodog_localization::ResetPhase::Faulted;
+    status.level = !backend_ready ? diagnostic_msgs::msg::DiagnosticStatus::WARN :
+      (reset_available ? diagnostic_msgs::msg::DiagnosticStatus::OK :
+      diagnostic_msgs::msg::DiagnosticStatus::ERROR);
+    status.message = !backend_ready ? "backend_not_connected; estimator_output_disabled" :
+      (reset_available ? "reset_backend_available; estimator_output_gated" :
+      "reset_backend_faulted; estimator_output_disabled");
 
     const auto add_value = [&status](std::string key, std::string value) {
         diagnostic_msgs::msg::KeyValue item;
@@ -277,9 +285,8 @@ private:
         status.values.push_back(std::move(item));
       };
 
-    const bool backend_ready = static_cast<bool>(coordinator_);
     add_value("backend_connected", backend_ready ? "true" : "false");
-    add_value("reset_backend_available", backend_ready ? "true" : "false");
+    add_value("reset_backend_available", reset_available ? "true" : "false");
     add_value("estimator_output_enabled", output_enabled_ ? "true" : "false");
     add_value("odometry_published", "false");
     add_value("tf_published", "false");
@@ -305,7 +312,8 @@ private:
     status.phase = phase_;
     status.output_enabled = output_enabled_;
     status.backend_connected = static_cast<bool>(coordinator_);
-    status.reset_backend_available = static_cast<bool>(coordinator_);
+    status.reset_backend_available = coordinator_ &&
+      coordinator_->snapshot().phase != robodog_localization::ResetPhase::Faulted;
     status.active_request_id.clear();
     status.last_error_code = last_error_code_;
     status_publisher_->publish(status);
