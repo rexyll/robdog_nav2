@@ -22,15 +22,17 @@ An evidence snapshot is valid only when every required group below is present, c
 ### 2.1 Epoch and source identity
 
 - Evidence carries the exact reset epoch/generation. A mismatch is rejected.
+- Each epoch carries a strictly increasing, adapter-assigned evidence-window sequence. The coordinator consumes every sequence once, including rejected windows; any duplicate or lower sequence is rejected. The sequence counter resets only when a new reset epoch is committed.
 - Sensor session identifiers and device identities match the active session and the locally selected hardware profile.
 - LiDAR and IMU timestamps belong to the same declared clock domain or to a validated mapping for this session.
 - All samples are captured after the reset barrier; pre-reset samples and callbacks are rejected.
-- Evidence records monotonic first/last sample timestamps and cannot be replayed from a prior evaluation.
+- Evidence records monotonic first/last sample timestamps and cannot be replayed from a prior evaluation. The active adapter assigns the monotonically increasing sequence; ROS clients cannot assign it.
 
 ### 2.2 Sensor readiness and time alignment
 
 - IMU sample count and LiDAR scan count meet policy-defined minimums.
-- Sample timestamps are finite, ordered, fresh, and within policy-defined maximum gap / age bounds.
+- Sample timestamps are finite, ordered, fresh, and within policy-defined maximum gap / age bounds. The evidence includes an evaluation timestamp from the same monotonic clock domain; age is computed as evaluation time minus last sample time, not trusted from a caller-provided age summary.
+- The policy pins the expected clock-domain identity; evidence from a different domain is rejected.
 - Clock synchronization is explicitly valid; offset and uncertainty are finite and within approved policy bounds.
 - No mixed time domain, backward timestamp, stale sample, or unexplained sequence discontinuity is accepted.
 - Queue/processor generation is the active epoch, and the reset context reports cleared/rebuilt state before collection starts.
