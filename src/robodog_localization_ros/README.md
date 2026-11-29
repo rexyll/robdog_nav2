@@ -18,7 +18,9 @@ After configure + activate, the node publishes
 - no robot motion command publication.
 
 The warning status is expected. It is not a runtime localization failure and
-must not be interpreted as a functioning estimator.
+must not be interpreted as a functioning estimator. The launch test exercises
+configure/activate/deactivate/cleanup, checks the fail-closed diagnostic fields,
+and verifies that diagnostics is the node's only publisher.
 
 ## Build
 
@@ -27,6 +29,8 @@ From a ROS 2 Jazzy environment with the workspace dependencies available:
 ```bash
 colcon build --packages-up-to robodog_localization_ros
 source install/setup.bash
+colcon test --packages-select robodog_localization_ros
+colcon test-result --verbose
 ```
 
 The core remains a standalone CMake package with no ROS headers or ROS runtime
