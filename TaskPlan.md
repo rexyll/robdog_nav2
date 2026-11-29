@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.360
+- 文档版本：v0.3.361
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,18 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## ResetCoordinator ROS adapter fake backend 集成 Humble/Jazzy CI 通过（2026-11-29 / v0.3.361）
+
+- 专用 Localization ROS adapter CI run 46262561629（run #25）最终 success；Humble/Ubuntu 22.04 与 Jazzy/Ubuntu 24.04 两个 job 均 success。通用 ROS 2 package CI run 46262561600（run #701）也 success。
+- 两个发行版均成功构建 production localization_adapter_node、test-only localization_adapter_fake_backend_test_node、test-only localization_adapter_fake_context_failure_test_node，以及 core/interfaces/ROS adapter 包。C++ 编译无错误。
+- Humble 与 Jazzy 的 robodog_localization_ros CTest 均为 3/3 passed、0 failed；colcon test-result 对 fake backend 与 fake context failure 两个新 launch test 均明确报告 1 test、0 errors、0 failures。launch 日志分别实际执行 TestInjectedFakeBackend.test_reset_coordinator_is_called_and_output_stays_gated 与 TestInjectedBackendFailure.test_partial_context_failure_faults_closed，均显示 Ran 1 test、OK。既有 no-backend lifecycle test 也实际执行 Ran 1 test、OK。
+- 正常 fake backend 测试证据：Reset service 调用 coordinator 后 accepted=true、epoch=1、phase=WAITING_FOR_INITIALIZATION、output_enabled=false；重复 request ID 命中缓存；pending initialization 阶段第二次 reset 被拒绝；测试 profile 不匹配和 stale epoch 被拒绝；status 仍保持输出关闭。
+- context failure 测试证据：backend reset_context 返回 false 后，service 返回 RESET_BACKEND_FAILURE；epoch 仍为 0、phase=FAULTED、output_enabled=false；LocalizationStatus 同样报告 FAULTED/输出关闭。故障发生在 context 阶段，未将部分提交误报为成功。
+- CI 链接：Localization ROS adapter CI https://github.com/rexyll/robdog_nav2/actions/runs/46262561629；通用 ROS 2 package CI https://github.com/rexyll/robdog_nav2/actions/runs/46262561600。
+- **结论：ResetCoordinator 到 ROS Reset service 的注入调用路径、成功等待初始化门控，以及 context 阶段部分失败 fail-closed，已在 Humble/Jazzy CI 获得实际集成测试证据。** 这不是用户 VM 验证，也不代表真实 Point-LIO backend 或真实 sensor/map context 已实现。
+- 下一步用户 VM 拉取 nav 后，在独立构建目录进行全新 colcon build/test（不得清理仓库工作区或 kernel audit 资产），确认三个 launch tests 均实际执行。随后补 ROS 层 state/covariance/readback 各阶段失败注入、完整 operation trace/readback 断言；再设计 initialization quality-gate 的受控输入接口。只有这些通过后，才进入固定 Point-LIO pin 的具体 backend 设计。
+- 仅 nav 分支；不创建新分支、不合并 main；不修改固定 Point-LIO upstream pin；不触碰 VM 未提交审计资料及 Linux kernel audit 资产。
 
 ## ROS adapter 注入 ResetCoordinator 与 test-only FakeBackend（2026-11-29 / v0.3.360）
 
