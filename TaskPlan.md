@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.353
+- 文档版本：v0.3.354
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,17 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## ROS 2 Reset 控制面契约设计基线建立（2026-11-29 / v0.3.354）
+
+- 基于 diagnostics-only adapter 的用户 Jazzy VM 生命周期/诊断验证通过结果，新增设计文档 `docs/localization/ros_estimator_reset_control_contract.md`。
+- 确立 ROS 控制面不得允许任意客户端直接写入 24/30 DOF state、covariance、标定有效布尔值或初始化通过标志；这些必须由 backend candidate factory 与本地经过 hash/设备身份校验的 profile/policy 提供。现有 C++ `ResetCandidate` 继续作为内部接口。
+- 拟新增独立 `robodog_localization_interfaces` rosidl 包，提供 ResetEstimator.srv（request_id、expected_epoch、target_mode、calibration_profile_id、initialization_policy_id）和 LocalizationStatus.msg。服务 accepted 只代表请求进入串行 reset executor，不代表 TRACKING；状态消息不暴露原始 state/covariance。
+- 明确 compare-and-swap epoch、request id 幂等、重复请求冲突、并发 BUSY、FAULTED 拒绝、profile/policy 本地解析、backend unavailable fail-closed 等语义；任何部分 reset/readback/context 清理失败都进入 FAULTED，输出关闭。
+- 当前 ROS adapter 没有真实 backend，故首个服务端实现只能拒绝请求并报告 BACKEND_UNAVAILABLE，不改变 epoch/phase/output gate；fake backend 仅进入测试 target，不进入生产 bringup。
+- 文档提交：`1eadfb5cc00e2a9742a826119a99cee8d562da82`。**本条为接口设计基线，不代表 rosidl package、service server 或测试代码已实现。**
+- 下一步按契约实现 interfaces 包并纳入 Humble/Jazzy CI；随后实现无 backend 的 fail-closed service server，再增加 request validation、幂等、并发、status 与 lifecycle teardown 测试。之后通过 test-only fake backend 验证 coordinator 集成，再设计固定 Point-LIO pin 的具体 backend。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；不修改固定 Point-LIO upstream pin；不触碰 VM 仓库内未提交文件及 kernel audit 资产。
 
 ## ROS 2 定位适配器 Lifecycle/Diagnostics 用户 Jazzy VM 验证通过（2026-11-29 / v0.3.353）
 
