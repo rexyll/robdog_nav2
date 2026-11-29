@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.334
+- 文档版本：v0.3.335
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -65,6 +65,17 @@
 - 对每路输入建立矩阵：传感器/数据源、测量物理量、measurement timestamp 与 clock domain、host monotonic receive time、frame/外参、单位、协方差/不确定度、质量状态、更新频率、延迟/乱序、dropout/reconnect、authority、下游消费方、证据等级与待确认项。
 - GNSS 继续保持 fail-closed：trusted leap source allowlist 为空；没有 NavSatFix publisher 和 EKF handoff；没有 F9P 实物/真实 UBX/RTCM 数据；不启动 USB transport、不发布定位输入、不接入 EKF。
 - 仅 `nav` 分支；不创建新分支、不合并 `main`；保留 VM 未提交文件和审计目录。
+
+## robot_localization VM 安装与仓库配置审计（2026-11-29 / v0.3.335）
+
+- 用户 VM 实测：ROS Jazzy 下 `robot_localization` 位于 `/opt/ros/jazzy`，Debian 包版本 `3.8.3-1noble.20260915.182602`；`ekf_node`、`ukf_node`、`navsat_transform_node`、`robot_localization_listener_node` 均可被 ROS package index 发现。这只证明包安装/可执行入口存在，不证明节点已运行或功能配置有效。
+- 用户执行的 `navsat_transform_node --help` 没有产生可用输出，后续终端粘贴出现命令拼接损坏；不把这次命令当成运行验证，也不据此判定节点失败。
+- 对 `nav` 分支完整 Git tree（525 paths）只读审计：无项目 EKF/UKF/navsat YAML 参数文件；无 EKF 或 navsat 专用 launch；仅有 `mock_bringup.launch.py`、description/mock-state/mock-TF launch。Mock bringup 明确不启动 Nav2、localization、SLAM、运动控制器或命令发布器。
+- 已有 `doc/Navigation/40_gnss_navsatfix_localization_handoff_contract.md` 明确记录 GNSS observation/quality 到 NavSatFix 的时钟、frame、covariance、质量与故障契约，但明确尚未实现 NavSatFix publisher、robot_localization launch、EKF 参数、TF broadcaster 或机器人控制集成。
+- 已有 `docs/architecture/sensor_fusion.md`、`docs/implementation/odometry_fallback_strategy.md` 规定：可信 Lite3 legged odometry 优先；缺失时 Point-LIO + MID-360 内置 IMU 是备用 POC；若 LIO 已提供有效连续 odometry，不应为使用 robot_localization 而重复滤波；Global EKF/GNSS 方案须在时间、heading、天线杆臂和质量 Gate 通过后再实现。
+- 因此当前状态：robot_localization 软件依赖已具备；项目尚无可运行的定位融合配置。ADR-0001、ADR-0004 保持 Proposed。不得因 VM 包已安装就直接创建参数、启动空 EKF 或开放 NavSatFix。
+- 下一步转为输入选择与最小状态估计架构设计：先向 Lite3 当前固件接口取得证据，确认是否存在可用 legged odometry、它是否已融合 IMU、时间/frame/covariance/contact 语义；并保留 Point-LIO 为独立备选。随后基于实际来源确定 local odom owner，再单独设计 global GNSS handoff。无厂商实物证据时仅做契约/模拟测试。
+- 仅 `nav` 分支；未修改 VM 工作区、未启动节点、未安装软件、未创建 EKF 配置；保留所有未提交文件与审计目录。
 
 ## 统一定位输入契约矩阵初稿（2026-11-29 / v0.3.334）
 
