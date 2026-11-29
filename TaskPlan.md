@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.357
+- 文档版本：v0.3.358
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,18 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## ROS Reset Interfaces/服务端 Humble 与 Jazzy CI 实际断言通过（2026-11-29 / v0.3.358）
+
+- 修正 publisher graph 检查后，专用 `Localization ROS adapter CI` run `46260836849`（run #16）最终 conclusion=success；Humble/Ubuntu 22.04 与 Jazzy/Ubuntu 24.04 两个 job 均 success。
+- 两个 matrix job 均从 colcon 依赖顺序构建成功：`robodog_localization_core`、`robodog_localization_interfaces`、`robodog_localization_ros`，共 3 packages。
+- Humble launch test 日志明确：`Ran 1 test in 0.130s`、`OK`，CTest 1/1 passed，colcon test-result 2 tests, 0 errors, 0 failures。Jazzy 明确：`Ran 1 test in 0.494s`、`OK`，CTest 1/1 passed，colcon test-result 2 tests, 0 errors, 0 failures。
+- 该测试实际执行 lifecycle configure/activate/deactivate/cleanup；诊断和 transient-local status 发布；epoch=0、mode=UNSPECIFIED、phase=UNINITIALIZED、output=false；Reset 请求的空/超长 ID、未知 mode、旧 epoch、合法但 backend unavailable、同 ID 同 payload 去重、同 ID 不同 payload conflict；publisher graph 必须存在 diagnostics 和 LocalizationStatus publisher，并禁止 Odom/Pose/Twist/TF/运动命令输出 topic/type。
+- 追溯并修复了两类测试问题：先将测试 class 改为 unittest.TestCase，确保 launch_testing 真正发现并执行测试；随后把 publisher graph 断言从“严格等于两项”改为“必需发布器存在且定位/运动输出明确禁止”，避免将 ROS infrastructure publisher 错当业务输出。Run #13 虽然 green 但实际 Ran 0 tests；run #14/#15 因严格 graph 断言失败；这些都不计入本次通过证据。
+- 主要修复提交：测试发现机制 `26492a8f8b941d810fefd098c05896a84f2a13fa`；publisher graph 断言 `0c0115c62b66e56eeb76e299d87cb7a44a42e00d`。CI 结果链接：`https://github.com/rexyll/robdog_nav2/actions/runs/46260836849`。
+- **当前结论：ROS Reset wire interface + no-backend fail-closed service/status shell 在 Humble/Jazzy CI 中构建和 launch integration test 通过。用户 VM 验证尚未执行。** 该结果不证明真实 Point-LIO/backend reset、profile resolver、serialized reset barrier、generation fencing、真实状态 readback、传感器融合、Odometry/TF、ARM64 或真机安全已实现/验证。
+- 下一步由用户 VM fast-forward 更新 `nav` 后，在隔离 `/tmp/robodog_nav2_build` 路径重建并运行 colcon test，再运行节点检查 LocalizationStatus 和 Reset service；预期合法 reset request 返回 `BACKEND_UNAVAILABLE` 且 epoch/phase/output gate 保持原状。保留 VM 仓库内未提交文件与 kernel audit 资产，不使用 git clean/reset，不清理现有临时构建目录。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；不修改固定 Point-LIO upstream pin。
 
 ## launch_testing 实际断言执行与 publisher graph 断言修正（2026-11-29 / v0.3.357）
 
