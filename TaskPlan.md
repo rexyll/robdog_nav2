@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.332
+- 文档版本：v0.3.333
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -54,6 +54,16 @@
 - `host_time_sync_node` 发布 `/gnss/host_time_sync` 的只读主机时钟证据；不能据此推断真实 PHC/PTP/Chrony 配置已验证。
 - `mock_bringup.launch.py` 是 mock bringup；当前未发现统一 GNSS hardware bringup launch 将上述节点参数化、按依赖顺序启动并检查设备身份/连接状态。VM 本轮仅检查可执行文件和接口，未启动 GNSS 节点、未连接 F9P、未采集真实 UBX/RTCM 数据。
 - 下一步只做只读 ROS graph/runtime 盘点：检查当前 node/topic graph、节点是否已运行、各 GNSS topic 类型及 publisher/subscriber count；不启动 USB transport（避免无设备时启动失败或误触发设备生命周期），不更改 trusted leap allowlist，不发布 NavSatFix，不接入 EKF。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；保留 VM 未提交文件和审计目录。
+
+## GNSS / 定位 ROS Graph 运行态核查（2026-11-29 / v0.3.333）
+
+- 用户 VM 本轮 `ros2 node list` 输出为空；`ros2 topic list -t | grep -E 'gnss|NavSatFix'` 无匹配；`/gnss/ingress`、`/gnss/receiver_time`、`/gnss/observation`、`/gnss/observation_decoded`、`/gnss/quality`、`/gnss/host_time_sync` 均返回 Unknown topic；定位节点 grep 无匹配。
+- 因此目前只能确认 GNSS console entry points 和 ROSIDL interfaces 已安装/可发现；本轮没有任何可见 ROS 节点或 GNSS graph endpoint，不能声称 GNSS 节点正在运行、USB 数据链路已建立、质量 Gate 已执行或 GNSS 已接入 robot_localization。
+- 该结果是空闲 ROS graph 的运行态快照，不是 GNSS 算法、驱动、设备或质量 Gate 的失败测试；用户没有启动节点，本轮也未尝试启动。
+- 下一阶段先建立统一定位输入契约和架构边界，不通过启动设备节点来“制造”运行态证据。设计按局部连续状态（odom→base_link）、全局修正（map→odom）、观测源与质量/时间 Gate 分层；明确唯一 TF authority、禁止 mock 与真实数据混用、禁止相关估计量重复融合。
+- 对每路输入建立矩阵：传感器/数据源、测量物理量、measurement timestamp 与 clock domain、host monotonic receive time、frame/外参、单位、协方差/不确定度、质量状态、更新频率、延迟/乱序、dropout/reconnect、authority、下游消费方、证据等级与待确认项。
+- GNSS 继续保持 fail-closed：trusted leap source allowlist 为空；没有 NavSatFix publisher 和 EKF handoff；没有 F9P 实物/真实 UBX/RTCM 数据；不启动 USB transport、不发布定位输入、不接入 EKF。
 - 仅 `nav` 分支；不创建新分支、不合并 `main`；保留 VM 未提交文件和审计目录。
 
 ### 仓库已有 GNSS 资产：能力与边界
