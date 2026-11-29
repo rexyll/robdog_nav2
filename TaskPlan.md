@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.355
+- 文档版本：v0.3.356
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,15 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## launch_testing 测试发现问题识别与修正（2026-11-29 / v0.3.356）
+
+- 第一轮 Reset service/status ROS adapter CI（run `46260392483`）Humble 与 Jazzy 两边构建步骤启动；Humble 日志确认 `robodog_localization_interfaces` 与 adapter/core 共 3 packages 编译完成，CTest 报告 launch test target 1/1 Passed。
+- 进一步检查真实 launch_testing 日志时发现 pytest 输出为 `Ran 0 tests`，节点启动后立即收到 SIGINT。故此前 CTest 1/1 仅证明 runner 命令结束码为 0，**没有执行 TestCase 中的实际断言**；该轮不能作为 reset service/status 行为测试通过证据。CI run 的总体绿色结论不代表 launch assertions 已执行。
+- 已将 `src/robodog_localization_ros/test/test_localization_adapter.launch.py` 的测试类改为继承 `unittest.TestCase`，并把 setup/teardown hooks 改为 unittest 标准的 `setUpClass/tearDownClass/setUp/tearDown`，确保 launch_testing 可收集测试方法。修正提交 `26492a8f8b941d810fefd098c05896a84f2a13fa`。
+- 修正后新触发 Localization ROS adapter CI run `46260583225`（run number 14）与通用 ROS 2 package CI run `46260583254`；写入本条时 adapter CI 两发行版 job 仍在 queued。必须检查日志确实显示 `Ran 1 test`（或等价的单个 unittest 执行证据）和所有 reset/status assertions 执行，再记录通过。
+- 本轮只确认接口生成与 C++ adapter 在 Humble 上编译成功；Jazzy 新轮及实际 test assertion 执行仍未确认。用户 VM 尚未拉取新 service/status 实现。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；不改动固定 Point-LIO pin，不触碰 VM 未提交审计文件。
 
 ## ROS 2 Reset Interfaces 与无 Backend Fail-Closed 服务端第一版实现（2026-11-29 / v0.3.355）
 
