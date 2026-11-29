@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <initializer_list>
 #include <limits>
 #include <string>
 #include <vector>
@@ -152,6 +153,27 @@ int main()
     FakeBackend backend; ResetCoordinator coordinator(backend);
     auto c = candidate(); c.covariance_provenance = CovarianceProvenance::Unavailable;
     check(!coordinator.reset(c), "RST-10 missing covariance provenance");
+  }
+
+  // PSD boundary cases: zero and rank-one semidefinite priors are admissible.
+  {
+    FakeBackend backend; ResetCoordinator coordinator(backend);
+    auto c = candidate(EstimatorMode::Input24);
+    c.covariance.assign(24U * 24U, 0.0);
+    check(coordinator.reset(c), "RST-10 zero PSD matrix accepted for test fixture");
+  }
+  {
+    FakeBackend backend; ResetCoordinator coordinator(backend);
+    auto c = candidate(EstimatorMode::Input24);
+    c.covariance.assign(24U * 24U, 1.0);
+    check(coordinator.reset(c), "RST-10 rank-one PSD matrix accepted");
+  }
+  {
+    FakeBackend backend; ResetCoordinator coordinator(backend);
+    auto c = candidate(EstimatorMode::Input24);
+    c.covariance[1] = 2.0;
+    c.covariance[24] = 2.0;
+    check(!coordinator.reset(c), "RST-10 positive diagonal but indefinite covariance rejected");
   }
 
   // RST-11: a faulted instance cannot recover by calling reset again.
