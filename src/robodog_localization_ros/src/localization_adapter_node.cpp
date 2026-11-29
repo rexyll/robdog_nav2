@@ -346,7 +346,13 @@ class TestOnlyFakeBackend final : public robodog_localization::ResetBackend
 public:
   bool reset_filter_state(robodog_localization::EstimatorMode, const std::vector<double> &) override { return true; }
   bool reset_covariance(robodog_localization::EstimatorMode, const std::vector<double> &) override { return true; }
-  bool reset_context(std::uint64_t) override { return true; }
+  bool reset_context(std::uint64_t) override {
+#ifdef ROBODOG_LOCALIZATION_TEST_FAIL_CONTEXT
+    return false;
+#else
+    return true;
+#endif
+  }
   bool verify_readback(robodog_localization::EstimatorMode, const std::vector<double> &,
     const std::vector<double> &, std::uint64_t) override { return true; }
 };
