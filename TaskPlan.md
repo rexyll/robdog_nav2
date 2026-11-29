@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.349
+- 文档版本：v0.3.350
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,17 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## ROS 2 定位适配层第一阶段骨架已建立（2026-11-29 / v0.3.350）
+
+- 新增独立 ROS 2 包 `src/robodog_localization_ros`，采用 `rclcpp_lifecycle::LifecycleNode`，提供可配置 diagnostics topic 和 lifecycle configure/activate/deactivate/cleanup 生命周期。
+- 新节点激活后以 1 Hz 发布 `diagnostic_msgs/DiagnosticArray`，明确报告 `backend_connected=false`、`reset_backend_available=false`、`estimator_output_enabled=false`、`odometry_published=false`、`tf_published=false`、`motion_commands_published=false`。WARN 是当前未接入后端的预期状态，不是定位算法运行失败。
+- 保持 `robodog_localization_core` ROS-independent：新增 standalone CMake install/export package config，ROS 包通过导出的 `robodog_localization_core::robodog_localization_core` target 链接，不向核心引入 ROS 头文件或运行时依赖。
+- 新增 launch 与 README，说明 lifecycle 手动转换、诊断观察方法和明确安全边界。该节点不创建 Odometry/Pose/Twist/TF/Nav2 输入，不产生合成测量，不启动 Point-LIO/传感器/Gazebo，不发布运动命令。
+- **当前验证状态：代码已写入 GitHub `nav` 分支，尚未在用户 VM/CI 完成全新 colcon 构建、lifecycle 转换和 topic 检查；不得标记为构建或运行通过。** 本轮没有访问或修改用户 VM。
+- 后续验证先在 VM 运行 `colcon list` 确认包识别，再全新构建 `robodog_localization_ros` 及其依赖，检查 lifecycle configure/activate/deactivate/cleanup 和诊断字段；确认无 Odometry/TF/cmd_vel publisher。若 CMake package export 或 colcon 依赖排序失败，先修复构建集成，不绕过依赖。
+- 后续实现顺序：定义 ROS reset 请求/响应契约与 epoch/generation 状态消息；实现 executor/barrier 与输入/输出 gate；实现可注入的 backend seam 和故障/读回测试；再只读审计固定 Point-LIO pin 的真实对象/队列/锁结构，设计具体 backend。生产 backend 未实现前保持输出关闭。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；不修改固定 Point-LIO upstream pin；不触碰 VM 未提交文件和内核审计资产。
 
 ## Point-LIO 默认 POC 工作区确认不存在（2026-11-29 / v0.3.331）
 
