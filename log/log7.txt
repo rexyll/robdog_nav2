@@ -1,0 +1,678 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ cd ~/workspace/robdog_nav2
+
+git status --short
+git pull --ff-only origin nav
+git log -5 --oneline
+ M .gitignore
+?? kernel-source-audit/linux-hwe-7.0-44/bpf-diff-hits.txt
+?? kernel-source-audit/linux-hwe-7.0-44/linux-hwe-7.0-44.diff
+?? kernel-source-audit/linux-hwe-7.0-44/log/task-storage-concurrency-context.txt
+?? kernel-source-audit/linux-hwe-7.0-44/log/task-storage-lifecycle-context.txt
+?? kernel-source-audit/linux-hwe-7.0-44/log/task-storage-strparser-scheduling-audit.txt
+?? kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source-retry-01/
+?? kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/
+?? kernel-source-audit/linux-hwe-7.0-44/upstream-bpf-original/
+?? log/COLCON_IGNORE
+?? log/latest
+?? log/latest_build
+?? log/latest_list
+?? log/latest_test
+?? log/latest_test-result
+?? log/nav_colcon_build_20261129.txt
+?? log/nav_colcon_test_20261129.txt
+?? log/nav_colcon_test_result_20261129.txt
+?? log/robodog_bringup_build_20261129.txt
+?? log/robodog_bringup_build_20261129_retry.txt
+?? log/robodog_description_build_20261129.txt
+?? log/robodog_mock_expanded.urdf
+remote: Enumerating objects: 70, done.
+remote: Counting objects: 100% (70/70), done.
+remote: Compressing objects: 100% (54/54), done.
+remote: Total 59 (delta 36), reused 0 (delta 0), pack-reused 0 (from 0)
+Unpacking objects: 100% (59/59), 20.51 KiB | 52.00 KiB/s, done.
+From github.com:rexyll/robdog_nav2
+ * branch            nav        -> FETCH_HEAD
+   69aefe4..7400eb6  nav        -> origin/nav
+Updating 69aefe4..7400eb6
+Fast-forward
+ TaskPlan.md                                          |  33 ++++-
+ .../initialization_quality_gate_contract.md          | 133 +++++++++++++++++++
+ .../robodog_localization_core/reset_coordinator.hpp  |  96 +++++++++++++-
+ .../src/reset_coordinator.cpp                        | 154 +++++++++++++++++++++-
+ .../test/test_reset_coordinator.cpp                  | 145 +++++++++++++++++++-
+ 5 files changed, 548 insertions(+), 13 deletions(-)
+ create mode 100644 docs/localization/initialization_quality_gate_contract.md
+7400eb6 (HEAD -> nav, origin/nav) test(localization): reject replayed initialization evidence windows
+94dbe2e feat(localization): reject replayed initialization evidence windows
+ca1c58a feat(localization): track consumed initialization evidence window
+62459b3 docs(TaskPlan): record and track typed gate CI compile fix
+43b2749 fix(localization): correct typed gate declaration formatting
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ source /opt/ros/jazzy/setup.bash
+
+CORE_ROOT="/tmp/robodog_nav2_quality_gate_core_20261129"
+
+if [ -e "$CORE_ROOT" ]; then
+  echo "CORE_ROOT already exists; choose another unused path."
+  exit 1
+fi
+
+cmake -S src/robodog_localization_core \
+  -B "$CORE_ROOT/build" \
+  -DCMAKE_BUILD_TYPE=Debug
+
+cmake --build "$CORE_ROOT/build" --parallel 2
+
+ctest --test-dir "$CORE_ROOT/build" --output-on-failure
+-- The CXX compiler identification is GNU 13.3.0
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE  
+-- Configuring done (0.2s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/robodog_nav2_quality_gate_core_20261129/build
+[ 16%] Building CXX object CMakeFiles/robodog_localization_core.dir/src/reset_coordinator.cpp.o
+[ 33%] Linking CXX static library librobodog_localization_core.a
+[ 33%] Built target robodog_localization_core
+[ 50%] Building CXX object CMakeFiles/test_covariance_psd.dir/test/test_covariance_psd.cpp.o
+[ 66%] Building CXX object CMakeFiles/test_reset_coordinator.dir/test/test_reset_coordinator.cpp.o
+[ 83%] Linking CXX executable test_covariance_psd
+[ 83%] Built target test_covariance_psd
+[100%] Linking CXX executable test_reset_coordinator
+[100%] Built target test_reset_coordinator
+Internal ctest changing into directory: /tmp/robodog_nav2_quality_gate_core_20261129/build
+Test project /tmp/robodog_nav2_quality_gate_core_20261129/build
+    Start 1: reset_coordinator_tests
+1/2 Test #1: reset_coordinator_tests ..........   Passed    0.00 sec
+    Start 2: covariance_psd_oracle_tests
+2/2 Test #2: covariance_psd_oracle_tests ......   Passed    0.02 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =   0.02 sec
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ ROS_ROOT="/tmp/robodog_nav2_quality_gate_ros_20261129"
+
+if [ -e "$ROS_ROOT" ]; then
+  echo "ROS_ROOT already exists; choose another unused path."
+  exit 1
+fi
+
+colcon \
+  --log-base "$ROS_ROOT/log" \
+  build \
+  --base-paths src \
+  --build-base "$ROS_ROOT/build" \
+  --install-base "$ROS_ROOT/install" \
+  --packages-up-to robodog_localization_ros \
+  --event-handlers console_direct+
+
+source "$ROS_ROOT/install/setup.bash"
+
+  --verbosesult-base "$ROS_ROOT/build" \_ros \
+Starting >>> robodog_localization_core
+Starting >>> robodog_localization_interfaces
+-- The CXX compiler identification is GNU 13.3.0
+-- The C compiler identification is GNU 14.2.0
+-- Detecting CXX compiler ABI info
+-- The CXX compiler identification is GNU 13.3.0
+-- Detecting C compiler ABI info                                              
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success                          
+-- Found Threads: TRUE  
+-- Configuring done (0.2s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_core
+-- Detecting CXX compiler ABI info - done
+[ 16%] Building CXX object CMakeFiles/robodog_localization_core.dir/src/reset_coordinator.cpp.o
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Found ament_cmake: 2.5.6 (/opt/ros/jazzy/share/ament_cmake/cmake)
+-- Found Python3: /usr/bin/python3 (found version "3.12.3") found components: Interpreter 
+-- Found builtin_interfaces: 2.0.4 (/opt/ros/jazzy/share/builtin_interfaces/cmake)
+[ 33%] Linking CXX static library librobodog_localization_core.a
+-- Found rosidl_generator_c: 4.6.9 (/opt/ros/jazzy/share/rosidl_generator_c/cmake)
+-- Found rosidl_generator_cpp: 4.6.9 (/opt/ros/jazzy/share/rosidl_generator_cpp/cmake)
+-- Using all available rosidl_typesupport_c: rosidl_typesupport_fastrtps_c;rosidl_typesupport_introspection_c
+[ 33%] Built target robodog_localization_core
+-- Using all available rosidl_typesupport_cpp: rosidl_typesupport_fastrtps_cpp;rosidl_typesupport_introspection_cpp
+[ 50%] Building CXX object CMakeFiles/test_covariance_psd.dir/test/test_covariance_psd.cpp.o
+[ 66%] Building CXX object CMakeFiles/test_reset_coordinator.dir/test/test_reset_coordinator.cpp.o
+-- Found rosidl_default_generators: 1.6.1 (/opt/ros/jazzy/share/rosidl_default_generators/cmake)
+-- Found rosidl_adapter: 4.6.9 (/opt/ros/jazzy/share/rosidl_adapter/cmake)
+[ 83%] Linking CXX executable test_covariance_psd                                 
+[ 83%] Built target test_covariance_psd                                           
+[100%] Linking CXX executable test_reset_coordinator
+-- Found ament_cmake_ros: 0.12.2 (/opt/ros/jazzy/share/ament_cmake_ros/cmake)
+[100%] Built target test_reset_coordinator
+-- Install configuration: ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_core/lib/librobodog_localization_core.a
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_core/include
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_core/include/robodog_localization_core
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_core/include/robodog_localization_core/reset_coordinator.hpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_core/lib/cmake/robodog_localization_core/robodog_localization_coreTargets.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_core/lib/cmake/robodog_localization_core/robodog_localization_coreTargets-noconfig.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_core/lib/cmake/robodog_localization_core/robodog_localization_coreConfig.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_core/lib/cmake/robodog_localization_core/robodog_localization_coreConfigVersion.cmake
+Finished <<< robodog_localization_core [1.19s]
+-- Using all available rosidl_typesupport_c: rosidl_typesupport_fastrtps_c;rosidl_typesupport_introspection_c
+-- Using all available rosidl_typesupport_cpp: rosidl_typesupport_fastrtps_cpp;rosidl_typesupport_introspection_cpp
+-- Found python_cmake_module: 0.11.1 (/opt/ros/jazzy/share/python_cmake_module/cmake)
+-- Found PythonExtra: /usr/bin/python3                              
+-- Found Python3: /usr/bin/python3 (found version "3.12.3") found components: Interpreter Development NumPy Development.Module Development.Embed 
+-- Found Python3: /usr/bin/python3 (found version "3.12.3") found components: Interpreter 
+-- Configuring done (2.3s)
+-- Generating done (0.0s)                                           
+-- Build files have been written to: /tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_interfaces
+[  4%] Generating Rust code for ROS interfaces
+[  4%] Generating type hashes for ROS interfaces
+[  4%] Built target ament_cmake_python_copy_robodog_localization_interfaces
+running egg_info                                                       
+creating robodog_localization_interfaces.egg-info
+writing robodog_localization_interfaces.egg-info/PKG-INFO
+writing dependency_links to robodog_localization_interfaces.egg-info/dependency_links.txt
+writing top-level names to robodog_localization_interfaces.egg-info/top_level.txt
+writing manifest file 'robodog_localization_interfaces.egg-info/SOURCES.txt'
+[  4%] Built target robodog_localization_interfaces__rosidl_generator_type_description
+[  6%] Generating C code for ROS interfaces
+[  6%] Built target robodog_localization_interfaces__rs
+[  8%] Generating C++ code for ROS interfaces
+reading manifest file 'robodog_localization_interfaces.egg-info/SOURCES.txt'
+writing manifest file 'robodog_localization_interfaces.egg-info/SOURCES.txt'
+[  8%] Built target ament_cmake_python_build_robodog_localization_interfaces_egg
+[  8%] Built target robodog_localization_interfaces__cpp               
+[ 15%] Building C object CMakeFiles/robodog_localization_interfaces__rosidl_generator_c.dir/rosidl_generator_c/robodog_localization_interfaces/msg/detail/localization_status__description.c.o
+[ 15%] Building C object CMakeFiles/robodog_localization_interfaces__rosidl_generator_c.dir/rosidl_generator_c/robodog_localization_interfaces/msg/detail/localization_status__functions.c.o
+[ 15%] Building C object CMakeFiles/robodog_localization_interfaces__rosidl_generator_c.dir/rosidl_generator_c/robodog_localization_interfaces/srv/detail/reset_estimator__description.c.o
+[ 17%] Building C object CMakeFiles/robodog_localization_interfaces__rosidl_generator_c.dir/rosidl_generator_c/robodog_localization_interfaces/msg/detail/localization_status__type_support.c.o
+[ 20%] Building C object CMakeFiles/robodog_localization_interfaces__rosidl_generator_c.dir/rosidl_generator_c/robodog_localization_interfaces/srv/detail/reset_estimator__functions.c.o
+[ 22%] Building C object CMakeFiles/robodog_localization_interfaces__rosidl_generator_c.dir/rosidl_generator_c/robodog_localization_interfaces/srv/detail/reset_estimator__type_support.c.o
+[ 24%] Linking C shared library librobodog_localization_interfaces__rosidl_generator_c.so
+[ 24%] Built target robodog_localization_interfaces__rosidl_generator_c
+[ 28%] Generating C type support for eProsima Fast-RTPS
+[ 28%] Generating C++ type support dispatch for ROS interfaces
+[ 31%] Generating C introspection for ROS interfaces
+[ 33%] Generating C++ type support for eProsima Fast-RTPS
+[ 35%] Building CXX object CMakeFiles/robodog_localization_interfaces__rosidl_typesupport_cpp.dir/rosidl_typesupport_cpp/robodog_localization_interfaces/msg/localization_status__type_support.cpp.o
+[ 37%] Building CXX object CMakeFiles/robodog_localization_interfaces__rosidl_typesupport_fastrtps_c.dir/rosidl_typesupport_fastrtps_c/robodog_localization_interfaces/msg/detail/localization_status__type_support_c.cpp.o
+[ 40%] Building C object CMakeFiles/robodog_localization_interfaces__rosidl_typesupport_introspection_c.dir/rosidl_typesupport_introspection_c/robodog_localization_interfaces/msg/detail/localization_status__type_support.c.o
+[ 42%] Building CXX object CMakeFiles/robodog_localization_interfaces__rosidl_typesupport_fastrtps_cpp.dir/rosidl_typesupport_fastrtps_cpp/robodog_localization_interfaces/msg/detail/dds_fastrtps/localization_status__type_support.cpp.o
+[ 44%] Building C object CMakeFiles/robodog_localization_interfaces__rosidl_typesupport_introspection_c.dir/rosidl_typesupport_introspection_c/robodog_localization_interfaces/srv/detail/reset_estimator__type_support.c.o
+[ 46%] Linking C shared library librobodog_localization_interfaces__rosidl_typesupport_introspection_c.so
+[ 46%] Built target robodog_localization_interfaces__rosidl_typesupport_introspection_c
+[ 48%] Building CXX object CMakeFiles/robodog_localization_interfaces__rosidl_typesupport_cpp.dir/rosidl_typesupport_cpp/robodog_localization_interfaces/srv/reset_estimator__type_support.cpp.o
+[ 51%] Building CXX object CMakeFiles/robodog_localization_interfaces__rosidl_typesupport_fastrtps_cpp.dir/rosidl_typesupport_fastrtps_cpp/robodog_localization_interfaces/srv/detail/dds_fastrtps/reset_estimator__type_support.cpp.o
+[ 53%] Building CXX object CMakeFiles/robodog_localization_interfaces__rosidl_typesupport_fastrtps_c.dir/rosidl_typesupport_fastrtps_c/robodog_localization_interfaces/srv/detail/reset_estimator__type_support_c.cpp.o
+[ 55%] Generating C type support dispatch for ROS interfaces
+[ 57%] Linking CXX shared library librobodog_localization_interfaces__rosidl_typesupport_cpp.so
+[ 57%] Built target robodog_localization_interfaces__rosidl_typesupport_cpp
+[ 60%] Generating C++ introspection for ROS interfaces
+[ 62%] Building CXX object CMakeFiles/robodog_localization_interfaces__rosidl_typesupport_c.dir/rosidl_typesupport_c/robodog_localization_interfaces/msg/localization_status__type_support.cpp.o
+[ 64%] Linking CXX shared library librobodog_localization_interfaces__rosidl_typesupport_fastrtps_c.so
+[ 66%] Linking CXX shared library librobodog_localization_interfaces__rosidl_typesupport_fastrtps_cpp.so
+[ 68%] Building CXX object CMakeFiles/robodog_localization_interfaces__rosidl_typesupport_c.dir/rosidl_typesupport_c/robodog_localization_interfaces/srv/reset_estimator__type_support.cpp.o
+[ 71%] Building CXX object CMakeFiles/robodog_localization_interfaces__rosidl_typesupport_introspection_cpp.dir/rosidl_typesupport_introspection_cpp/robodog_localization_interfaces/msg/detail/localization_status__type_support.cpp.o
+[ 71%] Built target robodog_localization_interfaces__rosidl_typesupport_fastrtps_c
+[ 73%] Building CXX object CMakeFiles/robodog_localization_interfaces__rosidl_typesupport_introspection_cpp.dir/rosidl_typesupport_introspection_cpp/robodog_localization_interfaces/srv/detail/reset_estimator__type_support.cpp.o
+[ 75%] Linking CXX shared library librobodog_localization_interfaces__rosidl_typesupport_c.so
+[ 75%] Built target robodog_localization_interfaces__rosidl_typesupport_fastrtps_cpp
+[ 75%] Built target robodog_localization_interfaces__rosidl_typesupport_c
+[ 77%] Linking CXX shared library librobodog_localization_interfaces__rosidl_typesupport_introspection_cpp.so
+[ 77%] Built target robodog_localization_interfaces__rosidl_typesupport_introspection_cpp
+[ 77%] Built target robodog_localization_interfaces                     
+[ 80%] Generating Python code for ROS interfaces
+[ 80%] Built target robodog_localization_interfaces__py                 
+[ 84%] Building C object CMakeFiles/robodog_localization_interfaces__rosidl_generator_py.dir/rosidl_generator_py/robodog_localization_interfaces/msg/_localization_status_s.c.o
+[ 84%] Building C object CMakeFiles/robodog_localization_interfaces__rosidl_generator_py.dir/rosidl_generator_py/robodog_localization_interfaces/srv/_reset_estimator_s.c.o
+[ 86%] Linking C shared library librobodog_localization_interfaces__rosidl_generator_py.so
+[ 86%] Built target robodog_localization_interfaces__rosidl_generator_py
+[ 88%] Building C object CMakeFiles/robodog_localization_interfaces_s__rosidl_typesupport_c.dir/rosidl_generator_py/robodog_localization_interfaces/_robodog_localization_interfaces_s.ep.rosidl_typesupport_c.c.o
+[ 91%] Building C object CMakeFiles/robodog_localization_interfaces_s__rosidl_typesupport_introspection_c.dir/rosidl_generator_py/robodog_localization_interfaces/_robodog_localization_interfaces_s.ep.rosidl_typesupport_introspection_c.c.o
+[ 93%] Building C object CMakeFiles/robodog_localization_interfaces_s__rosidl_typesupport_fastrtps_c.dir/rosidl_generator_py/robodog_localization_interfaces/_robodog_localization_interfaces_s.ep.rosidl_typesupport_fastrtps_c.c.o
+[ 95%] Linking C shared module rosidl_generator_py/robodog_localization_interfaces/robodog_localization_interfaces_s__rosidl_typesupport_introspection_c.so
+[ 97%] Linking C shared module rosidl_generator_py/robodog_localization_interfaces/robodog_localization_interfaces_s__rosidl_typesupport_fastrtps_c.so
+[100%] Linking C shared module rosidl_generator_py/robodog_localization_interfaces/robodog_localization_interfaces_s__rosidl_typesupport_c.so
+[100%] Built target robodog_localization_interfaces_s__rosidl_typesupport_introspection_c
+[100%] Built target robodog_localization_interfaces_s__rosidl_typesupport_c
+[100%] Built target robodog_localization_interfaces_s__rosidl_typesupport_fastrtps_c
+-- Install configuration: ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/ament_index/resource_index/rosidl_interfaces/robodog_localization_interfaces
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/msg/LocalizationStatus.json
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/srv/ResetEstimator.json
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/localization_status.h
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__functions.h
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__description.c
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__functions.c
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__type_support.h
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__type_support.c
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__struct.h
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/rosidl_generator_c__visibility_control.h
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__struct.h
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__functions.h
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__functions.c
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__description.c
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__type_support.c
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__type_support.h
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/reset_estimator.h
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/environment/library_path.sh
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/environment/library_path.dsv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_generator_c.so
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_generator_c.so" to ""
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/rosidl_typesupport_fastrtps_c__visibility_control.h
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__rosidl_typesupport_fastrtps_c.h
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__rosidl_typesupport_fastrtps_c.h
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_typesupport_fastrtps_c.so
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_typesupport_fastrtps_c.so" to ""
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__type_support.hpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__struct.hpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__traits.hpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__builder.hpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/localization_status.hpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/rosidl_generator_cpp__visibility_control.hpp
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/reset_estimator.hpp
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__type_support.hpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__builder.hpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__struct.hpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__traits.hpp
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__rosidl_typesupport_fastrtps_cpp.hpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/dds_fastrtps
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/rosidl_typesupport_fastrtps_cpp__visibility_control.h
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__rosidl_typesupport_fastrtps_cpp.hpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/dds_fastrtps
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_typesupport_fastrtps_cpp.so
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_typesupport_fastrtps_cpp.so" to ""
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/rosidl_typesupport_introspection_c__visibility_control.h
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__type_support.c
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__rosidl_typesupport_introspection_c.h
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__rosidl_typesupport_introspection_c.h
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__type_support.c
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_typesupport_introspection_c.so
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_typesupport_introspection_c.so" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_typesupport_c.so
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_typesupport_c.so" to ""
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__rosidl_typesupport_introspection_cpp.hpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/msg/detail/localization_status__type_support.cpp
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv
+-- Up-to-date: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__rosidl_typesupport_introspection_cpp.hpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/include/robodog_localization_interfaces/robodog_localization_interfaces/srv/detail/reset_estimator__type_support.cpp
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_typesupport_introspection_cpp.so
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_typesupport_introspection_cpp.so" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_typesupport_cpp.so
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_typesupport_cpp.so" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/environment/pythonpath.sh
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/environment/pythonpath.dsv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces-0.1.0-py3.12.egg-info
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces-0.1.0-py3.12.egg-info/top_level.txt
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces-0.1.0-py3.12.egg-info/PKG-INFO
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces-0.1.0-py3.12.egg-info/SOURCES.txt
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces-0.1.0-py3.12.egg-info/dependency_links.txt
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/_robodog_localization_interfaces_s.ep.rosidl_typesupport_c.c
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/_robodog_localization_interfaces_s.ep.rosidl_typesupport_fastrtps_c.c
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/robodog_localization_interfaces_s__rosidl_typesupport_fastrtps_c.so
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/msg
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/msg/_localization_status.py
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/msg/_localization_status_s.c
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/msg/__init__.py
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/__init__.py
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/_robodog_localization_interfaces_s.ep.rosidl_typesupport_introspection_c.c
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/robodog_localization_interfaces_s__rosidl_typesupport_introspection_c.so
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/robodog_localization_interfaces_s__rosidl_typesupport_c.so
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/srv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/srv/__init__.py
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/srv/_reset_estimator.py
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/srv/_reset_estimator_s.c
+Listing '/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces'...
+Compiling '/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/__init__.py'...
+Listing '/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/msg'...
+Compiling '/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/msg/__init__.py'...
+Compiling '/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/msg/_localization_status.py'...
+Listing '/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/srv'...
+Compiling '/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/srv/__init__.py'...
+Compiling '/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/srv/_reset_estimator.py'...
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/robodog_localization_interfaces_s__rosidl_typesupport_fastrtps_c.so
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/robodog_localization_interfaces_s__rosidl_typesupport_fastrtps_c.so" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/robodog_localization_interfaces_s__rosidl_typesupport_introspection_c.so
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/robodog_localization_interfaces_s__rosidl_typesupport_introspection_c.so" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/robodog_localization_interfaces_s__rosidl_typesupport_c.so
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/python3.12/site-packages/robodog_localization_interfaces/robodog_localization_interfaces_s__rosidl_typesupport_c.so" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_generator_py.so
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/lib/librobodog_localization_interfaces__rosidl_generator_py.so" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/rust
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/rust/build.rs
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/rust/Cargo.toml
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/rust/src
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/rust/src/lib.rs
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/rust/src/msg.rs
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/rust/src/srv.rs
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/rust/src/msg
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/rust/src/msg/rmw.rs
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/rust/src/srv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/rust/src/srv/rmw.rs
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/msg/LocalizationStatus.idl
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/srv/ResetEstimator.idl
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/msg/LocalizationStatus.msg
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/srv/ResetEstimator.srv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/ament_index/resource_index/package_run_dependencies/robodog_localization_interfaces
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/ament_index/resource_index/parent_prefix_path/robodog_localization_interfaces
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/environment/ament_prefix_path.sh
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/environment/ament_prefix_path.dsv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/environment/path.sh
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/environment/path.dsv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/local_setup.bash
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/local_setup.sh
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/local_setup.zsh
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/local_setup.dsv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/package.dsv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/ament_index/resource_index/packages/robodog_localization_interfaces
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/export_robodog_localization_interfaces__rosidl_generator_cExport.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/export_robodog_localization_interfaces__rosidl_generator_cExport-noconfig.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/export_robodog_localization_interfaces__rosidl_typesupport_fastrtps_cExport.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/export_robodog_localization_interfaces__rosidl_typesupport_fastrtps_cExport-noconfig.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/export_robodog_localization_interfaces__rosidl_generator_cppExport.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/export_robodog_localization_interfaces__rosidl_typesupport_fastrtps_cppExport.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/export_robodog_localization_interfaces__rosidl_typesupport_fastrtps_cppExport-noconfig.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/robodog_localization_interfaces__rosidl_typesupport_introspection_cExport.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/robodog_localization_interfaces__rosidl_typesupport_introspection_cExport-noconfig.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/robodog_localization_interfaces__rosidl_typesupport_cExport.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/robodog_localization_interfaces__rosidl_typesupport_cExport-noconfig.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/robodog_localization_interfaces__rosidl_typesupport_introspection_cppExport.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/robodog_localization_interfaces__rosidl_typesupport_introspection_cppExport-noconfig.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/robodog_localization_interfaces__rosidl_typesupport_cppExport.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/robodog_localization_interfaces__rosidl_typesupport_cppExport-noconfig.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/export_robodog_localization_interfaces__rosidl_generator_pyExport.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/export_robodog_localization_interfaces__rosidl_generator_pyExport-noconfig.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/rosidl_cmake-extras.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/ament_cmake_export_dependencies-extras.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/ament_cmake_export_include_directories-extras.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/ament_cmake_export_libraries-extras.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/ament_cmake_export_targets-extras.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/rosidl_cmake_export_typesupport_targets-extras.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/rosidl_cmake_export_typesupport_libraries-extras.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/rosidl_cmake_aggregate_target-extras.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/robodog_localization_interfacesConfig.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake/robodog_localization_interfacesConfig-version.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/package.xml
+Finished <<< robodog_localization_interfaces [4.91s]                  
+Starting >>> robodog_localization_ros
+-- The CXX compiler identification is GNU 13.3.0
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done                    
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Found ament_cmake: 2.5.6 (/opt/ros/jazzy/share/ament_cmake/cmake)
+-- Found Python3: /usr/bin/python3 (found version "3.12.3") found components: Interpreter 
+-- Found diagnostic_msgs: 5.3.8 (/opt/ros/jazzy/share/diagnostic_msgs/cmake)
+-- Found rosidl_generator_c: 4.6.9 (/opt/ros/jazzy/share/rosidl_generator_c/cmake)
+-- Found rosidl_generator_cpp: 4.6.9 (/opt/ros/jazzy/share/rosidl_generator_cpp/cmake)
+-- Using all available rosidl_typesupport_c: rosidl_typesupport_fastrtps_c;rosidl_typesupport_introspection_c
+-- Using all available rosidl_typesupport_cpp: rosidl_typesupport_fastrtps_cpp;rosidl_typesupport_introspection_cpp
+-- Found rclcpp: 28.1.22 (/opt/ros/jazzy/share/rclcpp/cmake) 
+-- Found rmw_implementation_cmake: 7.3.4 (/opt/ros/jazzy/share/rmw_implementation_cmake/cmake)
+-- Found rmw_fastrtps_cpp: 8.4.4 (/opt/ros/jazzy/share/rmw_fastrtps_cpp/cmake)
+-- Found OpenSSL: /usr/lib/x86_64-linux-gnu/libcrypto.so (found version "3.0.13")  
+-- Found FastRTPS: /opt/ros/jazzy/include (Required is at least version "2.13") 
+-- Using RMW implementation 'rmw_fastrtps_cpp' as default    
+-- Found rclcpp_lifecycle: 28.1.22 (/opt/ros/jazzy/share/rclcpp_lifecycle/cmake)
+-- Found robodog_localization_interfaces: 0.1.0 (/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_interfaces/share/robodog_localization_interfaces/cmake)
+-- Found launch_testing_ament_cmake: 3.4.12 (/opt/ros/jazzy/share/launch_testing_ament_cmake/cmake)
+-- Found python_cmake_module: 0.11.1 (/opt/ros/jazzy/share/python_cmake_module/cmake)
+-- Found PythonExtra: /usr/bin/python3                       
+-- Configuring done (1.0s)
+-- Generating done (0.0s)                                    
+-- Build files have been written to: /tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros
+[ 14%] Building CXX object CMakeFiles/localization_adapter_fake_backend_test_node.dir/src/localization_adapter_node.cpp.o
+[ 14%] Building CXX object CMakeFiles/localization_adapter_node.dir/src/localization_adapter_node.cpp.o
+[ 21%] Building CXX object CMakeFiles/localization_adapter_fake_context_failure_test_node.dir/src/localization_adapter_node.cpp.o
+[ 28%] Building CXX object CMakeFiles/localization_adapter_fake_state_failure_test_node.dir/src/localization_adapter_node.cpp.o
+[ 35%] Linking CXX executable localization_adapter_node           
+[ 42%] Linking CXX executable localization_adapter_fake_backend_test_node
+[ 50%] Linking CXX executable localization_adapter_fake_context_failure_test_node
+[ 50%] Built target localization_adapter_node
+[ 57%] Building CXX object CMakeFiles/localization_adapter_fake_covariance_failure_test_node.dir/src/localization_adapter_node.cpp.o
+[ 64%] Linking CXX executable localization_adapter_fake_state_failure_test_node
+[ 64%] Built target localization_adapter_fake_backend_test_node
+[ 71%] Building CXX object CMakeFiles/localization_adapter_fake_readback_failure_test_node.dir/src/localization_adapter_node.cpp.o
+[ 71%] Built target localization_adapter_fake_context_failure_test_node
+[ 78%] Building CXX object CMakeFiles/localization_adapter_fake_readback_mismatch_test_node.dir/src/localization_adapter_node.cpp.o
+[ 78%] Built target localization_adapter_fake_state_failure_test_node
+[ 85%] Linking CXX executable localization_adapter_fake_readback_mismatch_test_node
+[ 92%] Linking CXX executable localization_adapter_fake_covariance_failure_test_node
+[ 92%] Built target localization_adapter_fake_readback_mismatch_test_node
+[ 92%] Built target localization_adapter_fake_covariance_failure_test_node
+[100%] Linking CXX executable localization_adapter_fake_readback_failure_test_node
+[100%] Built target localization_adapter_fake_readback_failure_test_node
+-- Install configuration: ""                                        
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_node
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_node" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/launch
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/launch/localization_adapter.launch.py
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_fake_backend_test_node
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_fake_backend_test_node" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_fake_context_failure_test_node
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_fake_context_failure_test_node" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_fake_state_failure_test_node
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_fake_state_failure_test_node" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_fake_covariance_failure_test_node
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_fake_covariance_failure_test_node" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_fake_readback_failure_test_node
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_fake_readback_failure_test_node" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_fake_readback_mismatch_test_node
+-- Set non-toolchain portion of runtime path of "/tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/lib/robodog_localization_ros/localization_adapter_fake_readback_mismatch_test_node" to ""
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/ament_index/resource_index/package_run_dependencies/robodog_localization_ros
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/ament_index/resource_index/parent_prefix_path/robodog_localization_ros
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/environment/ament_prefix_path.sh
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/environment/ament_prefix_path.dsv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/environment/path.sh
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/environment/path.dsv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/local_setup.bash
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/local_setup.sh
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/local_setup.zsh
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/local_setup.dsv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/package.dsv
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/ament_index/resource_index/packages/robodog_localization_ros
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/cmake/robodog_localization_rosConfig.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/cmake/robodog_localization_rosConfig-version.cmake
+-- Installing: /tmp/robodog_nav2_quality_gate_ros_20261129/install/robodog_localization_ros/share/robodog_localization_ros/package.xml
+Finished <<< robodog_localization_ros [10.4s]
+
+Summary: 3 packages finished [15.4s]
+Starting >>> robodog_localization_ros
+UpdateCTestConfiguration  from :/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/CTestConfiguration.ini
+Parse Config file:/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/CTestConfiguration.ini
+   Site: earl-VMware-Virtual-Platform
+   Build name: (empty)
+ Add coverage exclude regular expressions.
+Create new tag: 20261129-1312 - Experimental
+UpdateCTestConfiguration  from :/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/CTestConfiguration.ini
+Parse Config file:/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/CTestConfiguration.ini
+Test project /tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 1
+    Start 1: test_test_localization_adapter.launch.py
+
+1: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_test/cmake/run_test.py" "/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter.launch.py.xunit.xml" "--package-name" "robodog_localization_ros" "--output-file" "/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/launch_test/test_test_localization_adapter.launch.py.txt" "--command" "/usr/bin/python3" "-m" "launch_testing.launch_test" "/home/earl/workspace/robdog_nav2/src/robodog_localization_ros/test/test_localization_adapter.launch.py" "--junit-xml=/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter.launch.py.xunit.xml" "--package-name=robodog_localization_ros"
+1: Working Directory: /tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros
+1: Test timeout computed to be: 60
+1: -- run_test.py: invoking following command in '/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros':
+1:  - /usr/bin/python3 -m launch_testing.launch_test /home/earl/workspace/robdog_nav2/src/robodog_localization_ros/test/test_localization_adapter.launch.py --junit-xml=/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter.launch.py.xunit.xml --package-name=robodog_localization_ros
+1: [INFO] [launch]: All log files can be found below /home/earl/.ros/log/2026-11-29-21-12-29-407920-earl-VMware-Virtual-Platform-116952
+1: [INFO] [launch]: Default logging verbosity is set to INFO
+1: test_lifecycle_reset_control_and_fail_closed_status (robodog_localization_ros.TestLocalizationAdapterLifecycle.test_lifecycle_reset_control_and_fail_closed_status) ... [INFO] [localization_adapter_node-1]: process started with pid [116958]
+1: [localization_adapter_node-1] [WARN] [1795957949.839525186] [robodog_localization_adapter]: Localization backend is not connected; estimator outputs remain unavailable
+1: ok                                                  
+1: 
+1: ----------------------------------------------------------------------
+1: Ran 1 test in 0.673s
+1: 
+1: OK
+1: [INFO] [localization_adapter_node-1]: sending signal 'SIGINT' to process[localization_adapter_node-1]
+1: [localization_adapter_node-1] [INFO] [1795957950.100221405] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+1: [INFO] [localization_adapter_node-1]: process has finished cleanly [pid 116958]
+1:                                                     
+1: ----------------------------------------------------------------------
+1: Ran 0 tests in 0.000s
+1: 
+1: NO TESTS RAN
+1: -- run_test.py: return code 0                       
+1: -- run_test.py: verify result file '/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter.launch.py.xunit.xml'
+1/4 Test #1: test_test_localization_adapter.launch.py ........................   Passed    1.22 sec
+test 2
+    Start 2: test_test_localization_adapter_fake_backend.launch.py
+
+2: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_test/cmake/run_test.py" "/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter_fake_backend.launch.py.xunit.xml" "--package-name" "robodog_localization_ros" "--output-file" "/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/launch_test/test_test_localization_adapter_fake_backend.launch.py.txt" "--command" "/usr/bin/python3" "-m" "launch_testing.launch_test" "/home/earl/workspace/robdog_nav2/src/robodog_localization_ros/test/test_localization_adapter_fake_backend.launch.py" "--junit-xml=/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter_fake_backend.launch.py.xunit.xml" "--package-name=robodog_localization_ros"
+2: Working Directory: /tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros
+2: Test timeout computed to be: 60
+2: -- run_test.py: invoking following command in '/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros':
+2:  - /usr/bin/python3 -m launch_testing.launch_test /home/earl/workspace/robdog_nav2/src/robodog_localization_ros/test/test_localization_adapter_fake_backend.launch.py --junit-xml=/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter_fake_backend.launch.py.xunit.xml --package-name=robodog_localization_ros
+2: [INFO] [launch]: All log files can be found below /home/earl/.ros/log/2026-11-29-21-12-30-629763-earl-VMware-Virtual-Platform-116985
+2: [INFO] [launch]: Default logging verbosity is set to INFO
+2: test_reset_coordinator_is_called_and_output_stays_gated (robodog_localization_ros.TestInjectedFakeBackend.test_reset_coordinator_is_called_and_output_stays_gated) ... [INFO] [localization_adapter_fake_backend_test_node-1]: process started with pid [116991]
+2: ok                                                  
+2: 
+2: ----------------------------------------------------------------------
+2: Ran 1 test in 2.384s
+2: 
+2: OK
+2: [INFO] [localization_adapter_fake_backend_test_node-1]: sending signal 'SIGINT' to process[localization_adapter_fake_backend_test_node-1]
+2: [localization_adapter_fake_backend_test_node-1] [INFO] [1795957953.032794339] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+2: [INFO] [localization_adapter_fake_backend_test_node-1]: process has finished cleanly [pid 116991]
+2: 
+2: ----------------------------------------------------------------------
+2: Ran 0 tests in 0.000s
+2: 
+2: NO TESTS RAN
+2: -- run_test.py: return code 0                       
+2: -- run_test.py: verify result file '/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter_fake_backend.launch.py.xunit.xml'
+2/4 Test #2: test_test_localization_adapter_fake_backend.launch.py ...........   Passed    2.94 sec
+test 3
+    Start 3: test_test_localization_adapter_fake_context_failure.launch.py
+
+3: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_test/cmake/run_test.py" "/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter_fake_context_failure.launch.py.xunit.xml" "--package-name" "robodog_localization_ros" "--output-file" "/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/launch_test/test_test_localization_adapter_fake_context_failure.launch.py.txt" "--command" "/usr/bin/python3" "-m" "launch_testing.launch_test" "/home/earl/workspace/robdog_nav2/src/robodog_localization_ros/test/test_localization_adapter_fake_context_failure.launch.py" "--junit-xml=/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter_fake_context_failure.launch.py.xunit.xml" "--package-name=robodog_localization_ros"
+3: Working Directory: /tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros
+3: Test timeout computed to be: 60
+3: -- run_test.py: invoking following command in '/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros':
+3:  - /usr/bin/python3 -m launch_testing.launch_test /home/earl/workspace/robdog_nav2/src/robodog_localization_ros/test/test_localization_adapter_fake_context_failure.launch.py --junit-xml=/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter_fake_context_failure.launch.py.xunit.xml --package-name=robodog_localization_ros
+3: [INFO] [launch]: All log files can be found below /home/earl/.ros/log/2026-11-29-21-12-33-571867-earl-VMware-Virtual-Platform-117018
+3: [INFO] [launch]: Default logging verbosity is set to INFO
+3: test_partial_context_failure_faults_closed (robodog_localization_ros.TestInjectedBackendFailure.test_partial_context_failure_faults_closed) ... [INFO] [localization_adapter_fake_context_failure_test_node-1]: process started with pid [117024]
+3: ok                                                  
+3: 
+3: ----------------------------------------------------------------------
+3: Ran 1 test in 1.372s
+3: 
+3: OK
+3: [INFO] [localization_adapter_fake_context_failure_test_node-1]: sending signal 'SIGINT' to process[localization_adapter_fake_context_failure_test_node-1]
+3: [localization_adapter_fake_context_failure_test_node-1] [INFO] [1795957954.961367077] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+3: [INFO] [localization_adapter_fake_context_failure_test_node-1]: process has finished cleanly [pid 117024]
+3: 
+3: ----------------------------------------------------------------------
+3: Ran 0 tests in 0.000s
+3: 
+3: NO TESTS RAN
+3: -- run_test.py: return code 0                       
+3: -- run_test.py: verify result file '/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter_fake_context_failure.launch.py.xunit.xml'
+3/4 Test #3: test_test_localization_adapter_fake_context_failure.launch.py ...   Passed    1.92 sec
+test 4
+    Start 4: test_test_localization_adapter_reset_failure_matrix.launch.py
+
+4: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_test/cmake/run_test.py" "/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter_reset_failure_matrix.launch.py.xunit.xml" "--package-name" "robodog_localization_ros" "--output-file" "/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/launch_test/test_test_localization_adapter_reset_failure_matrix.launch.py.txt" "--command" "/usr/bin/python3" "-m" "launch_testing.launch_test" "/home/earl/workspace/robdog_nav2/src/robodog_localization_ros/test/test_localization_adapter_reset_failure_matrix.launch.py" "--junit-xml=/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter_reset_failure_matrix.launch.py.xunit.xml" "--package-name=robodog_localization_ros"
+4: Working Directory: /tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros
+4: Test timeout computed to be: 90
+4: -- run_test.py: invoking following command in '/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros':
+4:  - /usr/bin/python3 -m launch_testing.launch_test /home/earl/workspace/robdog_nav2/src/robodog_localization_ros/test/test_localization_adapter_reset_failure_matrix.launch.py --junit-xml=/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter_reset_failure_matrix.launch.py.xunit.xml --package-name=robodog_localization_ros
+4: [INFO] [launch]: All log files can be found below /home/earl/.ros/log/2026-11-29-21-12-35-487639-earl-VMware-Virtual-Platform-117068
+4: [INFO] [launch]: Default logging verbosity is set to INFO
+4: test_failure_stages_trace_and_readback_are_fail_closed (robodog_localization_ros.TestResetFailureMatrix.test_failure_stages_trace_and_readback_are_fail_closed) ... [INFO] [localization_adapter_fake_state_failure_test_node-1]: process started with pid [117074]
+4: [INFO] [localization_adapter_fake_covariance_failure_test_node-2]: process started with pid [117075]
+4: [INFO] [localization_adapter_fake_context_failure_test_node-3]: process started with pid [117076]
+4: [INFO] [localization_adapter_fake_readback_failure_test_node-4]: process started with pid [117081]
+4: [INFO] [localization_adapter_fake_readback_mismatch_test_node-5]: process started with pid [117082]
+4: ok                                                    
+4: 
+4: ----------------------------------------------------------------------
+4: Ran 1 test in 5.600s
+4: 
+4: OK
+4: [INFO] [localization_adapter_fake_readback_mismatch_test_node-5]: sending signal 'SIGINT' to process[localization_adapter_fake_readback_mismatch_test_node-5]
+4: [INFO] [localization_adapter_fake_readback_failure_test_node-4]: sending signal 'SIGINT' to process[localization_adapter_fake_readback_failure_test_node-4]
+4: [INFO] [localization_adapter_fake_context_failure_test_node-3]: sending signal 'SIGINT' to process[localization_adapter_fake_context_failure_test_node-3]
+4: [INFO] [localization_adapter_fake_covariance_failure_test_node-2]: sending signal 'SIGINT' to process[localization_adapter_fake_covariance_failure_test_node-2]
+4: [INFO] [localization_adapter_fake_state_failure_test_node-1]: sending signal 'SIGINT' to process[localization_adapter_fake_state_failure_test_node-1]
+4: [localization_adapter_fake_readback_mismatch_test_node-5] [INFO] [1795957961.112824364] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+4: [localization_adapter_fake_context_failure_test_node-3] [INFO] [1795957961.113290985] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+4: [localization_adapter_fake_covariance_failure_test_node-2] [INFO] [1795957961.113724879] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+4: [localization_adapter_fake_readback_failure_test_node-4] [INFO] [1795957961.113760589] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+4: [localization_adapter_fake_state_failure_test_node-1] [INFO] [1795957961.114503798] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+4: [INFO] [localization_adapter_fake_readback_mismatch_test_node-5]: process has finished cleanly [pid 117082]
+4: [INFO] [localization_adapter_fake_context_failure_test_node-3]: process has finished cleanly [pid 117076]
+4: [INFO] [localization_adapter_fake_readback_failure_test_node-4]: process has finished cleanly [pid 117081]
+4: [INFO] [localization_adapter_fake_state_failure_test_node-1]: process has finished cleanly [pid 117074]
+4: [INFO] [localization_adapter_fake_covariance_failure_test_node-2]: process has finished cleanly [pid 117075]
+4: 
+4: ----------------------------------------------------------------------
+4: Ran 0 tests in 0.000s
+4: 
+4: NO TESTS RAN
+4: -- run_test.py: return code 0                         
+4: -- run_test.py: verify result file '/tmp/robodog_nav2_quality_gate_ros_20261129/build/robodog_localization_ros/test_results/robodog_localization_ros/test_test_localization_adapter_reset_failure_matrix.launch.py.xunit.xml'
+4/4 Test #4: test_test_localization_adapter_reset_failure_matrix.launch.py ...   Passed    6.18 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Label Time Summary:
+launch_test    =  12.26 sec*proc (4 tests)
+
+Total Test time (real) =  12.27 sec
+Finished <<< robodog_localization_ros [12.3s]
+
+Summary: 1 package finished [12.4s]
+Summary: 8 tests, 0 errors, 0 failures, 0 skipped
