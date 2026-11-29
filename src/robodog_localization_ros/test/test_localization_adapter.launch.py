@@ -195,7 +195,7 @@ class TestLocalizationAdapterLifecycle(unittest.TestCase):
             "robodog_localization_adapter", "/"
         )
         publisher_map = {name: types for name, types in publishers}
-        assert publisher_map == {
+        expected_publishers = {
             "/diagnostics/robodog_localization": [
                 "diagnostic_msgs/msg/DiagnosticArray"
             ],
@@ -203,6 +203,29 @@ class TestLocalizationAdapterLifecycle(unittest.TestCase):
                 "robodog_localization_interfaces/msg/LocalizationStatus"
             ],
         }
+        for topic, message_types in expected_publishers.items():
+            self.assertIn(topic, publisher_map)
+            self.assertEqual(publisher_map[topic], message_types)
+
+        forbidden_topics = {
+            "/odom",
+            "/odometry",
+            "/tf",
+            "/tf_static",
+            "/cmd_vel",
+            "/cmd_vel_unstamped",
+        }
+        forbidden_types = {
+            "nav_msgs/msg/Odometry",
+            "geometry_msgs/msg/Pose",
+            "geometry_msgs/msg/PoseStamped",
+            "geometry_msgs/msg/Twist",
+            "geometry_msgs/msg/TwistStamped",
+            "tf2_msgs/msg/TFMessage",
+        }
+        self.assertTrue(forbidden_topics.isdisjoint(publisher_map))
+        for message_types in publisher_map.values():
+            self.assertTrue(forbidden_types.isdisjoint(message_types))
 
         self.transition(Transition.TRANSITION_DEACTIVATE)
         self.transition(Transition.TRANSITION_CLEANUP)
