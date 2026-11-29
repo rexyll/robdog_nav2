@@ -143,7 +143,9 @@ public:
   // A reset always closes output first. Any partial backend failure is terminal
   // for this coordinator instance: it enters Faulted and never rolls back.
   bool reset(const ResetCandidate & candidate);
-  InitializationGateResult complete_initialization(\n    std::uint64_t epoch, const InitializationQualityPolicy & policy,\n    const InitializationEvidence & evidence);
+  InitializationGateResult complete_initialization(
+    std::uint64_t epoch, const InitializationQualityPolicy & policy,
+    const InitializationEvidence & evidence);
   bool accepts_generation(std::uint64_t generation) const;
   ResetSnapshot snapshot() const;
 
