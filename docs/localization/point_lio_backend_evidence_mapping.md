@@ -138,3 +138,28 @@ The reset barrier must be coordinated with the Point-LIO processing loop. The ex
 - [Point-LIO estimator update](https://github.com/hku-mars/Point-LIO/blob/97b0042e397ec71c327966abebff9b4b7e2c154a/src/Estimator.cpp)
 - [Point-LIO main processing loop and reset path](https://github.com/hku-mars/Point-LIO/blob/97b0042e397ec71c327966abebff9b4b7e2c154a/src/laserMapping.cpp)
 - [Intel fixed ROS 2 port and patch series](https://github.com/open-edge-platform/edge-ai-suites/tree/decbb06fc1b746b229957b66b92ab972e1f05609/robotics-ai-suite/pipelines/point-lio-demo)
+
+
+## 9. Intel ROS 2 patch executor and callback ownership
+
+The fixed Intel Patch 0001 changes the ROS 1 `AsyncSpinner` path to:
+- construct `rclcpp::executors::MultiThreadedExecutor`;
+- add the Point-LIO node;
+- call `executor->spin_some()` from inside the existing 500 Hz estimator main loop before `sync_packages(Measures)`.
+
+The executor type name alone does not mean callbacks are currently running in a worker pool. In ROS 2 Jazzy `rclcpp`, `Executor::spin_some()` calls `spin_some_impl()`, which obtains ready executables and calls `execute_any_executable()` synchronously in the calling thread. The worker-thread creation loop is in `MultiThreadedExecutor::spin()`; Patch 0001 does not call `spin()` or start a background executor thread.
+
+**Current-thread conclusion:** under the pinned Patch 0001 control flow, sensor callbacks and any future service callbacks serviced by that `spin_some()` execute serially on the estimator main-loop thread, and the main loop proceeds to `sync_packages` / ESEKF processing only after `spin_some()` returns. This provides a possible serialized integration seam, but it is an implicit property of the current call pattern, not a guarantee if the executor is later moved to a background thread or changed to `spin()`.
+
+The callbacks' old `m_time`/buffer lock calls are commented out in the patch. They are therefore relying on the synchronous `spin_some()` call pattern for serialization. A future patch must make the ownership contract explicit and test it. Preferred choices are:
+1. use `SingleThreadedExecutor` explicitly while callbacks and estimator processing remain in one loop; or
+2. if a background/multi-threaded executor is required, add a shared, audited synchronization/barrier protocol covering every callback queue and every estimator/context mutation.
+
+For a reset service integrated in this process, the callback must execute the complete reset transaction on the serialized estimator thread (or submit a request that the main loop commits before any further processing/output). It must close output first and must not start a detached reset worker.
+
+**Queued sensor-message caveat:** serialization does not prove that a message delivered after the reset callback was measured after the reset barrier. The middleware may already have queued old IMU/LiDAR samples. The runtime facade must fence or drain pre-reset queued samples, preserve original measurement stamps, bind callbacks to the active connection/session generation, and require strictly post-barrier sample timestamps under the approved clock policy. Host receive time captured only when a queued callback finally executes is not sufficient by itself to establish sample freshness.
+
+Fixed references:
+- [Intel ROS 2 Patch 0001](https://github.com/open-edge-platform/edge-ai-suites/blob/decbb06fc1b746b229957b66b92ab972e1f05609/robotics-ai-suite/pipelines/point-lio-demo/patches/0001-Port-Point-LIO-to-ROS2-and-add-benchmarking-instrume.patch)
+- [ROS 2 Jazzy rclcpp Executor::spin_some](https://github.com/ros2/rclcpp/blob/jazzy/rclcpp/src/rclcpp/executor.cpp)
+- [ROS 2 Jazzy MultiThreadedExecutor::spin](https://github.com/ros2/rclcpp/blob/jazzy/rclcpp/src/rclcpp/executors/multi_threaded_executor.cpp)
