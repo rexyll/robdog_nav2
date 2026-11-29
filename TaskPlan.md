@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.329
+- 文档版本：v0.3.330
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,16 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Point-LIO POC 本地路径盘点（2026-11-29 / v0.3.330）
+
+- 用户 VM 的 `find src navigation -maxdepth 4` 未发现名称匹配 `*point*lio*` 或 `*livox*` 的源码目录。
+- 仓库中存在 `scripts/prepare_point_lio_intel_ros2.sh`、`scripts/build_point_lio_jazzy.sh` 和 `scripts/record_point_lio_odometry_tum.py`；定位设计文档 `docs/localization/frames_and_localization.md` 与 ADR-0001 均存在。
+- 已审阅构建脚本：Point-LIO 工作区默认路径是 `$HOME/robodog_nav2_ws`（可通过第一个参数覆盖）；Livox SDK2 源码默认放在工作区外的 `$HOME/robodog_nav2_ws_external`。准备脚本会 clone 固定 upstream 并应用 Intel 三个 patch；构建脚本会构建/安装 SDK2 到系统路径、执行 rosdep/apt update 并构建 Livox ROS Driver2 与 Point-LIO。**这些脚本具有网络、文件系统和系统级副作用，本轮未执行，也不得仅为盘点而执行。**
+- 用户本轮检查的候选目录为 `~/workspace/robodog_nav2_ws`、`~/workspace/point_lio_ws`、`~/workspace/robodog_nav2_ws`，未发现已显示的 POC 工作区；但未检查脚本真正默认的 `~/robodog_nav2_ws`。此外，用户粘贴的 shell 循环末尾有明显粘贴/语法损坏，故不能据该输出确认全部候选路径均已检查。
+- 下一步只读检查 `$HOME/robodog_nav2_ws` 的目录、Git 状态、Point-LIO/Livox checkout 与 lock file；如果不存在，记录为未准备，而不是自动 clone/build。随后审阅 POC README/CI workflow 和录制脚本，明确当前 POC 输出 topic、frame、covariance 与数据采集边界。
+- 现有 ADR-0001 仍为 Proposed；不得在缺少 Lite3 真机里程计、真实 MID-360 数据、双目标定和 GNSS handoff 证据时升级为 Accepted。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`。保留工作区所有既有未提交文件和审计目录。
 
 ## 本轮定位相关仓库资产与 VM 软件盘点（2026-11-29 / v0.3.329）
 
