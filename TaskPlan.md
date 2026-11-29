@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.366
+- 文档版本：v0.3.367
 - 更新日期：2026-11-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,19 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Typed initialization quality gate 首轮 CI + VM 验证通过（2026-11-29 / v0.3.367）
+
+- 用户上传的 `log/log7.txt` 已审阅。VM 在 `nav` 快进到 `7400eb6` 后执行：
+  - 独立 core 构建目录 `/tmp/robodog_nav2_quality_gate_core_20261129`：CMake configure/build 成功，CTest 2/2 passed（`reset_coordinator_tests`、`covariance_psd_oracle_tests`）。
+  - 独立 ROS 构建目录 `/tmp/robodog_nav2_quality_gate_ros_20261129`：`robodog_localization_core`、`robodog_localization_interfaces`、`robodog_localization_ros` 三包构建成功；ROS adapter CTest 4/4 passed；colcon test-result 8 tests、0 errors、0 failures、0 skipped。四个 launch tests 均显示 `Ran 1 test / OK`，不是空跑。
+- GitHub Actions 对提交 `7400eb6` 的 CI 均成功：
+  - [Localization ROS adapter CI #36](https://github.com/rexyll/robdog_nav2/actions/runs/46265927192)：Humble/Jammy 与 Jazzy/Noble 均成功。
+  - [ROS 2 package CI #712](https://github.com/rexyll/robdog_nav2/actions/runs/46265927183)：成功。
+- VM 日志显示工作区原有未提交资产仍存在：`.gitignore` 修改、kernel-source-audit 文件/目录以及 `log/` 下其他文件；全部保留，未清理、覆盖或纳入提交。
+- 证据边界：以上仅证明 ROS-independent core、ROS interface 与 test-only adapter/fake backend 在 Ubuntu 24.04 / ROS 2 Jazzy VM 的构建和测试；不代表真实 Point-LIO backend、MID-360、时钟同步、标定、生产 covariance profile 或真机定位质量已验证。
+- 下一步先做 typed gate 安全审查和边界测试补强，再接入真实 backend：当前 evidence window 防重放状态只保存最近一个 ID，需改为 epoch 内单调序号/等效不可回退机制，避免 A→B→A 旧窗口重放；样本新鲜度需由同一可信 monotonic clock 的 evaluation timestamp 与 last sample timestamp 直接核验，不能仅相信 collector 上报的 `maximum_sample_age_ns` 汇总值。还需确认 sample gap、clock domain、传感器 session identity 和标定 hash 均由可信 adapter 实际观测/绑定。
+- 仅 `nav` 分支；不创建分支、不合并 `main`；固定 Point-LIO pin 不变；不触碰 VM 未提交资料、kernel audit 资产或已验证构建目录。
 
 ## Typed quality gate 首轮 CI 编译错误定位与修复（2026-11-29 / v0.3.366）
 
