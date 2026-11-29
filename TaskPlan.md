@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.331
+- 文档版本：v0.3.332
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -42,6 +42,19 @@
 - 用户 VM 已安装并由 `ros2 pkg prefix` 确认位于 `/opt/ros/jazzy`：`robot_localization`、`nav2_bringup`、`slam_toolbox`。Nav2 核心包亦出现在 `ros2 pkg list`。
 - `point_lio` 未出现在 `ros2 pkg list`，`ros2 pkg prefix point_lio` 返回 Package not found。此结果只说明当前 VM ROS 环境未发现已安装/overlay 的 point_lio package，不否定仓库已有 POC 设计/脚本或 GitHub Actions 的构建证据。
 - 用户粘贴的末尾 shell 命令在反斜线空格与终端粘贴处损坏（`doneros2 ...`），但前面的 Git、colcon、package list 和四个 prefix 结果可独立采信；无需重做已成功部分。
+
+## GNSS ROS 运行时链路源码复核（2026-11-29 / v0.3.332）
+
+- 用户 VM `ros2 pkg executables` 已确认以下 ROS 2 可执行入口已安装/可发现：`gnss_usb_transport_node`、`gnss_receiver_time_node`、`gnss_observation_node`、`gnss_rtk_quality_node`、`host_time_sync_node`。这仅证明安装的 entry point 可发现，不证明节点当前运行、设备已连接或数据流已通过。
+- `robodog_gnss_time/setup.py` 将 receiver-time、observation、RTK quality、host-time sync 节点注册为 console scripts；`robodog_gnss_transport` 构建 USB ingress 节点。
+- 首选 raw ingress 链路（源码/README 复核）：USB transport 发布 `/gnss/ingress`；`gnss_receiver_time_node` 消费 ingress，维护 receiver time mapping，并发布 `/gnss/receiver_time` 与完整 epoch observation `/gnss/observation`；`gnss_rtk_quality_node` 默认订阅 `/gnss/observation` 并逐 observation 发布 `/gnss/quality`。解码流备用节点 `gnss_observation_node` 订阅四类 NAV topic + receiver time，默认发布 `/gnss/observation_decoded`，不应与首选 raw path 混用为双重 authority。
+- `GnssObservation` 字段包含 GPS week/iTOW、process session、USB connection generation、receiver GPST source timestamp/source clock ID、host monotonic receive timestamp、位置、NAV status、carrier solution、position covariance 和 UTC/leap 可选元数据；`GnssQualityStatus` 复用完整 observation identity，支持精确 epoch join。
+- `gnss_rtk_quality_node` 对无数据先发布 identity-free `no_data` sentinel；每个 observation 发布带身份的质量决策。质量 Gate 默认要求固定解连续样本、freshness、坐标/协方差合法性和跳变合理性；当前参数阈值仍是开发默认值，需实测标定。
+- `RosObservationQualityJoinAdapter` 已实现 observation/quality 精确身份 join，但 README 明确尚未接入 NavSatFix publisher；当前无 NavSatFix 输出、无 robot_localization 输入连接、无 GNSS 驱动到定位 TF 的闭环。Host clock policy、trusted leap source、UTC 映射、天线 frame/lever-arm TF readiness 等仍是 NavSatFix handoff 前置 Gate。trusted leap source 默认 allowlist 为空，必须保持 fail-closed。
+- `host_time_sync_node` 发布 `/gnss/host_time_sync` 的只读主机时钟证据；不能据此推断真实 PHC/PTP/Chrony 配置已验证。
+- `mock_bringup.launch.py` 是 mock bringup；当前未发现统一 GNSS hardware bringup launch 将上述节点参数化、按依赖顺序启动并检查设备身份/连接状态。VM 本轮仅检查可执行文件和接口，未启动 GNSS 节点、未连接 F9P、未采集真实 UBX/RTCM 数据。
+- 下一步只做只读 ROS graph/runtime 盘点：检查当前 node/topic graph、节点是否已运行、各 GNSS topic 类型及 publisher/subscriber count；不启动 USB transport（避免无设备时启动失败或误触发设备生命周期），不更改 trusted leap allowlist，不发布 NavSatFix，不接入 EKF。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；保留 VM 未提交文件和审计目录。
 
 ### 仓库已有 GNSS 资产：能力与边界
 
