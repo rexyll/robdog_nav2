@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.318
+- 文档版本：v0.3.319
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -9,7 +9,47 @@
 - **传感器预选：Livox MID-360；2 × e-con Systems See3CAM_50CUG_CXXCC_BX_H01R1（Color，无镜头）；ArduSimple simpleRTK2B Budget / u-blox ZED-F9P。**
 - **机载计算预选：NVIDIA Jetson AGX Orin Developer Kit。**
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
-- 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：现有 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；尚未发现项目自有 description、bringup、localization、perception、Nav2 bringup、command safety 等完整系统包，顶层 launch/config 目前仅有规划说明。下一步先完成用户 VM 的实际 workspace/依赖/分支状态盘点，再运行统一构建与测试基线，随后实现系统骨架和最小闭环。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
+- 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
+## 本轮进展：description runtime 验证、workspace 扫描隔离与 bringup 骨架（2026-11-29 / v0.3.319）
+
+### 已完成
+
+- 用户 VM 验证 `robodog_description`：
+  - `colcon build --packages-up-to robodog_description` 退出码 0。
+  - Xacro 展开成功。
+  - `ros2 launch robodog_description description.launch.py use_sim_time:=false` 成功启动 `/robot_state_publisher`。
+  - `robot_description` 参数可读，内容包含单根 link `base_link`。
+  - 证据适用范围：Ubuntu 24.04.5 / ROS 2 Jazzy / x86_64 VM；不代表真机模型或运动学验证。
+- 用户在本地 `kernel-source-audit/COLCON_IGNORE` 标记整个非 ROS 内核审计目录，colcon 不再扫描其中的 Linux perf `setup.py`；标记通过 `.git/info/exclude` 本地排除，不影响审计文件，也不提交用户本地排除规则。
+- 用户 VM 的 `colcon list` 实际识别 7 个构建单元：
+  - `robodog_description`
+  - `robodog_gnss_interfaces`
+  - `robodog_gnss_quality`
+  - `robodog_gnss_time`
+  - `robodog_gnss_transport`
+  - `robodog_lite3_bridge`
+  - `robodog_ubx_rtcm_stream`（位于 `navigation/ubx_rtcm_stream` 的独立 CMake/CTest 工程，不应混称为 ROS 2 节点包）
+- 新增 `src/robodog_bringup` ament_cmake 包：
+  - `launch/mock_bringup.launch.py` 组合 description 与可选 Lite3 mock state/只读 diagnostics。
+  - `start_mock_state:=false` 可只启动 description。
+  - 明确不启动 Nav2、定位、SLAM、感知、Gazebo、步态控制器或任何运动命令发布器。
+  - 不发布 `map -> odom` 或 `odom -> base_link`；Lite3 mock 仍保留 `/mock/lite3/*` 隔离命名空间及高协方差，不作为导航定位输入。
+- 新包代码已提交 `nav` 分支；尚待用户 VM 构建和 launch 验证。
+
+### 当前验证状态
+
+- `robodog_description`：L2 build + Xacro parse + launch/node/parameter 验证通过（用户 VM 输出）。
+- `robodog_bringup`：L0，代码已提交，待 VM build/launch。
+- 其余原有包及独立 CMake 工程：用户先前报告原 workspace build 无报错，但全量原始日志和测试结果尚未核验。
+- `colcon list` 结果已实证 7 个构建单元；全量 build/test 基线仍待在排除内核审计目录后重新运行。
+
+### 下一步
+
+1. 用户同步 `nav` 后，运行 `colcon build --packages-up-to robodog_bringup`；验证 `mock_bringup.launch.py`、`/robot_state_publisher`、mock topics 与 diagnostics。
+2. 执行全 workspace build/test，包含 6 个 ROS 2 包及 `robodog_ubx_rtcm_stream` 独立 CMake 工程；保存原始日志，逐项诊断失败。
+3. 在 bringup 稳定后，设计独立 mock localization/TF fixture；先定义 TF 唯一发布者、frame contract、静止假设和故障行为，再接 Nav2。
+4. 任何 mock TF/pose 均显式标识为测试数据，不接入真实运动输出；命令安全门控先于 Nav2 控制链。
+
 ## 本轮进展：description 构建与 Xacro 解析（2026-11-29 / v0.3.318）
 
 ### 已完成
