@@ -16,9 +16,10 @@ if(ROBODOG_LOCALIZATION_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU
 endif()
 
 if(ROBODOG_LOCALIZATION_BUILD_TESTS)
+  find_package(Threads REQUIRED)
   enable_testing()
   add_executable(test_reset_coordinator test/test_reset_coordinator.cpp)
-  target_link_libraries(test_reset_coordinator PRIVATE robodog_localization_core)
+  target_link_libraries(test_reset_coordinator PRIVATE robodog_localization_core Threads::Threads)
   target_compile_options(test_reset_coordinator PRIVATE -Wall -Wextra -Wpedantic -Wconversion)
   add_test(NAME reset_coordinator_tests COMMAND test_reset_coordinator)
 endif()
