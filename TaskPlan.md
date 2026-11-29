@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.322
+- 文档版本：v0.3.323
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -12,7 +12,7 @@
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
 
-## 本轮 bringup runtime 验证与重复节点待诊断（2026-11-29 / v0.3.321）
+## 本轮 bringup runtime 验证与重复节点清理完成（2026-11-29 / v0.3.323）
 
 ### 已验证（用户 VM，Ubuntu 24.04.5 / ROS 2 Jazzy / x86_64）
 
@@ -24,17 +24,16 @@
 - `ros2 node info` 显示 mock state publisher 只发布三个 mock 状态 topic；contract monitor 只订阅它们并发布 diagnostics。Topic inventory 未发现 `cmd_vel`、`command`、`motion`、`sport` 等运动命令 topic。
 - 用户上传的运行时检查记录：`log/mock_bringup_runtime_check_20261129.txt`。
 
-### 未通过/待诊断项
+### 已解决项与剩余验证边界
 
-- `ros2 node list` 报告存在同名节点，并列出两条 `/robot_state_publisher`，而本次 bringup launch 源码只 Include 一次 description launch，description launch 也只声明一个该节点。
-- 目前不能判断重复节点来自先前独立启动的 description launch 残留进程、另一 ROS_DOMAIN_ID/进程实例，还是 ROS graph/daemon 状态；不得直接杀进程或改 launch 规避。
-- 下一步在 bringup 保持运行时收集 `pgrep -af robot_state_publisher`、`ROS_DOMAIN_ID`、`RMW_IMPLEMENTATION`、`ros2 topic info /tf --verbose`、`ros2 topic info /tf_static --verbose` 和再次 `ros2 node list`，据此定位两个节点实例及 TF publisher GID。
-- TF authority、TF 连通性和 frame contract 尚未验证；不得将本轮 mock topic freshness 通过等同于定位/导航链路通过。
+- 重复 `/robot_state_publisher` 已通过正常关闭旧的独立 description launch 实例解决；本次 bringup 无需修改 launch。
+- 用户复查 `ros2 node list` 仅有一个 `/robot_state_publisher`；`/tf` 与 `/tf_static` 的 Publisher count 均为 1，GID 分别为 `...14.03` 与 `...15.03`，确认 ROS graph 中唯一 RSP 与唯一 TF publisher endpoint。
+- 当前仍未验证 TF 实际消息内容、frame 连通性、TF authority 与导航 frame contract；不得将 mock topic freshness 或 publisher 唯一性等同于定位/导航链路通过。
 
 ### 当前状态与下一步
 
-- `robodog_bringup`：L2 build + launch + mock topic/diagnostics + read-only command isolation 验证通过；ROS graph 节点唯一性 Gate 待诊断。
-- 下一步先消除/解释重复 `robot_state_publisher`，再实现独立的 mock TF/localization fixture；明确 `map`、`odom`、`base_link` 唯一发布者、frame 与时间语义、静止测试假设及失效行为。不要把当前 `mock_odom` 或空 JointState 接入 Nav2。
+- `robodog_bringup`：L2 build + launch + mock topic/diagnostics + read-only command isolation + ROS graph 节点唯一性验证通过。
+- 下一步先盘点当前 URDF 实际 link/joint 与 `/tf`、`/tf_static` 消息内容，明确当前 description fixture 的 frame 能力；随后定义并实现独立 mock localization/TF fixture，明确 `map`、`odom`、`base_link` 的唯一发布者、frame 与时间语义、静止测试假设及失效行为。不要把当前 `mock_odom` 或空 JointState 接入 Nav2。
 - 真实运动输出继续保持禁用；本轮结果只适用于当前 x86_64 VM，不外推到目标 ARM64 平台或真机。
 
 ### 重复 robot_state_publisher 根因确认（2026-11-29）
@@ -43,7 +42,14 @@
 - `/tf` 和 `/tf_static` 的 publisher count 均为 2；每个 topic 上两个 endpoint 的 GID 分别对应不同进程实例。故重复节点不是单纯 ROS graph 缓存；两个实例在同一默认 ROS domain（`ROS_DOMAIN_ID` 未设置）中运行。
 - 当前 bringup launch 只声明一次 description include，暂不修改 launch。最可能原因是先前独立启动的 description launch 未关闭，但仍需查看父进程/launch 进程关系后再安全停止旧 launch。
 - 下一步：用户先在原先独立启动 description 的终端按 Ctrl-C 正常关闭旧 launch（如果该终端仍可用）；若无法定位原终端，先提供 `ps -o pid,ppid,pgid,sid,lstart,etime,stat,args -p 40228,43082`、`pstree -aps 40228` 与 `pgrep -af 'ros2 launch.*(description|mock_bringup)' ` 输出，再决定只终止旧 launch 父进程。不要直接 kill 当前 bringup 的 PID 43082。
-- 旧实例关闭后重新检查 `ros2 node list`、`ros2 topic info /tf --verbose`、`ros2 topic info /tf_static --verbose`，预期各只有一个 `robot_state_publisher` 与一个 publisher endpoint。随后才进入 TF/localization fixture 实现。
+- 用户已关闭旧实例并完成复查：`ros2 node list` 只剩一个 `/robot_state_publisher`，`/tf` 与 `/tf_static` publisher count 均为 1；本项 Gate 通过。当前唯一实例为 mock_bringup 所属进程，不再需要停止进程。
+
+### 重复节点清理后的复核结果（2026-11-29）
+
+- 用户实际输出的节点列表为 `/lite3_topic_contract_monitor`、`/mock_lite3_state_publisher`、`/robot_state_publisher`，不再出现同名重复节点警告。
+- `/tf` Publisher count = 1，Node name = `robot_state_publisher`，GID `01.0f.8f.c0.4a.a8.89.60.00.00.00.00.00.00.14.03`，QoS RELIABLE / VOLATILE。
+- `/tf_static` Publisher count = 1，Node name = `robot_state_publisher`，GID `01.0f.8f.c0.4a.a8.89.60.00.00.00.00.00.00.15.03`，QoS RELIABLE / TRANSIENT_LOCAL。
+- 以上证明当前 graph 中 RSP 与两个 TF topic 的 publisher endpoint 唯一；尚不证明实际 transform 存在或 TF 树连通。下一步只读检查 `/tf`、`/tf_static` 内容和 URDF link/joint 列表，再决定 mock localization fixture 的最小边界。
 
 
 ## 本轮进展：bringup 依赖构建通过与 setuptools 警告清理（2026-11-29 / v0.3.320）
