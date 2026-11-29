@@ -54,6 +54,35 @@ if(BUILD_TESTING)
   add_launch_test(test/test_localization_adapter.launch.py TIMEOUT 60)
   add_launch_test(test/test_localization_adapter_fake_backend.launch.py TIMEOUT 60)
   add_launch_test(test/test_localization_adapter_fake_context_failure.launch.py TIMEOUT 60)
+
+  function(add_localization_fake_failure_target target_name failure_definition)
+    add_executable(${target_name} src/localization_adapter_node.cpp)
+    target_compile_features(${target_name} PRIVATE cxx_std_17)
+    target_compile_definitions(${target_name} PRIVATE
+      ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND=1 ${failure_definition}=1)
+    target_compile_options(${target_name} PRIVATE
+      -Wall -Wextra -Wpedantic -Wconversion)
+    target_link_libraries(${target_name}
+      robodog_localization_core::robodog_localization_core)
+    ament_target_dependencies(${target_name}
+      diagnostic_msgs rclcpp rclcpp_lifecycle robodog_localization_interfaces)
+    install(TARGETS ${target_name} DESTINATION lib/${PROJECT_NAME})
+  endfunction()
+
+  add_localization_fake_failure_target(
+    localization_adapter_fake_state_failure_test_node
+    ROBODOG_LOCALIZATION_TEST_FAIL_STATE)
+  add_localization_fake_failure_target(
+    localization_adapter_fake_covariance_failure_test_node
+    ROBODOG_LOCALIZATION_TEST_FAIL_COVARIANCE)
+  add_localization_fake_failure_target(
+    localization_adapter_fake_readback_failure_test_node
+    ROBODOG_LOCALIZATION_TEST_FAIL_READBACK)
+  add_localization_fake_failure_target(
+    localization_adapter_fake_readback_mismatch_test_node
+    ROBODOG_LOCALIZATION_TEST_MISMATCH_READBACK)
+
+  add_launch_test(test/test_localization_adapter_reset_failure_matrix.launch.py TIMEOUT 90)
 endif()
 
 ament_package()
