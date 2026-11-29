@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.323
+- 文档版本：v0.3.324
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,35 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## 本轮 TF 实际内容核验与 opt-in synthetic TF fixture（2026-11-29 / v0.3.324）
+
+### 用户 VM 实测结论
+
+- 用户检查 Xacro 源文件，确认当前 `robodog_mock.urdf.xacro` 只有一个 `base_link`，没有 joint 或其他 link。
+- `/tf` 在 3 秒采样窗口内没有收到消息；`/tf_static` 返回 `transforms: []`。
+- `/robot_state_publisher` 的 `frame_prefix` 为空字符串。
+- `/tf`、`/tf_static` 各有一个 RSP publisher endpoint，但没有 transform 数据。该行为符合单孤立 link、无 joint 的描述模型，不是 RSP 故障。
+- 当前模型仍只是软件集成 fixture，不是 Lite3 真实 URDF；不能用于 footprint、传感器外参、运动学、动力学或真机导航。
+
+### 已新增实现（nav 分支，尚待用户 VM 验证）
+
+- 新增独立 ament_python 包 `src/robodog_tf_fixture`，只用于 TF frame-connectivity 软件测试。
+- 两个 transform edge 由两个独立 ROS 节点分别发布，明确 TF authority：
+  - `mock_map_odom_tf_publisher`：合成静止 identity `map -> odom`。
+  - `mock_odom_base_tf_publisher`：合成静止 identity `odom -> base_link`。
+- 两节点均以 10 Hz 在 `/tf` 发布带当前时间戳的 TransformStamped；不订阅传感器、不估计位姿/运动，不代表真实定位或里程计。
+- `robodog_bringup/mock_bringup.launch.py` 增加 `start_mock_tf` 参数，默认 false；仅显式设为 true 才启用 synthetic TF fixture。现有默认 bringup 行为不变。
+- `robodog_bringup/package.xml` 增加 `robodog_tf_fixture` runtime dependency；README 明确 fixture 的身份、用途和不可与真实 TF authority 并行运行的边界。
+- 代码已写入 `nav` 分支；尚未在用户 VM 执行 colcon build、launch 或 TF connectivity 验证，不得标记为 L2 通过。
+
+### 下一步
+
+1. 用户同步 `nav` 后执行 `colcon list`，确认新包被发现；然后 `colcon build --packages-up-to robodog_bringup --event-handlers console_direct+`。
+2. 先用默认参数启动 bringup，确认 `start_mock_tf=false` 时没有额外 TF broadcaster，默认行为不变。
+3. 关闭默认 bringup 后，使用 `start_mock_tf:=true` 启动；核验两个 fixture 节点各自唯一发布一个 TF edge，`ros2 run tf2_ros tf2_echo map base_link` 能解析链路，`ros2 run tf2_tools view_frames`（若已安装）生成的树为 `map -> odom -> base_link`。
+4. 检查 `/tf` endpoint/GID、节点列表、消息时间戳和频率；确认没有其他节点重复发布相同 child frame。
+5. 此 fixture 仅通过 TF 连通性/consumer wiring Gate，不代表定位精度、运动估计或 Nav2 导航能力。后续生产架构必须由真实定位模块发布 `map -> odom`、真实里程计/状态估计发布 `odom -> base_link`，并在切换时确保 synthetic publisher 已关闭。
 
 ## 本轮 bringup runtime 验证与重复节点清理完成（2026-11-29 / v0.3.323）
 
