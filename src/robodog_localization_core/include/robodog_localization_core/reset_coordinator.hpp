@@ -21,7 +21,7 @@ struct ResetCandidate
   CovarianceProvenance covariance_provenance{CovarianceProvenance::Unavailable};
   bool test_only{false};
   bool static_calibration_valid{false};
-  bool new_epoch_initialization_valid{false};
+  bool initialization_policy_valid{false};  // policy/config is ready; samples are gated after reset
 };
 
 struct ResetSnapshot
