@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.345
+- 文档版本：v0.3.346
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -2531,3 +2531,14 @@
 - 下一步：冻结 input/output 两种模式的 fresh-state policy（区分默认状态、可信静态标定重载、必须重新初始化的估计量）；随后定义纯 C++17 reset coordinator 与 fake filter/context seams，实施 RST-01..RST-12 故障注入测试。先完成该 Gate，再做 SO(3) covariance tangent reset Jacobian；最后才做 covariance health checks、噪声一致性和 adapter prototype。
 - 仅 nav 分支；不创建新分支、不合并 main；不触碰用户 VM 工作区，不执行安装/clone/build/ROS 节点或任何运动命令。
 
+
+
+## ResetCoordinator VM 首轮通过与 readback/并发回归扩展（2026-11-29 / v0.3.346）
+
+- 用户在 VM 的 `nav` 分支执行 `git pull --ff-only origin nav`，成功 fast-forward 至修复提交 `9fdfb85`；随后 standalone CMake 配置、编译成功，CTest `reset_coordinator_tests` **1/1 passed，0 failures**。因此 RST-06「WAITING_FOR_INITIALIZATION 时拒绝再次 reset」修复已由用户 VM 实际验证。
+- 用户工作区仍有未提交的 `.gitignore` 修改、内核审计源码/patch/日志目录和导航构建日志；本轮未清理、覆盖或提交这些文件。
+- 在 `nav` 分支扩展 FakeBackend readback：记录实际提交的 mode/state/covariance/epoch，并逐项与预期值比较；新增 state、covariance、epoch 三类 readback mismatch 测试，要求 reset 失败并进入 FAULTED、输出保持关闭。
+- 新增 8 个线程同时调用 reset 的竞争测试，要求恰好一个调用成功建立 pending epoch，其余调用被串行化后拒绝；初始化成功后只接受当前 generation，拒绝旧 generation。CTest target 显式链接 `Threads::Threads`。
+- 上述 readback mismatch 与并发测试目前仅已写入 GitHub `nav` 分支，**尚未由用户 VM 拉取、编译或运行**；不能提前标记通过。FakeBackend 的实际值比对仍不等于真实 ESEKF/backend 的硬件/线程安全 readback 验证。
+- 下一步：用户 VM 拉取最新 `nav` 并重新执行 standalone CMake/build/CTest；若通过，再补充 backend 部分提交故障后的 context sentinel/清理顺序验证，以及独立 PSD oracle/随机矩阵测试。完成纯逻辑 Gate 后才进入 Point-LIO adapter；不接入运动控制。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；不改动固定 Point-LIO upstream pin；不触碰 VM 中未提交资料。
