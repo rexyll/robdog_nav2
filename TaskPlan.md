@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.359
+- 文档版本：v0.3.360
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,19 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## ROS adapter 注入 ResetCoordinator 与 test-only FakeBackend（2026-11-29 / v0.3.360）
+
+- 已在 robodog_localization_ros 生命周期节点构造边界增加内部 backend + candidate resolver 注入 seam。生产入口仍使用默认空 backend/resolver；没有增加 ROS 参数或服务字段来传入 filter state、covariance、provenance、test-only 标志或审批布尔值，因此生产节点在未显式组装真实 backend 时仍 fail-closed，合法 Reset 请求继续返回 BACKEND_UNAVAILABLE。
+- 当内部组装 coordinator 时，Reset service 已实际调用 ResetCoordinator::reset(candidate)，并将 core snapshot 映射到 LocalizationStatus/Reset response：成功只表示 reset 提交完成，phase 为 WAITING_FOR_INITIALIZATION、output_enabled=false；coordinator 拒绝/部分失败则读取其状态，FAULTED 映射为 RESET_BACKEND_FAILURE，输出门控保持关闭。reset response 在 coordinator 同步后回填 epoch/phase/output，避免返回旧快照。
+- 新增仅在 BUILD_TESTING 下编译/安装的 test-only fake backend executable；其 candidate resolver 只接受固定 synthetic-test-profile + synthetic-test-policy，在进程内部构造 24/30 DOF 测试向量与单位对角协方差，标记 SyntheticTestFixture / test_only=true。该 resolver 不进入生产 executable 编译分支，fake backend 不由 ROS client 控制。
+- 新增 ROS launch integration test：验证 fake backend 请求实际推进 epoch=1、状态停留在 WAITING_FOR_INITIALIZATION、output gate 仍关闭；重复 request ID 返回缓存成功结果；等待初始化期间第二次 reset 被 core 拒绝；不匹配测试 profile 被拒绝；stale epoch 被拒绝；status 反映当前 epoch/phase/backend flags。
+- 新增 test-only context-failure executable 与 launch test：FakeBackend 在 context reset 阶段注入失败，验证 service 返回 RESET_BACKEND_FAILURE、epoch 不提交（仍为 0）、phase=FAULTED、output_enabled=false，且 status 保持 FAULTED。该故障路径仍只是 fake seam，不代表真实 Point-LIO context 清理验证。
+- Diagnostics/status 现区分 backend disconnected、coordinator 可用和 coordinator FAULTED；FAULTED 时 reset_backend_available=false，diagnostic level=ERROR。未新增 Odometry、TF、Twist、Nav2 输入或运动命令发布器；当前仍只发布 diagnostics/status。
+- 代码提交链（均在 nav）：adapter 注入 a6909bc，服务响应与类型修正 40f8593，test-only fake target 6e64860，安装规则 77516bf，FakeBackend reset launch test 38a4c64，context failure 注入 7a994e5，failure target/test 95bfbc4、8132a0d，FAULTED diagnostics/status 映射 b1948e4。
+- 验证状态：本轮只写入 GitHub，尚未由 CI 或用户 VM 构建/运行。不得将新 fake-backend launch tests 标记为通过；下一个 Gate 是检查 Humble/Jazzy CI 是否真正运行两个新增 launch tests（含 Ran 1 test）并修复编译/测试问题，然后由用户 VM 在独立 build 路径重新 build/test。若 CI/VM 编译成功，再补 state/covariance/readback 阶段 ROS 故障注入与更完整 status 断言。
+- 重要边界：目前没有 ROS service 完成初始化质量 Gate 的接口；fake 测试明确验证 output 仍关闭。没有真实 Point-LIO backend、profile database、MID-360 calibration、sensor/IMU/scan queues、Odometry/TF、robot_localization 或 Nav2 集成。不能把 fake backend 的提交成功/故障行为当作真实估计器验证。
+- 仅 nav 分支；不创建新分支、不合并 main；不修改固定 Point-LIO upstream pin；不触碰 VM 未提交审计资料及 Linux kernel audit 资产。
 
 ## Jazzy VM Reset service/status 实际运行验证通过（2026-11-29 / v0.3.359）
 
