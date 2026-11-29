@@ -43,6 +43,8 @@ robdog_nav2/
 | robodog_description | Xacro/URDF、link/joint、sensor frame、碰撞几何 | robot_description、TF |
 | robodog_bringup | 启动 robot_state_publisher、传感器、状态估计和诊断 | launch |
 | robodog_lite3_bridge | 项目自有标准消息适配层；消费经过验证的非 DDS vendor gateway 消息，并输出标准 IMU/joint/odom/status；当前只有 mock/诊断实现 | 标准 ROS 消息 |
+| robodog_localization_core | ROS-independent C++17 reset coordinator、epoch/generation gate、covariance validation；独立 CMake package | C++ API |
+| robodog_localization_ros | ROS 2 lifecycle adapter 与诊断；当前仅 diagnostics shell，生产 backend 尚未接入 | DiagnosticArray；未来 reset/epoch interfaces 待定义 |
 | robodog_lite3_vendor_gateway | 未来独立的 vendor-Foxy/DRDDS 侧 gateway，将厂商专用数据封装成版本无关协议；仅在供应商确认主机拓扑后创建 | 非 DDS UDP/TCP application protocol |
 
 | robodog_lio_bringup | 启动/配置 Point-LIO 或 FAST-LIO2 POC，统一输出局部 odom；最终算法需在 Jetson Orin + MID-360 实测选型 | PointCloud2/CustomMsg、Imu、Odometry、TF |\n| robodog_localization | local/global EKF、navsat_transform 参数、GNSS gate | Odometry、NavSatFix、TF |
