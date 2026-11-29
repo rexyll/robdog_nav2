@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.346
+- 文档版本：v0.3.347
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -2542,3 +2542,13 @@
 - 上述 readback mismatch 与并发测试目前仅已写入 GitHub `nav` 分支，**尚未由用户 VM 拉取、编译或运行**；不能提前标记通过。FakeBackend 的实际值比对仍不等于真实 ESEKF/backend 的硬件/线程安全 readback 验证。
 - 下一步：用户 VM 拉取最新 `nav` 并重新执行 standalone CMake/build/CTest；若通过，再补充 backend 部分提交故障后的 context sentinel/清理顺序验证，以及独立 PSD oracle/随机矩阵测试。完成纯逻辑 Gate 后才进入 Point-LIO adapter；不接入运动控制。
 - 仅 `nav` 分支；不创建新分支、不合并 `main`；不改动固定 Point-LIO upstream pin；不触碰 VM 中未提交资料。
+
+
+## Readback/并发测试首次 VM 编译阻塞及修复（2026-11-29 / v0.3.347）
+
+- 用户拉取至 `a0c2383` 后，CMake 配置成功并检测到 pthread；测试源文件编译失败，原因是两个测试标签将字符串字面量与 `const char*` 直接使用 `operator+` 拼接。
+- 编译失败后用户继续执行了 CTest；由于旧测试可执行文件仍存在，CTest 显示 1/1 passed 和 repeat 100 passed。**这些结果运行的是旧二进制，不包含本轮新增 readback mismatch/并发测试，必须判定为无效的新测试验证证据。**
+- 已在 `nav` 分支将两处标签拼接修正为 `std::string(...)+mismatch`，提交 `1788e2b`。尚未由用户 VM 拉取和重新构建，状态为 **修复已提交，验证待执行**。
+- 下一次验证必须确保 build 成功后才运行 CTest；建议先删除独立 /tmp build 目录，避免任何旧可执行文件残留造成误判。该目录是本工程专用临时构建目录，不涉及仓库工作区：
+  `rm -rf /tmp/robodog_localization_core_build`，随后重新 cmake configure/build，确认 build exit code 为 0，再运行 CTest 与 100 次重复。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；不触碰用户 VM 工作区中的未提交审计资料。
