@@ -1,0 +1,943 @@
+===== 1. __napi_kfree_skb IMPLEMENTATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1476-	if (unlikely(nc->skb_count == NAPI_SKB_CACHE_SIZE)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1477-		u32 i, remaining = NAPI_SKB_CACHE_SIZE - NAPI_SKB_CACHE_FREE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1478-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1479-		for (i = remaining; i < NAPI_SKB_CACHE_SIZE; i++)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1480-			kasan_mempool_unpoison_object(nc->skb_cache[i],
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1481-						skbuff_cache_size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1482-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1483-		kmem_cache_free_bulk(net_hotdata.skbuff_cache,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1484-				     NAPI_SKB_CACHE_FREE,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1485-				     nc->skb_cache + remaining);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1486-		nc->skb_count = remaining;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1487-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1488-	local_unlock_nested_bh(&napi_alloc_cache.bh_lock);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1489-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1490-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:1491:void __napi_kfree_skb(struct sk_buff *skb, enum skb_drop_reason reason)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1492-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1493-	skb_release_all(skb, reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1494-	napi_skb_cache_put(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1495-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1496-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1497-void napi_skb_free_stolen_head(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1498-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1499-	if (unlikely(skb->slow_gro)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1500-		nf_reset_ct(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1501-		skb_dst_drop(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1502-		skb_ext_put(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1503-		skb_orphan(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1504-		skb->slow_gro = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1505-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1506-	napi_skb_cache_put(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1507-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1508-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1509-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1510- * napi_consume_skb() - consume skb in NAPI context, try to feed skb cache
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1511- * @skb: buffer to free
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1512- * @budget: NAPI budget
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1513- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1514- * Non-zero @budget must come from the @budget argument passed by the core
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1515- * to a NAPI poll function. Note that core may pass budget of 0 to NAPI poll
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1516- * for example when polling for netpoll / netconsole.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1517- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1518- * Passing @budget of 0 is safe from any context, it turns this function
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1519- * into dev_consume_skb_any().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1520- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1521-void napi_consume_skb(struct sk_buff *skb, int budget)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1522-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1523-	if (unlikely(!budget || !skb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1524-		dev_consume_skb_any(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1525-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1526-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1527-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1528-	DEBUG_NET_WARN_ON_ONCE(!in_softirq());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1529-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1530-	if (skb->alloc_cpu != smp_processor_id() && !skb_shared(skb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1531-		skb_release_head_state(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1532-		return skb_attempt_defer_free(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1533-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1534-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1535-	if (!skb_unref(skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1536-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1537-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1538-	/* if reaching here SKB is ready to free */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1539-	trace_consume_skb(skb, __builtin_return_address(0));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1540-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1541-	/* if SKB is a clone, don't handle this case */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1542-	if (skb->fclone != SKB_FCLONE_UNAVAILABLE) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1543-		__kfree_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1544-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1545-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1546-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1547-	skb_release_all(skb, SKB_CONSUMED);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1548-	napi_skb_cache_put(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1549-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1550-EXPORT_SYMBOL(napi_consume_skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1551-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1552-/* Make sure a field is contained by headers group */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1553-#define CHECK_SKB_FIELD(field) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1554-	BUILD_BUG_ON(offsetof(struct sk_buff, field) !=		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1555-		     offsetof(struct sk_buff, headers.field));	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1556-
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7248-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7249-	kmem_cache_free(skbuff_ext_cache, ext);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7250-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7251-EXPORT_SYMBOL(__skb_ext_put);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7252-#endif /* CONFIG_SKB_EXTENSIONS */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7253-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7254-static void kfree_skb_napi_cache(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7255-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7256-	/* if SKB is a clone, don't handle this case */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7257-	if (skb->fclone != SKB_FCLONE_UNAVAILABLE) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7258-		__kfree_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7259-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7260-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7261-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7262-	local_bh_disable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:7263:	__napi_kfree_skb(skb, SKB_CONSUMED);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7264-	local_bh_enable();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7265-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7266-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7267-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7268- * skb_attempt_defer_free - queue skb for remote freeing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7269- * @skb: buffer
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7270- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7271- * Put @skb in a per-cpu list, using the cpu which
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7272- * allocated the skb/pages to reduce false sharing
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7273- * and memory zone spinlock contention.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7274- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7275-void skb_attempt_defer_free(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7276-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7277-	struct skb_defer_node *sdn;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7278-	unsigned long defer_count;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7279-	unsigned int defer_max;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7280-	bool kick;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7281-	int cpu;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7282-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7283-	/* zero copy notifications should not be delayed. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7284-	if (skb_zcopy(skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7285-		goto nodefer;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7286-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7287-	cpu = skb->alloc_cpu;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7288-	if (cpu == raw_smp_processor_id() ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7289-	    WARN_ON_ONCE(cpu >= nr_cpu_ids) ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7290-	    !cpu_online(cpu)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7291-nodefer:	kfree_skb_napi_cache(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7292-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7293-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7294-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7295-	DEBUG_NET_WARN_ON_ONCE(skb_dst(skb));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7296-	DEBUG_NET_WARN_ON_ONCE(skb->destructor);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7297-	DEBUG_NET_WARN_ON_ONCE(skb_nfct(skb));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7298-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7299-	sdn = per_cpu_ptr(net_hotdata.skb_defer_nodes, cpu) + numa_node_id();
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7300-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7301-	defer_max = READ_ONCE(net_hotdata.sysctl_skb_defer_max);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7302-	defer_count = atomic_long_inc_return(&sdn->defer_count);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7303-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7304-	if (defer_count >= defer_max)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7305-		goto nodefer;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7306-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7307-	llist_add(&skb->ll_node, &sdn->defer_list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7308-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7309-	/* Send an IPI every time queue reaches half capacity. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7310-	kick = (defer_count - 1) == (defer_max >> 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7311-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7312-	/* Make sure to trigger NET_RX_SOFTIRQ on the remote CPU
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7313-	 * if we are unlucky enough (this seems very unlikely).
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7314-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7315-	if (unlikely(kick))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7316-		kick_defer_list_purge(cpu);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7317-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7318-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7319-static void skb_splice_csum_page(struct sk_buff *skb, struct page *page,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7320-				 size_t offset, size_t len)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7321-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7322-	const char *kaddr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7323-	__wsum csum;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7324-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7325-	kaddr = kmap_local_page(page);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7326-	csum = csum_partial(kaddr + offset, len, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7327-	kunmap_local(kaddr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-7328-	skb->csum = csum_block_add(skb->csum, csum, skb->len);
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-597-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-598-static gro_result_t gro_skb_finish(struct gro_node *gro, struct sk_buff *skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-599-				   gro_result_t ret)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-600-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-601-	switch (ret) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-602-	case GRO_NORMAL:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-603-		gro_normal_one(gro, skb, 1);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-604-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-605-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-606-	case GRO_MERGED_FREE:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-607-		if (NAPI_GRO_CB(skb)->free == NAPI_GRO_FREE_STOLEN_HEAD)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-608-			napi_skb_free_stolen_head(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-609-		else if (skb->fclone != SKB_FCLONE_UNAVAILABLE)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-610-			__kfree_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-611-		else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c:612:			__napi_kfree_skb(skb, SKB_CONSUMED);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-613-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-614-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-615-	case GRO_HELD:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-616-	case GRO_MERGED:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-617-	case GRO_CONSUMED:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-618-		break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-619-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-620-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-621-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-622-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-623-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-624-gro_result_t gro_receive_skb(struct gro_node *gro, struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-625-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-626-	gro_result_t ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-627-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-628-	__skb_mark_napi_id(skb, gro);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-629-	trace_napi_gro_receive_entry(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-630-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-631-	skb_gro_reset_offset(skb, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-632-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-633-	ret = gro_skb_finish(gro, skb, dev_gro_receive(gro, skb));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-634-	trace_napi_gro_receive_exit(ret);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-635-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-636-	return ret;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-637-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-638-EXPORT_SYMBOL(gro_receive_skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-639-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-640-static void napi_reuse_skb(struct napi_struct *napi, struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-641-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-642-	struct skb_shared_info *shinfo;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-643-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-644-	if (unlikely(skb->pfmemalloc)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-645-		consume_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-646-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-647-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-648-	__skb_pull(skb, skb_headlen(skb));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-649-	/* restore the reserve we had after netdev_alloc_skb_ip_align() */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-650-	skb_reserve(skb, NET_SKB_PAD + NET_IP_ALIGN - skb_headroom(skb));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-651-	__vlan_hwaccel_clear_tag(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-652-	skb->dev = napi->dev;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-653-	skb->skb_iif = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-654-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-655-	/* eth_type_trans() assumes pkt_type is PACKET_HOST */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-656-	skb->pkt_type = PACKET_HOST;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-657-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-658-	skb->encapsulation = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-659-	skb->ip_summed = CHECKSUM_NONE;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-660-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-661-	shinfo = skb_shinfo(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-662-	shinfo->gso_type = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-663-	shinfo->gso_size = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-664-	shinfo->hwtstamps.hwtstamp = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-665-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-666-	if (unlikely(skb->slow_gro)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-667-		skb_orphan(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-668-		skb_ext_reset(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-669-		nf_reset_ct(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-670-		skb->slow_gro = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-671-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-672-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-673-	napi->skb = skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-674-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-675-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-676-struct sk_buff *napi_get_frags(struct napi_struct *napi)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/gro.c-677-{
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5764-		while (clist) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5765-			struct sk_buff *skb = clist;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5766-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5767-			clist = clist->next;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5768-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5769-			WARN_ON(refcount_read(&skb->users));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5770-			if (likely(get_kfree_skb_cb(skb)->reason == SKB_CONSUMED))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5771-				trace_consume_skb(skb, net_tx_action);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5772-			else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5773-				trace_kfree_skb(skb, net_tx_action,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5774-						get_kfree_skb_cb(skb)->reason, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5775-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5776-			if (skb->fclone != SKB_FCLONE_UNAVAILABLE)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-5777-				__kfree_skb(skb);
+
+===== 2. sk_free AND __sk_free IMPLEMENTATION =====
+2397-}
+2398-EXPORT_SYMBOL_GPL(sk_net_refcnt_upgrade);
+2399-
+2400-void sk_destruct(struct sock *sk)
+2401-{
+2402-	bool use_call_rcu = sock_flag(sk, SOCK_RCU_FREE);
+2403-
+2404-	if (rcu_access_pointer(sk->sk_reuseport_cb)) {
+2405-		reuseport_detach_sock(sk);
+2406-		use_call_rcu = true;
+2407-	}
+2408-
+2409-	if (use_call_rcu)
+2410-		call_rcu(&sk->sk_rcu, __sk_destruct);
+2411-	else
+2412-		__sk_destruct(&sk->sk_rcu);
+2413-}
+2414-
+2415:static void __sk_free(struct sock *sk)
+2416-{
+2417-	if (likely(sk->sk_net_refcnt))
+2418-		sock_inuse_add(sock_net(sk), -1);
+2419-
+2420-	if (unlikely(sk->sk_net_refcnt && sock_diag_has_destroy_listeners(sk)))
+2421-		sock_diag_broadcast_destroy(sk);
+2422-	else
+2423-		sk_destruct(sk);
+2424-}
+2425-
+2426:void sk_free(struct sock *sk)
+2427-{
+2428-	/*
+2429-	 * We subtract one from sk_wmem_alloc and can know if
+2430-	 * some packets are still in some tx queue.
+2431-	 * If not null, sock_wfree() will call __sk_free(sk) later
+2432-	 */
+2433-	if (refcount_dec_and_test(&sk->sk_wmem_alloc))
+2434-		__sk_free(sk);
+2435-}
+2436-EXPORT_SYMBOL(sk_free);
+2437-
+2438-static void sk_init_common(struct sock *sk)
+2439-{
+2440-	skb_queue_head_init(&sk->sk_receive_queue);
+2441-	skb_queue_head_init(&sk->sk_write_queue);
+2442-	skb_queue_head_init(&sk->sk_error_queue);
+2443-
+2444-	rwlock_init(&sk->sk_callback_lock);
+2445-	lockdep_set_class_and_name(&sk->sk_receive_queue.lock,
+2446-			af_rlock_keys + sk->sk_family,
+2447-			af_family_rlock_key_strings[sk->sk_family]);
+2448-	lockdep_set_class_and_name(&sk->sk_write_queue.lock,
+2449-			af_wlock_keys + sk->sk_family,
+2450-			af_family_wlock_key_strings[sk->sk_family]);
+2451-	lockdep_set_class_and_name(&sk->sk_error_queue.lock,
+2452-			af_elock_keys + sk->sk_family,
+2453-			af_family_elock_key_strings[sk->sk_family]);
+2454-	if (sk->sk_kern_sock)
+2455-		lockdep_set_class_and_name(&sk->sk_callback_lock,
+2456-			af_kern_callback_keys + sk->sk_family,
+2457-			af_family_kern_clock_key_strings[sk->sk_family]);
+2458-	else
+2459-		lockdep_set_class_and_name(&sk->sk_callback_lock,
+2460-			af_callback_keys + sk->sk_family,
+2461-			af_family_clock_key_strings[sk->sk_family]);
+2462-}
+2463-
+2464-/**
+2465- * sk_clone - clone a socket
+2466- * @sk: the socket to clone
+2467- * @priority: for allocation (%GFP_KERNEL, %GFP_ATOMIC, etc)
+2468- * @lock: if true, lock the cloned sk
+2469- *
+2470- * If @lock is true, the clone is locked by bh_lock_sock(), and
+2471- * caller must unlock socket even in error path by bh_unlock_sock().
+2472- */
+2473-struct sock *sk_clone(const struct sock *sk, const gfp_t priority,
+2474-		      bool lock)
+2475-{
+2476-	struct proto *prot = READ_ONCE(sk->sk_prot);
+2477-	struct sk_filter *filter;
+2478-	bool is_charged = true;
+2479-	struct sock *newsk;
+2480-
+2481-	newsk = sk_prot_alloc(prot, priority, sk->sk_family);
+2482-	if (!newsk)
+2483-		goto out;
+2484-
+2485-	sock_copy(newsk, sk);
+2486-
+2487-	newsk->sk_prot_creator = prot;
+2488-
+2489-	/* SANITY */
+2490-	if (likely(newsk->sk_net_refcnt)) {
+2491-		get_net_track(sock_net(newsk), &newsk->ns_tracker, priority);
+2492-		sock_inuse_add(sock_net(newsk), 1);
+2493-	} else {
+2494-		/* Kernel sockets are not elevating the struct net refcount.
+2495-		 * Instead, use a tracker to more easily detect if a layer
+2496-		 * is not properly dismantling its kernel sockets at netns
+2497-		 * destroy time.
+2498-		 */
+2499-		net_passive_inc(sock_net(newsk));
+2500-		__netns_tracker_alloc(sock_net(newsk), &newsk->ns_tracker,
+2501-				      false, priority);
+2502-	}
+2503-
+2504-	sk_node_init(&newsk->sk_node);
+2505-	sock_lock_init(newsk);
+2506-
+2507-	if (lock)
+2508-		bh_lock_sock(newsk);
+2509-
+2510-	newsk->sk_backlog.head	= newsk->sk_backlog.tail = NULL;
+2511-	newsk->sk_backlog.len = 0;
+
+===== 3. __sk_destruct AND BPF STORAGE CLEANUP =====
+2325-
+2326-		sock_net_set(sk, net);
+2327-		refcount_set(&sk->sk_wmem_alloc, SK_WMEM_ALLOC_BIAS);
+2328-
+2329-		mem_cgroup_sk_alloc(sk);
+2330-		cgroup_sk_alloc(&sk->sk_cgrp_data);
+2331-		sock_update_classid(&sk->sk_cgrp_data);
+2332-		sock_update_netprioidx(&sk->sk_cgrp_data);
+2333-		sk_tx_queue_clear(sk);
+2334-	}
+2335-
+2336-	return sk;
+2337-}
+2338-EXPORT_SYMBOL(sk_alloc);
+2339-
+2340-/* Sockets having SOCK_RCU_FREE will call this function after one RCU
+2341- * grace period. This is the case for UDP sockets and TCP listeners.
+2342- */
+2343:static void __sk_destruct(struct rcu_head *head)
+2344-{
+2345-	struct sock *sk = container_of(head, struct sock, sk_rcu);
+2346-	struct net *net = sock_net(sk);
+2347-	struct sk_filter *filter;
+2348-
+2349-	if (sk->sk_destruct)
+2350-		sk->sk_destruct(sk);
+2351-
+2352-	filter = rcu_dereference_check(sk->sk_filter,
+2353-				       refcount_read(&sk->sk_wmem_alloc) == 0);
+2354-	if (filter) {
+2355-		sk_filter_uncharge(sk, filter);
+2356-		RCU_INIT_POINTER(sk->sk_filter, NULL);
+2357-	}
+2358-
+2359-	sock_disable_timestamp(sk, SK_FLAGS_TIMESTAMP);
+2360-
+2361-#ifdef CONFIG_BPF_SYSCALL
+2362:	bpf_sk_storage_free(sk);
+2363-#endif
+2364-
+2365-	if (atomic_read(&sk->sk_omem_alloc))
+2366-		pr_debug("%s: optmem leakage (%d bytes) detected\n",
+2367-			 __func__, atomic_read(&sk->sk_omem_alloc));
+2368-
+2369-	if (sk->sk_frag.page) {
+2370-		put_page(sk->sk_frag.page);
+2371-		sk->sk_frag.page = NULL;
+2372-	}
+2373-
+2374-	/* We do not need to acquire sk->sk_peer_lock, we are the last user. */
+2375-	put_cred(sk->sk_peer_cred);
+2376-	put_pid(sk->sk_peer_pid);
+2377-
+2378-	if (likely(sk->sk_net_refcnt)) {
+2379-		put_net_track(net, &sk->ns_tracker);
+2380-	} else {
+2381-		__netns_tracker_free(net, &sk->ns_tracker, false);
+2382-		net_passive_dec(net);
+2383-	}
+2384-	sk_prot_free(sk->sk_prot_creator, sk);
+2385-}
+2386-
+2387-void sk_net_refcnt_upgrade(struct sock *sk)
+2388-{
+2389-	struct net *net = sock_net(sk);
+2390-
+2391-	WARN_ON_ONCE(sk->sk_net_refcnt);
+2392-	__netns_tracker_free(net, &sk->ns_tracker, false);
+2393-	net_passive_dec(net);
+2394-	sk->sk_net_refcnt = 1;
+2395-	get_net_track(net, &sk->ns_tracker, GFP_KERNEL);
+2396-	sock_inuse_add(net, 1);
+2397-}
+2398-EXPORT_SYMBOL_GPL(sk_net_refcnt_upgrade);
+2399-
+2400-void sk_destruct(struct sock *sk)
+2401-{
+2402-	bool use_call_rcu = sock_flag(sk, SOCK_RCU_FREE);
+2403-
+2404-	if (rcu_access_pointer(sk->sk_reuseport_cb)) {
+2405-		reuseport_detach_sock(sk);
+2406-		use_call_rcu = true;
+2407-	}
+2408-
+2409-	if (use_call_rcu)
+2410-		call_rcu(&sk->sk_rcu, __sk_destruct);
+2411-	else
+2412-		__sk_destruct(&sk->sk_rcu);
+2413-}
+2414-
+2415-static void __sk_free(struct sock *sk)
+2416-{
+2417-	if (likely(sk->sk_net_refcnt))
+2418-		sock_inuse_add(sock_net(sk), -1);
+2419-
+2420-	if (unlikely(sk->sk_net_refcnt && sock_diag_has_destroy_listeners(sk)))
+2421-		sock_diag_broadcast_destroy(sk);
+2422-	else
+2423-		sk_destruct(sk);
+2424-}
+2425-
+2426-void sk_free(struct sock *sk)
+2427-{
+2428-	/*
+2429-	 * We subtract one from sk_wmem_alloc and can know if
+2430-	 * some packets are still in some tx queue.
+2431-	 * If not null, sock_wfree() will call __sk_free(sk) later
+2432-	 */
+2433-	if (refcount_dec_and_test(&sk->sk_wmem_alloc))
+2434-		__sk_free(sk);
+2435-}
+2436-EXPORT_SYMBOL(sk_free);
+2437-
+2438-static void sk_init_common(struct sock *sk)
+2439-{
+2440-	skb_queue_head_init(&sk->sk_receive_queue);
+2441-	skb_queue_head_init(&sk->sk_write_queue);
+2442-	skb_queue_head_init(&sk->sk_error_queue);
+2443-
+2444-	rwlock_init(&sk->sk_callback_lock);
+2445-	lockdep_set_class_and_name(&sk->sk_receive_queue.lock,
+2446-			af_rlock_keys + sk->sk_family,
+2447-			af_family_rlock_key_strings[sk->sk_family]);
+2448-	lockdep_set_class_and_name(&sk->sk_write_queue.lock,
+2449-			af_wlock_keys + sk->sk_family,
+2450-			af_family_wlock_key_strings[sk->sk_family]);
+2451-	lockdep_set_class_and_name(&sk->sk_error_queue.lock,
+2452-			af_elock_keys + sk->sk_family,
+2453-			af_family_elock_key_strings[sk->sk_family]);
+2454-	if (sk->sk_kern_sock)
+2455-		lockdep_set_class_and_name(&sk->sk_callback_lock,
+2456-			af_kern_callback_keys + sk->sk_family,
+2457-			af_family_kern_clock_key_strings[sk->sk_family]);
+2458-	else
+2459-		lockdep_set_class_and_name(&sk->sk_callback_lock,
+2460-			af_callback_keys + sk->sk_family,
+2461-			af_family_clock_key_strings[sk->sk_family]);
+2462-}
+
+===== 4. TCP TSQ WORK FINAL RELEASE =====
+1273-	}
+1274-}
+1275-
+1276-static void tcp_tsq_handler(struct sock *sk)
+1277-{
+1278-	bh_lock_sock(sk);
+1279-	if (!sock_owned_by_user(sk))
+1280-		tcp_tsq_write(sk);
+1281-	else if (!test_and_set_bit(TCP_TSQ_DEFERRED, &sk->sk_tsq_flags))
+1282-		sock_hold(sk);
+1283-	bh_unlock_sock(sk);
+1284-}
+1285-/*
+1286- * One work item per cpu tries to send more skbs.
+1287- * We run in BH context but need to disable irqs when
+1288- * transferring tsq->head because tcp_wfree() might
+1289- * interrupt us (non NAPI drivers)
+1290- */
+1291:static void tcp_tsq_workfn(struct work_struct *work)
+1292-{
+1293-	struct tsq_work *tsq = container_of(work, struct tsq_work, work);
+1294-	LIST_HEAD(list);
+1295-	unsigned long flags;
+1296-	struct list_head *q, *n;
+1297-	struct tcp_sock *tp;
+1298-	struct sock *sk;
+1299-
+1300-	local_irq_save(flags);
+1301-	list_splice_init(&tsq->head, &list);
+1302-	local_irq_restore(flags);
+1303-
+1304-	list_for_each_safe(q, n, &list) {
+1305-		tp = list_entry(q, struct tcp_sock, tsq_node);
+1306-		list_del(&tp->tsq_node);
+1307-
+1308-		sk = (struct sock *)tp;
+1309-		smp_mb__before_atomic();
+1310-		clear_bit(TSQ_QUEUED, &sk->sk_tsq_flags);
+1311-
+1312-		tcp_tsq_handler(sk);
+1313-		sk_free(sk);
+1314-	}
+1315-}
+1316-
+1317-#define TCP_DEFERRED_ALL (TCPF_TSQ_DEFERRED |		\
+1318-			  TCPF_WRITE_TIMER_DEFERRED |	\
+1319-			  TCPF_DELACK_TIMER_DEFERRED |	\
+1320-			  TCPF_MTU_REDUCED_DEFERRED |	\
+1321-			  TCPF_ACK_DEFERRED)
+1322-/**
+1323- * tcp_release_cb - tcp release_sock() callback
+1324- * @sk: socket
+1325- *
+1326- * called from release_sock() to perform protocol dependent
+1327- * actions before socket release.
+1328- */
+1329-void tcp_release_cb(struct sock *sk)
+1330-{
+1331-	unsigned long flags = smp_load_acquire(&sk->sk_tsq_flags);
+1332-	unsigned long nflags;
+1333-
+1334-	/* perform an atomic operation only if at least one flag is set */
+1335-	do {
+1336-		if (!(flags & TCP_DEFERRED_ALL))
+1337-			return;
+1338-		nflags = flags & ~TCP_DEFERRED_ALL;
+1339-	} while (!try_cmpxchg(&sk->sk_tsq_flags, &flags, nflags));
+1340-
+1341-	if (flags & TCPF_TSQ_DEFERRED) {
+1342-		tcp_tsq_write(sk);
+1343-		__sock_put(sk);
+1344-	}
+1345-
+1346-	if (flags & TCPF_WRITE_TIMER_DEFERRED) {
+1347-		tcp_write_timer_handler(sk);
+1348-		__sock_put(sk);
+1349-	}
+1350-	if (flags & TCPF_DELACK_TIMER_DEFERRED) {
+1351-		tcp_delack_timer_handler(sk);
+1352-		__sock_put(sk);
+1353-	}
+1354-	if (flags & TCPF_MTU_REDUCED_DEFERRED) {
+1355-		inet_csk(sk)->icsk_af_ops->mtu_reduced(sk);
+1356-		__sock_put(sk);
+1357-	}
+1358-	if ((flags & TCPF_ACK_DEFERRED) && inet_csk_ack_scheduled(sk))
+1359-		tcp_send_ack(sk);
+1360-}
+1361-EXPORT_IPV6_MOD(tcp_release_cb);
+1362-
+1363-void __init tcp_tsq_work_init(void)
+1364-{
+1365-	int i;
+1366-
+1367-	for_each_possible_cpu(i) {
+1368-		struct tsq_work *tsq = &per_cpu(tsq_work, i);
+1369-
+1370-		INIT_LIST_HEAD(&tsq->head);
+1371-		INIT_WORK(&tsq->work, tcp_tsq_workfn);
+1372-	}
+1373-}
+1374-
+1375-/*
+1376- * Write buffer destructor automatically called from kfree_skb.
+
+===== 5. SOCK_WFREE FINAL RELEASE CONTEXT =====
+/*
+ *	Simple resource managers for sockets.
+ */
+
+
+/*
+ * Write buffer destructor automatically called from kfree_skb.
+ */
+void sock_wfree(struct sk_buff *skb)
+{
+	unsigned int len = skb->truesize;
+	struct sock *sk = skb->sk;
+	bool free;
+	int old;
+
+	if (!sock_flag(sk, SOCK_USE_WRITE_QUEUE)) {
+		if (sock_flag(sk, SOCK_RCU_FREE) &&
+		    sk->sk_write_space == sock_def_write_space) {
+			rcu_read_lock();
+			free = __refcount_sub_and_test(len, &sk->sk_wmem_alloc,
+						       &old);
+			sock_def_write_space_wfree(sk, old - len);
+			rcu_read_unlock();
+			if (unlikely(free))
+				__sk_free(sk);
+			return;
+		}
+
+		/*
+		 * Keep a reference on sk_wmem_alloc, this will be released
+		 * after sk_write_space() call
+		 */
+		WARN_ON(refcount_sub_and_test(len - 1, &sk->sk_wmem_alloc));
+		sk->sk_write_space(sk);
+		len = 1;
+	}
+	/*
+	 * if sk_wmem_alloc reaches 0, we must finish what sk_free()
+	 * could not do because of in-flight packets
+	 */
+	if (refcount_sub_and_test(len, &sk->sk_wmem_alloc))
+		__sk_free(sk);
+}
+EXPORT_SYMBOL(sock_wfree);
+
+/* This variant of sock_wfree() is used by TCP,
+ * since it sets SOCK_USE_WRITE_QUEUE.
+ */
+void __sock_wfree(struct sk_buff *skb)
+{
+	struct sock *sk = skb->sk;
+
+	if (refcount_sub_and_test(skb->truesize, &sk->sk_wmem_alloc))
+		__sk_free(sk);
+}
+
+void skb_set_owner_w(struct sk_buff *skb, struct sock *sk)
+{
+	int old_wmem;
+
+	skb_orphan(skb);
+
+===== 6. SOFTIRQ EXECUTION AND KSOFTIRQD =====
+564-	return in_hardirq;
+565-}
+566-
+567-static inline void lockdep_softirq_end(bool in_hardirq)
+568-{
+569-	lockdep_softirq_exit();
+570-
+571-	if (in_hardirq)
+572-		lockdep_hardirq_enter();
+573-}
+574-#else
+575-static inline bool lockdep_softirq_start(void) { return false; }
+576-static inline void lockdep_softirq_end(bool in_hardirq) { }
+577-#endif
+578-
+579:static void handle_softirqs(bool ksirqd)
+580-{
+581-	unsigned long end = jiffies + MAX_SOFTIRQ_TIME;
+582-	unsigned long old_flags = current->flags;
+583-	int max_restart = MAX_SOFTIRQ_RESTART;
+584-	struct softirq_action *h;
+585-	bool in_hardirq;
+586-	__u32 pending;
+587-	int softirq_bit;
+588-
+589-	/*
+590-	 * Mask out PF_MEMALLOC as the current task context is borrowed for the
+591-	 * softirq. A softirq handled, such as network RX, might set PF_MEMALLOC
+592-	 * again if the socket is related to swapping.
+593-	 */
+594-	current->flags &= ~PF_MEMALLOC;
+595-
+596-	pending = local_softirq_pending();
+597-
+598-	softirq_handle_begin();
+599-	in_hardirq = lockdep_softirq_start();
+600-	account_softirq_enter(current);
+601-
+602-restart:
+603-	/* Reset the pending bitmask before enabling irqs */
+604-	set_softirq_pending(0);
+605-
+606-	local_irq_enable();
+607-
+608-	h = softirq_vec;
+609-
+610-	while ((softirq_bit = ffs(pending))) {
+611-		unsigned int vec_nr;
+612-		int prev_count;
+613-
+614-		h += softirq_bit - 1;
+615-
+616-		vec_nr = h - softirq_vec;
+617-		prev_count = preempt_count();
+618-
+619-		kstat_incr_softirqs_this_cpu(vec_nr);
+620-
+621-		trace_softirq_entry(vec_nr);
+622-		h->action();
+623-		trace_softirq_exit(vec_nr);
+624-		if (unlikely(prev_count != preempt_count())) {
+625-			pr_err("huh, entered softirq %u %s %p with preempt_count %08x, exited with %08x?\n",
+626-			       vec_nr, softirq_to_name[vec_nr], h->action,
+627-			       prev_count, preempt_count());
+628-			preempt_count_set(prev_count);
+629-		}
+630-		h++;
+631-		pending >>= softirq_bit;
+632-	}
+633-
+634-	if (!IS_ENABLED(CONFIG_PREEMPT_RT) && ksirqd)
+635-		rcu_softirq_qs();
+636-
+637-	local_irq_disable();
+638-
+639-	pending = local_softirq_pending();
+640-	if (pending) {
+641-		if (time_before(jiffies, end) && !need_resched() &&
+642-		    --max_restart)
+643-			goto restart;
+644-
+645-		wakeup_softirqd();
+646-	}
+647-
+648-	account_softirq_exit(current);
+649-	lockdep_softirq_end(in_hardirq);
+650-	softirq_handle_end();
+651-	current_restore_flags(old_flags, PF_MEMALLOC);
+652-}
+653-
+654:asmlinkage __visible void __softirq_entry __do_softirq(void)
+655-{
+656-	handle_softirqs(false);
+657-}
+658-
+659-/**
+660- * irq_enter_rcu - Enter an interrupt context with RCU watching
+661- */
+662-void irq_enter_rcu(void)
+663-{
+664-	__irq_enter_raw();
+665-
+666-	if (tick_nohz_full_cpu(smp_processor_id()) ||
+667-	    (is_idle_task(current) && (irq_count() == HARDIRQ_OFFSET)))
+668-		tick_irq_enter();
+669-
+670-	account_hardirq_enter(current);
+671-}
+672-
+673-/**
+674- * irq_enter - Enter an interrupt context including RCU update
+675- */
+676-void irq_enter(void)
+677-{
+678-	ct_irq_enter();
+679-	irq_enter_rcu();
+680-}
+681-
+682-static inline void tick_irq_exit(void)
+683-{
+684-#ifdef CONFIG_NO_HZ_COMMON
+685-	int cpu = smp_processor_id();
+686-
+687-	/* Make sure that timer wheel updates are propagated */
+688-	if ((sched_core_idle_cpu(cpu) && !need_resched()) || tick_nohz_full_cpu(cpu)) {
+689-		if (!in_hardirq())
+690-			tick_nohz_irq_exit();
+691-	}
+692-#endif
+693-}
+694-
+695-#ifdef CONFIG_IRQ_FORCED_THREADING
+696-DEFINE_PER_CPU(struct task_struct *, ktimerd);
+697-DEFINE_PER_CPU(unsigned long, pending_timer_softirq);
+698-
+699-static void wake_timersd(void)
+700-{
+701-	struct task_struct *tsk = __this_cpu_read(ktimerd);
+702-
+703-	if (tsk)
+704-		wake_up_process(tsk);
+705-}
+706-
+707-#else
+708-
+709-static inline void wake_timersd(void) { }
+710-
+711-#endif
+712-
+713-static inline void __irq_exit_rcu(void)
+714-{
+715-#ifndef __ARCH_IRQ_EXIT_IRQS_DISABLED
+716-	local_irq_disable();
+717-#else
+718-	lockdep_assert_irqs_disabled();
+719-#endif
+720-	account_hardirq_exit(current);
+721-	preempt_count_sub(HARDIRQ_OFFSET);
+722-	if (!in_interrupt() && local_softirq_pending())
+723-		invoke_softirq();
+724-
+--
+1040-		per_cpu(tasklet_vec, cpu).tail =
+1041-			&per_cpu(tasklet_vec, cpu).head;
+1042-		per_cpu(tasklet_hi_vec, cpu).tail =
+1043-			&per_cpu(tasklet_hi_vec, cpu).head;
+1044-	}
+1045-
+1046-	open_softirq(TASKLET_SOFTIRQ, tasklet_action);
+1047-	open_softirq(HI_SOFTIRQ, tasklet_hi_action);
+1048-}
+1049-
+1050-static int ksoftirqd_should_run(unsigned int cpu)
+1051-{
+1052-	return local_softirq_pending();
+1053-}
+1054-
+1055:static void run_ksoftirqd(unsigned int cpu)
+1056-{
+1057-	ksoftirqd_run_begin();
+1058-	if (local_softirq_pending()) {
+1059-		/*
+1060-		 * We can safely run softirq on inline stack, as we are not deep
+1061-		 * in the task stack here.
+1062-		 */
+1063-		handle_softirqs(true);
+1064-		ksoftirqd_run_end();
+1065-		cond_resched();
+1066-		return;
+1067-	}
+1068-	ksoftirqd_run_end();
+1069-}
+1070-
+1071-#ifdef CONFIG_HOTPLUG_CPU
+1072-static int takeover_tasklets(unsigned int cpu)
+1073-{
+1074-	workqueue_softirq_dead(cpu);
+1075-
+1076-	/* CPU is dead, so no lock needed. */
+1077-	local_irq_disable();
+1078-
+1079-	/* Find end, append list for that CPU. */
+1080-	if (&per_cpu(tasklet_vec, cpu).head != per_cpu(tasklet_vec, cpu).tail) {
+1081-		*__this_cpu_read(tasklet_vec.tail) = per_cpu(tasklet_vec, cpu).head;
+1082-		__this_cpu_write(tasklet_vec.tail, per_cpu(tasklet_vec, cpu).tail);
+1083-		per_cpu(tasklet_vec, cpu).head = NULL;
+1084-		per_cpu(tasklet_vec, cpu).tail = &per_cpu(tasklet_vec, cpu).head;
+1085-	}
+1086-	raise_softirq_irqoff(TASKLET_SOFTIRQ);
+1087-
+1088-	if (&per_cpu(tasklet_hi_vec, cpu).head != per_cpu(tasklet_hi_vec, cpu).tail) {
+1089-		*__this_cpu_read(tasklet_hi_vec.tail) = per_cpu(tasklet_hi_vec, cpu).head;
+1090-		__this_cpu_write(tasklet_hi_vec.tail, per_cpu(tasklet_hi_vec, cpu).tail);
+1091-		per_cpu(tasklet_hi_vec, cpu).head = NULL;
+1092-		per_cpu(tasklet_hi_vec, cpu).tail = &per_cpu(tasklet_hi_vec, cpu).head;
+1093-	}
+1094-	raise_softirq_irqoff(HI_SOFTIRQ);
+1095-
+1096-	local_irq_enable();
+1097-	return 0;
+1098-}
+1099-#else
+1100-#define takeover_tasklets	NULL
+1101-#endif /* CONFIG_HOTPLUG_CPU */
+1102-
+1103-static struct smp_hotplug_thread softirq_threads = {
+1104-	.store			= &ksoftirqd,
+1105-	.thread_should_run	= ksoftirqd_should_run,
+1106-	.thread_fn		= run_ksoftirqd,
+1107-	.thread_comm		= "ksoftirqd/%u",
+1108-};
+1109-
+1110-#ifdef CONFIG_IRQ_FORCED_THREADING
+1111-static void ktimerd_setup(unsigned int cpu)
+1112-{
+1113-	/* Above SCHED_NORMAL to handle timers before regular tasks. */
+1114-	sched_set_fifo_low(current);
+1115-}
+1116-
+1117-static int ktimerd_should_run(unsigned int cpu)
+1118-{
+1119-	return local_timers_pending_force_th();
+1120-}
+1121-
+1122-void raise_ktimers_thread(unsigned int nr)
+1123-{
+1124-	trace_softirq_raise(nr);
+1125-	__this_cpu_or(pending_timer_softirq, BIT(nr));
+
+===== 7. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
