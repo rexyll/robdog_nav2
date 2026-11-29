@@ -26,6 +26,16 @@ using namespace std::chrono_literals;
 namespace robodog_localization_ros
 {
 
+#ifdef ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND
+class TestBackendDiagnostics
+{
+public:
+  virtual ~TestBackendDiagnostics() = default;
+  virtual std::string operation_trace() const = 0;
+  virtual bool readback_matches() const = 0;
+};
+#endif
+
 class LocalizationAdapterNode final : public rclcpp_lifecycle::LifecycleNode
 {
 public:
@@ -292,6 +302,12 @@ private:
     add_value("tf_published", "false");
     add_value("motion_commands_published", "false");
     add_value("core_linked", "true");
+#ifdef ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND
+    if (auto * test_backend = dynamic_cast<TestBackendDiagnostics *>(backend_.get())) {
+      add_value("test_operation_trace", test_backend->operation_trace());
+      add_value("test_readback_matches", test_backend->readback_matches() ? "true" : "false");
+    }
+#endif
     add_value("integration_stage", backend_ready ?
       "reset_coordinator_injected_backend_no_estimator_outputs" : "reset_control_shell_no_backend");
 
@@ -349,20 +365,89 @@ private:
 #ifdef ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND
 namespace
 {
-class TestOnlyFakeBackend final : public robodog_localization::ResetBackend
+class TestOnlyFakeBackend final :
+  public robodog_localization::ResetBackend,
+  public robodog_localization_ros::TestBackendDiagnostics
 {
 public:
-  bool reset_filter_state(robodog_localization::EstimatorMode, const std::vector<double> &) override { return true; }
-  bool reset_covariance(robodog_localization::EstimatorMode, const std::vector<double> &) override { return true; }
-  bool reset_context(std::uint64_t) override {
+  bool reset_filter_state(
+    robodog_localization::EstimatorMode mode,
+    const std::vector<double> & state) override
+  {
+    events_.emplace_back("state");
+    actual_mode_ = mode;
+    actual_state_ = state;
+#ifdef ROBODOG_LOCALIZATION_TEST_FAIL_STATE
+    return false;
+#else
+    return true;
+#endif
+  }
+
+  bool reset_covariance(
+    robodog_localization::EstimatorMode,
+    const std::vector<double> & covariance) override
+  {
+    events_.emplace_back("covariance");
+    actual_covariance_ = covariance;
+#ifdef ROBODOG_LOCALIZATION_TEST_FAIL_COVARIANCE
+    return false;
+#else
+    return true;
+#endif
+  }
+
+  bool reset_context(std::uint64_t epoch) override
+  {
+    events_.emplace_back("context");
+    actual_epoch_ = epoch;
 #ifdef ROBODOG_LOCALIZATION_TEST_FAIL_CONTEXT
     return false;
 #else
     return true;
 #endif
   }
-  bool verify_readback(robodog_localization::EstimatorMode, const std::vector<double> &,
-    const std::vector<double> &, std::uint64_t) override { return true; }
+
+  bool verify_readback(
+    robodog_localization::EstimatorMode mode,
+    const std::vector<double> & state,
+    const std::vector<double> & covariance,
+    std::uint64_t epoch) override
+  {
+    events_.emplace_back("readback");
+#ifdef ROBODOG_LOCALIZATION_TEST_MISMATCH_READBACK
+    if (!actual_state_.empty()) actual_state_[0] += 1.0;
+#endif
+    readback_matches_ =
+      actual_mode_ == mode && actual_state_ == state &&
+      actual_covariance_ == covariance && actual_epoch_ == epoch;
+#ifdef ROBODOG_LOCALIZATION_TEST_FAIL_READBACK
+    return false;
+#else
+    return readback_matches_;
+#endif
+  }
+
+  std::string operation_trace() const override
+  {
+    std::string result;
+    for (const auto & event : events_) {
+      if (!result.empty()) result += ",";
+      result += event;
+    }
+    return result;
+  }
+
+  bool readback_matches() const override { return readback_matches_; }
+
+private:
+  std::vector<std::string> events_;
+  robodog_localization::EstimatorMode actual_mode_{
+    robodog_localization::EstimatorMode::Output30};
+  std::vector<double> actual_state_;
+  std::vector<double> actual_covariance_;
+  std::uint64_t actual_epoch_{0};
+  bool readback_matches_{false};
 };
 }
 #endif
