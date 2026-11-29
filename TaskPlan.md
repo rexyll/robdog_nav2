@@ -1,15 +1,139 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.311
-- 更新日期：2026-11-27
+- 文档版本：v0.3.316
+- 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
 - 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
 - **本体技术预选：DEEP Robotics Lite3 Venture**（未采购，待供应商确认）。
 - **传感器预选：Livox MID-360；2 × e-con Systems See3CAM_50CUG_CXXCC_BX_H01R1（Color，无镜头）；ArduSimple simpleRTK2B Budget / u-blox ZED-F9P。**
 - **机载计算预选：NVIDIA Jetson AGX Orin Developer Kit。**
-- 当前专项阶段：**N1 — 端到端数据流与接口审计（仅 nav 分支）**；N0 范围/架构/术语/证据基线已冻结；硬件准备的阶段 A 仍保持原状态并行受 Gate 约束。
-- 当前状态：**N0 已完成；N1 已建立系统级数据流清单，并完成 Nav2 主链、Costmap 生产端与 Planner/Controller 消费端的首轮固定源码闭环；已对 MID-360 逐点时间数据、高程地图/四足地形层，以及 Point-LIO/FAST-LIO2 的算法时间补偿、驱动时间戳合同、ROS 2 集成依赖、ESEKF covariance 导出和 robot_localization/GNSS 融合接口开展上游审计；本轮进一步将定位 validity/epoch/TF age 与 Nav2 Costmap、Planner、Controller 的失效传播串成接口矩阵；新增 ZED-F9P UTC→GPS mapper 的分层补丁计划、NAV-TIMELS parser/lifecycle fence 设计、deterministic synthetic test vectors，并补齐 source-policy/精确历元 join/fail-closed 状态机/12 组纯算法 property-style 测试合同（doc/Navigation/14 §4.12，设计未实现）；本轮补充 NAV-PVT 92-byte 与 NAV-TIMEUTC 20-byte 原始 payload 布局、validity/confirmation masks、signed nano 和长度/日历拒绝向量；新增 NIST 官方 leap-seconds.list 独立交叉核验（doc/Navigation/14 §4.16），确认其 NTP epoch→TAI−UTC 生效分段与 USNO 关键历史点一致，并审计 NIST #$/#@/#h 元数据语义、SHA-1 非原始字节强哈希的边界；结合 USNO/IERS 当前公告记录 2026 年 12 月底不安排闰秒。已形成 IERS Bulletin C（事件公告）/USNO tai-utc.dat（历史分段）/NIST leap-seconds.list（机器可读交叉核验）/NAV-TIMELS（接收机证据）的分层来源职责，冲突仍 fail-closed。USNO 原始字节快照与 SHA-256/SHA-512 仍未取得；未生成 VERIFIED artifact，未实现 parser/generator，未运行测试；进一步审计 2026-10-15 第 28 届 CGPM Resolution 5 (2026)，确认 continuous UTC 自 2027-05-20 生效、|UT1−UTC| 长期上限 3600 s，并在 doc/Navigation/14 §4.17 增加旧 leap-step regime/新 continuous regime 双策略、迁移日期不产生 ±1s GPS 跳变、历史闰秒仍需保留、UT1/EOP 独立数据链、Bulletin C 72 仅覆盖 2026-12-31、GNSS/ZED-F9P post-transition 兼容性待验证等设计合同；尚未取得完整实施包、星座接口与目标固件实测证据。新增 GPS L5 CNAV / Galileo OS SIS / BeiDou B3I 广播 UTC 接口首轮对照（doc/Navigation/14 §4.18）：GPS Type 33 UTC(USNO) 的 A0/A1/A2、ΔtLS/ΔtLSF/WNLSF/DN 与 Type 32 EOP/UT1 数据面；Galileo GST−UTC、8-bit 周数展开、±6h 闰秒窗口及独立 GST−GPS GGTO；BDS B3I D1/D2 的 BDT−UTC 参数、8-bit modulo-256 WNLSF 和独立 BDT−GPS 参数状态。固化按 constellation+signal/message type 独立 parser、系统连续时间优先、跨 UTC reference realization 不做多数表决、UT1/EOP 独立 freshness gate 与 8 项 GNSS-UTC-IF 测试合同。明确三个 ICD 均早于 Resolution 5，不能证明 2027 continuous UTC 后广播语义；GPS L1/L1C、BDS-3 CNAV、GLONASS、ZED-F9P 原始导航页映射仍未完成。进一步新增 GPS L1 C/A LNAV / L1C CNAV-2 与 GLONASS 时间接口审计（doc/Navigation/14 §4.19）：IS-GPS-200N Subframe 4 Page 18 的 A0/A1、8-bit WN_t/WN_LSF、六日更新；IS-GPS-800J L1C Subframe 3 Page 1 的 A0-n/A1-n/A2-n、13-bit week 与 UTC(USNO)，Page 2 的 GGTO/EOP 独立数据面；核对 GPS.gov 2026-06 IRN-IS-200N-004 主题为 ISM，未发现其修改 UTC 字段。GLONASS 初审识别 τC/τGPS/N4/NA/B1/B2/KP；本轮读取 GLONASS ICD 5.1 (2008) 的 UNAVCO 镜像，核实传统 FDMA 时间/闰秒/KP/UTC(SU) 语义，但镜像非官方分发链。新增俄罗斯工业和贸易部 2026-01-30 №362《国家无线电导航计划》公开文本证据：提出为兼容现有设备保留旧“可校正秒”尺度，FDMA 继续提供旧尺度，新 CDMA 信号提供旧尺度与连续 UTC 双尺度。该计划早于 2026-10 CGPM Resolution 5，且当前仅从 Garant 副本读取；没有 CDMA 新 ICD、广播字段映射、正式控制段实施通告或 ZED-F9P raw-frame 证据。因此修正为“国家规划路线已公开、信号级规范与运行实现未验收”，进一步审计 GLONASS CDMA L1OC Type 10/11/12 与 Type 25：Type 25 的 B0/B1/B2 定义 UT1−UTC(SU)，UTC−TAI 定义为 UTC(SU)−TAI；KP/A 与 Type 1/2 anomalous string 仍是旧闰秒校正合同。UNOOSA/ICG 时间尺度文件给出 L1/L3 Type 10 的 τj/γj/βj 与 τc/τ̇c 位段，明确卫星→系统时间与系统→UTC(SU) 是不同转换层。由此确认 2016 CDMA ICD 并不等于 2026 国家规划所称未来 CDMA 双时间尺度实现，continuous UTC 字段必须等待新版 ICD，禁止复用旧 UTC−TAI。新增 GNSS-UTC-IF-021..026。进一步完成 ZED-F9P GLONASS 信号能力核验：u-blox 官方 ZED-F9P-01B（R09）与 ZED-F9P-05B（R02）数据手册均只列出 GLONASS L1OF/L2OF，未列 L1OC/L2OC/L3OC；01B 的 SFRBX 输出只覆盖已支持且已成功解码的信号导航数据，因此 F9P 不能作为未来 GLONASS CDMA 双时间尺度广播的直接接收/解码源，但仍可保留为常规 RTK 与 FDMA legacy source。新增 GNSS-UTC-IF-027..030，明确 signal capability fence、MON-VER/NAV-SIG/RXM-SFRBX 目标硬件证据和禁止 FDMA→CDMA parser 复用。上游规格已确认，实际采购 SKU、固件、配置和 raw frame 仍未采集；无代码/测试实现或硬件验证。GNSS 包 metadata 待确认项已完成分支来源核验：`package.xml` 与 `setup.py` 在 `main`、`nav` 及共同基点 `07a740711783c219f3c091a5c8e9f2fecc71cbc3` 内容完全一致，确认为 main 基线遗留而非 nav 新增；不修改许可证/维护者字段，仍须项目治理确认后才能解除实现 Gate。N1 的其余接口/运行证据仍在补齐；LIO 许可冲突、本项目自身 Jazzy/ARM64 构建、Orin 性能与实机验证均未通过/未完成；上游固定 Point-LIO 与 Estimator Plugin 已有 Jazzy AMD64/ARM64 CI 成功证据；本轮进一步将 MID-360 PTP v2.0 的 two-step/E2E 协议与 HMS 健康诊断、Orin PHC 的平台/实际运行证据边界写入 doc/Navigation/16 §15，Cisco Default Profile 成为条件性候选，Power Profile peer-delay 不匹配当前 MID-360 PTP 合同；网络抓包、目标 Orin PHC/ptp4l 运行和失锁重锁实验仍未完成；本轮增加 LinuxPTP client-only / phc2sys -a -r 运行手册、PHC↔UTC 时间域约束和 TIME-047..052 可执行验收合同，尚未在目标机执行。；本轮新增 MID-360 v1.4.12 原始 UDP payload 严格解析器，覆盖固定头字段/小端序/CRC-32/四类数据布局及合成异常向量；已新增 PCAP/PCAPNG 容器读取器与 Ethernet/VLAN/SLL/SLL2/raw IP/IPv4/IPv6/UDP 解码、MID-360 PCAP 流量审计 CLI，并通过合成 CI 测试；进一步新增 MID-360 点云 UDP 序号连续性审计（udp_cnt gap/迟到补齐/重复/乱序/归零候选），明确 frame_cnt 在非重复扫描下无效，序号缺口仅是抓包观察而非网络丢包定论；Actions run 45642338867 通过。新增 PTPv2.0 / gPTP L2 报文审计，识别 UDP 319/320 与 EtherType 0x88F7，解析 Sync/Follow_Up/Delay_Req/Delay_Resp/Pdelay/Announce 及 GM identity/clock quality，按 domain/sourcePortIdentity/sequenceId 配对；明确拒绝 minorVersionPTP 非零的 IEEE 1588-2019 PTPv2.1 头布局，gPTP profile 版本仍待实机确认；Actions run 45643176003 success。PTP 报文出现/配对/Announce 仅为协议证据，不代表 GM 已选定、PHC 已锁定或时间精度合格；本轮增加 Announce 候选与宣告源审计，按 domain/sourcePortIdentity 隔离序号连续性、GM identity 变化和候选数据集，但仍不执行 BMCA、不推断 active GM，profile-specific selection 与 receiver port state 必须另取设备/ptp4l/pmc 证据。进一步增强 Sync/Follow_Up、E2E Delay_Req/Resp 与 Pdelay 三消息交换关联，保留原始报文时间戳、signed correctionField、source/sequence/domain 与 capture timestamp 的分离样本；不从 PCAP 时间推导 offset/path delay。增加 Orin ethtool/PHC/ptp4l/pmc/phc2sys 联合取证步骤。IP fragment reassembly、真实设备 pcap、Orin NIC capture、Wireshark/tcpdump 互操作仍未验证。**
+- 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
+- 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：现有 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；尚未发现项目自有 description、bringup、localization、perception、Nav2 bringup、command safety 等完整系统包，顶层 launch/config 目前仅有规划说明。下一步先完成用户 VM 的实际 workspace/依赖/分支状态盘点，再运行统一构建与测试基线，随后实现系统骨架和最小闭环。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
+## 首轮代码资产盘点（2026-11-29 / v0.3.316）
+
+### 已确认的仓库事实（GitHub `nav` 分支）
+
+- 根目录没有 ROS 2 `package.xml`；ROS 2 源码包位于 `src/`，可由 colcon 从仓库根目录发现。根目录当前没有项目自有 robot description / URDF/Xacro 目录。
+- 当前 `src/` 中确认 5 个 ROS 2 包：
+  - `robodog_gnss_interfaces`：GNSS/接收机时间/观测/质量等自定义消息接口。
+  - `robodog_gnss_quality`：GNSS UBX epoch、质量门控、时间映射和 ROS adapter 核心及单元测试。
+  - `robodog_gnss_time`：GNSS receiver-time、observation、RTK quality、host time sync 等 ROS runtime；其中存在 Linux/PTP 证据采集工具代码，但不再作为导航主线扩展。
+  - `robodog_gnss_transport`：libusb GNSS USB ingress ROS 2 节点及 C++ 测试。
+  - `robodog_lite3_bridge`：仅有隔离命名空间的 synthetic state publisher、只读 telemetry/topic freshness contract monitor；不连接真实厂商 SDK/DRDDS/UDP，不发布运动命令。
+- `launch/README.md` 与 `config/README.md` 目前只是规划说明，未发现顶层可组合导航 launch 或可运行 Nav2 参数配置。
+- 当前未发现项目自有 `robodog_description`、`robodog_bringup`、`robodog_localization`、`robodog_stereo_perception`、`robodog_obstacle_perception`、`robodog_nav2_bringup`、`robodog_cmd_adapter` 或独立 safety supervisor 包。
+- 已有 Point-LIO Jazzy POC 构建/数据集回放脚本与大量传感器时间审计工具；这些是专项工具和 POC 基础，不等同于集成到机器狗导航运行时。
+- `ros2-package-ci.yml` 当前只选择 `robodog_lite3_bridge`；GNSS runtime、transport、interfaces/quality 等另有分立 workflow。已见最近的 Lite3 package CI 与 GNSS runtime CI 于 2026-11-27 成功，但它们不构成整个 workspace 的统一构建/集成验收。
+
+### 当前判断
+
+- 已有代码基础主要集中在 GNSS 数据链与 GNSS 时间/质量处理，Lite3 侧目前是安全隔离的 mock/只读契约层；导航核心系统骨架尚未形成。
+- 当前最大的工程缺口不是继续补充源码审计，而是统一 workspace 构建基线、机器人状态/TF 基础、可组合 bringup、障碍物输入、Nav2 数据链和命令安全门控。
+- 在真实 Lite3 运动学/URDF/厂商接口未确认前，第一轮 mock 只用于验证 ROS 消息、TF/launch、Nav2 数据流和 fail-safe 软件行为；不得声称模拟真实四足运动。
+
+### 下一步执行 Gate
+
+1. 用户在当前 VM 执行只读环境盘点，记录 OS/架构/ROS_DISTRO、当前分支/commit/工作区改动、colcon 发现的包，以及 Nav2、robot_localization、robot_state_publisher、xacro、Gazebo/SIM 相关 ROS 包是否已安装。
+2. 对当前 `src/` 下全部 5 个包做统一 colcon build/test 基线；先记录缺失依赖和失败，不直接修改系统环境或安装软件。
+3. 根据实际 VM 已有仿真能力，确定 mock robot state + TF + sensor source 的最小 bringup 方案；若缺少仿真器，先做软件接口/数据流闭环，不把缺少 Gazebo 当作阻塞。
+4. 实现顺序优先为 `robodog_description`（明确标记为非真机模型）与 `robodog_bringup`，随后是独立命令安全门控/状态监测，再接入 Nav2 最小闭环；真实运动输出保持禁用。
+
+本盘点仅基于 GitHub `nav` 分支源码树；用户 VM 的 checkout、未提交修改、安装依赖和运行状态尚未核验。
+
+## 总体执行策略调整：从专项审计转入导航系统实现（2026-11-29 / v0.3.315）
+
+### 1. 总体目标与执行原则
+
+- 本项目最终交付目标仍是完整四足机器狗导航模块，不以 Nav2 单体或源码研究文档作为交付终点。
+- 后续工作以**整体系统设计、代码实现、集成和可重复验证**为主线。N1 数据流/接口审计改为伴随实现按需推进，不再要求先完成所有上游源码审计才允许编码。
+- 当前 Ubuntu 24.04 + ROS 2 Jazzy VM 是研发环境，不是最终部署环境。真机本体、机载计算平台、传感器 SKU/固件、厂商 SDK、驱动和 ROS 发行版尚未最终冻结；任何 VM 通过结果不得外推为真机兼容、实时性能或运动安全结论。
+- 保持硬件选择为候选，不将未采购/未确认的 Lite3、MID-360、双目、ZED-F9P、Jetson AGX Orin 写成已部署事实。硬件 Gate 和供应商确认任务继续有效。
+- 采用硬件无关核心 + ROS 2 适配层 + 设备/厂商适配器的结构；不确定接口先以显式 mock、fake transport 或配置化 adapter 开发，禁止把猜测的设备行为固化进算法核心。
+- 设计、代码、VM 验证、目标硬件验证、真机验证分别记录；每项结论标注证据等级和适用环境。
+
+### 2. 工作主线与优先级
+
+**P0 — 可运行系统骨架与最小导航闭环（立即执行）**
+
+1. 盘点现有 ROS 2 workspace、package、依赖、launch、参数、URDF/TF、测试和 CI；识别可复用代码、空壳、重复实现和阻塞项，不先重写已有模块。
+2. 建立统一的 robot description/TF/state 接口；在真实 Lite3 模型或厂商接口不可用时，采用独立命名空间的 mock/simulation 模型，并明确其运动学简化边界。
+3. 建立可组合 bringup：description/TF、mock 或仿真传感器、state estimation、perception、Nav2、safety/command gateway、diagnostics；支持单模块启动和组合启动。
+4. 形成最小闭环：机器人状态与 TF → 定位输入 → 障碍物观测 → Costmap → Planner → Controller → 命令仲裁/安全门控 → mock 运动执行与反馈。
+5. 实现 launch/startup/shutdown、Lifecycle、TF 连通性、消息 freshness、QoS、数据断流、定位失效、Costmap stale、规划失败、命令超时和 fail-safe stop 的自动化测试。
+6. 输出可重复的 VM 构建、测试、启动、回放和日志采集步骤；以真实执行结果作为完成依据。
+
+**P1 — 核心导航模块实现（与 P0 交错推进）**
+
+- 传感器接入与时钟/标定：MID-360、双目、IMU、GNSS、关节/足端状态；实现统一时间戳、frame、QoS、freshness、diagnostics 和设备断连语义。
+- 定位与状态估计：优先核实厂商腿式 odometry 的真实性和接口；并行集成/评估 Point-LIO、FAST-LIO2、VIO、robot_localization、GNSS quality gate；落实唯一 TF authority、covariance、validity、epoch/reset 和失效门控。
+- 环境感知与表达：点云/深度预处理、地面/障碍/动态目标/负障碍；Costmap 与 elevation/traversability 分层，不能用二维 Costmap 代替四足地形风险判断。
+- 规划与任务：任务状态机/BT、全局规划、局部控制、动态避障、恢复策略；显式纳入四足运动能力和未知能力的禁用策略。
+- 命令执行与安全：平台 adapter、命令仲裁、限速/加速度限制、Collision Monitor、watchdog、状态反馈和独立急停边界；Nav2 Twist 仅为高层运动意图，不直接映射关节命令。
+- 运维与部署：diagnostics、rosbag2、指标、故障事件、资源监控、配置管理和可复现部署。
+
+**P2 — VM 软件验证与仿真/数据回放**
+
+- 当前 VM 主要用于 ROS 2 软件构建、单元/组件/集成测试、接口合同、算法回放、仿真和故障注入。
+- 简化差速/全向模型只能验证部分 Nav2 数据流与命令链，不得宣称等效 Lite3 动力学、步态、接触或地形能力。
+- 优先使用可信公开数据集和可追溯 rosbag；数据集来源、时间戳、坐标系、真值质量和转换损失必须记录。
+- 对定位误差、障碍检测漏检/误检、规划成功率、路径跟踪误差、端到端延迟、数据 stale 检出时间、停止链响应等建立指标；阈值必须有来源或标记为待实测，不凭空设定。
+- 每次验证记录 commit、依赖版本、OS/ROS、架构、命令、测试结果、日志和证据等级；失败先诊断原因再继续。
+
+**P3 — 真机环境确认与适配（硬件可用后）**
+
+- 在采购/接触设备前完成供应商接口、电源、载荷、安装、网络、控制权、急停和安全 SOP Gate。
+- 取得真实 SKU、固件、SDK、驱动、标定、接口定义后建立硬件兼容矩阵；对目标 ARM64/JetPack/Ubuntu/ROS 组合做独立构建和运行验证。
+- 在真实传感器台架验证设备发现、数据格式、硬件时间戳、PTP/PPS/触发同步、外参、频率、带宽、丢包、温度和长时稳定性。
+- 在真机运动前完成只读状态接入、遥控/急停验证、厂商 watchdog 语义确认、低风险封闭场地测试计划和风险评审；未经授权不得启动会获取控制权的 SDK 或发送运动命令。
+- 真机验证分阶段进行：只读台架 → 静态/支撑状态 → 低速直行/转向/停车 → 简单障碍 → 动态障碍 → 坡度/台阶/复杂地形；每阶段设置明确的准入/退出条件。
+
+### 3. 环境证据等级（强制标注）
+
+| 等级 | 证据环境 | 可支持的结论 | 不可外推的结论 |
+|---|---|---|---|
+| L0 | 文档、接口、源码审查 | 设计依据、已知接口和风险 | 运行正确性 |
+| L1 | 单元/算法/静态测试 | 局部逻辑在测试条件下成立 | ROS 集成、硬件行为 |
+| L2 | 当前 VM 的 ROS 2 构建与集成 | 当前 OS/ROS/CPU 环境下节点和接口可用 | ARM64、真实驱动、设备时序 |
+| L3 | VM 仿真、公开数据集/rosbag 回放 | 指定模型/数据集下的算法和系统行为 | 真实传感器噪声、四足动力学和真机安全 |
+| L4 | 目标计算平台与真实传感器台架 | 指定硬件/固件/驱动组合的构建、接入和资源表现 | 实际运动安全和未覆盖工况 |
+| L5 | 真机封闭场地验证 | 已覆盖工况下的运动、避障、停车和故障响应证据 | 未测试环境的普遍安全性 |
+
+所有测试结果必须附带适用环境；VM 的成功不得计入 L4/L5。
+
+### 4. Linux 内核与底层系统风险处理边界
+
+- 停止将 Linux 内核/BPF 深度审计作为独立长期主线；当前 Task Storage/TCP 销毁上下文审计以已有证据收束，未决边界保留，不为追求理论穷尽而继续扩张。
+- 仅当导航模块实现/测试出现具体关联问题时，才开展定向内核研究，例如 UDP/socket 接收与缓冲、调度延迟、时间同步、驱动中断/软中断、内存压力、进程退出与资源释放。
+- 风险写入对应模块文档，不另起与导航需求脱节的研究任务。每条风险至少记录：触发条件、影响链、证据/不确定性、规避或修复方案、VM 可执行验证步骤、目标真机必须补做的验证。
+- VM 上的内核版本、配置、BPF 能力和驱动路径不代表未来真机；真机环境确定后重新核对适用性，不直接移植 VM 结论。
+- 内核层研究不得阻塞硬件无关算法、接口适配层、仿真和软件集成工作，除非存在明确且可复现的安全/正确性阻断。
+
+### 5. 近期执行顺序与完成定义
+
+1. **第一项：workspace/package/launch/config/test 现状盘点**，给出实际文件、构建入口、依赖图、已有测试和缺口，不以文档推测代码状态。
+2. **第二项：最小可运行 bringup 设计与实现**，先确保 description/TF、mock state/sensor、diagnostics 和 safety command gateway 能独立启动/关闭。
+3. **第三项：接通 Nav2 最小闭环**，使用明确标记的仿真/虚拟机器人状态与障碍物输入，验证规划、控制、命令门控和反馈链。
+4. **第四项：建立自动化故障注入与回归**，覆盖传感器断流、TF 丢失、定位跳变、Costmap stale、Nav2 节点退出、命令超时和停止链。
+5. **第五项：把已有 MID-360、GNSS、LIO、双目和 Lite3 研究转成实际 ROS adapter/算法模块**，按接口依赖排序，避免重复实现已存在的核心算法。
+6. 并行维护硬件 Gate、风险登记和真机待验证清单；不因硬件未知而停止硬件无关软件开发。
+
+阶段完成必须同时给出：代码/配置路径、可复现命令、实际构建/测试结果、日志/CI 证据、环境等级、已知限制和下一 Gate。只有设计文档而无实现的项目不得标为代码完成；只有 VM 通过不得标为真机完成。
+
+### 6. 项目进度统计口径调整
+
+- 不再以源码审计篇数、内核研究深度或 CI 测试数量单独代表项目完成百分比。
+- 分别统计：系统设计、代码实现、VM 集成/仿真、目标硬件台架、真机封闭场地验证；同时给出完整导航闭环已实现/已验证的能力清单。
+- 组件按“未开始 / 设计中 / 已实现未验证 / L1 / L2 / L3 / L4 / L5”标记；不把不同证据等级混为一个完成状态。
+- 本次调整不追溯性修改既有历史完成记录；既有记录继续保留其当时环境和证据边界。
+
+### 7. 当前明确不做
+
+- 不继续无明确导航用例的 Linux 内核/BPF 深挖。
+- 不等待 N1 所有源码审计完成才开始编码。
+- 不把 VM 简化机器人模型当作 Lite3 真机动力学模型。
+- 不在真机接口、控制权和安全 SOP 未确认时发送运动/关节命令。
+- 不擅自创建新分支；本导航专项继续只在 nav 分支推进，达到 N9 验收后再审查是否合并 main。
 - 本轮增量（2026-11-26 / v0.3.146）：依据 Livox 官方 MID-360 HMS 文档补齐 key 0x8011 诊断码解析。确认 HMS 为设备周期性主动推送；每个 uint32 编码由 abnormal ID（Byte[3:2]）、reserved（Byte[1]）、level（Byte[0]）组成，等级 1=Info、2=Warning、3=Error、4=Fatal；key 0x8011 固定 32 bytes / 8 个 uint32 槽。解析器现严格校验长度、过滤零槽，输出原始值/slot/ID/reserved/level/目录匹配/建议；未知 ID 与未知等级不猜测；为 0x021C（MID-360L）和 0x0401（MID-360S）保留型号范围。已录入官方 0x0102–0x040A 公开诊断目录，重点覆盖 0x0402 PTP 停止/时间差大、0x0403 不支持 1588v2.1、0x0404/0x0407/0x0408/0x0409 PPS/GPS 异常、0x0405 同步异常、0x0406 精度低、0x040A PTP/gPTP 同时存在。PCAP 审计器将 HMS 纳入同一控制诊断快照；新增 8 槽/零槽/未知码/错误长度测试及 HMS+time_offset 集成测试；更新 doc/Navigation/09 §19、Navigation README 与 P2 workflow。代码提交：HMS parser `dbe84e30c702ef55d22dad4ac6c54e1f004edbcc`；parser tests `754344a1b46918fe2b10a674f3c660690cae4c70`；PCAP HMS extraction `11982cd1568d8c7b79e84506ea4901845922860e`；PCAP integration tests `b85499bfe656e05be6d6e4076e5619481a9c9826`；workflow duplicate cleanup `5be34d92e96f676c2b455759d2038d35d2ab29fd`；doc09 §19 `c0208b54e002c2a7333e17ce82c637d5caee870c`；README `90307678eee64e0c1532ce1c3269c028c0c5c558`。GitHub Actions run `45734674926` success（job `139624911411`，head `5be34d92e96f676c2b455759d2038d35d2ab29fd`）：MID-360 control parser **8/8**（含 HMS 编码/未知码/长度用例）、MID-360 capture integration **10/10**、PCAPNG **16/16**、network decoder **13/13**、UDP sequence **8/8**、PTP correlation **19/19**，其余工作流测试组与 py_compile/bash -n 均通过；此前被后续 push 取消的 run 不作为验证依据。验证边界：HMS 码表是静态官方文档映射，测试为合成 payload；尚无真实设备 HMS push、故障注入、固件型号核验或厂商诊断工具输出，仍“需要实物/授权，未完成”。HMS 不得直接驱动机器人运动、重启传感器或切换时钟源，安全降级策略须经系统安全分析批准。
 
 - 本轮增量（2026-11-26 / v0.3.145）：依据 Livox MID-360 官方协议 v1.4.12 完成控制面时间诊断协议闭环：确认控制 UDP 56100、状态推送 56200，0x0101 查询 ACK 与 0x0102 主动推送的 TLV 布局、24-byte 控制头及 CRC16/CRC32 合同；新增严格解析器解码 0x8009 local_time_now、0x800A last_sync_time、0x800B signed time_offset=t0−t1、0x800C time_sync_type、0x800E lidar_diag_status，并把 control/push 诊断快照接入 PCAP 审计，默认最多保留 4096 项。特别区分点云 time_type=1（PTP/gPTP）与控制诊断 time_sync_type=1（仅 IEEE 1588v2.0 PTP），官方 key 0x800C 没有单独 gPTP 枚举；last_sync_time 与 time_offset 均为设备报告快照，不代表实时锁定或精度。新增 parser、capture integration 合成测试，更新 doc/Navigation/09 §18、Navigation README 和 P2 workflow。代码提交：control parser `0acc2a0161affa8e39343392f0baede666ca5446`；control parser tests `6ce56f8094ab83cedbfe7bd219d711b5998a7d15`；control port classifier `9508c8601c321cef2d30951a826b7e54d9ca8830`；capture audit integration `e5618677314630078464a93fc7527c8af88d35e5`；integration tests `f7e6e92ab1e956267ec74030f7a0c911a05d129e`（测试 fixture byte 修正）；workflow `28d86285bc43ecc52281b3123683002660c24d79`；doc09 §18 `4ef7f20e58468f30dc53975c6453ccf96d89c68f`；README `a47ab80b9d5b05e75183d2916b4a458adca999b9`。GitHub Actions run `45733929076` success（job `139622468770`，head `0c5b523dec5c28de387b0400ed40960cb4cf825a`）：MID-360 control parser **5/5**、MID-360 capture integration **10/10**（含 control port 诊断集成）、PCAPNG **16/16**、network decoder **13/13**、UDP sequence **8/8**、PTP correlation **19/19**，其余工作流测试组及 py_compile/bash -n 均通过；前序 run `45733828589` 因后续 push 触发 concurrency 取消，不作为验证依据。验证边界：当前只有协议源码与合成数据；没有真实 MID-360 0x0101 ACK/0x0102 push 抓包、设备固件行为、Orin PHC/ptp4l/pmc 联合证据，均“需要实物/授权，未完成”。
