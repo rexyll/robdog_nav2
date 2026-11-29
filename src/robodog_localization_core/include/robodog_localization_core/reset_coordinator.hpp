@@ -61,6 +61,7 @@ struct InitializationQualityPolicy
   std::string imu_device_id;
   std::string lidar_device_id;
   std::string calibration_hash;
+  std::string clock_domain_id;
   bool production_approved{false};
   bool test_only{true};
   std::uint64_t minimum_imu_samples{0};
@@ -82,6 +83,7 @@ struct InitializationEvidence
 {
   std::uint64_t epoch{0};
   std::string evidence_window_id;
+  std::uint64_t evidence_window_sequence{0};
   std::string imu_device_id;
   std::string lidar_device_id;
   std::string calibration_hash;
@@ -92,7 +94,7 @@ struct InitializationEvidence
   std::uint64_t lidar_point_count{0};
   std::uint64_t first_sample_stamp_ns{0};
   std::uint64_t last_sample_stamp_ns{0};
-  std::uint64_t maximum_sample_age_ns{0};
+  std::uint64_t evaluation_stamp_ns{0};
   std::uint64_t maximum_imu_gap_ns{0};
   std::uint64_t clock_uncertainty_ns{0};
   bool clock_synchronized{false};
@@ -162,7 +164,7 @@ private:
   ResetPhase phase_{ResetPhase::Uninitialized};
   EstimatorMode mode_{EstimatorMode::Output30};
   bool output_enabled_{false};
-  std::string last_initialization_evidence_window_id_;
+  std::uint64_t last_initialization_evidence_window_sequence_{0};
 };
 
 }  // namespace robodog_localization
