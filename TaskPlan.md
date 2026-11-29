@@ -1,5 +1,7 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
+
+
 ## 本轮 bringup runtime 验证与重复节点待诊断（2026-11-29 / v0.3.321）
 
 ### 已验证（用户 VM，Ubuntu 24.04.5 / ROS 2 Jazzy / x86_64）
@@ -25,16 +27,6 @@
 - 下一步先消除/解释重复 `robot_state_publisher`，再实现独立的 mock TF/localization fixture；明确 `map`、`odom`、`base_link` 唯一发布者、frame 与时间语义、静止测试假设及失效行为。不要把当前 `mock_odom` 或空 JointState 接入 Nav2。
 - 真实运动输出继续保持禁用；本轮结果只适用于当前 x86_64 VM，不外推到目标 ARM64 平台或真机。
 
-- 文档版本：v0.3.321
-- 更新日期：2026-11-29
-- 默认分支：`main`
-- 仓库：https://github.com/rexyll/robdog_nav2
-- 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
-- **本体技术预选：DEEP Robotics Lite3 Venture**（未采购，待供应商确认）。
-- **传感器预选：Livox MID-360；2 × e-con Systems See3CAM_50CUG_CXXCC_BX_H01R1（Color，无镜头）；ArduSimple simpleRTK2B Budget / u-blox ZED-F9P。**
-- **机载计算预选：NVIDIA Jetson AGX Orin Developer Kit。**
-- 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
-- 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 ## 本轮进展：bringup 依赖构建通过与 setuptools 警告清理（2026-11-29 / v0.3.320）
 
 - 用户 VM 执行 `colcon build --packages-up-to robodog_bringup`，退出码 0；`robodog_description`、`robodog_lite3_bridge`、`robodog_bringup` 三个包均完成构建和安装。
