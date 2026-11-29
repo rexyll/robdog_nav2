@@ -106,6 +106,11 @@ int main()
     const auto epoch = coordinator.snapshot().epoch;
     check(!coordinator.accepts_generation(epoch), "RST-05 queued old work cannot publish");
     check(!coordinator.reset(candidate()), "RST-06 reset while waiting rejected");
+    const auto pending = coordinator.snapshot();
+    check(pending.epoch == epoch &&
+      pending.phase == ResetPhase::WaitingForInitialization &&
+      !pending.output_enabled,
+      "RST-06 rejected reset preserves pending epoch and closed output gate");
     check(coordinator.complete_initialization(epoch, true), "RST-06 initialize first epoch");
     check(coordinator.reset(candidate(EstimatorMode::Input24)), "RST-08 mode switch via fresh reset");
     check(!coordinator.accepts_generation(epoch), "RST-08 prior mode epoch invalidated");
