@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.339
+- 文档版本：v0.3.340
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -2457,3 +2457,13 @@
 - 因此当前 linux-hwe-7.0 source package provenance 证据链闭合：Ubuntu Archive InRelease 验签 Good signature；Sources.xz 与 InRelease 中 SHA256 一致；Sources record 精确确认 source package/version/directory 与三项文件哈希；本地 .dsc 哈希与 Sources record 一致；此前 .dsc uploader key gpgv Good signature；orig tarball 和 diff 的实际 SHA256 与 Sources record 及 .dsc 内部声明一致。
 - 信任边界仍需如实保留：uploader 公钥 UID/邮箱与 Launchpad profile 授权身份的独立关联尚未核实；但 Ubuntu Archive 的签名 InRelease→Sources 索引链已独立确认归档中的 .dsc 和源文件哈希。不能把未核实的 Launchpad 身份关联写成已完成。
 - 进入下一阶段：对已验证的 6,551,438-byte Debian diff 执行只读解包/静态定位，先列出所有 BPF 相关 patch 文件和上下文，再逐个审查 Task Storage map/helper、CAP_BPF/token、CAP_PERFMON、GPL-only helper、task-exit cleanup 的 Ubuntu 变更。不得只凭 grep 命中直接下结论；需回到完整 patch hunk 与 upstream source context。并行准备 linux-signed-hwe-7.0 7.0.0-44 source package 的独立签名/哈希验证。此阶段不安装包、不修改 VM 配置、不 load/attach BPF。仅 nav 分支，不合并 main。
+
+## Point-LIO ESEKF 状态语义与协方差适配路径审计（2026-11-29 / v0.3.340）
+
+- 固定 upstream 97b0042e397ec71c327966abebff9b4b7e2c154a 的 common_lib.h 定义 state_input（24 DOF）和 state_output（30 DOF）两套 MTK 状态；字段顺序和切片索引已审计并记录在 docs/implementation/point_lio_jazzy_poc_baseline.md §11。实际模式由 use_imu_as_input 决定，默认 false 不是运行态证据。
+- 固定 MTK SO3::boxplus 是右乘 R*Exp(delta_theta)；姿态误差在 IMU/body 局部坐标。ROS REP-103 的 pose covariance 使用 fixed-axis X/Y/Z 表示，必须用 J=diag(I,R_WI) 对完整 pose covariance（含 position/rotation cross terms）作坐标映射。
+- get_f_input/get_f_output 显示 pos_dot=vel，故 vel 在 camera_init 世界系；output 模式 omg 对应右乘局部角速度状态，IMU 残差为 measured_gyro-omg-bg。ROS Odometry twist 必须在 child frame，不能直接复制世界系 vel。
+- pointBodyToWorld 将 LiDAR 点先通过 R_IL*p_L+t_IL 变换到 IMU frame，再经 R_WI 和 p_WI 变换到 camera_init；发布的 body 位姿参考 IMU 原点，不应默认视为机器狗 base_link。
+- 已给出 IMU→base_link lever-arm 位姿、速度和协方差 Jacobian 推导；base 线速度必须含 omega × r_IB。output 模式可从完整 30×30 covariance 通过 Jacobian 传播 pose/twist；input 模式没有独立 omg 状态，角速度 covariance 不能只靠 24×24 P 直接取得。
+- 结论：数学上存在 adapter 路径，但现有 ROS2 patch 未实现 twist/covariance，且 IMU/LiDAR/base_link 标定、时间同步、P 有效性和自动化协方差测试仍未通过。不得把当前零 twist/零 covariance 当作有效数据；不接 EKF/Nav2，不启动真实设备，不发布运动指令。
+- 本轮只读固定 upstream 源码与 ROS REP/消息语义；未构建、未运行节点、未改动 VM。仅 nav 分支；不创建新分支、不合并 main。
