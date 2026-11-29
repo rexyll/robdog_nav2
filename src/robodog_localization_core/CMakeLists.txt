@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(robodog_localization_core LANGUAGES CXX)
+project(robodog_localization_core VERSION 0.1.0 LANGUAGES CXX)
 
 option(ROBODOG_LOCALIZATION_BUILD_TESTS "Build standalone reset coordinator tests" ON)
 option(ROBODOG_LOCALIZATION_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
