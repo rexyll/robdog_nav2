@@ -1,0 +1,895 @@
+
+===== i40e: ndo_start_xmit REGISTRATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c:13591:	.ndo_start_xmit		= i40e_lan_xmit_frame,
+
+===== i40e: TX SKB STORAGE ASSIGNMENTS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:754:	if (tx_buffer->skb) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:760:			dev_kfree_skb_any(tx_buffer->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:774:	tx_buffer->skb = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:967:			napi_consume_skb(tx_buf->skb, napi_budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:976:		tx_buf->skb = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:1977: * @size: size of buffer to add to skb
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:2139:		/* buffer is used by skb, update page_offset */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:2216:		/* buffer is used by skb, update page_offset */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:3078:	struct sk_buff *skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:3176:	first->gso_segs = skb_shinfo(skb)->gso_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:3909:	first->skb = skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:3910:	first->bytecount = skb->len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:3954:	i40e_trace(xmit_frame_ring_drop, first->skb, tx_ring);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:3955:	dev_kfree_skb_any(first->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:3956:	first->skb = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_ethtool.c:5415:			 "2k Rx buffer is too small to fit standard MTU and skb_shared_info\n");
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_main.c:3674:				 "2k Rx buffer is too small to fit standard MTU and skb_shared_info\n");
+
+===== i40e: TX CLEANUP CALLS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-955-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-956-		/* clear next_to_watch to prevent false hangs */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-957-		tx_buf->next_to_watch = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-958-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-959-		/* update the statistics for this packet */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-960-		total_bytes += tx_buf->bytecount;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-961-		total_packets += tx_buf->gso_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-962-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-963-		/* free the skb/XDP data */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-964-		if (ring_is_xdp(tx_ring))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-965-			xdp_return_frame(tx_buf->xdpf);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-966-		else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c:967:			napi_consume_skb(tx_buf->skb, napi_budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-968-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-969-		/* unmap skb header data */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-970-		dma_unmap_single(tx_ring->dev,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-971-				 dma_unmap_addr(tx_buf, dma),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-972-				 dma_unmap_len(tx_buf, len),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-973-				 DMA_TO_DEVICE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-974-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-975-		/* clear tx_buffer data */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-976-		tx_buf->skb = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-977-		dma_unmap_len_set(tx_buf, len, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-978-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/i40e/i40e_txrx.c-979-		/* unmap remaining buffers */
+
+===== ixgbe: ndo_start_xmit REGISTRATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:11054:	.ndo_start_xmit		= ixgbe_xmit_frame,
+
+===== ixgbe: TX SKB STORAGE ASSIGNMENTS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_ipsec.c:1066:	sp = skb_sec_path(first->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_ipsec.c:1073:	xs = xfrm_input_state(first->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_ipsec.c:1111:		if (!skb_is_gso(first->skb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_ipsec.c:1120:			struct sk_buff *skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_fcoe.c:481: * @first: first tx_buffer structure containing skb, tx_flags, and protocol
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_fcoe.c:492:	struct sk_buff *skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_fcoe.c:570:		first->gso_segs = DIV_ROUND_UP(skb->len - *hdr_len,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_ethtool.c:2103:		dev_kfree_skb_any(tx_buffer->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:713:					tx_buffer->skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:717:				    tx_buffer->skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:720:						tx_buffer->skb->data,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:821:					rx_buffer_info->skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:829:					rx_buffer_info->skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:1394:			napi_consume_skb(tx_buffer->skb, napi_budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:1976:	rx_ring->rx_buffer_info[ntc].skb = skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:2025: * ixgbe_dma_sync_frag - perform DMA sync for first frag of SKB
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:2195: * This function will add the data contained in rx_buffer->page to the skb.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:2240:	*skb = rx_buffer->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:2291:	rx_buffer->skb = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:2542:		rx_buffer = ixgbe_get_rx_buffer(rx_ring, rx_desc, &skb, size, &rx_buffer_pgcnt);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:2569:			ixgbe_add_rx_frag(rx_ring, rx_buffer, skb, size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:2585:		ixgbe_put_rx_buffer(rx_ring, rx_buffer, skb, rx_buffer_pgcnt);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:5752:		if (rx_buffer->skb) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:5753:			struct sk_buff *skb = rx_buffer->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:6604:			dev_kfree_skb_any(tx_buffer->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:8715:	struct sk_buff *skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:8794:	first->gso_segs = skb_shinfo(skb)->gso_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:8819:	struct sk_buff *skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:8948:	struct sk_buff *skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:9090:	dev_kfree_skb_any(first->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:9091:	first->skb = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:9131:	skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:9405:	first->skb = skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:9406:	first->bytecount = skb->len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:9513:	dev_kfree_skb_any(first->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:9514:	first->skb = NULL;
+
+===== ixgbe: TX CLEANUP CALLS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1382-		tx_buffer->next_to_watch = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1383-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1384-		/* update the statistics for this packet */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1385-		total_bytes += tx_buffer->bytecount;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1386-		total_packets += tx_buffer->gso_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1387-		if (tx_buffer->tx_flags & IXGBE_TX_FLAGS_IPSEC)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1388-			total_ipsec++;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1389-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1390-		/* free the skb */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1391-		if (ring_is_xdp(tx_ring))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1392-			xdp_return_frame(tx_buffer->xdpf);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1393-		else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c:1394:			napi_consume_skb(tx_buffer->skb, napi_budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1395-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1396-		/* unmap skb header data */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1397-		dma_unmap_single(tx_ring->dev,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1398-				 dma_unmap_addr(tx_buffer, dma),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1399-				 dma_unmap_len(tx_buffer, len),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1400-				 DMA_TO_DEVICE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1401-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1402-		/* clear tx_buffer data */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1403-		dma_unmap_len_set(tx_buffer, len, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1404-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1405-		/* unmap remaining buffers */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ixgbe/ixgbe_main.c-1406-		while (tx_desc != eop_desc) {
+
+===== ice: ndo_start_xmit REGISTRATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c:9833:	.ndo_start_xmit = ice_start_xmit,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_main.c:9845:	.ndo_start_xmit = ice_start_xmit,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_sf_eth.c:14:	.ndo_start_xmit = ice_start_xmit,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_repr.c:271:	.ndo_start_xmit = ice_eswitch_port_start_xmit,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_repr.c:281:	.ndo_start_xmit = ice_eswitch_port_start_xmit,
+
+===== ice: TX SKB STORAGE ASSIGNMENTS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_dcb_lib.c:931:	struct sk_buff *skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_dcb_lib.c:942:		first->vid |= FIELD_PREP(VLAN_PRIO_MASK, skb->priority);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:127:		dev_kfree_skb_any(tx_buf->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:297:		prefetchw(&tx_buf->skb->users);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:315:		napi_consume_skb(tx_buf->skb, napi_budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:1413:	skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:1491:	skb_tx_timestamp(first->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:1531:		ts = ktime_to_timespec64(first->skb->tstamp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:1589:	struct sk_buff *skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:1805:	struct sk_buff *skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:1816:		first->vid = skb_vlan_tag_get(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:1836:	struct sk_buff *skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:1930:	first->gso_segs = skb_shinfo(skb)->gso_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:2188:	first->skb = skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:2189:	first->type = ICE_TX_BUF_SKB;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:2190:	first->bytecount = max_t(unsigned int, skb->len, ETH_ZLEN);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/devlink/health.c:398:	skb = event->tx_ring->tx_buf->skb;
+
+===== ice: TX CLEANUP CALLS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-303-		if (!(eop_desc->cmd_type_offset_bsz &
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-304-		      cpu_to_le64(ICE_TX_DESC_DTYPE_DESC_DONE)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-305-			break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-306-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-307-		/* clear next_to_watch to prevent false hangs */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-308-		tx_buf->next_to_watch = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-309-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-310-		/* update the statistics for this packet */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-311-		total_bytes += tx_buf->bytecount;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-312-		total_pkts += tx_buf->gso_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-313-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-314-		/* free the skb */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c:315:		napi_consume_skb(tx_buf->skb, napi_budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-316-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-317-		/* unmap skb header data */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-318-		dma_unmap_single(tx_ring->dev,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-319-				 dma_unmap_addr(tx_buf, dma),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-320-				 dma_unmap_len(tx_buf, len),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-321-				 DMA_TO_DEVICE);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-322-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-323-		/* clear tx_buf data */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-324-		tx_buf->type = ICE_TX_BUF_EMPTY;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-325-		dma_unmap_len_set(tx_buf, len, 0);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-326-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/ice/ice_txrx.c-327-		/* unmap remaining buffers */
+
+===== igb: ndo_start_xmit REGISTRATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:3039:	.ndo_start_xmit		= igb_xmit_frame,
+
+===== igb: TX SKB STORAGE ASSIGNMENTS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_ethtool.c:1856:		dev_kfree_skb_any(tx_buffer_info->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:417:				buffer_info->skb, next_desc);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:419:			if (netif_msg_pktdata(adapter) && buffer_info->skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:422:					16, 1, buffer_info->skb->data,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:4943:		if (tx_buffer->type == IGB_TYPE_SKB) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:4944:			dev_kfree_skb_any(tx_buffer->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:6039:		ts = ktime_to_timespec64(first->skb->tstamp);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:6040:		skb_txtime_consumed(first->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:6052:	struct sk_buff *skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:6124:	first->gso_segs = skb_shinfo(skb)->gso_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:6144:	struct sk_buff *skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:6277:	struct sk_buff *skb = first->skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:6410:	dev_kfree_skb_any(tx_buffer->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:6411:	tx_buffer->skb = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:6557:	first->type = IGB_TYPE_SKB;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:6558:	first->skb = skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:6559:	first->bytecount = skb->len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:6601:	dev_kfree_skb_any(first->skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:6602:	first->skb = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:8371:		if (tx_buffer->type == IGB_TYPE_SKB) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:8372:			napi_consume_skb(tx_buffer->skb, napi_budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:8589: *  This function will add the data contained in rx_buffer->page to the skb.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:9098:			igb_add_rx_frag(rx_ring, rx_buffer, skb, size);
+
+===== igb: TX CLEANUP CALLS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8360-		if (!(eop_desc->wb.status & cpu_to_le32(E1000_TXD_STAT_DD)))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8361-			break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8362-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8363-		/* clear next_to_watch to prevent false hangs */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8364-		tx_buffer->next_to_watch = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8365-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8366-		/* update the statistics for this packet */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8367-		total_bytes += tx_buffer->bytecount;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8368-		total_packets += tx_buffer->gso_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8369-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8370-		/* free the skb */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8371-		if (tx_buffer->type == IGB_TYPE_SKB) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c:8372:			napi_consume_skb(tx_buffer->skb, napi_budget);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8373-		} else if (tx_buffer->type == IGB_TYPE_XDP) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8374-			xdp_return_frame(tx_buffer->xdpf);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8375-		} else if (tx_buffer->type == IGB_TYPE_XSK) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8376-			xsk_frames++;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8377-			goto skip_for_xsk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8378-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8379-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8380-		/* unmap skb header data */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8381-		dma_unmap_single(tx_ring->dev,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8382-				 dma_unmap_addr(tx_buffer, dma),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8383-				 dma_unmap_len(tx_buffer, len),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/drivers/net/ethernet/intel/igb/igb_main.c-8384-				 DMA_TO_DEVICE);
+
+===== 5. GENERIC GSO VALIDATION / SEGMENTATION =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4004-	if (shinfo->nr_frags > 0) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4005-		niov = netmem_to_net_iov(skb_frag_netmem(&shinfo->frags[0]));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4006-		if (net_is_devmem_iov(niov) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4007-		    READ_ONCE(net_devmem_iov_binding(niov)->dev) != dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4008-			goto out_free;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4009-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4010-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4011-out:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4012-	return skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4013-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4014-out_free:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4015-	kfree_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4016-	return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4017-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4018-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:4019:static struct sk_buff *validate_xmit_skb(struct sk_buff *skb, struct net_device *dev, bool *again)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4020-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4021-	netdev_features_t features;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4022-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4023-	skb = validate_xmit_unreadable_skb(skb, dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4024-	if (unlikely(!skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4025-		goto out_null;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4026-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4027-	features = netif_skb_features(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4028-	skb = validate_xmit_vlan(skb, features);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4029-	if (unlikely(!skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4030-		goto out_null;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4031-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4032-	skb = sk_validate_xmit_skb(skb, dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4033-	if (unlikely(!skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4034-		goto out_null;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4035-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4036-	if (netif_needs_gso(skb, features)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4037-		struct sk_buff *segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4038-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4039-		segs = skb_gso_segment(skb, features);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4040-		if (IS_ERR(segs)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4041-			goto out_kfree_skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4042-		} else if (segs) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4043-			consume_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4044-			skb = segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4045-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4046-	} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4047-		if (skb_needs_linearize(skb, features) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4048-		    __skb_linearize(skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4049-			goto out_kfree_skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4050-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4051-		/* If packet is not checksummed and device does not
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4052-		 * support checksumming for this protocol, complete
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4053-		 * checksumming here.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4054-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4055-		if (skb->ip_summed == CHECKSUM_PARTIAL) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4056-			if (skb->encapsulation)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4057-				skb_set_inner_transport_header(skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4058-							       skb_checksum_start_offset(skb));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4059-			else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4060-				skb_set_transport_header(skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4061-							 skb_checksum_start_offset(skb));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4062-			if (skb_csum_hwoffload_help(skb, features))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4063-				goto out_kfree_skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4064-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4065-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4066-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4067-	skb = validate_xmit_xfrm(skb, features, again);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4068-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4069-	return skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4070-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4071-out_kfree_skb:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4072-	kfree_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4073-out_null:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4074-	dev_core_stats_tx_dropped_inc(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4075-	return NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4076-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4077-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:4078:struct sk_buff *validate_xmit_skb_list(struct sk_buff *skb, struct net_device *dev, bool *again)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4079-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4080-	struct sk_buff *next, *head = NULL, *tail;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4081-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4082-	for (; skb != NULL; skb = next) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4083-		next = skb->next;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4084-		skb_mark_not_on_list(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4085-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4086-		/* in case skb won't be segmented, point to itself */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4087-		skb->prev = skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4088-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4089-		skb = validate_xmit_skb(skb, dev, again);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4090-		if (!skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4091-			continue;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4092-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4093-		if (!head)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4094-			head = skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4095-		else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4096-			tail->next = skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4097-		/* If skb was segmented, skb->prev points to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4098-		 * the last segment. If not, it still contains skb.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4099-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4100-		tail = skb->prev;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4101-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4102-	return head;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4103-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4104-EXPORT_SYMBOL_GPL(validate_xmit_skb_list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4105-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4106-static void qdisc_pkt_len_segs_init(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4107-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4108-	struct skb_shared_info *shinfo = skb_shinfo(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4109-	u16 gso_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4110-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4111-	qdisc_skb_cb(skb)->pkt_len = skb->len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4112-	if (!shinfo->gso_size) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4113-		qdisc_skb_cb(skb)->pkt_segs = 1;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4114-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4115-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4116-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4117-	qdisc_skb_cb(skb)->pkt_segs = gso_segs = shinfo->gso_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4118-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4119-	/* To get more precise estimation of bytes sent on wire,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4120-	 * we add to pkt_len the headers size of all segments
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4121-	 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4122-	if (skb_transport_header_was_set(skb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4123-		unsigned int hdr_len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4124-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4125-		/* mac layer + network layer */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4126-		if (!skb->encapsulation)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4127-			hdr_len = skb_transport_offset(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4128-		else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4129-			hdr_len = skb_inner_transport_offset(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4130-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4131-		/* + transport layer */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4132-		if (likely(shinfo->gso_type & (SKB_GSO_TCPV4 | SKB_GSO_TCPV6))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4133-			const struct tcphdr *th;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4134-			struct tcphdr _tcphdr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4135-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4136-			th = skb_header_pointer(skb, hdr_len,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4137-						sizeof(_tcphdr), &_tcphdr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4138-			if (likely(th))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4139-				hdr_len += __tcp_hdrlen(th);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4140-		} else if (shinfo->gso_type & SKB_GSO_UDP_L4) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4141-			struct udphdr _udphdr;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4142-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4143-			if (skb_header_pointer(skb, hdr_len,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4144-					       sizeof(_udphdr), &_udphdr))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4145-				hdr_len += sizeof(struct udphdr);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4146-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4147-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4148-		if (unlikely(shinfo->gso_type & SKB_GSO_DODGY)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4149-			int payload = skb->len - hdr_len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4150-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4151-			/* Malicious packet. */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4152-			if (payload <= 0)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4153-				return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4154-			gso_segs = DIV_ROUND_UP(payload, shinfo->gso_size);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4155-			shinfo->gso_segs = gso_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4156-			qdisc_skb_cb(skb)->pkt_segs = gso_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4157-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4158-		qdisc_skb_cb(skb)->pkt_len += (gso_segs - 1) * hdr_len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4159-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4160-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4161-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4162-static int dev_qdisc_enqueue(struct sk_buff *skb, struct Qdisc *q,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4163-			     struct sk_buff **to_free,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4164-			     struct netdev_queue *txq)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4165-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4166-	int rc;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4167-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4168-	rc = q->enqueue(skb, q, to_free) & NET_XMIT_MASK;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4169-	if (rc == NET_XMIT_SUCCESS)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4170-		trace_qdisc_enqueue(q, txq, skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4171-	return rc;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4172-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4173-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4174-static inline int __dev_xmit_skb(struct sk_buff *skb, struct Qdisc *q,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4175-				 struct net_device *dev,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4176-				 struct netdev_queue *txq)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4177-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-4178-	struct sk_buff *next, *to_free = NULL, *to_free2 = NULL;
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4648-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4649-EXPORT_SYMBOL_GPL(skb_pull_rcsum);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4650-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4651-static inline skb_frag_t skb_head_frag_to_page_desc(struct sk_buff *frag_skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4652-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4653-	skb_frag_t head_frag;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4654-	struct page *page;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4655-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4656-	page = virt_to_head_page(frag_skb->head);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4657-	skb_frag_fill_page_desc(&head_frag, page, frag_skb->data -
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4658-				(unsigned char *)page_address(page),
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4659-				skb_headlen(frag_skb));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4660-	return head_frag;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4661-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4662-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:4663:struct sk_buff *skb_segment_list(struct sk_buff *skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4664-				 netdev_features_t features,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4665-				 unsigned int offset)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4666-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4667-	struct sk_buff *list_skb = skb_shinfo(skb)->frag_list;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4668-	unsigned int tnl_hlen = skb_tnl_header_len(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4669-	unsigned int delta_len = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4670-	struct sk_buff *tail = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4671-	struct sk_buff *nskb, *tmp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4672-	int len_diff, err;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4673-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4674-	/* Only skb_gro_receive_list generated skbs arrive here */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4675-	DEBUG_NET_WARN_ON_ONCE(!(skb_shinfo(skb)->gso_type & SKB_GSO_FRAGLIST));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4676-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4677-	skb_push(skb, -skb_network_offset(skb) + offset);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4678-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4679-	/* Ensure the head is writeable before touching the shared info */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4680-	err = skb_unclone(skb, GFP_ATOMIC);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4681-	if (err)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4682-		goto err_linearize;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4683-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4684-	skb_shinfo(skb)->frag_list = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4685-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4686-	while (list_skb) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4687-		nskb = list_skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4688-		list_skb = list_skb->next;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4689-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4690-		DEBUG_NET_WARN_ON_ONCE(nskb->sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4691-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4692-		err = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4693-		if (skb_shared(nskb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4694-			tmp = skb_clone(nskb, GFP_ATOMIC);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4695-			if (tmp) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4696-				consume_skb(nskb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4697-				nskb = tmp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4698-				err = skb_unclone(nskb, GFP_ATOMIC);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4699-			} else {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4700-				err = -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4701-			}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4702-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4703-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4704-		if (!tail)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4705-			skb->next = nskb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4706-		else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4707-			tail->next = nskb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4708-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4709-		if (unlikely(err)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4710-			nskb->next = list_skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4711-			goto err_linearize;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4712-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4713-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4714-		tail = nskb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4715-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4716-		delta_len += nskb->len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4717-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4718-		skb_push(nskb, -skb_network_offset(nskb) + offset);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4719-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4720-		skb_release_head_state(nskb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4721-		len_diff = skb_network_header_len(nskb) - skb_network_header_len(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4722-		__copy_skb_header(nskb, skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4723-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4724-		skb_headers_offset_update(nskb, skb_headroom(nskb) - skb_headroom(skb));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4725-		nskb->transport_header += len_diff;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4726-		skb_copy_from_linear_data_offset(skb, -tnl_hlen,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4727-						 nskb->data - tnl_hlen,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4728-						 offset + tnl_hlen);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4729-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4730-		if (skb_needs_linearize(nskb, features) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4731-		    __skb_linearize(nskb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4732-			goto err_linearize;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4733-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4734-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4735-	skb->data_len = skb->data_len - delta_len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4736-	skb->len = skb->len - delta_len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4737-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4738-	skb_gso_reset(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4739-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4740-	skb->prev = tail;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4741-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4742-	if (skb_needs_linearize(skb, features) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4743-	    __skb_linearize(skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4744-		goto err_linearize;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4745-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4746-	skb_get(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4747-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4748-	return skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4749-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4750-err_linearize:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4751-	kfree_skb_list(skb->next);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4752-	skb->next = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4753-	return ERR_PTR(-ENOMEM);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4754-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4755-EXPORT_SYMBOL_GPL(skb_segment_list);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4756-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4757-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4758- *	skb_segment - Perform protocol segmentation on skb.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4759- *	@head_skb: buffer to segment
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4760- *	@features: features for the output path (see dev->features)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4761- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4762- *	This function performs segmentation on the given skb.  It returns
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4763- *	a pointer to the first in a list of new skbs for the segments.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4764- *	In case of error it returns ERR_PTR(err).
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4765- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:4766:struct sk_buff *skb_segment(struct sk_buff *head_skb,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4767-			    netdev_features_t features)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4768-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4769-	struct sk_buff *segs = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4770-	struct sk_buff *tail = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4771-	struct sk_buff *list_skb = skb_shinfo(head_skb)->frag_list;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4772-	unsigned int mss = skb_shinfo(head_skb)->gso_size;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4773-	unsigned int doffset = head_skb->data - skb_mac_header(head_skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4774-	unsigned int offset = doffset;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4775-	unsigned int tnl_hlen = skb_tnl_header_len(head_skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4776-	unsigned int partial_segs = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4777-	unsigned int headroom;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4778-	unsigned int len = head_skb->len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4779-	struct sk_buff *frag_skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4780-	skb_frag_t *frag;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4781-	__be16 proto;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4782-	bool csum, sg;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4783-	int err = -ENOMEM;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4784-	int i = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4785-	int nfrags, pos;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4786-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4787-	if ((skb_shinfo(head_skb)->gso_type & SKB_GSO_DODGY) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4788-	    mss != GSO_BY_FRAGS && mss != skb_headlen(head_skb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4789-		struct sk_buff *check_skb;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4790-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4791-		for (check_skb = list_skb; check_skb; check_skb = check_skb->next) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4792-			if (skb_headlen(check_skb) && !check_skb->head_frag) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4793-				/* gso_size is untrusted, and we have a frag_list with
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4794-				 * a linear non head_frag item.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4795-				 *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4796-				 * If head_skb's headlen does not fit requested gso_size,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4797-				 * it means that the frag_list members do NOT terminate
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4798-				 * on exact gso_size boundaries. Hence we cannot perform
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4799-				 * skb_frag_t page sharing. Therefore we must fallback to
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4800-				 * copying the frag_list skbs; we do so by disabling SG.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4801-				 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4802-				features &= ~NETIF_F_SG;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4803-				break;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4804-			}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4805-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4806-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4807-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4808-	__skb_push(head_skb, doffset);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4809-	proto = skb_network_protocol(head_skb, NULL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4810-	if (unlikely(!proto))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4811-		return ERR_PTR(-EINVAL);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4812-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4813-	sg = !!(features & NETIF_F_SG);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4814-	csum = !!can_checksum_protocol(features, proto);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4815-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4816-	if (sg && csum && (mss != GSO_BY_FRAGS))  {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4817-		if (!(features & NETIF_F_GSO_PARTIAL)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4818-			struct sk_buff *iter;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4819-			unsigned int frag_len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4820-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4821-			if (!list_skb ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4822-			    !net_gso_ok(features, skb_shinfo(head_skb)->gso_type))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4823-				goto normal;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4824-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4825-			/* If we get here then all the required
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4826-			 * GSO features except frag_list are supported.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4827-			 * Try to split the SKB to multiple GSO SKBs
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4828-			 * with no frag_list.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4829-			 * Currently we can do that only when the buffers don't
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4830-			 * have a linear part and all the buffers except
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4831-			 * the last are of the same length.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4832-			 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4833-			frag_len = list_skb->len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4834-			skb_walk_frags(head_skb, iter) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4835-				if (frag_len != iter->len && iter->next)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4836-					goto normal;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4837-				if (skb_headlen(iter) && !iter->head_frag)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4838-					goto normal;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4839-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4840-				len -= iter->len;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4841-			}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4842-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4843-			if (len != frag_len)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4844-				goto normal;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4845-		}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4846-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4847-		/* GSO partial only requires that we trim off any excess that
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4848-		 * doesn't fit into an MSS sized block, so take care of that
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4849-		 * now.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4850-		 * Cap len to not accidentally hit GSO_BY_FRAGS.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4851-		 */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4852-		partial_segs = min(len, GSO_BY_FRAGS - 1) / mss;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4853-		if (partial_segs > 1)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4854-			mss *= partial_segs;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4855-		else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4856-			partial_segs = 0;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4857-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4858-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4859-normal:
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4860-	headroom = skb_headroom(head_skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4861-	pos = skb_headlen(head_skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4862-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4863-	if (skb_orphan_frags(head_skb, GFP_ATOMIC))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4864-		return ERR_PTR(-ENOMEM);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4865-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-4866-	nfrags = skb_shinfo(head_skb)->nr_frags;
+
+===== 6. DEV HARD START XMIT =====
+3879-{
+3880-	unsigned int len;
+3881-	int rc;
+3882-
+3883-	if (dev_nit_active_rcu(dev))
+3884-		dev_queue_xmit_nit(skb, dev);
+3885-
+3886-	len = skb->len;
+3887-	trace_net_dev_start_xmit(skb, dev);
+3888-	rc = netdev_start_xmit(skb, dev, txq, more);
+3889-	trace_net_dev_xmit(skb, rc, dev, len);
+3890-
+3891-	return rc;
+3892-}
+3893-
+3894:struct sk_buff *dev_hard_start_xmit(struct sk_buff *first, struct net_device *dev,
+3895-				    struct netdev_queue *txq, int *ret)
+3896-{
+3897-	struct sk_buff *skb = first;
+3898-	int rc = NETDEV_TX_OK;
+3899-
+3900-	while (skb) {
+3901-		struct sk_buff *next = skb->next;
+3902-
+3903-		skb_mark_not_on_list(skb);
+3904-		rc = xmit_one(skb, dev, txq, next != NULL);
+3905-		if (unlikely(!dev_xmit_complete(rc))) {
+3906-			skb->next = next;
+3907-			goto out;
+3908-		}
+3909-
+3910-		skb = next;
+3911-		if (netif_tx_queue_stopped(txq) && skb) {
+3912-			rc = NETDEV_TX_BUSY;
+3913-			break;
+3914-		}
+3915-	}
+3916-
+3917-out:
+3918-	*ret = rc;
+3919-	return skb;
+3920-}
+3921-
+3922-static struct sk_buff *validate_xmit_vlan(struct sk_buff *skb,
+3923-					  netdev_features_t features)
+3924-{
+3925-	if (skb_vlan_tag_present(skb) &&
+3926-	    !vlan_hw_offload_capable(features, skb->vlan_proto))
+3927-		skb = __vlan_hwaccel_push_inside(skb);
+3928-	return skb;
+3929-}
+3930-
+3931-int skb_csum_hwoffload_help(struct sk_buff *skb,
+3932-			    const netdev_features_t features)
+3933-{
+3934-	if (unlikely(skb_csum_is_sctp(skb)))
+3935-		return !!(features & NETIF_F_SCTP_CRC) ? 0 :
+3936-			skb_crc32c_csum_help(skb);
+3937-
+3938-	if (features & NETIF_F_HW_CSUM)
+3939-		return 0;
+3940-
+3941-	if (features & (NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM)) {
+3942-		if (vlan_get_protocol(skb) == htons(ETH_P_IPV6) &&
+3943-		    skb_network_header_len(skb) != sizeof(struct ipv6hdr))
+3944-			goto sw_checksum;
+3945-
+3946-		switch (skb->csum_offset) {
+3947-		case offsetof(struct tcphdr, check):
+3948-		case offsetof(struct udphdr, check):
+3949-			return 0;
+3950-		}
+3951-	}
+3952-
+3953-sw_checksum:
+3954-	return skb_checksum_help(skb);
+3955-}
+3956-EXPORT_SYMBOL(skb_csum_hwoffload_help);
+3957-
+3958-/* Checks if this SKB belongs to an HW offloaded socket
+3959- * and whether any SW fallbacks are required based on dev.
+3960- * Check decrypted mark in case skb_orphan() cleared socket.
+3961- */
+3962-static struct sk_buff *sk_validate_xmit_skb(struct sk_buff *skb,
+3963-					    struct net_device *dev)
+3964-{
+3965-#ifdef CONFIG_SOCK_VALIDATE_XMIT
+3966-	struct sk_buff *(*sk_validate)(struct sock *sk, struct net_device *dev,
+3967-				       struct sk_buff *skb);
+3968-	struct sock *sk = skb->sk;
+3969-
+3970-	sk_validate = NULL;
+3971-	if (sk) {
+3972-		if (sk_fullsock(sk))
+3973-			sk_validate = sk->sk_validate_xmit_skb;
+3974-		else if (sk_is_inet(sk) && sk->sk_state == TCP_TIME_WAIT)
+3975-			sk_validate = inet_twsk(sk)->tw_validate_xmit_skb;
+3976-	}
+3977-
+3978-	if (sk_validate) {
+3979-		skb = sk_validate(sk, dev, skb);
+3980-	} else if (unlikely(skb_is_decrypted(skb))) {
+3981-		pr_warn_ratelimited("unencrypted skb with no associated socket - dropping\n");
+3982-		kfree_skb(skb);
+3983-		skb = NULL;
+3984-	}
+3985-#endif
+3986-
+3987-	return skb;
+3988-}
+3989-
+3990-static struct sk_buff *validate_xmit_unreadable_skb(struct sk_buff *skb,
+3991-						    struct net_device *dev)
+3992-{
+3993-	struct skb_shared_info *shinfo;
+3994-	struct net_iov *niov;
+3995-
+3996-	if (likely(skb_frags_readable(skb)))
+3997-		goto out;
+3998-
+3999-	if (!dev->netmem_tx)
+4000-		goto out_free;
+4001-
+4002-	shinfo = skb_shinfo(skb);
+4003-
+4004-	if (shinfo->nr_frags > 0) {
+4005-		niov = netmem_to_net_iov(skb_frag_netmem(&shinfo->frags[0]));
+4006-		if (net_is_devmem_iov(niov) &&
+4007-		    READ_ONCE(net_devmem_iov_binding(niov)->dev) != dev)
+4008-			goto out_free;
+4009-	}
+4010-
+4011-out:
+4012-	return skb;
+4013-
+4014-out_free:
+4015-	kfree_skb(skb);
+4016-	return NULL;
+4017-}
+4018-
+4019-static struct sk_buff *validate_xmit_skb(struct sk_buff *skb, struct net_device *dev, bool *again)
+4020-{
+4021-	netdev_features_t features;
+4022-
+4023-	skb = validate_xmit_unreadable_skb(skb, dev);
+4024-	if (unlikely(!skb))
+
+===== 7. NAPI CONSUME CONTEXT SEMANTICS =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3452-	} else if (likely(!refcount_dec_and_test(&skb->users))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3453-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3454-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3455-	get_kfree_skb_cb(skb)->reason = reason;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3456-	local_irq_save(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3457-	skb->next = __this_cpu_read(softnet_data.completion_queue);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3458-	__this_cpu_write(softnet_data.completion_queue, skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3459-	raise_softirq_irqoff(NET_TX_SOFTIRQ);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3460-	local_irq_restore(flags);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3461-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3462-EXPORT_SYMBOL(dev_kfree_skb_irq_reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3463-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:3464:void dev_kfree_skb_any_reason(struct sk_buff *skb, enum skb_drop_reason reason)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3465-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3466-	if (in_hardirq() || irqs_disabled())
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3467-		dev_kfree_skb_irq_reason(skb, reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3468-	else
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3469-		kfree_skb_reason(skb, reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3470-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3471-EXPORT_SYMBOL(dev_kfree_skb_any_reason);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3472-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3473-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3474-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3475- * netif_device_detach - mark device as removed
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3476- * @dev: network device
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3477- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3478- * Mark device as removed from system and therefore no longer available.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3479- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3480-void netif_device_detach(struct net_device *dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3481-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3482-	if (test_and_clear_bit(__LINK_STATE_PRESENT, &dev->state) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3483-	    netif_running(dev)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3484-		netif_tx_stop_all_queues(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3485-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3486-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3487-EXPORT_SYMBOL(netif_device_detach);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3488-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3489-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3490- * netif_device_attach - mark device as attached
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3491- * @dev: network device
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3492- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3493- * Mark device as attached from system and restart if needed.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3494- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3495-void netif_device_attach(struct net_device *dev)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3496-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3497-	if (!test_and_set_bit(__LINK_STATE_PRESENT, &dev->state) &&
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3498-	    netif_running(dev)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3499-		netif_tx_wake_all_queues(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3500-		netdev_watchdog_up(dev);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3501-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3502-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3503-EXPORT_SYMBOL(netif_device_attach);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3504-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3505-/*
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3506- * Returns a Tx hash based on the given packet descriptor a Tx queues' number
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3507- * to be used as a distribution range.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3508- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c-3509-static u16 skb_tx_hash(const struct net_device *dev,
+--
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1509-/**
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1510- * napi_consume_skb() - consume skb in NAPI context, try to feed skb cache
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1511- * @skb: buffer to free
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1512- * @budget: NAPI budget
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1513- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1514- * Non-zero @budget must come from the @budget argument passed by the core
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1515- * to a NAPI poll function. Note that core may pass budget of 0 to NAPI poll
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1516- * for example when polling for netpoll / netconsole.
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1517- *
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1518- * Passing @budget of 0 is safe from any context, it turns this function
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1519- * into dev_consume_skb_any().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1520- */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:1521:void napi_consume_skb(struct sk_buff *skb, int budget)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1522-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1523-	if (unlikely(!budget || !skb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1524-		dev_consume_skb_any(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1525-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1526-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1527-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1528-	DEBUG_NET_WARN_ON_ONCE(!in_softirq());
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1529-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1530-	if (skb->alloc_cpu != smp_processor_id() && !skb_shared(skb)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1531-		skb_release_head_state(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1532-		return skb_attempt_defer_free(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1533-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1534-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1535-	if (!skb_unref(skb))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1536-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1537-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1538-	/* if reaching here SKB is ready to free */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1539-	trace_consume_skb(skb, __builtin_return_address(0));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1540-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1541-	/* if SKB is a clone, don't handle this case */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1542-	if (skb->fclone != SKB_FCLONE_UNAVAILABLE) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1543-		__kfree_skb(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1544-		return;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1545-	}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1546-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1547-	skb_release_all(skb, SKB_CONSUMED);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1548-	napi_skb_cache_put(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1549-}
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1550-EXPORT_SYMBOL(napi_consume_skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1551-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1552-/* Make sure a field is contained by headers group */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1553-#define CHECK_SKB_FIELD(field) \
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1554-	BUILD_BUG_ON(offsetof(struct sk_buff, field) !=		\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1555-		     offsetof(struct sk_buff, headers.field));	\
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1556-
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1557-static void __copy_skb_header(struct sk_buff *new, const struct sk_buff *old)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1558-{
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1559-	new->tstamp		= old->tstamp;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1560-	/* We do not copy old->sk */
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1561-	new->dev		= old->dev;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1562-	memcpy(new->cb, old->cb, sizeof(old->cb));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1563-	skb_dst_copy(new, old);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1564-	__skb_ext_copy(new, old);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1565-	__nf_copy(new, old, false);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c-1566-
+
+===== 8. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
