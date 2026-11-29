@@ -64,6 +64,13 @@ void reset_failure_test(const std::string & stage)
 
 int main()
 {
+  // A newly constructed coordinator is closed but may accept its first reset.
+  {
+    FakeBackend backend; ResetCoordinator coordinator(backend);
+    check(coordinator.snapshot().phase == ResetPhase::Uninitialized, "initial phase is uninitialized");
+    check(!coordinator.snapshot().output_enabled, "initial output gate is closed");
+  }
+
   // RST-01 / RST-02: both state dimensions and full covariance shape.
   for (const auto mode : {EstimatorMode::Input24, EstimatorMode::Output30}) {
     FakeBackend backend;
