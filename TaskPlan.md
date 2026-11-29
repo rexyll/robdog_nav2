@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.327
+- 文档版本：v0.3.328
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,56 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## 本轮 TF fixture runtime Gate 关闭与真实定位设计启动（2026-11-29 / v0.3.328）
+
+### TF fixture 验收结论
+
+- 用户 VM opt-in 实测 `/tf` 中存在且仅针对本 fixture 的两条 edge：`map -> odom` 与 `odom -> base_link`；两者 translation 均为零、rotation 为单位四元数，时间戳持续更新。
+- `ros2 topic hz /tf --window 20` 连续测得 19.996、20.003、19.999 Hz，与两个 10 Hz publisher 合并到同一 topic 的预期相符。
+- 已有证据：opt-in 节点与 publisher topology 正确；`tf2_echo map base_link` 最终解析成功；默认模式两个 mock TF 节点均不启动，`/tf` 仅有 RSP 一个 publisher endpoint 且无 transform 样本。
+- 因此 `robodog_tf_fixture` 的 VM runtime connectivity / identity data / frequency / default-off Gate 关闭。此结论限于 Ubuntu 24.04.5、ROS 2 Jazzy、x86_64 VM 的 ROS 软件连通性验证。完整 `colcon build` 原始日志与退出码仍未归档，不将其声称为独立 build-log Gate 通过。
+- fixture 保留为显式 opt-in 软件测试工具；后续真实定位/里程计 authority 上线前，必须关闭相应 mock broadcaster，禁止相同 child frame 的双重 TF authority。
+
+### 真实定位与状态估计：架构基线（设计阶段，尚未选定最终算法）
+
+依据 ROS REP-105 与 Nav2 Jazzy state-estimation / transform setup 文档，导航 TF 责任分离为：
+
+1. `odom -> base_link`：连续、局部平滑的运动估计，由腿式/厂商里程计、IMU、VIO/LIO 等经明确融合策略提供；允许随时间漂移，不允许离散跳变。
+2. `map -> odom`：全局定位/建图校正，由 SLAM、地图定位或 GNSS/全局融合定位提供；允许全局校正引起相对 map 的离散变化。
+3. `base_link -> sensor frames`：由真实机器人 URDF/Xacro 和经测量/厂商确认的外参发布静态/刚性关系；当前单 link mock description 不满足此条件。
+
+初步候选输入（全部待设备/SDK/数据验证，不预设已存在）：
+
+- Lite3 腿式里程计/机体状态：首要待确认项。需要厂商明确 SDK/DRDDS/UDP/ROS 接口、frame、单位、坐标约定、时间戳来源、更新率、协方差/质量字段、是否为闭环估计及是否含接触状态；现有 `/mock/lite3/leg_odom2` 是高协方差 synthetic fixture，不可当真实输入。
+- IMU：需要真实 driver、轴向/单位、硬件时间戳、bias/noise、orientation 是否有效、协方差和标定。仅在确认独立性与时间对齐后用于融合。
+- MID-360 LiDAR + IMU/LIO：候选用于局部 scan matching、建图或定位；现有 Point-LIO POC 不等同于集成运行时。需验证驱动、固件/SDK、时间同步、外参、点云去畸变和动态场景鲁棒性。
+- 双目相机/VIO：候选辅助短时运动估计或视觉定位；需确认相机镜头/基线/曝光/同步、标定、光照与运动退化边界。
+- ZED-F9P RTK/GNSS：候选提供全球位置约束；需验证 fix/RTK 状态、基站/改正数据、天线杆臂、坐标基准、heading 可用性、时间与协方差。GNSS 不应直接替代连续局部里程计。
+
+算法选择原则：
+
+- 不直接假定 `robot_localization` EKF/UKF 能替代四足接触感知状态估计。它可作为标准 ROS 测量融合候选，但必须先确认输入 topic 语义、协方差、相关性和运动模型适配性；不能把同一底层 IMU/里程计的重复派生输出当作独立观测重复融合。
+- 若 Lite3 厂商提供可信的 contact-aided body state/leg odometry，优先评估其作为局部状态估计基线，再决定是否由 `robot_localization` 融合独立 IMU/VIO 输入。
+- 若无可信腿式里程计，则比较 LIO/VIO/视觉惯性或自研接触辅助惯性估计作为 `odom -> base_link` 来源；不在缺少真实数据前锁定算法。
+- 全局定位另行提供 `map -> odom`，可由 LiDAR SLAM/map localization 或 GNSS 融合路径实现；任何方案都必须与局部 odometry TF authority 分离。
+- 所有输入建立 freshness、timestamp monotonicity、frame、covariance、quality、innovation/outlier、sensor dropout 和 recovery 门控；数据失效时显式降级/停止导航，不发布伪造的高置信度状态。
+
+### 下一步执行顺序
+
+1. 完成当前 TF fixture 后停止 opt-in bringup，避免测试数据残留在 ROS graph。
+2. 在用户 VM 做一次只读软件能力盘点：workspace 实际 `colcon list`；`robot_localization`、Nav2、SLAM Toolbox、Point-LIO、相关 GNSS 包的 ROS package 是否已安装/可发现；记录当前分支、commit、工作区状态。不得因此自动安装系统包。
+3. 盘点仓库已有 GNSS 接口/质量门控/transport 与 Point-LIO POC 的真实 topic/message/frame/时间语义，形成输入契约表；将 mock 和真实来源严格区分。
+4. 取得 Lite3 供应商关于状态估计/腿里程计/IMU 数据接口的书面资料或实机样本；未取得前标记 `待供应商确认`，不虚构 topic 或 SDK 能力。
+5. 基于证据决定 local estimator 和 global localization 的实现组合，再实现 ROS adapter、参数、诊断与 bag replay tests；在 estimator 选型 Gate 关闭前不接 Nav2 controller 或真实运动命令链。
+6. 仅 `nav` 分支推进；不创建分支、不合并 `main`。硬件候选仍未采购，VM 软件测试不得外推到 ARM64 或真机。
+
+### 参考规范与官方文档
+
+- ROS REP-105, Coordinate Frames for Mobile Platforms: https://www.ros.org/reps/rep-0105.html
+- Nav2 Jazzy State Estimation: https://docs.nav2.org/jazzy/getting_started/navigation_concepts/state_estimation/
+- Nav2 Jazzy Transform Setup: https://docs.nav2.org/jazzy/configuration_and_development/first_time_robot_setup_guide/transformation/setup_transforms/
+- Nav2 Jazzy Robot Localization Setup: https://docs.nav2.org/jazzy/configuration_and_development/first_time_robot_setup_guide/odom/setup_robot_localization/
 
 ## 本轮 synthetic TF 内容与频率验收完成（2026-11-29 / v0.3.327）
 
