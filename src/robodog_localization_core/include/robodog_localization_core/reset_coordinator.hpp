@@ -66,7 +66,7 @@ private:
   ResetBackend & backend_;
   mutable std::mutex mutex_;
   std::uint64_t epoch_{0};
-  ResetPhase phase_{ResetPhase::Faulted};
+  ResetPhase phase_{ResetPhase::Uninitialized};
   EstimatorMode mode_{EstimatorMode::Output30};
   bool output_enabled_{false};
 };
