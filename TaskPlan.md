@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.330
+- 文档版本：v0.3.331
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,17 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Point-LIO 默认 POC 工作区确认不存在（2026-11-29 / v0.3.331）
+
+- 用户 VM 实测 `$HOME/robodog_nav2_ws`（即 `/home/earl/robodog_nav2_ws`）不存在；因此默认 Point-LIO POC 工作区、其源码 checkout 和本地构建结果均未建立/未能确认。
+- 与此前 `src/`、`navigation/` 下无 Point-LIO/Livox 源码目录及 `ros2 pkg prefix point_lio` 返回 Package not found 的结果一致：当前 VM 不具备可直接运行的本地 Point-LIO POC。
+- 仓库保留准备/构建/轨迹记录脚本及既有 CI/设计文档证据，但它们不能替代 VM 本地源码、构建、MID-360 数据回放或真实设备验证。
+- 用户粘贴的检查命令末尾有终端粘贴损坏，但核心 `if [ -d "$WS" ]` 检查输出明确为 `DEFAULT POC WORKSPACE DOES NOT EXIST`，该结论可采信。
+- 不自动创建工作区、不 clone、不安装 SDK、不调用 apt/rosdep、不构建 Point-LIO；需等输入契约和 POC 复现 Gate 定义完成后再单独批准。
+- 定位架构阶段暂以 Point-LIO 为候选研究路径而非已具备依赖；局部状态估计接口先保持算法无关，不能因当前未安装而将 Point-LIO 从长期候选中删除。
+- 下一步从仓库已有 `frames_and_localization.md`、ADR-0001、GNSS interfaces/quality/time、Lite3 telemetry contract 和 Point-LIO POC 文档整理统一输入契约矩阵，明确每路输入的测量语义、时间域、frame、单位、covariance、质量门控、更新率、dropout/recovery、TF authority、证据等级及未决项；再设计 estimator adapter 边界。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；保留所有工作区未提交文件。
 
 ## Point-LIO POC 本地路径盘点（2026-11-29 / v0.3.330）
 
