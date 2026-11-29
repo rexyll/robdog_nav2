@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.16)
+project(robodog_localization_ros LANGUAGES CXX)
+
+find_package(ament_cmake REQUIRED)
+find_package(diagnostic_msgs REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(rclcpp_lifecycle REQUIRED)
+find_package(robodog_localization_core REQUIRED CONFIG)
+
+add_executable(localization_adapter_node src/localization_adapter_node.cpp)
+target_compile_features(localization_adapter_node PRIVATE cxx_std_17)
+target_compile_options(localization_adapter_node PRIVATE
+  -Wall -Wextra -Wpedantic -Wconversion)
+target_link_libraries(localization_adapter_node
+  robodog_localization_core::robodog_localization_core)
+ament_target_dependencies(localization_adapter_node
+  diagnostic_msgs
+  rclcpp
+  rclcpp_lifecycle)
+
+install(TARGETS localization_adapter_node
+  DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY launch
+  DESTINATION share/${PROJECT_NAME})
+
+ament_package()
