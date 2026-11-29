@@ -27,7 +27,7 @@ request id of at most 128 bytes, a supported mode, and an exact expected epoch.
 A valid request is rejected with `BACKEND_UNAVAILABLE`; no filter state,
 covariance, epoch, phase, queue, or output gate is changed.
 
-Request results are cached by request id (up to 256 most-recent distinct IDs
+Request results are cached by request id (up to 256 most recently inserted distinct IDs
 for the lifetime of the process). Repeating the same ID and payload returns
 the cached response. Reusing an ID with different payload returns
 `IDEMPOTENCY_CONFLICT`. Empty or oversized IDs are rejected before caching.
