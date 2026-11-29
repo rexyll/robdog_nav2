@@ -182,9 +182,9 @@ int main()
   }
 
   if (failures != 0) {
-    std::cerr << failures << " PSD assertion(s) failed\\n";
+    std::cerr << failures << " PSD assertion(s) failed\n";
     return EXIT_FAILURE;
   }
-  std::cout << "All independent covariance PSD oracle checks passed\\n";
+  std::cout << "All independent covariance PSD oracle checks passed\n";
   return EXIT_SUCCESS;
 }
