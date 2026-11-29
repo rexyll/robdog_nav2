@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.324
+- 文档版本：v0.3.325
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,32 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## 本轮 synthetic TF opt-in 运行时连通性实测（2026-11-29 / v0.3.325）
+
+### 用户 VM 实测结果
+
+- 用户在 opt-in bringup 运行期间执行 `ros2 node list`，观察到：
+  - `/lite3_topic_contract_monitor`
+  - `/mock_lite3_state_publisher`
+  - `/mock_map_odom_tf_publisher`
+  - `/mock_odom_base_tf_publisher`
+  - `/robot_state_publisher`
+- `ros2 topic info /tf --verbose` 显示 Publisher count = 3，分别为 `robot_state_publisher`、`mock_map_odom_tf_publisher`、`mock_odom_base_tf_publisher`；每个 endpoint 的 GID 不同，符合当前三个独立 ROS publisher endpoint 的预期。RSP 因单 link、无 joint URDF 而没有实际 transform 数据；其 endpoint 存在不代表它发布了 transform。
+- `timeout 3s ros2 topic echo /tf --once` 未在该采样窗口捕获到消息。此结果仅表示该次 echo 未收到样本，不能单独推翻后续 TF buffer 的解析证据；需要继续用持续采样核验消息内容和频率。
+- `timeout 5s ros2 run tf2_ros tf2_echo map base_link` 初期报告 map frame 尚未出现，随后成功输出零平移、单位四元数，且正常退出前收到 SIGINT。最终成功解析证明当时 TF buffer 已建立 `map -> odom -> base_link` 连通链路；启动初期的 Invalid frame ID 是数据尚未到达时的暂态提示。
+- 本次用户输出证明 opt-in 模式下两个 mock broadcaster 节点已运行，TF endpoint 拓扑符合预期，且 TF consumer 最终能解析端到端 frame chain。
+
+### Gate 状态与边界
+
+- `robodog_tf_fixture`：**TF frame-connectivity runtime Gate 部分通过**（用户 VM / Ubuntu 24.04.5 / ROS 2 Jazzy / x86_64）。当前证据不包括独立的构建退出码/完整构建日志、默认 `start_mock_tf=false` 模式复核、每条 transform 的实际消息字段与发布频率；这些不能标记为已完成。
+- 下一步在当前 opt-in bringup 仍运行时，另开终端持续采样：
+  1. `timeout 4s ros2 topic echo /tf --field transforms`，确认出现两个 child frame：`odom` 与 `base_link`，parent 分别为 `map` 与 `odom`，并检查平移/旋转是 identity。
+  2. `timeout 5s ros2 topic hz /tf --window 20`，记录合并后的 /tf 频率；两个 10 Hz broadcaster 共用 /tf，合并频率预期约为 20 Hz（实际以实测为准，启动抖动/调度会影响结果）。
+  3. 停止 opt-in bringup 后，再用默认参数启动一次，确认两个 mock TF 节点消失且默认 bringup 不发布 synthetic `map -> odom` / `odom -> base_link`。
+- 若以上检查通过，再将 fixture 的 L2 connectivity/frequency/default-off Gate 标记完成，并开始设计真实定位与状态估计模块：明确腿式里程计、IMU、VIO、GNSS 的来源/时间语义/covariance/quality gate，定义唯一 TF authority 与 lost/recovery 行为。真实定位/里程计 publisher 接管时必须关闭对应 mock publisher，禁止相同 child frame 双重发布。
+- 所有 identity transforms 仅为静止软件连通性 fixture，不代表定位或运动估计；当前 URDF 仍只有孤立 `base_link`，不包含真实 Lite3 几何、关节或传感器外参。硬件未采购、厂商接口未验证；不得外推到真机、ARM64 或运动安全。
+- 仅更新 `nav` 分支；不创建分支、不合并 `main`。
 
 ## 本轮 TF 实际内容核验与 opt-in synthetic TF fixture（2026-11-29 / v0.3.324）
 
