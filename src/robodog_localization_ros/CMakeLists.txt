@@ -6,6 +6,7 @@ find_package(diagnostic_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
 find_package(robodog_localization_core REQUIRED CONFIG)
+find_package(robodog_localization_interfaces REQUIRED)
 
 add_executable(localization_adapter_node src/localization_adapter_node.cpp)
 target_compile_features(localization_adapter_node PRIVATE cxx_std_17)
@@ -16,7 +17,8 @@ target_link_libraries(localization_adapter_node
 ament_target_dependencies(localization_adapter_node
   diagnostic_msgs
   rclcpp
-  rclcpp_lifecycle)
+  rclcpp_lifecycle
+  robodog_localization_interfaces)
 
 install(TARGETS localization_adapter_node
   DESTINATION lib/${PROJECT_NAME})
