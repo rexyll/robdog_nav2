@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.317
+- 文档版本：v0.3.318
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -10,7 +10,7 @@
 - **机载计算预选：NVIDIA Jetson AGX Orin Developer Kit。**
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：现有 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；尚未发现项目自有 description、bringup、localization、perception、Nav2 bringup、command safety 等完整系统包，顶层 launch/config 目前仅有规划说明。下一步先完成用户 VM 的实际 workspace/依赖/分支状态盘点，再运行统一构建与测试基线，随后实现系统骨架和最小闭环。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
-## 本轮进展：构建基线反馈与 description 骨架（2026-11-29 / v0.3.317）
+## 本轮进展：description 构建与 Xacro 解析（2026-11-29 / v0.3.318）
 
 ### 已完成
 
@@ -19,20 +19,22 @@
   - `urdf/robodog_mock.urdf.xacro`：仅定义 `base_link` 的软件集成 fixture。
   - `launch/description.launch.py`：启动 `robot_state_publisher` 并加载 Xacro。
   - `README.md`：明确模型没有真实尺寸、惯量、碰撞几何、关节和传感器外参，不可用于动力学仿真、Nav2 footprint/clearance 推导或真机控制。
-- 新包已提交到 `nav` 分支；当前代码尚未由用户 VM 构建验证，不能标记为 L2。
+- 新包已提交到 `nav` 分支，并在用户 VM（Ubuntu 24.04.5 / ROS 2 Jazzy / x86_64）执行 `colcon build --packages-up-to robodog_description` 成功，退出码 `0`；安装前缀为 `install/robodog_description`。
+- 用户终端输出显示 Xacro 展开步骤到达 `DESCRIPTION PARSE COMPLETE`；后续仍需通过 launch 验证 `robot_state_publisher` 启动和 `robot_description` 参数。
 
 ### 验证边界
 
 - 用户报告的既有五包 workspace 构建成功：暂记为当前 Ubuntu 24.04.5 / ROS 2 Jazzy / x86_64 的 L2 build feedback；由于日志未入库，需补充命令输出和测试结果。
-- 新增 `robodog_description` 当前为 L0（代码已提交，尚未构建/启动验证）。
+- 新增 `robodog_description` 已达到 L2 build / Xacro parse（用户终端反馈，原始日志尚未提交）；launch/runtime 验证尚未完成。
 - 单根 link 模型不发布定位 TF，也不代表 Lite3 真实结构；后续必须基于确切本体 SKU、结构资料和实测安装外参扩展。
 
 ### 下一步
 
-1. 用户同步 `nav` 分支后，单独构建 `robodog_description` 并启动 `description.launch.py`，核验 Xacro 解析、robot_state_publisher 启动和 `robot_description` 参数。
-2. 构建/启动通过后，建立明确隔离的 mock localization/TF fixture；在有明确静止测试假设时才发布 mock `odom -> base_link`，不把 mock Lite3 高协方差 odometry 当作可信定位。
-3. 建立 `robodog_bringup`，组合 description、mock state、diagnostics 和后续 safety monitor；再接入 Nav2 数据链。
-4. 将本次 colcon build/test 的原始日志提交到 `log/`，核验现有五包测试结果。
+1. 启动 `description.launch.py`，核验 `robot_state_publisher` 启动和 `robot_description` 参数。
+2. colcon 全工作区扫描时进入 `kernel-source-audit/.../tools/perf/util/setup.py` 并因未设置 `CC` 触发包识别错误；该目录不是 ROS package。通过本地 `COLCON_IGNORE` 标记排除整个 `kernel-source-audit/`，不修改/删除其中审计材料，也不为此设置全局 `CC`。
+3. 构建/启动通过后，建立明确隔离的 mock localization/TF fixture；在有明确静止测试假设时才发布 mock `odom -> base_link`，不把 mock Lite3 高协方差 odometry 当作可信定位。
+4. 建立 `robodog_bringup`，组合 description、mock state、diagnostics 和后续 safety monitor；再接入 Nav2 数据链。
+5. 将本次 colcon build/test 的原始日志提交到 `log/`，核验现有五包测试结果。
 
 ## 首轮代码资产盘点（2026-11-29 / v0.3.316）
 
