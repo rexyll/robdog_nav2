@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.333
+- 文档版本：v0.3.334
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -64,6 +64,19 @@
 - 下一阶段先建立统一定位输入契约和架构边界，不通过启动设备节点来“制造”运行态证据。设计按局部连续状态（odom→base_link）、全局修正（map→odom）、观测源与质量/时间 Gate 分层；明确唯一 TF authority、禁止 mock 与真实数据混用、禁止相关估计量重复融合。
 - 对每路输入建立矩阵：传感器/数据源、测量物理量、measurement timestamp 与 clock domain、host monotonic receive time、frame/外参、单位、协方差/不确定度、质量状态、更新频率、延迟/乱序、dropout/reconnect、authority、下游消费方、证据等级与待确认项。
 - GNSS 继续保持 fail-closed：trusted leap source allowlist 为空；没有 NavSatFix publisher 和 EKF handoff；没有 F9P 实物/真实 UBX/RTCM 数据；不启动 USB transport、不发布定位输入、不接入 EKF。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；保留 VM 未提交文件和审计目录。
+
+## 统一定位输入契约矩阵初稿（2026-11-29 / v0.3.334）
+
+- 新增 `docs/localization/input_contract_matrix.md`，覆盖 Lite3 base/leg odometry、Lite3 IMU/joint/contact、MID-360 LiDAR/IMU、双目 RGB、ZED-F9P GNSS、host clock evidence 的测量语义、ROS 表达、时间域、frame、协方差/质量、当前证据和未决 Gate。
+- 该矩阵是 Working Draft，不冻结任何未经设备资料/实测确认的 topic 名、更新率、单位、frame、协方差或驱动版本。
+- 源码复核：Lite3 mock publisher 只发布 synthetic Odometry/Imu/空 JointState，协方差置大且 frame 为 mock_*；只读 topic monitor 仅测消息新鲜度，不接厂商 SDK、不发运动命令。telemetry_contract 只验证 envelope metadata/sequence，不解码厂商 payload，不能视为 Lite3 驱动。
+- 源码复核：GNSS 有 raw ingress→receiver time/observation→RTK quality 的首选路径及精确 identity join；尚无 NavSatFix publisher/EKF handoff。UTC/host time/leap-source allowlist 和 antenna extrinsic 仍是关闭状态。
+- 源码复核：现有架构文档明确建议厂商可信 legged odometry 优先；缺失时 Point-LIO+MID-360 内置 IMU 为候选 POC。当前 VM 的 `$HOME/robodog_nav2_ws` 不存在，VM 未安装 Point-LIO，且没有 MID-360 实物/bag/PTP 证据。Point-LIO 仍是候选，不是已部署定位源。
+- 现有 ADR-0001 仍为 Proposed，ADR-0004 仍为 Proposed；本轮不升级为 Accepted。
+- TF ownership 暂定为 global authority 唯一发布 `map→odom`、local estimator 唯一发布 `odom→base_link`、URDF/robot_state_publisher 唯一发布 base_link 到传感器 frame。真实定位切换时必须关闭同 child frame mock TF authority。
+- 不把 `robot_localization` 预设为最终四足状态估计器。先确认各输入统计独立性、测量语义和 covariance；其 EKF/UKF 不替代足端接触/滑移识别、步态与落足规划。Nav2 Jazzy 官方指南说明 robot_localization 可融合 Odometry/Imu/PoseWithCovariance/TwistWithCovariance，navsat_transform 可转换 GNSS；这只是组件能力，不是本项目选型验收。
+- 下一步核对 VM 安装的 `robot_localization` 版本、可执行程序和 navsat_transform 可用性，并审计仓库是否存在实际 EKF 参数/launch 配置；只读，不启动、不创建配置、不发布数据。
 - 仅 `nav` 分支；不创建新分支、不合并 `main`；保留 VM 未提交文件和审计目录。
 
 ### 仓库已有 GNSS 资产：能力与边界
