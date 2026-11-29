@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.347
+- 文档版本：v0.3.348
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -2552,3 +2552,13 @@
 - 下一次验证必须确保 build 成功后才运行 CTest；建议先删除独立 /tmp build 目录，避免任何旧可执行文件残留造成误判。该目录是本工程专用临时构建目录，不涉及仓库工作区：
   `rm -rf /tmp/robodog_localization_core_build`，随后重新 cmake configure/build，确认 build exit code 为 0，再运行 CTest 与 100 次重复。
 - 仅 `nav` 分支；不创建新分支、不合并 `main`；不触碰用户 VM 工作区中的未提交审计资料。
+
+
+## Readback/并发回归 VM 验证通过；context/PSD 独立测试扩展（2026-11-29 / v0.3.348）
+
+- 用户 VM 已拉取修复提交 `1788e2b`（本次 fast-forward 到 `c04c3c3`），删除独立临时构建目录后重新执行 CMake 配置与完整编译；测试可执行文件存在，CTest 首轮 `reset_coordinator_tests` 1/1 passed。随后用户执行重复测试，输出连续全部通过。由此 readback state/covariance/epoch mismatch 和 8 线程 reset 竞争测试获得有效 VM 编译/运行证据；此前旧二进制运行的结果不计入本次证据。
+- 新增 context 生命周期 sentinel 回归：FakeBackend 记录 state→covariance→context→readback 顺序，并检查 IMU processor generation、timestamp cursor、initialization window、scan queue、map generation 均在 readback 前清零；新增 context 部分清理失败注入，要求 coordinator 进入 FAULTED、输出关闭，且不继续 readback。该测试只验证 fake seam 合约，不证明真实 Point-LIO context 已清理。
+- 新增独立 covariance PSD oracle 测试：测试侧实现 Jacobi 对称特征值算法，与生产 LDLᵀ 检查独立；使用固定 seed 对 24/30 DOF 的多组 Gram 矩阵 (A^T A) 做 PSD 接受验证，并覆盖 zero/rank-one 半正定边界及正对角但含负特征值的已知不定矩阵拒绝。新增 CTest target `covariance_psd_oracle_tests`。
+- 新增文件/修改：`test/test_covariance_psd.cpp`、`test/test_reset_coordinator.cpp`、`CMakeLists.txt`。提交链：context sentinel `16559f0`；PSD oracle `0b4232d`；换行修复 `e682f24`、`4f0b73b`；CTest 注册 `cc0b973`。以上新增测试尚未由用户 VM 拉取、编译或执行，状态为 **代码已提交，VM 验证待执行**。
+- 下一步用户 VM 必须清空独立 /tmp build 目录后重新配置/编译，确认两个 CTest target 均为本次新构建，再运行 CTest 和重复测试。若 Jacobi oracle 与生产 LDLᵀ 出现分歧，先定位算法/数值容差原因，不放宽断言。
+- 纯逻辑 Gate 通过后，才进入 ROS 2/Point-LIO adapter 设计与实现；当前仍未接入 ROS、Point-LIO、robot_localization 或真机，未发布 Odometry/TF/运动指令。仅 `nav` 分支；不创建分支、不合并 `main`；固定 Point-LIO pin 不变；不触碰 VM 未提交资产。
