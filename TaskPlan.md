@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.315
+- 文档版本：v0.3.316
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -9,7 +9,38 @@
 - **传感器预选：Livox MID-360；2 × e-con Systems See3CAM_50CUG_CXXCC_BX_H01R1（Color，无镜头）；ArduSimple simpleRTK2B Budget / u-blox ZED-F9P。**
 - **机载计算预选：NVIDIA Jetson AGX Orin Developer Kit。**
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
-- 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、实现和验证**；既有内核研究作为有边界的风险证据保留，不再独立扩张或阻塞导航实现。后续按“系统骨架与最小闭环 → 核心模块实现 → VM 集成/仿真/回放验证 → 目标硬件适配 → 真机安全验证”推进。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
+- 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：现有 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；尚未发现项目自有 description、bringup、localization、perception、Nav2 bringup、command safety 等完整系统包，顶层 launch/config 目前仅有规划说明。下一步先完成用户 VM 的实际 workspace/依赖/分支状态盘点，再运行统一构建与测试基线，随后实现系统骨架和最小闭环。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
+## 首轮代码资产盘点（2026-11-29 / v0.3.316）
+
+### 已确认的仓库事实（GitHub `nav` 分支）
+
+- 根目录没有 ROS 2 `package.xml`；ROS 2 源码包位于 `src/`，可由 colcon 从仓库根目录发现。根目录当前没有项目自有 robot description / URDF/Xacro 目录。
+- 当前 `src/` 中确认 5 个 ROS 2 包：
+  - `robodog_gnss_interfaces`：GNSS/接收机时间/观测/质量等自定义消息接口。
+  - `robodog_gnss_quality`：GNSS UBX epoch、质量门控、时间映射和 ROS adapter 核心及单元测试。
+  - `robodog_gnss_time`：GNSS receiver-time、observation、RTK quality、host time sync 等 ROS runtime；其中存在 Linux/PTP 证据采集工具代码，但不再作为导航主线扩展。
+  - `robodog_gnss_transport`：libusb GNSS USB ingress ROS 2 节点及 C++ 测试。
+  - `robodog_lite3_bridge`：仅有隔离命名空间的 synthetic state publisher、只读 telemetry/topic freshness contract monitor；不连接真实厂商 SDK/DRDDS/UDP，不发布运动命令。
+- `launch/README.md` 与 `config/README.md` 目前只是规划说明，未发现顶层可组合导航 launch 或可运行 Nav2 参数配置。
+- 当前未发现项目自有 `robodog_description`、`robodog_bringup`、`robodog_localization`、`robodog_stereo_perception`、`robodog_obstacle_perception`、`robodog_nav2_bringup`、`robodog_cmd_adapter` 或独立 safety supervisor 包。
+- 已有 Point-LIO Jazzy POC 构建/数据集回放脚本与大量传感器时间审计工具；这些是专项工具和 POC 基础，不等同于集成到机器狗导航运行时。
+- `ros2-package-ci.yml` 当前只选择 `robodog_lite3_bridge`；GNSS runtime、transport、interfaces/quality 等另有分立 workflow。已见最近的 Lite3 package CI 与 GNSS runtime CI 于 2026-11-27 成功，但它们不构成整个 workspace 的统一构建/集成验收。
+
+### 当前判断
+
+- 已有代码基础主要集中在 GNSS 数据链与 GNSS 时间/质量处理，Lite3 侧目前是安全隔离的 mock/只读契约层；导航核心系统骨架尚未形成。
+- 当前最大的工程缺口不是继续补充源码审计，而是统一 workspace 构建基线、机器人状态/TF 基础、可组合 bringup、障碍物输入、Nav2 数据链和命令安全门控。
+- 在真实 Lite3 运动学/URDF/厂商接口未确认前，第一轮 mock 只用于验证 ROS 消息、TF/launch、Nav2 数据流和 fail-safe 软件行为；不得声称模拟真实四足运动。
+
+### 下一步执行 Gate
+
+1. 用户在当前 VM 执行只读环境盘点，记录 OS/架构/ROS_DISTRO、当前分支/commit/工作区改动、colcon 发现的包，以及 Nav2、robot_localization、robot_state_publisher、xacro、Gazebo/SIM 相关 ROS 包是否已安装。
+2. 对当前 `src/` 下全部 5 个包做统一 colcon build/test 基线；先记录缺失依赖和失败，不直接修改系统环境或安装软件。
+3. 根据实际 VM 已有仿真能力，确定 mock robot state + TF + sensor source 的最小 bringup 方案；若缺少仿真器，先做软件接口/数据流闭环，不把缺少 Gazebo 当作阻塞。
+4. 实现顺序优先为 `robodog_description`（明确标记为非真机模型）与 `robodog_bringup`，随后是独立命令安全门控/状态监测，再接入 Nav2 最小闭环；真实运动输出保持禁用。
+
+本盘点仅基于 GitHub `nav` 分支源码树；用户 VM 的 checkout、未提交修改、安装依赖和运行状态尚未核验。
+
 ## 总体执行策略调整：从专项审计转入导航系统实现（2026-11-29 / v0.3.315）
 
 ### 1. 总体目标与执行原则
