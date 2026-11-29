@@ -93,7 +93,7 @@ bool ResetCoordinator::validate_candidate(const ResetCandidate & c)
     return c.covariance_provenance == CovarianceProvenance::SyntheticTestFixture;
   }
   return c.covariance_provenance == CovarianceProvenance::ApprovedProfile &&
-         c.static_calibration_valid && c.new_epoch_initialization_valid;
+         c.static_calibration_valid && c.initialization_policy_valid;
 }
 
 bool ResetCoordinator::reset(const ResetCandidate & candidate)
