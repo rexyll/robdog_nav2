@@ -1,6 +1,31 @@
+## 本轮 bringup runtime 验证与重复节点待诊断（2026-11-29 / v0.3.321）
+
+### 已验证（用户 VM，Ubuntu 24.04.5 / ROS 2 Jazzy / x86_64）
+
+- 用户同步 `nav` 分支至 `1cfa69f` 后，执行 `colcon build --packages-up-to robodog_bringup`，`robodog_description`、`robodog_lite3_bridge`、`robodog_bringup` 三个包全部完成，退出码 0；此前 `setuptools tests_require` warning 未再出现。
+- `ros2 launch robodog_bringup mock_bringup.launch.py` 成功启动 `robot_state_publisher`、`lite3_state_mock`、`lite3_topic_contract_monitor`；日志确认 mock publisher 为 synthetic neutral state，monitor 只读且不创建 `cmd_vel` publisher。
+- 运行时检查发现三个预期 mock topics：`/mock/lite3/leg_odom2`、`/mock/lite3/imu/data`、`/mock/lite3/joint_states`，以及 `/diagnostics/robodog_lite3`。
+- 三个状态流诊断均为 `fresh`，样本 `age_sec=0.099`，配置 freshness timeout 为 1.0 秒。
+- Odometry frame 为 `mock_odom` / `mock_base_link`，pose/twist covariance 为 1e6；IMU frame 为 `mock_imu_link`，orientation covariance 首项为 -1（方向估计不可用）；JointState 的 name/position/velocity/effort 均为空。这些是当前 synthetic fixture 的显式特征，不是可用于 Nav2/真实机器人定位的输入。
+- `ros2 node info` 显示 mock state publisher 只发布三个 mock 状态 topic；contract monitor 只订阅它们并发布 diagnostics。Topic inventory 未发现 `cmd_vel`、`command`、`motion`、`sport` 等运动命令 topic。
+- 用户上传的运行时检查记录：`log/mock_bringup_runtime_check_20261129.txt`。
+
+### 未通过/待诊断项
+
+- `ros2 node list` 报告存在同名节点，并列出两条 `/robot_state_publisher`，而本次 bringup launch 源码只 Include 一次 description launch，description launch 也只声明一个该节点。
+- 目前不能判断重复节点来自先前独立启动的 description launch 残留进程、另一 ROS_DOMAIN_ID/进程实例，还是 ROS graph/daemon 状态；不得直接杀进程或改 launch 规避。
+- 下一步在 bringup 保持运行时收集 `pgrep -af robot_state_publisher`、`ROS_DOMAIN_ID`、`RMW_IMPLEMENTATION`、`ros2 topic info /tf --verbose`、`ros2 topic info /tf_static --verbose` 和再次 `ros2 node list`，据此定位两个节点实例及 TF publisher GID。
+- TF authority、TF 连通性和 frame contract 尚未验证；不得将本轮 mock topic freshness 通过等同于定位/导航链路通过。
+
+### 当前状态与下一步
+
+- `robodog_bringup`：L2 build + launch + mock topic/diagnostics + read-only command isolation 验证通过；ROS graph 节点唯一性 Gate 待诊断。
+- 下一步先消除/解释重复 `robot_state_publisher`，再实现独立的 mock TF/localization fixture；明确 `map`、`odom`、`base_link` 唯一发布者、frame 与时间语义、静止测试假设及失效行为。不要把当前 `mock_odom` 或空 JointState 接入 Nav2。
+- 真实运动输出继续保持禁用；本轮结果只适用于当前 x86_64 VM，不外推到目标 ARM64 平台或真机。
+
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.320
+- 文档版本：v0.3.321
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
