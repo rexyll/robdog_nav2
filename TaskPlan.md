@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.342
+- 文档版本：v0.3.343
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -2489,3 +2489,17 @@
 - Avia YAML 与 parameters.cpp 默认噪声参数差异显著；没有 MID-360 covariance profile。必须建立实际参数快照、单位/统计解释、Allan variance/静止数据/点云残差和 NEES/NIS/Monte Carlo 一致性验证。
 - 本轮只做固定上游源码静态审计与文档记录，未改上游算法代码、未构建、未运行节点、未触碰 VM/硬件。仅 nav 分支，不创建新分支、不合并 main。
 - 下一步：先设计并实现 reset atomicity 修复测试（只在本项目受控 adapter/fork 评估，不直接改第三方固定 pin）；再完成 SO(3) covariance reset Jacobian 推导和测试；再增加 covariance health checks；最后才允许噪声标定与 adapter 原型。
+
+
+## Point-LIO Reset atomicity contract 与测试设计（2026-11-29 / v0.3.343）
+
+- 已只读盘点 nav 分支 tree：当前没有 Point-LIO estimator adapter、ESEKF 类型封装或 localization reset implementation；因此没有可直接修复/集成测试的本项目目标代码。固定 Point-LIO upstream pin 保持不变，不直接修改第三方源码。
+- 测试基础已确认：navigation/ubx_rtcm_stream 是独立 C++17/CMake/CTest 工程，现有测试覆盖 fake transport、生命周期状态机、并发竞争和故障边界；robodog_gnss_transport 使用 ament_cmake_gtest；GNSS quality/time 包有 pytest 测试目录。以上只作为测试组织方式参考，不把定位逻辑塞入 GNSS transport。
+- 已在 docs/implementation/point_lio_jazzy_poc_baseline.md 新增 §13，定义 estimator epoch reset contract、reset barrier、完整 x/P 与 ancillary context 重置范围、TRACKING/RESETTING/WAITING_FOR_INITIALIZATION/FAULTED 状态机、失败 fail-closed 语义及 RST-01..RST-12 测试矩阵。
+- Reset 必须同时覆盖 input 24DOF/24×24 与 output 30DOF/30×30 两套状态模型；状态、协方差、IMU processor、input_in/时间游标、初始化窗口、scan/点云队列、map 状态、输出 generation 必须属于同一新 epoch。模式切换时非活动 filter 不得静默复用旧状态。
+- 关键并发结论：change_x() 与 change_P() 两次 API 调用本身不能未经证明就声称是底层原子事务。项目 adapter 必须在统一 barrier/生命周期锁下关闭输入和输出，完成完整状态/P/context 提交与 readback；任一步失败进入 FAULTED，保持输出关闭，不回滚到未经证明一致的旧状态。
+- 测试矩阵覆盖非零哨兵 x/P、x/P 不一致检测、每个提交步骤故障注入、并发/旧 generation 队列、重复 reset、首帧初始化、use_imu_as_input 模式切换、时间/缓存/map 清理、NaN/Inf/非对称/非 PSD prior、FAULTED recovery，以及 input/output 双模式回归。
+- 本轮只完成静态盘点与文档设计：没有新增测试代码，没有执行 build/CTest/pytest，没有启动 ROS/传感器/运动控制，没有修改固定 Point-LIO 源码。Reset 修复与测试 Gate 仍为 **未实现 / 未运行**。
+- 下一步：冻结 input/output 两种模式的 fresh-state policy（区分默认状态、可信静态标定重载、必须重新初始化的估计量）；随后定义纯 C++17 reset coordinator 与 fake filter/context seams，实施 RST-01..RST-12 故障注入测试。先完成该 Gate，再做 SO(3) covariance tangent reset Jacobian；最后才做 covariance health checks、噪声一致性和 adapter prototype。
+- 仅 nav 分支；不创建新分支、不合并 main；不触碰用户 VM 工作区，不执行安装/clone/build/ROS 节点或任何运动命令。
+
