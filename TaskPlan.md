@@ -2487,7 +2487,7 @@
 - 测试已覆盖 24/30 DOF happy path、输出门控、过期 generation、提交阶段故障注入、重复 reset、初始化 Gate 失败、模式切换、维度/NaN/非对称/负方差/缺少 covariance provenance、FAULTED 禁止重试。
 - **重要边界：本轮只写入 GitHub，未在本地/VM 编译或运行 CTest；不能声称代码已通过编译或测试。** FakeBackend 的 readback 目前只提供成功/失败 seam，尚未验证逐字段/逐元素真实回读；RST-05 并发队列竞争、RST-06 多线程并发调用、RST-09 对真实 IMU/scan/map context 的逐项清空、RST-12 等完整覆盖仍需后续补齐。
 - covariance PSD 检查目前是无外部线代依赖的保守 LDLᵀ 实现，采用固定数值容差且不做 pivoting；后续必须用独立参考实现/随机矩阵测试核验，必要时引入经过审查的数值库。它不是生产 covariance 质量模型，也没有量纲/量级 Gate。
-- 当前 candidate 的标定/初始化资格由显式布尔门控表示，尚未引入逐字段 provenance、设备身份和 calibration hash 结构；生产模式仅允许 ApprovedProfile + 两个 Gate 为 true，但这些标志目前由调用者负责提供，不能视为真实标定验证。
+- 当前 candidate 的标定/初始化策略资格由显式布尔门控表示，尚未引入逐字段 provenance、设备身份和 calibration hash 结构；生产模式仅允许 ApprovedProfile + static_calibration_valid + initialization_policy_valid 为 true。后者只表示初始化策略/配置已就绪，不表示新 epoch 样本已经初始化；实际样本质量必须在 WAITING_FOR_INITIALIZATION 阶段通过 complete_initialization Gate。上述标志目前由调用者负责提供，不能视为真实标定验证。
 - Backend 回调在 coordinator mutex 保护期间执行；backend 实现不得重入同一 coordinator。后续可评估 barrier/executor 设计以减少锁持有时间并补充并发测试。
 - 未接入 ROS 2、Point-LIO、robot_localization、传感器 SDK、Gazebo 或 Lite3；未启动节点、未发布 Odometry/TF/运动指令；未修改用户 VM。
 - 下一步先补齐纯逻辑测试：独立 PSD oracle 与边界矩阵、readback mismatch、逐阶段故障/上下文哨兵、并发 reset 与 generation fencing；再在用户 VM 执行 standalone CMake/CTest 验证，确认后才进入 ROS adapter。
