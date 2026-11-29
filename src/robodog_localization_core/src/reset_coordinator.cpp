@@ -280,7 +280,8 @@ InitializationGateResult ResetCoordinator::complete_initialization(
   last_initialization_evidence_window_sequence_ = evidence.evidence_window_sequence;
   const auto result = evaluate_initialization_quality(mode_, epoch, policy, evidence);
   if (!result.accepted) {
-    if (result.code == InitializationGateCode::CalibrationMismatch ||
+    if (result.code == InitializationGateCode::SensorIdentityMismatch ||
+      result.code == InitializationGateCode::CalibrationMismatch ||
       result.code == InitializationGateCode::CovarianceUnhealthy ||
       result.code == InitializationGateCode::ReadbackMismatch)
     {
