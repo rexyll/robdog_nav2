@@ -99,7 +99,12 @@ bool ResetCoordinator::validate_candidate(const ResetCandidate & c)
 bool ResetCoordinator::reset(const ResetCandidate & candidate)
 {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (phase_ == ResetPhase::Resetting || phase_ == ResetPhase::Faulted) {
+  // A reset cannot supersede an epoch that is still waiting for its first
+  // accepted measurements. The caller must either complete initialization or
+  // reconstruct the coordinator after a fault; do not mutate the pending epoch.
+  if (phase_ == ResetPhase::Resetting ||
+      phase_ == ResetPhase::WaitingForInitialization ||
+      phase_ == ResetPhase::Faulted) {
     return false;
   }
   output_enabled_ = false;
