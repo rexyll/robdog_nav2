@@ -331,3 +331,52 @@ Driver2 `lddc.cpp` 通过 `create_publisher(topic, queue_size)` 使用 ROS 2 默
 - [ ] 为 Point-LIO ROS2 输出定义经验证的 pose/twist/covariance 来源/映射；未解决前不接 robot_localization。
 - [ ] 设计 `camera_init/body` 到项目 `odom/base_link` 的 frame adapter 和唯一 TF owner。
 - [ ] 用真实 ROS graph/bag 验证发布 QoS、消息频率、stamp、frame、covariance 和数据年龄。
+
+
+## 11. ESEKF 状态语义、SO(3) 误差与 Odometry 协方差映射审计（固定 upstream 97b0042e397ec71c327966abebff9b4b7e2c154a）
+
+### 11.1 两种状态模型及其索引
+
+固定 include/common_lib.h 定义两种 MTK manifold：
+
+- state_input 字段顺序：pos、rot、offset_R_L_I、offset_T_L_I、vel、bg、ba、gravity；误差状态 DOF=24。
+- state_output 字段顺序：pos、rot、offset_R_L_I、offset_T_L_I、vel、omg、acc、gravity、bg、ba；误差状态 DOF=30。
+- src/Estimator.cpp 中 kf_input/kf_output 分别使用 24×24、30×30 covariance。parameters.cpp 默认 use_imu_as_input=false，但运行参数可覆盖；适配器必须读取并记录实际模式。
+- 对应 3 维切片索引：
+  - input：pos 0、rot 3、LiDAR→IMU rotation 6、LiDAR→IMU translation 9、vel 12、gyro bias 15、accel bias 18、gravity 21。
+  - output：pos 0、rot 3、LiDAR→IMU rotation 6、LiDAR→IMU translation 9、vel 12、omg 15、acc 18、gravity 21、gyro bias 24、accel bias 27。
+- 上述索引是该固定提交的 MTK 字段声明顺序推导结果，不是跨版本 ABI。升级 IKFoM/Point-LIO 后必须重新审计。
+
+### 11.2 SO(3) 局部误差与速度参考系
+
+- 固定 MTK SO3::boxplus() 实现为 R <- R * Exp(delta_theta)；boxminus() 为 Log(R_other^T * R)。因此姿态误差是右乘局部扰动，delta_theta 在当前 IMU/body 局部坐标表达，不是 ROS fixed-axis 旋转分量。
+- Estimator.cpp::get_f_input/get_f_output 的位置导数为 pos_dot = vel；get_f_output 的旋转导数对应 omg 的右乘局部增量，平动加速度为 R * acc + gravity。故 vel 是 camera_init/世界参考系表达的平动速度；output 模式 omg 是 IMU/body 参考系角速度状态，acc 是 IMU/body 参考系加速度状态。
+- h_model_IMU_output 使用 measured_gyro - omg - bg 和 measured_acc - acc - ba 构造 IMU 残差，支持上述 omg/acc 的传感器/body 语义；但实际 IMU 轴向、单位、frame、时间戳和校准仍需 MID-360 数据及设备证据确认。
+- state_input 没有独立 omg 状态；角速度只能由当时 IMU gyro 与 bg 推得。其当前角速度不确定度还涉及 gyro 测量噪声、bias covariance 与相关项，不能只从 24×24 状态 covariance 直接切片得到。
+
+### 11.3 Point-LIO 的 body 原点实际是 IMU 原点
+
+- laserMapping.cpp::pointBodyToWorld 的几何链为 p_W = R_WI * (R_IL * p_L + t_IL) + p_WI；外参先把 LiDAR 点变换到 IMU frame，再由 rot 和 pos 变换到 camera_init。
+- set_posestamp() 直接发布状态 pos/rot；publish_odometry() 设置 header.frame_id=camera_init、child_frame_id=body，并广播同一 camera_init→body TF。因此该固定实现中的 body 位姿参考点与姿态是 IMU 参考系，不应默认等同机器狗机械基座 base_link。
+- 要输出 base_link，必须有经测量/标定验证的静态刚体变换 T^I_B（base 在 IMU 中的姿态/位置）。只改 child_frame_id 字符串不构成坐标变换。
+
+### 11.4 Pose covariance 的可推导映射（仅状态 P 已正确实现且有效时）
+
+- 对 IMU pose，ESEKF 局部误差向量前 6 维是 [delta_p_WI, delta_theta_I]。先提取完整 6×6 子块（含 position/rotation cross-covariance），再用 J_pose = diag(I_3, R_WI) 映射到 ROS fixed-axis 表示：P_pose_ROS = J_pose * P_[p,theta] * J_pose^T。不得只复制对角块或丢弃交叉协方差。
+- ROS REP-103 的 PoseWithCovariance 旋转参数采用 fixed-axis X/Y/Z 表示；Point-LIO 的右乘 SO(3) 局部误差不能不经坐标变换就直接写入 ROS covariance。
+- 对 base_link，令 r_IB 为 IMU 原点到 base_link 原点、在 IMU frame 表达，R_IB 为 base_link 到 IMU 的旋转，则 p_WB = p_WI + R_WI*r_IB、R_WB=R_WI*R_IB。对应局部误差到 ROS pose 的一阶 Jacobian 为 J_base_pose = [[I, -R_WI*[r_IB]_x], [0, R_WI]]；必须以完整的 [p,theta] 协方差计算 J P J^T。外参不确定度若不可忽略，还须纳入扩展状态/独立 calibration covariance 及 cross terms。
+
+### 11.5 Twist 及其 covariance 映射
+
+- ROS nav_msgs/Odometry 规定 twist 在 child_frame_id 表达。Point-LIO 的 vel 是世界系速度，不能原样放进 twist.linear。当 child=body=IMU 时，v_I=R_WI^T*vel_WI；output 模式 omega_I=omg。
+- 对 base_link，令 r_IB 如上，则 v_B = R_IB^T * (R_WI^T*vel_WI + omg_I × r_IB)，omega_B=R_IB^T*omg_I。该式包含 IMU 原点到 base 原点的刚体速度项；不能仅旋转线速度而忽略 omega × r。
+- output 模式可用完整 30×30 P 和 twist 对状态的 Jacobian 传播 6×6 covariance；至少要保留姿态、世界速度、角速度三者之间的 cross-covariance。对 base_link 的 Jacobian 还要包含 R_IB 和 lever arm 项。
+- input 模式缺少独立 omg 状态；在 gyro measurement covariance、bias 与测量的相关性/时间同步没有被完整建模前，不能宣称已得到可信 angular twist covariance。
+- 以上是从固定状态定义导出的数学适配路径，不代表现有 ROS2 patch 已实现它，也不代表 covariance 经数据集/真机校准验证。ROS2 Odometry 当前发布路径仍未写 twist 与 covariance；默认零值不代表零不确定度。
+
+### 11.6 适配器准入结论与 Gate
+
+- 数学上可设计，但当前不能直接把 Point-LIO Odometry 作为完整 Nav2/robot_localization 输入。
+- 进入实现前必须冻结：实际 use_imu_as_input 模式；固定 upstream/Intel patch SHA；IMU/LiDAR 轴向和单位；IMU 与 LiDAR 时间对齐；外参 T^I_L；IMU→Lite3 base_link 实测刚体变换；协方差状态索引自动化断言；ROS fixed-axis covariance 变换单测；twist child-frame 和 lever-arm 单测；TF 单一 authority。
+- 默认 output 模式可优先做 pose/twist/covariance adapter 原型，但必须先验证 P 的初始化、传播、更新、重置和有效性；不允许用常数、零值或经验小数填补缺失 covariance。
+- 未通过上述 Gate 前，维持现有 fail-closed：不发布可被下游误认为完整可靠的 base_link odometry，不接 EKF/Nav2，不发布运动指令，不启动真实 MID-360 或 Lite3 控制接口。
