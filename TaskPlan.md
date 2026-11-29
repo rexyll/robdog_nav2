@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.352
+- 文档版本：v0.3.353
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,18 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## ROS 2 定位适配器 Lifecycle/Diagnostics 用户 Jazzy VM 验证通过（2026-11-29 / v0.3.353）
+
+- 用户在保持 launch 进程运行的第二个终端，source Jazzy 与 `/tmp/robodog_nav2_build/install/setup.bash` 后执行生命周期验证。初始状态为 `unconfigured [1]`；configure 与 activate 均返回 `Transitioning successful`。
+- 收到 `/diagnostics/robodog_localization` 的 DiagnosticArray：status level 为 `\x01`（WARN），name 为 `robodog_localization_ros/backend`，message 为 `backend_not_connected; estimator_output_disabled`，hardware_id 为 `not_connected`。
+- 字段实测值：`backend_connected=false`、`reset_backend_available=false`、`estimator_output_enabled=false`、`odometry_published=false`、`tf_published=false`、`motion_commands_published=false`、`core_linked=true`、`integration_stage=lifecycle_diagnostics_shell`。符合无真实 backend 时保持 fail-closed 的预期。
+- `ros2 node info` 显示 diagnostics publisher，以及 ROS 2 基础设施 publisher `/parameter_events`、`/robodog_localization_adapter/transition_event`、`/rosout`；没有 Odometry、TF 或运动命令 publisher。参数事件、生命周期转换事件和日志 publisher 不属于定位输出。
+- deactivate 与 cleanup 均返回 `Transitioning successful`。结合此前本地 Jazzy VM colcon 两包构建、install setup source、package discovery 和 launch 启动成功，**定位适配器 diagnostics shell 的第一阶段用户 VM 验证通过**。
+- 用户粘贴的 DIAGNOSTICS 段命令文本显示为 `ros2 lifecycle set ... cleanupate`，与其后 DiagnosticArray 输出不一致，疑似复制/粘贴文本错位；以实际收到的消息内容作为诊断发布证据，但不把该命令行文本视为可靠命令记录。
+- 验证范围仅限 ROS 2 lifecycle shell 和 diagnostics，不代表 ROS reset service/action contract、epoch/generation barrier、真实 backend、Point-LIO reset/readback、传感器融合、Odometry/TF、ARM64 或真机验证已完成。
+- 下一阶段进入 ROS reset contract 与 epoch/generation 控制面设计和实现：先定义消息/服务契约、状态机与拒绝条件，再加入 executor/barrier、输入输出 gate、backend injection seam 和故障测试；生产估计器输出继续关闭。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`；不修改固定 Point-LIO upstream pin；不触碰 VM 仓库内未提交文件及 kernel audit 资产。
 
 ## ROS 2 定位适配器在用户 Jazzy VM 构建与 launch 启动通过（2026-11-29 / v0.3.352）
 
