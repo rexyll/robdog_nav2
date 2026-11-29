@@ -364,6 +364,30 @@ int main()
       "typed quality gate rejects incomplete policy");
   }
 
+  // Evidence windows are consumed once, including a rejected not-yet-ready window.
+  {
+    FakeBackend backend;
+    ResetCoordinator coordinator(backend);
+    check(coordinator.reset(candidate()), "replay guard reset");
+    const auto epoch = coordinator.snapshot().epoch;
+    auto first_window = quality_evidence(epoch, EstimatorMode::Output30);
+    first_window.estimator_converged = false;
+    check(!coordinator.complete_initialization(
+      epoch, quality_policy(EstimatorMode::Output30), first_window).accepted,
+      "replay guard rejects not-yet-converged first window");
+    auto replay_with_modified_metrics = first_window;
+    replay_with_modified_metrics.estimator_converged = true;
+    check(coordinator.complete_initialization(
+      epoch, quality_policy(EstimatorMode::Output30),
+      replay_with_modified_metrics).code == InitializationGateCode::InvalidEvidence,
+      "replay guard rejects reuse of consumed evidence window");
+    auto fresh_window = quality_evidence(epoch, EstimatorMode::Output30);
+    fresh_window.evidence_window_id = "synthetic-window-002";
+    check(coordinator.complete_initialization(
+      epoch, quality_policy(EstimatorMode::Output30), fresh_window).accepted,
+      "replay guard accepts a fresh evidence window");
+  }
+
   // RST-07: failed initialization gate cannot enable output.
   {
     FakeBackend backend; ResetCoordinator coordinator(backend);
