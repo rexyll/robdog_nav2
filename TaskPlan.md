@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.343
+- 文档版本：v0.3.344
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -2477,6 +2477,19 @@
 - 当前只完成数学推导和静态审计，尚未实现/测试 adapter；仍不发布完整可信 base_link odometry，不接 EKF/Nav2，不启动设备或运动控制。
 - 本轮只读固定 upstream 源码与 ROS 消息/REP 语义；未构建、未运行节点、未改动 VM。仅 nav 分支，不创建新分支、不合并 main。
 
+
+## Estimator epoch fresh-state policy 冻结（2026-11-29 / v0.3.344）
+
+- 已冻结项目受控 adapter 的 estimator epoch fresh-state policy，文档：docs/localization/estimator_epoch_fresh_state_policy.md。
+- 将 reset 字段来源划分为 validated static calibration/configuration、new-epoch measurement initialization、synthetic test fixture 三类；未知来源一律为 UNINITIALIZED。
+- 两种模式分别定义：input 24DOF 不含 omg/acc，角速度只能来自新 epoch 的时序对齐 gyro 与 bg；output 30DOF 的 omg/acc 必须来自通过轴向/单位/时间/设备身份检查的新 epoch IMU 初始化。
+- position 仅作为新 local camera_init 原点；orientation 从新 epoch 初始化，重力只能约束 roll/pitch，可信 yaw 需要独立 heading 来源；LiDAR→IMU 外参仅允许加载设备匹配且有 hash 的已验证标定。
+- velocity 零值仅为 nominal seed，不构成有效速度或发布许可；gravity/bg/ba 估计不跨 epoch 继承。IMU processor、clock mapping、时间游标、队列、scan/map、初始化窗口全部重建。
+- 非活动 filter 标记 INVALID_FOR_USE；任何模式切换均要求完整重新初始化，禁止复用缓存 x/P。
+- 上游硬编码 covariance prior 不作为生产标定。生产激活必须有设备适用、单位/统计含义/来源和验证证据齐全的版本化 prior；缺失时只允许 test-only / non-publishing 实验。
+- 本轮只冻结设计政策，未新增 C++ 实现或测试，未构建/运行 ROS、未连接传感器/运动控制。RST-01..RST-12 仍未实现/未运行。
+- 下一步：实现 ROS-independent C++17 reset coordinator 与 filter/context injection seams，增加 generation fencing、readback 和故障注入，先完成 fake-seam RST-01..RST-12；固定 Point-LIO pin 仍不修改。
+- 仅 nav 分支；不创建新分支、不合并 main；不触碰用户 VM 工作区。
 
 ## Point-LIO ESEKF covariance 生命周期与 reset 一致性审计（2026-11-29 / v0.3.342）
 
