@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.362
+- 文档版本：v0.3.363
 - 更新日期：2026-11-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,18 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## ResetCoordinator ROS adapter 故障矩阵 VM 验证通过与成功路径 readback 正向断言（2026-11-29 / v0.3.363）
+
+- 用户 VM 在 Ubuntu 24.04 / ROS 2 Jazzy 对提交 1991dfc 执行独立路径 /tmp/robodog_nav2_reset_matrix_20261129 的全新 colcon build，robodog_localization_core、robodog_localization_interfaces、robodog_localization_ros 三个包全部构建成功。
+- robodog_localization_ros CTest 4/4 passed；colcon test-result 汇总 8 tests、0 errors、0 failures、0 skipped。四个 launch tests 均实际执行各自主测试（Ran 1 test / OK），包括新增 reset failure matrix。
+- failure matrix 一次启动五个隔离 fake backend 节点，验证 state/covariance/context/readback backend failure/readback mismatch 五种场景；完整日志确认主测试 Ran 1 test / OK，四阶段调用轨迹按失败阶段停止，五种部分失败均保持 epoch=0、FAULTED、output_enabled=false。此结论仅适用于 test-only FakeBackend。
+- 用户工作区 git status 显示 .gitignore 已修改，以及 kernel-source-audit/linux-hwe-7.0-44 下多个未跟踪源码/patch/log 资产和仓库 log/ 文件；这些均为用户本地资产，不得清理、覆盖或纳入本专项提交。旧构建目录 /tmp/robodog_nav2_reset_coordinator_20261129 也保留。
+- 新增成功路径正向断言：在 test_localization_adapter_fake_backend.launch.py 订阅 diagnostics，要求成功 reset 后 operation trace 精确为 state,covariance,context,readback 且 test_readback_matches=true；并继续断言 reset 成功后停留 WAITING_FOR_INITIALIZATION、output gate 关闭。代码提交 f9722c1（仅 nav）。
+- **新成功路径断言尚未在 CI 或用户 VM 构建/运行，状态为代码已提交、验证待执行。** 下一次在全新独立 /tmp 路径执行 colcon build/test；确认正常 fake backend 测试实际 Ran 1 test / OK，并且四阶段轨迹/readback 正向断言通过。不要覆盖本次已验证的 /tmp/robodog_nav2_reset_matrix_20261129。
+- 若正向断言通过，下一步设计并实现受控 initialization quality-gate 输入契约：质量门必须绑定当前 epoch，区分数据就绪、时间同步、IMU/LiDAR 初始化质量、协方差健康和静态标定资格；不得由 ROS client 提交任意布尔值直接开放 TRACKING。当前不增加生产输出开放入口。
+- 当前无真实 Point-LIO ResetBackend、MID-360 设备标定/传感器队列清理/readback、Odometry/TF/Nav2 输出；fake backend 的正向 readback 只证明测试替身契约，不代表真实估计器。
+- 仅 nav 分支；不创建新分支、不合并 main；固定 Point-LIO upstream pin 不变；不触碰 VM 未提交审计资料、Linux kernel audit 资产和现有构建目录。
 
 ## ROS Reset adapter 故障阶段矩阵与 operation trace（2026-11-29 / v0.3.362）
 
