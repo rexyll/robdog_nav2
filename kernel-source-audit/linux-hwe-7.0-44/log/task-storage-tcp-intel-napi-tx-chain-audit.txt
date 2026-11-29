@@ -1,0 +1,977 @@
+
+===== i40e/i40e_txrx.c:967 =====
+ * LAN VSI has netdev and netdev has TX queues. This function is to check
+ * each of those TX queues if they are hung, trigger recovery by issuing
+ * SW interrupt.
+ **/
+void i40e_detect_recover_hung(struct i40e_pf *pf)
+{
+	struct i40e_vsi *vsi = i40e_pf_get_main_vsi(pf);
+	struct i40e_ring *tx_ring = NULL;
+	struct net_device *netdev;
+	unsigned int i;
+	int packets;
+
+	if (!vsi)
+		return;
+
+	if (test_bit(__I40E_VSI_DOWN, vsi->state))
+		return;
+
+	netdev = vsi->netdev;
+	if (!netdev)
+		return;
+
+	if (!netif_carrier_ok(netdev))
+		return;
+
+	for (i = 0; i < vsi->num_queue_pairs; i++) {
+		tx_ring = vsi->tx_rings[i];
+		if (tx_ring && tx_ring->desc) {
+			/* If packet counter has not changed the queue is
+			 * likely stalled, so force an interrupt for this
+			 * queue.
+			 *
+			 * prev_pkt_ctr would be negative if there was no
+			 * pending work.
+			 */
+			packets = tx_ring->stats.packets & INT_MAX;
+			if (tx_ring->tx_stats.prev_pkt_ctr == packets) {
+				i40e_force_wb(vsi, tx_ring->q_vector);
+				continue;
+			}
+
+			/* Memory barrier between read of packet count and call
+			 * to i40e_get_tx_pending()
+			 */
+			smp_rmb();
+			tx_ring->tx_stats.prev_pkt_ctr =
+			    i40e_get_tx_pending(tx_ring, true) ? packets : -1;
+		}
+	}
+}
+
+/**
+ * i40e_clean_tx_irq - Reclaim resources after transmit completes
+ * @vsi: the VSI we care about
+ * @tx_ring: Tx ring to clean
+ * @napi_budget: Used to determine if we are in netpoll
+ * @tx_cleaned: Out parameter set to the number of TXes cleaned
+ *
+ * Returns true if there's any budget left (e.g. the clean is finished)
+ **/
+static bool i40e_clean_tx_irq(struct i40e_vsi *vsi,
+			      struct i40e_ring *tx_ring, int napi_budget,
+			      unsigned int *tx_cleaned)
+{
+	int i = tx_ring->next_to_clean;
+	struct i40e_tx_buffer *tx_buf;
+	struct i40e_tx_desc *tx_head;
+	struct i40e_tx_desc *tx_desc;
+	unsigned int total_bytes = 0, total_packets = 0;
+	unsigned int budget = vsi->work_limit;
+
+	tx_buf = &tx_ring->tx_bi[i];
+	tx_desc = I40E_TX_DESC(tx_ring, i);
+	i -= tx_ring->count;
+
+	tx_head = I40E_TX_DESC(tx_ring, i40e_get_head(tx_ring));
+
+	do {
+		struct i40e_tx_desc *eop_desc = tx_buf->next_to_watch;
+
+		/* if next_to_watch is not set then there is no work pending */
+		if (!eop_desc)
+			break;
+
+		i40e_trace(clean_tx_irq, tx_ring, tx_desc, tx_buf);
+		/* we have caught up to head, no work left to do */
+		if (tx_head == tx_desc)
+			break;
+
+		/* clear next_to_watch to prevent false hangs */
+		tx_buf->next_to_watch = NULL;
+
+		/* update the statistics for this packet */
+		total_bytes += tx_buf->bytecount;
+		total_packets += tx_buf->gso_segs;
+
+		/* free the skb/XDP data */
+		if (ring_is_xdp(tx_ring))
+			xdp_return_frame(tx_buf->xdpf);
+		else
+			napi_consume_skb(tx_buf->skb, napi_budget);
+
+		/* unmap skb header data */
+		dma_unmap_single(tx_ring->dev,
+				 dma_unmap_addr(tx_buf, dma),
+				 dma_unmap_len(tx_buf, len),
+				 DMA_TO_DEVICE);
+
+		/* clear tx_buffer data */
+		tx_buf->skb = NULL;
+		dma_unmap_len_set(tx_buf, len, 0);
+
+		/* unmap remaining buffers */
+		while (tx_desc != eop_desc) {
+			i40e_trace(clean_tx_irq_unmap,
+				   tx_ring, tx_desc, tx_buf);
+
+			tx_buf++;
+			tx_desc++;
+			i++;
+			if (unlikely(!i)) {
+				i -= tx_ring->count;
+				tx_buf = tx_ring->tx_bi;
+				tx_desc = I40E_TX_DESC(tx_ring, 0);
+			}
+
+			/* unmap any remaining paged data */
+			if (dma_unmap_len(tx_buf, len)) {
+				dma_unmap_page(tx_ring->dev,
+					       dma_unmap_addr(tx_buf, dma),
+					       dma_unmap_len(tx_buf, len),
+					       DMA_TO_DEVICE);
+				dma_unmap_len_set(tx_buf, len, 0);
+			}
+		}
+
+		/* move us one more past the eop_desc for start of next pkt */
+		tx_buf++;
+		tx_desc++;
+		i++;
+		if (unlikely(!i)) {
+			i -= tx_ring->count;
+			tx_buf = tx_ring->tx_bi;
+			tx_desc = I40E_TX_DESC(tx_ring, 0);
+		}
+
+		prefetch(tx_desc);
+
+		/* update budget accounting */
+		budget--;
+	} while (likely(budget));
+
+	i += tx_ring->count;
+	tx_ring->next_to_clean = i;
+	i40e_update_tx_stats(tx_ring, total_packets, total_bytes);
+	i40e_arm_wb(tx_ring, vsi, budget);
+
+	if (ring_is_xdp(tx_ring))
+		return !!budget;
+
+	/* notify netdev of completed buffers */
+	netdev_tx_completed_queue(txring_txq(tx_ring),
+				  total_packets, total_bytes);
+
+#define TX_WAKE_THRESHOLD ((s16)(DESC_NEEDED * 2))
+	if (unlikely(total_packets && netif_carrier_ok(tx_ring->netdev) &&
+
+===== ixgbe/ixgbe_main.c:1394 =====
+		type_reg = IXGBE_READ_REG(hw, IXGBE_TIC_DW2(IXGBE_TYPE_TUCMD_MLHL));
+		mss_len_reg = IXGBE_READ_REG(hw, IXGBE_TIC_DW2(IXGBE_MSS_L4LEN_IDX));
+
+		/* check if Advanced Context Descriptor */
+		if (FIELD_GET(IXGBE_ADVTXD_DTYP_MASK, type_reg) !=
+		    IXGBE_ADVTXD_DTYP_CTXT)
+			continue;
+
+		/* check for illegal MSS and Header length */
+		mss_len = FIELD_GET(IXGBE_ADVTXD_MSS_MASK, mss_len_reg);
+		header_len = FIELD_GET(IXGBE_ADVTXD_HEADER_LEN_MASK,
+				       hdr_len_reg);
+		if ((mss_len + header_len) > SZ_16K) {
+			e_warn(probe, "mss len + header len too long\n");
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * ixgbe_handle_mdd_event - handle mdd event
+ * @adapter: structure containing ring specific data
+ * @tx_ring: tx descriptor ring to handle
+ *
+ * Reset VF driver if malicious vf detected or
+ * illegal packet in an any queue detected.
+ */
+static void ixgbe_handle_mdd_event(struct ixgbe_adapter *adapter,
+				   struct ixgbe_ring *tx_ring)
+{
+	u16 vf, q;
+
+	if (adapter->vfinfo && ixgbe_check_mdd_event(adapter)) {
+		/* vf mdd info and malicious vf detected */
+		if (!ixgbe_get_vf_idx(adapter, tx_ring->queue_index, &vf))
+			ixgbe_vf_handle_tx_hang(adapter, vf);
+	} else {
+		/* malicious vf not detected */
+		for (q = 0; q < IXGBE_MAX_TX_QUEUES; q++) {
+			if (ixgbe_check_illegal_queue(adapter, q) &&
+			    !ixgbe_get_vf_idx(adapter, q, &vf))
+				/* illegal queue detected */
+				ixgbe_vf_handle_tx_hang(adapter, vf);
+		}
+	}
+}
+
+/**
+ * ixgbe_clean_tx_irq - Reclaim resources after transmit completes
+ * @q_vector: structure containing interrupt and ring information
+ * @tx_ring: tx ring to clean
+ * @napi_budget: Used to determine if we are in netpoll
+ **/
+static bool ixgbe_clean_tx_irq(struct ixgbe_q_vector *q_vector,
+			       struct ixgbe_ring *tx_ring, int napi_budget)
+{
+	struct ixgbe_adapter *adapter = q_vector->adapter;
+	struct ixgbe_tx_buffer *tx_buffer;
+	union ixgbe_adv_tx_desc *tx_desc;
+	unsigned int total_bytes = 0, total_packets = 0, total_ipsec = 0;
+	unsigned int budget = q_vector->tx.work_limit;
+	unsigned int i = tx_ring->next_to_clean;
+	struct netdev_queue *txq;
+
+	if (test_bit(__IXGBE_DOWN, &adapter->state))
+		return true;
+
+	tx_buffer = &tx_ring->tx_buffer_info[i];
+	tx_desc = IXGBE_TX_DESC(tx_ring, i);
+	i -= tx_ring->count;
+
+	do {
+		union ixgbe_adv_tx_desc *eop_desc = tx_buffer->next_to_watch;
+
+		/* if next_to_watch is not set then there is no work pending */
+		if (!eop_desc)
+			break;
+
+		/* prevent any other reads prior to eop_desc */
+		smp_rmb();
+
+		/* if DD is not set pending work has not been completed */
+		if (!(eop_desc->wb.status & cpu_to_le32(IXGBE_TXD_STAT_DD)))
+			break;
+
+		/* clear next_to_watch to prevent false hangs */
+		tx_buffer->next_to_watch = NULL;
+
+		/* update the statistics for this packet */
+		total_bytes += tx_buffer->bytecount;
+		total_packets += tx_buffer->gso_segs;
+		if (tx_buffer->tx_flags & IXGBE_TX_FLAGS_IPSEC)
+			total_ipsec++;
+
+		/* free the skb */
+		if (ring_is_xdp(tx_ring))
+			xdp_return_frame(tx_buffer->xdpf);
+		else
+			napi_consume_skb(tx_buffer->skb, napi_budget);
+
+		/* unmap skb header data */
+		dma_unmap_single(tx_ring->dev,
+				 dma_unmap_addr(tx_buffer, dma),
+				 dma_unmap_len(tx_buffer, len),
+				 DMA_TO_DEVICE);
+
+		/* clear tx_buffer data */
+		dma_unmap_len_set(tx_buffer, len, 0);
+
+		/* unmap remaining buffers */
+		while (tx_desc != eop_desc) {
+			tx_buffer++;
+			tx_desc++;
+			i++;
+			if (unlikely(!i)) {
+				i -= tx_ring->count;
+				tx_buffer = tx_ring->tx_buffer_info;
+				tx_desc = IXGBE_TX_DESC(tx_ring, 0);
+			}
+
+			/* unmap any remaining paged data */
+			if (dma_unmap_len(tx_buffer, len)) {
+				dma_unmap_page(tx_ring->dev,
+					       dma_unmap_addr(tx_buffer, dma),
+					       dma_unmap_len(tx_buffer, len),
+					       DMA_TO_DEVICE);
+				dma_unmap_len_set(tx_buffer, len, 0);
+			}
+		}
+
+		/* move us one more past the eop_desc for start of next pkt */
+		tx_buffer++;
+		tx_desc++;
+		i++;
+		if (unlikely(!i)) {
+			i -= tx_ring->count;
+			tx_buffer = tx_ring->tx_buffer_info;
+			tx_desc = IXGBE_TX_DESC(tx_ring, 0);
+		}
+
+		/* issue prefetch for next Tx descriptor */
+		prefetch(tx_desc);
+
+		/* update budget accounting */
+		budget--;
+	} while (likely(budget));
+
+	i += tx_ring->count;
+	tx_ring->next_to_clean = i;
+	ixgbe_update_tx_ring_stats(tx_ring, q_vector, total_packets,
+				   total_bytes);
+	adapter->tx_ipsec += total_ipsec;
+
+	if (ring_is_xdp(tx_ring))
+		return !!budget;
+
+	if (check_for_tx_hang(tx_ring) && ixgbe_check_tx_hang(tx_ring)) {
+		if (adapter->hw.mac.type == ixgbe_mac_e610)
+			ixgbe_handle_mdd_event(adapter, tx_ring);
+
+		ixgbe_pf_handle_tx_hang(tx_ring, i);
+
+		e_info(probe,
+		       "tx hang %d detected on queue %d, resetting adapter\n",
+
+===== ice/ice_txrx.c:315 =====
+
+	/* Free all the Tx ring sk_buffs */
+	for (i = 0; i < tx_ring->count; i++)
+		ice_unmap_and_free_tx_buf(tx_ring, &tx_ring->tx_buf[i]);
+
+tx_skip_free:
+	memset(tx_ring->tx_buf, 0, sizeof(*tx_ring->tx_buf) * tx_ring->count);
+
+	size = ALIGN(tx_ring->count * sizeof(struct ice_tx_desc),
+		     PAGE_SIZE);
+	/* Zero out the descriptor ring */
+	memset(tx_ring->desc, 0, size);
+
+	tx_ring->next_to_use = 0;
+	tx_ring->next_to_clean = 0;
+
+	if (!tx_ring->netdev)
+		return;
+
+	/* cleanup Tx queue statistics */
+	netdev_tx_reset_queue(txring_txq(tx_ring));
+
+	if (ice_is_txtime_cfg(tx_ring))
+		ice_free_tx_tstamp_ring(tx_ring);
+}
+
+/**
+ * ice_free_tx_ring - Free Tx resources per queue
+ * @tx_ring: Tx descriptor ring for a specific queue
+ *
+ * Free all transmit software resources
+ */
+void ice_free_tx_ring(struct ice_tx_ring *tx_ring)
+{
+	u32 size;
+
+	ice_clean_tx_ring(tx_ring);
+	devm_kfree(tx_ring->dev, tx_ring->tx_buf);
+	tx_ring->tx_buf = NULL;
+
+	if (tx_ring->desc) {
+		size = ALIGN(tx_ring->count * sizeof(struct ice_tx_desc),
+			     PAGE_SIZE);
+		dmam_free_coherent(tx_ring->dev, size,
+				   tx_ring->desc, tx_ring->dma);
+		tx_ring->desc = NULL;
+	}
+}
+
+/**
+ * ice_clean_tx_irq - Reclaim resources after transmit completes
+ * @tx_ring: Tx ring to clean
+ * @napi_budget: Used to determine if we are in netpoll
+ *
+ * Returns true if there's any budget left (e.g. the clean is finished)
+ */
+static bool ice_clean_tx_irq(struct ice_tx_ring *tx_ring, int napi_budget)
+{
+	unsigned int total_bytes = 0, total_pkts = 0;
+	unsigned int budget = ICE_DFLT_IRQ_WORK;
+	struct ice_vsi *vsi = tx_ring->vsi;
+	s16 i = tx_ring->next_to_clean;
+	struct ice_tx_desc *tx_desc;
+	struct ice_tx_buf *tx_buf;
+
+	/* get the bql data ready */
+	netdev_txq_bql_complete_prefetchw(txring_txq(tx_ring));
+
+	tx_buf = &tx_ring->tx_buf[i];
+	tx_desc = ICE_TX_DESC(tx_ring, i);
+	i -= tx_ring->count;
+
+	prefetch(&vsi->state);
+
+	do {
+		struct ice_tx_desc *eop_desc = tx_buf->next_to_watch;
+
+		/* if next_to_watch is not set then there is no work pending */
+		if (!eop_desc)
+			break;
+
+		/* follow the guidelines of other drivers */
+		prefetchw(&tx_buf->skb->users);
+
+		smp_rmb();	/* prevent any other reads prior to eop_desc */
+
+		ice_trace(clean_tx_irq, tx_ring, tx_desc, tx_buf);
+		/* if the descriptor isn't done, no work yet to do */
+		if (!(eop_desc->cmd_type_offset_bsz &
+		      cpu_to_le64(ICE_TX_DESC_DTYPE_DESC_DONE)))
+			break;
+
+		/* clear next_to_watch to prevent false hangs */
+		tx_buf->next_to_watch = NULL;
+
+		/* update the statistics for this packet */
+		total_bytes += tx_buf->bytecount;
+		total_pkts += tx_buf->gso_segs;
+
+		/* free the skb */
+		napi_consume_skb(tx_buf->skb, napi_budget);
+
+		/* unmap skb header data */
+		dma_unmap_single(tx_ring->dev,
+				 dma_unmap_addr(tx_buf, dma),
+				 dma_unmap_len(tx_buf, len),
+				 DMA_TO_DEVICE);
+
+		/* clear tx_buf data */
+		tx_buf->type = ICE_TX_BUF_EMPTY;
+		dma_unmap_len_set(tx_buf, len, 0);
+
+		/* unmap remaining buffers */
+		while (tx_desc != eop_desc) {
+			ice_trace(clean_tx_irq_unmap, tx_ring, tx_desc, tx_buf);
+			tx_buf++;
+			tx_desc++;
+			i++;
+			if (unlikely(!i)) {
+				i -= tx_ring->count;
+				tx_buf = tx_ring->tx_buf;
+				tx_desc = ICE_TX_DESC(tx_ring, 0);
+			}
+
+			/* unmap any remaining paged data */
+			if (dma_unmap_len(tx_buf, len)) {
+				dma_unmap_page(tx_ring->dev,
+					       dma_unmap_addr(tx_buf, dma),
+					       dma_unmap_len(tx_buf, len),
+					       DMA_TO_DEVICE);
+				dma_unmap_len_set(tx_buf, len, 0);
+			}
+		}
+		ice_trace(clean_tx_irq_unmap_eop, tx_ring, tx_desc, tx_buf);
+
+		/* move us one more past the eop_desc for start of next pkt */
+		tx_buf++;
+		tx_desc++;
+		i++;
+		if (unlikely(!i)) {
+			i -= tx_ring->count;
+			tx_buf = tx_ring->tx_buf;
+			tx_desc = ICE_TX_DESC(tx_ring, 0);
+		}
+
+		prefetch(tx_desc);
+
+		/* update budget accounting */
+		budget--;
+	} while (likely(budget));
+
+	i += tx_ring->count;
+	tx_ring->next_to_clean = i;
+
+	ice_update_tx_ring_stats(tx_ring, total_pkts, total_bytes);
+	netdev_tx_completed_queue(txring_txq(tx_ring), total_pkts, total_bytes);
+
+#define TX_WAKE_THRESHOLD ((s16)(DESC_NEEDED * 2))
+	if (unlikely(total_pkts && netif_carrier_ok(tx_ring->netdev) &&
+		     (ICE_DESC_UNUSED(tx_ring) >= TX_WAKE_THRESHOLD))) {
+		/* Make sure that anybody stopping the queue after this
+		 * sees the new next_to_clean.
+		 */
+		smp_mb();
+		if (netif_tx_queue_stopped(txring_txq(tx_ring)) &&
+		    !test_bit(ICE_VSI_DOWN, vsi->state)) {
+
+===== igb/igb_main.c:8372 =====
+
+/**
+ *  igb_poll - NAPI Rx polling callback
+ *  @napi: napi polling structure
+ *  @budget: count of how many packets we should handle
+ **/
+static int igb_poll(struct napi_struct *napi, int budget)
+{
+	struct igb_q_vector *q_vector = container_of(napi,
+						     struct igb_q_vector,
+						     napi);
+	struct xsk_buff_pool *xsk_pool;
+	bool clean_complete = true;
+	int work_done = 0;
+
+#ifdef CONFIG_IGB_DCA
+	if (q_vector->adapter->flags & IGB_FLAG_DCA_ENABLED)
+		igb_update_dca(q_vector);
+#endif
+	if (q_vector->tx.ring)
+		clean_complete = igb_clean_tx_irq(q_vector, budget);
+
+	if (q_vector->rx.ring) {
+		int cleaned;
+
+		xsk_pool = READ_ONCE(q_vector->rx.ring->xsk_pool);
+		cleaned = xsk_pool ?
+			igb_clean_rx_irq_zc(q_vector, xsk_pool, budget) :
+			igb_clean_rx_irq(q_vector, budget);
+
+		work_done += cleaned;
+		if (cleaned >= budget)
+			clean_complete = false;
+	}
+
+	/* If all work not completed, return budget and keep polling */
+	if (!clean_complete)
+		return budget;
+
+	/* Exit the polling mode, but don't re-enable interrupts if stack might
+	 * poll us due to busy-polling
+	 */
+	if (likely(napi_complete_done(napi, work_done)))
+		igb_ring_irq_enable(q_vector);
+
+	return work_done;
+}
+
+/**
+ *  igb_clean_tx_irq - Reclaim resources after transmit completes
+ *  @q_vector: pointer to q_vector containing needed info
+ *  @napi_budget: Used to determine if we are in netpoll
+ *
+ *  returns true if ring is completely cleaned
+ **/
+static bool igb_clean_tx_irq(struct igb_q_vector *q_vector, int napi_budget)
+{
+	unsigned int total_bytes = 0, total_packets = 0;
+	struct igb_adapter *adapter = q_vector->adapter;
+	unsigned int budget = q_vector->tx.work_limit;
+	struct igb_ring *tx_ring = q_vector->tx.ring;
+	unsigned int i = tx_ring->next_to_clean;
+	union e1000_adv_tx_desc *tx_desc;
+	struct igb_tx_buffer *tx_buffer;
+	struct xsk_buff_pool *xsk_pool;
+	int cpu = smp_processor_id();
+	bool xsk_xmit_done = true;
+	struct netdev_queue *nq;
+	u32 xsk_frames = 0;
+
+	if (test_bit(__IGB_DOWN, &adapter->state))
+		return true;
+
+	tx_buffer = &tx_ring->tx_buffer_info[i];
+	tx_desc = IGB_TX_DESC(tx_ring, i);
+	i -= tx_ring->count;
+
+	do {
+		union e1000_adv_tx_desc *eop_desc = tx_buffer->next_to_watch;
+
+		/* if next_to_watch is not set then there is no work pending */
+		if (!eop_desc)
+			break;
+
+		/* prevent any other reads prior to eop_desc */
+		smp_rmb();
+
+		/* if DD is not set pending work has not been completed */
+		if (!(eop_desc->wb.status & cpu_to_le32(E1000_TXD_STAT_DD)))
+			break;
+
+		/* clear next_to_watch to prevent false hangs */
+		tx_buffer->next_to_watch = NULL;
+
+		/* update the statistics for this packet */
+		total_bytes += tx_buffer->bytecount;
+		total_packets += tx_buffer->gso_segs;
+
+		/* free the skb */
+		if (tx_buffer->type == IGB_TYPE_SKB) {
+			napi_consume_skb(tx_buffer->skb, napi_budget);
+		} else if (tx_buffer->type == IGB_TYPE_XDP) {
+			xdp_return_frame(tx_buffer->xdpf);
+		} else if (tx_buffer->type == IGB_TYPE_XSK) {
+			xsk_frames++;
+			goto skip_for_xsk;
+		}
+
+		/* unmap skb header data */
+		dma_unmap_single(tx_ring->dev,
+				 dma_unmap_addr(tx_buffer, dma),
+				 dma_unmap_len(tx_buffer, len),
+				 DMA_TO_DEVICE);
+
+		/* clear tx_buffer data */
+		dma_unmap_len_set(tx_buffer, len, 0);
+
+		/* clear last DMA location and unmap remaining buffers */
+		while (tx_desc != eop_desc) {
+			tx_buffer++;
+			tx_desc++;
+			i++;
+			if (unlikely(!i)) {
+				i -= tx_ring->count;
+				tx_buffer = tx_ring->tx_buffer_info;
+				tx_desc = IGB_TX_DESC(tx_ring, 0);
+			}
+
+			/* unmap any remaining paged data */
+			if (dma_unmap_len(tx_buffer, len)) {
+				dma_unmap_page(tx_ring->dev,
+					       dma_unmap_addr(tx_buffer, dma),
+					       dma_unmap_len(tx_buffer, len),
+					       DMA_TO_DEVICE);
+				dma_unmap_len_set(tx_buffer, len, 0);
+			}
+		}
+
+skip_for_xsk:
+		/* move us one more past the eop_desc for start of next pkt */
+		tx_buffer++;
+		tx_desc++;
+		i++;
+		if (unlikely(!i)) {
+			i -= tx_ring->count;
+			tx_buffer = tx_ring->tx_buffer_info;
+			tx_desc = IGB_TX_DESC(tx_ring, 0);
+		}
+
+		/* issue prefetch for next Tx descriptor */
+		prefetch(tx_desc);
+
+		/* update budget accounting */
+		budget--;
+	} while (likely(budget));
+
+	netdev_tx_completed_queue(txring_txq(tx_ring),
+				  total_packets, total_bytes);
+	i += tx_ring->count;
+	tx_ring->next_to_clean = i;
+	u64_stats_update_begin(&tx_ring->tx_syncp);
+	tx_ring->tx_stats.bytes += total_bytes;
+	tx_ring->tx_stats.packets += total_packets;
+	u64_stats_update_end(&tx_ring->tx_syncp);
+	q_vector->tx.total_bytes += total_bytes;
+	q_vector->tx.total_packets += total_packets;
+
+===== 5. TCP SKB OWNER / DESTRUCTOR ASSIGNMENT =====
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c:176:	copy_destructor = gso_skb->destructor == tcp_wfree;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c:219:			skb->destructor = gso_skb->destructor;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_offload.c:220:			skb->sk = gso_skb->sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c:1598:	skb_orphan(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c:1599:	skb->sk = sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c:1600:	skb->destructor = skb_is_tcp_pure_ack(skb) ? __sock_wfree : tcp_wfree;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_output.c:3972:		skb_set_owner_w(skb, (struct sock *)sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp.c:1632:	if (likely(skb->destructor == sock_rfree)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp.c:1634:		skb->destructor = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp.c:1635:		skb->sk = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/ip_output.c:1202:				skb->destructor = sock_wfree;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_ipv4.c:1958:		skb->sk = sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/tcp_ipv4.c:1959:		skb->destructor = sock_edemux;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp.c:2908:	skb->destructor = sock_pfree;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp_offload.c:544:	copy_dtor = gso_skb->destructor == sock_wfree;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/ipv4/udp_offload.c:553:			gso_skb->destructor = sock_wfree;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:1188:		skb->destructor = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:1189:		skb->sk = NULL;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:1503:		skb_orphan(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:1942:		skb->sk = sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:1944:		skb->sk = save_sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:2105:	if (skb_orphan_frags(skb, gfp_mask))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:2250:		if (skb_orphan_frags(skb, gfp_mask) ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:2332:		if (skb_orphan_frags(skb, gfp_mask))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:2367:	if (!skb->sk || skb->destructor == sock_edemux)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:2478:			skb_set_owner_w(nskb, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:2814:	if (!skb->sk || skb->destructor == sock_edemux)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:3901:	if (unlikely(skb_orphan_frags(from, GFP_ATOMIC))) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:4863:	if (skb_orphan_frags(head_skb, GFP_ATOMIC))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:4994:				if (skb_orphan_frags(list_skb, GFP_ATOMIC) ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:5101:	 * using skb_set_owner_w().
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:5104:	if (head_skb->destructor == sock_wfree) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:5430:				skb_set_owner_w(skb2, skb1->sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:5474:	skb_orphan(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:5475:	skb->sk = sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:5476:	skb->destructor = sock_rmem_free;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:5623:	/* Take a reference to prevent skb_orphan() from freeing the socket,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:5727:		if (skb_orphan_frags_rx(skb, GFP_ATOMIC)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:5773:	/* Take a reference to prevent skb_orphan() from freeing the socket,
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:6826:		if (skb_orphan_frags(skb, gfp_mask)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skbuff.c:6933:	if (skb_orphan_frags(skb, gfp_mask)) {
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2716:void skb_set_owner_w(struct sk_buff *skb, struct sock *sk)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2720:	skb_orphan(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2725:	skb->sk = sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2726:	skb->destructor = sock_wfree;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2743:EXPORT_SYMBOL(skb_set_owner_w);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2745:static bool can_skb_orphan_partial(const struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2753:	return (skb->destructor == sock_wfree ||
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2754:		(IS_ENABLED(CONFIG_INET) && skb->destructor == tcp_wfree));
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2763:void skb_orphan_partial(struct sk_buff *skb)
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2768:	if (can_skb_orphan_partial(skb) && skb_set_owner_sk_safe(skb, skb->sk))
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2771:	skb_orphan(skb);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2773:EXPORT_SYMBOL(skb_orphan_partial);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2831:			skb_set_owner_w(skb, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2861:	skb->sk = sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2862:	skb->destructor = sock_ofree;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/sock.c:2998:		skb_set_owner_w(skb, sk);
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skmsg.c:1017:		skb->sk = psock->sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/skmsg.c:1152:		skb->sk = psock->sk;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c:7716:	skb->destructor = sock_pfree;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/filter.c:12314:	skb->destructor = sock_pfree;
+kernel-source-audit/linux-hwe-7.0-44/ubuntu-patched-source/net/core/dev.c:3960: * Check decrypted mark in case skb_orphan() cleared socket.
+
+===== 6. TCP OUTPUT SKB OWNERSHIP =====
+1227-		unsigned int remaining = MAX_TCP_OPTION_SPACE - size;
+1228-
+1229-		bpf_skops_hdr_opt_len(sk, skb, NULL, NULL, 0, opts, &remaining);
+1230-
+1231-		size = MAX_TCP_OPTION_SPACE - remaining;
+1232-	}
+1233-
+1234-	return size;
+1235-}
+1236-
+1237-
+1238-/* TCP SMALL QUEUES (TSQ)
+1239- *
+1240- * TSQ goal is to keep small amount of skbs per tcp flow in tx queues (qdisc+dev)
+1241- * to reduce RTT and bufferbloat.
+1242: * We do this using a special skb destructor (tcp_wfree).
+1243- *
+1244: * Its important tcp_wfree() can be replaced by sock_wfree() in the event skb
+1245- * needs to be reallocated in a driver.
+1246- * The invariant being skb->truesize subtracted from sk->sk_wmem_alloc
+1247- *
+1248- * Since transmit from skb destructor is forbidden, we use a BH work item
+1249- * to process all sockets that eventually need to send more skbs.
+1250- * We use one work item per cpu, with its own queue of sockets.
+1251- */
+1252-struct tsq_work {
+1253-	struct work_struct	work;
+1254-	struct list_head	head; /* queue of tcp sockets */
+1255-};
+1256-static DEFINE_PER_CPU(struct tsq_work, tsq_work);
+1257-
+1258-static void tcp_tsq_write(struct sock *sk)
+1259-{
+1260-	if ((1 << sk->sk_state) &
+1261-	    (TCPF_ESTABLISHED | TCPF_FIN_WAIT1 | TCPF_CLOSING |
+1262-	     TCPF_CLOSE_WAIT  | TCPF_LAST_ACK)) {
+1263-		struct tcp_sock *tp = tcp_sk(sk);
+1264-
+1265-		if (tp->lost_out > tp->retrans_out &&
+1266-		    tcp_snd_cwnd(tp) > tcp_packets_in_flight(tp)) {
+1267-			tcp_mstamp_refresh(tp);
+1268-			tcp_xmit_retransmit_queue(sk);
+1269-		}
+1270-
+1271-		tcp_write_xmit(sk, tcp_current_mss(sk), tp->nonagle,
+1272-			       0, GFP_ATOMIC);
+1273-	}
+1274-}
+1275-
+1276-static void tcp_tsq_handler(struct sock *sk)
+1277-{
+1278-	bh_lock_sock(sk);
+1279-	if (!sock_owned_by_user(sk))
+1280-		tcp_tsq_write(sk);
+1281-	else if (!test_and_set_bit(TCP_TSQ_DEFERRED, &sk->sk_tsq_flags))
+1282-		sock_hold(sk);
+1283-	bh_unlock_sock(sk);
+1284-}
+1285-/*
+1286- * One work item per cpu tries to send more skbs.
+1287- * We run in BH context but need to disable irqs when
+1288: * transferring tsq->head because tcp_wfree() might
+1289- * interrupt us (non NAPI drivers)
+1290- */
+1291-static void tcp_tsq_workfn(struct work_struct *work)
+1292-{
+1293-	struct tsq_work *tsq = container_of(work, struct tsq_work, work);
+1294-	LIST_HEAD(list);
+1295-	unsigned long flags;
+1296-	struct list_head *q, *n;
+1297-	struct tcp_sock *tp;
+1298-	struct sock *sk;
+1299-
+1300-	local_irq_save(flags);
+1301-	list_splice_init(&tsq->head, &list);
+1302-	local_irq_restore(flags);
+1303-
+1304-	list_for_each_safe(q, n, &list) {
+1305-		tp = list_entry(q, struct tcp_sock, tsq_node);
+1306-		list_del(&tp->tsq_node);
+1307-
+1308-		sk = (struct sock *)tp;
+1309-		smp_mb__before_atomic();
+1310-		clear_bit(TSQ_QUEUED, &sk->sk_tsq_flags);
+1311-
+1312-		tcp_tsq_handler(sk);
+1313-		sk_free(sk);
+1314-	}
+1315-}
+1316-
+1317-#define TCP_DEFERRED_ALL (TCPF_TSQ_DEFERRED |		\
+1318-			  TCPF_WRITE_TIMER_DEFERRED |	\
+--
+1365-	int i;
+1366-
+1367-	for_each_possible_cpu(i) {
+1368-		struct tsq_work *tsq = &per_cpu(tsq_work, i);
+1369-
+1370-		INIT_LIST_HEAD(&tsq->head);
+1371-		INIT_WORK(&tsq->work, tcp_tsq_workfn);
+1372-	}
+1373-}
+1374-
+1375-/*
+1376- * Write buffer destructor automatically called from kfree_skb.
+1377- * We can't xmit new skbs from this context, as we might already
+1378- * hold qdisc lock.
+1379- */
+1380:void tcp_wfree(struct sk_buff *skb)
+1381-{
+1382-	struct sock *sk = skb->sk;
+1383-	struct tcp_sock *tp = tcp_sk(sk);
+1384-	unsigned long flags, nval, oval;
+1385-	struct tsq_work *tsq;
+1386-	bool empty;
+1387-
+1388-	/* Keep one reference on sk_wmem_alloc.
+1389-	 * Will be released by sk_free() from here or tcp_tsq_workfn()
+1390-	 */
+1391-	WARN_ON(refcount_sub_and_test(skb->truesize - 1, &sk->sk_wmem_alloc));
+1392-
+1393-	/* If this softirq is serviced by ksoftirqd, we are likely under stress.
+1394-	 * Wait until our queues (qdisc + devices) are drained.
+1395-	 * This gives :
+1396-	 * - less callbacks to tcp_write_xmit(), reducing stress (batches)
+1397-	 * - chance for incoming ACK (processed by another cpu maybe)
+1398-	 *   to migrate this flow (skb->ooo_okay will be eventually set)
+1399-	 */
+1400-	if (refcount_read(&sk->sk_wmem_alloc) >= SKB_TRUESIZE(1) && this_cpu_ksoftirqd() == current)
+1401-		goto out;
+1402-
+1403-	oval = smp_load_acquire(&sk->sk_tsq_flags);
+1404-	do {
+1405-		if (!(oval & TSQF_THROTTLED) || (oval & TSQF_QUEUED))
+1406-			goto out;
+1407-
+1408-		nval = (oval & ~TSQF_THROTTLED) | TSQF_QUEUED;
+1409-	} while (!try_cmpxchg(&sk->sk_tsq_flags, &oval, nval));
+1410-
+--
+1585-	skb->ooo_okay = sk_wmem_alloc_get(sk) < SKB_TRUESIZE(1) ||
+1586-			tcp_rtx_queue_empty(sk);
+1587-
+1588-	/* If we had to use memory reserve to allocate this skb,
+1589-	 * this might cause drops if packet is looped back :
+1590-	 * Other socket might not have SOCK_MEMALLOC.
+1591-	 * Packets not looped back do not care about pfmemalloc.
+1592-	 */
+1593-	skb->pfmemalloc = 0;
+1594-
+1595-	__skb_push(skb, tcp_header_size);
+1596-	skb_reset_transport_header(skb);
+1597-
+1598-	skb_orphan(skb);
+1599-	skb->sk = sk;
+1600:	skb->destructor = skb_is_tcp_pure_ack(skb) ? __sock_wfree : tcp_wfree;
+1601-	refcount_add(skb->truesize, &sk->sk_wmem_alloc);
+1602-
+1603-	skb_set_dst_pending_confirm(skb, READ_ONCE(sk->sk_dst_pending_confirm));
+1604-
+1605-	/* Build TCP header and checksum it. */
+1606-	th = (struct tcphdr *)skb->data;
+1607-	th->source		= inet->inet_sport;
+1608-	th->dest		= inet->inet_dport;
+1609-	th->seq			= htonl(tcb->seq);
+1610-	th->ack_seq		= htonl(rcv_nxt);
+1611-	*(((__be16 *)th) + 6)	= htons(((tcp_header_size >> 2) << 12) |
+1612-					(tcb->tcp_flags & TCPHDR_FLAGS_MASK));
+1613-
+1614-	th->check		= 0;
+1615-	th->urg_ptr		= 0;
+1616-
+1617-	/* The urg_mode check is necessary during a below snd_una win probe */
+1618-	if (unlikely(tcp_urg_mode(tp) && before(tcb->seq, tp->snd_up))) {
+1619-		if (before(tp->snd_up, tcb->seq + 0x10000)) {
+1620-			th->urg_ptr = htons(tp->snd_up - tcb->seq);
+1621-			th->urg = 1;
+1622-		} else if (after(tcb->seq + 0xFFFF, tp->snd_nxt)) {
+1623-			th->urg_ptr = htons(0xFFFF);
+1624-			th->urg = 1;
+1625-		}
+1626-	}
+1627-
+1628-	skb_shinfo(skb)->gso_type = sk->sk_gso_type;
+1629-	if (likely(!(tcb->tcp_flags & TCPHDR_SYN))) {
+1630-		th->window      = htons(tcp_select_window(sk));
+--
+3957-	switch (synack_type) {
+3958-	case TCP_SYNACK_NORMAL:
+3959-	case TCP_SYNACK_RETRANS:
+3960-		skb_set_owner_edemux(skb, req_to_sk(req));
+3961-		break;
+3962-	case TCP_SYNACK_COOKIE:
+3963-		/* Under synflood, we do not attach skb to a socket,
+3964-		 * to avoid false sharing.
+3965-		 */
+3966-		break;
+3967-	case TCP_SYNACK_FASTOPEN:
+3968-		/* sk is a const pointer, because we want to express multiple
+3969-		 * cpu might call us concurrently.
+3970-		 * sk->sk_wmem_alloc in an atomic, we can promote to rw.
+3971-		 */
+3972:		skb_set_owner_w(skb, (struct sock *)sk);
+3973-		break;
+3974-	}
+3975-	skb_dst_set(skb, dst);
+3976-
+3977-	mss = tcp_mss_clamp(tp, dst_metric_advmss(dst));
+3978-
+3979-	memset(&opts, 0, sizeof(opts));
+3980-	now = tcp_clock_ns();
+3981-#ifdef CONFIG_SYN_COOKIES
+3982-	if (unlikely(synack_type == TCP_SYNACK_COOKIE && ireq->tstamp_ok))
+3983-		skb_set_delivery_time(skb, cookie_init_timestamp(req, now),
+3984-				      SKB_CLOCK_MONOTONIC);
+3985-	else
+3986-#endif
+3987-	{
+3988-		skb_set_delivery_time(skb, now, SKB_CLOCK_MONOTONIC);
+3989-		if (!tcp_rsk(req)->snt_synack) /* Timestamp first SYNACK */
+3990-			tcp_rsk(req)->snt_synack = tcp_skb_timestamp_us(skb);
+3991-	}
+3992-
+3993-#if defined(CONFIG_TCP_MD5SIG) || defined(CONFIG_TCP_AO)
+3994-	rcu_read_lock();
+3995-#endif
+3996-	if (tcp_rsk_used_ao(req)) {
+3997-#ifdef CONFIG_TCP_AO
+3998-		struct tcp_ao_key *ao_key = NULL;
+3999-		u8 keyid = tcp_rsk(req)->ao_keyid;
+4000-		u8 rnext = tcp_rsk(req)->ao_rcv_next;
+4001-
+4002-		ao_key = tcp_sk(sk)->af_specific->ao_lookup(sk, req_to_sk(req),
+
+===== 7. SOURCE IDENTITY =====
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
