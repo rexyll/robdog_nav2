@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.364
+- 文档版本：v0.3.365
 - 更新日期：2026-11-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,17 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Typed initialization quality gate core prototype（2026-11-29 / v0.3.365）
+
+- 已在 `robodog_localization_core` 增加 `InitializationQualityPolicy`、`InitializationEvidence`、`InitializationGateResult/Code` 与确定性 evaluator；policy 与 evidence 分离，policy 由本地可信 bringup 解析，evidence 由内部 active adapter/backend 采集，ROS client 不获得直接写入这些字段的接口。
+- gate 当前校验：policy 完整性与 test/production 标记隔离；epoch；IMU/LiDAR 设备身份与 calibration hash；证据窗口/时钟域；IMU/LiDAR 样本与点数；sample age、IMU gap、clock uncertainty；IMU gyro/加速度统计；LiDAR convergence/residual/inlier ratio；estimator convergence；24/30 DOF state/covariance dimension 与 covariance health；backend readback epoch。
+- `ResetCoordinator::complete_initialization(epoch, bool)` 已替换为 typed policy + evidence 输入；仅 evaluator 接受当前 epoch 的完整 evidence 才会进入 TRACKING。普通 not-ready/invalid evidence 保持 WAITING_FOR_INITIALIZATION；校准身份、协方差健康或 readback 完整性失败转 FAULTED；输出门默认关闭。
+- 测试增加 typed evidence 成功、epoch mismatch、calibration hash mismatch、IMU 样本不足、clock unsynchronized、非有限 IMU 指标、production policy 拒绝 synthetic evidence、policy 缺项等断言，并将既有 core 测试从裸 bool 改为 typed evidence fixture。
+- 代码提交：header/API `7928790`；evaluator/coordinator `dd1c4a4`；typed gate tests `63407a2`。以上为 GitHub 已写入状态，**尚未完成 CI 或用户 VM 编译/运行验证**；不得标记为通过。
+- 重要边界：当前 evidence 结构是内部契约原型，尚无真实传感器 collector；多个质量字段由 adapter/backend 报告，尚未与固定 Point-LIO 实际输出字段映射；没有批准的 MID-360/Lite3 生产阈值或 covariance profile。测试 fixture 的通过只验证 evaluator 逻辑，不允许作为生产输出许可。
+- 下一步：先审查编译/API 兼容性并触发 CI；用户 VM 在新独立 `/tmp` 路径执行 core standalone build/CTest 以及 ROS 三包 colcon build/test。通过后，再把质量证据采集接口放在内部 adapter/backend 边界，并只依据固定 Point-LIO pin 实际暴露的指标实现 collector；不增加 ROS client quality-complete service，不发布 Odometry/TF/Nav2。
+- 仅 `nav` 分支；不创建分支、不合并 `main`；固定 Point-LIO pin 不变；不触碰 VM 未提交审计资料、kernel audit 资产和现有构建目录。
 
 ## 成功路径 readback 正向断言 VM 验证通过；受控初始化质量门契约冻结（2026-11-29 / v0.3.364）
 
