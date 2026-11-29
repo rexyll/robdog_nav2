@@ -1,4 +1,5 @@
 import time
+import unittest
 
 import launch
 import launch_ros.actions
@@ -29,19 +30,19 @@ def generate_test_description():
     )
 
 
-class TestLocalizationAdapterLifecycle:
+class TestLocalizationAdapterLifecycle(unittest.TestCase):
     @classmethod
-    def setup_class(cls):
+    def setUpClass(cls):
         rclpy.init()
 
     @classmethod
-    def teardown_class(cls):
+    def tearDownClass(cls):
         rclpy.shutdown()
 
-    def setup_method(self):
+    def setUp(self):
         self.node = rclpy.create_node("localization_adapter_test_client")
 
-    def teardown_method(self):
+    def tearDown(self):
         self.node.destroy_node()
 
     def transition(self, transition_id):
