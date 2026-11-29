@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.335
+- 文档版本：v0.3.336
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -65,6 +65,18 @@
 - 对每路输入建立矩阵：传感器/数据源、测量物理量、measurement timestamp 与 clock domain、host monotonic receive time、frame/外参、单位、协方差/不确定度、质量状态、更新频率、延迟/乱序、dropout/reconnect、authority、下游消费方、证据等级与待确认项。
 - GNSS 继续保持 fail-closed：trusted leap source allowlist 为空；没有 NavSatFix publisher 和 EKF handoff；没有 F9P 实物/真实 UBX/RTCM 数据；不启动 USB transport、不发布定位输入、不接入 EKF。
 - 仅 `nav` 分支；不创建新分支、不合并 `main`；保留 VM 未提交文件和审计目录。
+
+## Lite3 公开 SDK 能力边界与本体里程计准入结论（2026-11-29 / v0.3.336）
+
+- 复核既有固定版本公开接口审计：`docs/implementation/lite3_public_sdk_field_audit.md`、`docs/implementation/lite3_vendor_sdk_integration_assessment.md`、`docs/interfaces/lite3_vendor_confirmation_matrix.md`、ADR-0003/0004。
+- 当前公开 sdk_deploy/Motion SDK 可确认 IMU、12 个关节状态、足端接触力和 RobotStatus 部分机身状态；公开 DRDDS `RobotStatus` 有 `base_rpy`、`base_angular_velocity`、joint/IMU stamp、telemetry_fresh、状态机/安全/timeout 诊断字段，10Hz；没有 base xyz、base linear velocity 或 pose/twist covariance。不能把它视为完整 `nav_msgs/Odometry`。
+- DRDDS `ImuData` 包含 RPY、角速度和加速度候选字段；实际目标固件的单位、轴向、frame、采样时刻/clock domain、协方差/质量仍待确认。DRDDS `JointsData` 公开结构含 16 项数组，不能猜测它与运动关节数量/URDF 名称的映射。Motion SDK 公开接口描述的 12 个关节与 DRDDS 数组结构需按目标 SKU/固件核对，不得混为一谈。
+- 接触力可作为独立原始观测，未来用于 contact/slip 研究；不等于足端位置/速度或机身里程计。厂商是否提供 contact confidence/slip indicator、接触力坐标/单位/零点/足序仍由 V-29 确认。
+- Legacy Lite3_ROS Foxy 的 `/leg_odom2` 仅是历史接口参考；steady-clock stamp、child_frame_id 和 covariance 语义有风险，不能推断当前 Venture sdk_deploy 固件支持该接口。
+- 更新 `docs/localization/input_contract_matrix.md` 第 7 节，明确 source capability、禁止伪造 odometry、IMU 重复融合风险、SDK_MODE/lite3_transfer 非默认只读安全边界。
+- 结论：当前公开证据不足以将 Lite3 作为已验证 local odom 来源。V-06/V-07/V-08/V-10/V-11/V-12/V-28/V-29/V-32 保持开放；公开消息未定义不等于厂商私有固件绝对不存在。没有厂商书面只读 bring-up SOP 与安全流程时，不启动真实 transfer、不调用 SDK_MODE、不切换控制状态、不发运动命令。
+- 如果厂商确认无可信 legged odometry，Point-LIO + MID-360 同设备 IMU 仍是首选备用 POC，但 VM 未安装、POC workspace 不存在、Orin/MID-360 实测未完成，不能作为现成定位源。
+- 仅 `nav` 分支；无真机接入、无 SDK 启动、无安装或命令发布；不创建分支、不合并 `main`；保留 VM 未提交文件与审计目录。
 
 ## robot_localization VM 安装与仓库配置审计（2026-11-29 / v0.3.335）
 
