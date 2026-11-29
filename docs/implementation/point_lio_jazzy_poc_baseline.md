@@ -270,3 +270,64 @@ P2 目标：使用 Point-LIO 固定 ROS 2 Jazzy port，对 UrbanLoco 香港序�
 4. 增强 TUM recorder 的 QoS 可配置/兼容检测、frame/time/covariance/finite-value 检查和 provenance sidecar。
 5. 先解决 UrbanLoco 数据来源 Gate，再运行 P2 离线回放；之后才计划 Jetson + MID-360 L4 台架。
 
+
+
+## 10. Livox Driver2 build entrypoint 与 Point-LIO ROS 接口语义复核（2026-11-29）
+
+本节依据固定 commit 的上游源码及 Intel patch 静态核验；未执行上游脚本、未构建、未启动 ROS 节点。
+
+### 10.1 Livox Driver2 `build.sh jazzy` 的破坏性工作区行为
+
+固定 Driver2 commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 的 `build.sh` 在脚本启动时切换到驱动包目录，然后执行：
+- `rm -rf ../../build/`
+- `rm -rf ../../devel/`
+- `rm -rf ../../install/`
+- 若存在则删除 `../CMakeLists.txt`
+- ROS2 分支删除当前 `package.xml`，复制 `package_ROS2.xml` 为 `package.xml`，将 `launch_ROS2/` 复制为 `launch/`
+- 从 workspace root 执行 `colcon build --cmake-args -DROS_EDITION=ROS2 -DDISTRO_ROS=jazzy`
+- build 后删除临时 `launch/`，但不会恢复原始 `package.xml`。
+
+**这是高风险的工作区级副作用。** 在常规布局 `<ws>/src/livox_ros_driver2` 下，`../../build`、`../../devel`、`../../install` 指向整个 workspace 的同名目录。因此该入口会递归删除已有 build/devel/install，而不仅是 Livox 包自身产物。它也会覆盖 package.xml 并删除同名 src/CMakeLists.txt（若存在）。在用户现有 workspace 中直接运行，可能破坏其他 ROS 包的构建/安装状态。
+
+项目当前 build script 调用官方 `./build.sh jazzy`，所以即使本项目先前做了 SDK2/Driver2/Point-LIO pin 检查，也**不能**保证用户 workspace 安全。当前 CI 使用一次性临时 workspace，风险被隔离；这不能作为允许在用户 `~/workspace/robdog_nav2` 或其他长期 workspace 执行的依据。
+
+**强制规则：** 不在用户现有 workspace 执行该入口。后续必须先提供专用 disposable workspace/container，并在执行前检查路径确实是专用 POC workspace、没有用户数据；或替换为经过审计的非破坏性 colcon 命令/独立 package build flow。禁止通过简单删除这几行后就假设其余脚本安全，需重新验证 manifest/launch 处理和 colcon package discovery。
+
+### 10.2 Driver2 MID-360 launch 默认参数与运行 Gate
+
+固定 `launch_ROS2/msg_MID360_launch.py`：
+- `xfer_format=1`（Livox CustomMsg），`multi_topic=0`，`data_src=0`，`publish_freq=10.0`，`frame_id='livox_frame'`；
+- 默认设备标识 `cmdline_bd_code='livox0000000001'`；
+- 配置路径指向包内 `config/MID360_config.json`；
+- 该 launch 创建 `livox_ros_driver2_node`，没有在 launch 中显式设置 ROS QoS profile。
+
+这些是上游示例默认值，不是用户 MID-360 的已知 IP/BD code/安装 frame。不能直接运行默认 launch。项目必须先确认真实设备 BD code、网络/IP/端口、frame_id、xfer_format 和配置文件；启动 driver 会连接真实硬件并开始发布数据，必须单独获得设备接入授权。
+
+Driver2 `lddc.cpp` 通过 `create_publisher(topic, queue_size)` 使用 ROS 2 默认 QoS；IMU header frame 固定为 `livox_frame`，CustomMsg frame 使用 launch 参数 frame_id。IMU 消息字段从 SDK gyro/acc 写入，但此源码路径没有给 angular_velocity_covariance、linear_acceleration_covariance 或 orientation_covariance 赋值，因此消息默认零协方差不能被当成已标定噪声。需要在适配层填入经测量/文档支持的协方差，且 orientation 未提供时必须明确 unavailable。
+
+### 10.3 Point-LIO ROS2 patch 的 odometry/TF 输出
+
+固定 Intel Patch 0001 将 Point-LIO odometry 发布改为：
+- topic：`/aft_mapped_to_init`，类型 `nav_msgs/msg/Odometry`；
+- `header.frame_id = "camera_init"`；
+- `child_frame_id = "body"`；
+- stamp 在 `publish_odometry_without_downsample` 时取 `time_current`，否则取 `lidar_end_time`；
+- 同时广播 `camera_init → body` TF；
+- 发布 QoS 由 `create_publisher(..., 1000)` 默认 profile 决定；输入订阅使用 `rclcpp::QoS(200000)`，也是默认可靠性/持久性 profile，不是 SensorDataQoS。
+
+在该 patch 的 `publish_odometry()` 修改中，只更新 pose 并发布 Odometry/TF，没有填充 `pose.covariance` 或 `twist.covariance`。固定 upstream 的状态估计内部虽有 ESEKF covariance，但该 ROS 发布路径没有把内部 covariance 映射到 ROS 36 项矩阵。因此当前输出的零 covariance 不能作为可信测量不确定度；也不能直接交给 robot_localization 当作高置信度状态。
+
+当前输出 frame 是 `camera_init/body`，不是项目约定的 `odom/base_link`。需由单独 adapter/TF ownership 设计处理 frame 语义和 LIO sensor/body lever arm，不能在 launch 中仅改字符串。Point-LIO 同时广播 TF，若项目 local estimator/TF fixture 也发布同一 child `body` 或其重命名后的同一边，会形成双 authority。
+
+### 10.4 对 recorder 的额外结论
+
+`record_point_lio_odometry_tum.py` 的 RELIABLE QoS 与当前 Point-LIO odometry publisher 默认 RELIABLE profile 理论上兼容；但 recorder 不能由此被认定为完整评估工具，因为它仍不检查 frame、零 covariance、finite pose、quaternion norm、measurement-time 语义或接收延迟。其输出应只作为未经质量验证的轨迹候选，不得直接参与正式 APE/RPE acceptance。
+
+### 10.5 阻断项更新
+
+- [ ] 将 Driver2 `build.sh` 的工作区级 `rm -rf build/devel/install` 和 manifest/launch 替换副作用隔离；禁止在长期/用户 workspace 执行。
+- [ ] 设计可复现且非破坏性的 Driver2 Jazzy build flow，并覆盖 ROS2 manifest 选择、launch 安装、colcon package discovery 与安装结果。
+- [ ] 为 Livox IMU 明确 orientation unavailable 和真实噪声协方差；禁止默认零 covariance 进入估计器。
+- [ ] 为 Point-LIO ROS2 输出定义经验证的 covariance 来源/映射；未解决前不接 robot_localization。
+- [ ] 设计 `camera_init/body` 到项目 `odom/base_link` 的 frame adapter 和唯一 TF owner。
+- [ ] 用真实 ROS graph/bag 验证发布 QoS、消息频率、stamp、frame、covariance 和数据年龄。
