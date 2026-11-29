@@ -11,6 +11,8 @@ def generate_launch_description():
             output="screen",
             parameters=[{
                 "diagnostics_topic": "/diagnostics/robodog_localization",
+                "status_topic": "/localization/status",
+                "reset_service": "/robodog_localization_adapter/reset_estimator",
             }],
         ),
     ])
