@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.370
+- 文档版本：v0.3.371
 - 更新日期：2026-11-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,16 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## 固定 Intel ROS 2 patch 的 executor/thread ownership 审计（2026-11-29 / v0.3.371）
+
+- 已审查固定 Intel Patch 0001 的 `laserMapping.cpp`：创建 `MultiThreadedExecutor`，但没有调用 `spin()` 或启动后台 executor，而是在 500Hz estimator main loop 内调用 `executor->spin_some()`，随后才运行 `sync_packages` 与 ESEKF 更新。
+- 同时审查 ROS 2 Jazzy `rclcpp` 源码：`Executor::spin_some_impl()` 在调用线程同步执行 `execute_any_executable()`；真正创建 worker threads 的代码位于 `MultiThreadedExecutor::spin()`。因此按当前固定 patch 的调用方式，sensor callbacks 和未来 service callbacks 在 estimator main-loop thread 串行执行。不能仅根据类型名误判当前已使用后台多线程。
+- Patch 中 callback 的 buffer lock 代码仍为注释状态，当前安全性依赖 `spin_some()` 与 estimator processing loop 的串行调用顺序；若后续改为后台 `spin()` 或独立 executor thread，就必须为所有队列/上下文加统一锁和 reset barrier。建议显式改用 SingleThreadedExecutor，或为多线程模式另行设计完整同步。
+- Reset service 应在同一 serialized estimator thread 内关闭输出、执行 x/P/context reset、readback 后再返回；不得创建 detached reset worker。另需注意：DDS middleware 已排队的旧 IMU/LiDAR 消息可能在 reset callback 后才被交付；回调执行时的 host receive timestamp 不能证明测量发生在 reset 之后。必须实现连接代次/epoch fence、预 reset 队列清空或订阅重建、原始 measurement stamp 严格后于 reset barrier 等机制。
+- 详细证据与设计约束已补入 [Point-LIO backend evidence mapping §9](docs/localization/point_lio_backend_evidence_mapping.md)；本轮仍为只读源码审计，未运行 Point-LIO POC 或修改第三方 pin。
+- 下一步：在固定 ROS 2 port 上设计并实现同进程 runtime facade；先显式化单线程 executor 约束与 callback/reset ordering test，再实现两种模式完整 x/P/context reset/readback 和 old-message fencing。用户 VM 尚无 POC workspace；需要在独立 disposable POC workspace 中验证，不能在用户常规工作区执行会清理 workspace build/install 的 Livox 官方 `build.sh`。
+- 仅 `nav` 分支；不创建分支、不合并 `main`；不修改 Point-LIO upstream pin；保留用户 VM 未提交资料、kernel audit 资产及既有验证目录。
 
 ## 固定 Point-LIO backend 真实证据字段映射审计（2026-11-29 / v0.3.370）
 
