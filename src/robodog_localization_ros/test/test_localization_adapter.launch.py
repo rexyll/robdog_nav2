@@ -166,7 +166,7 @@ class TestLocalizationAdapterLifecycle:
         assert not conflict_response.accepted
 
         assert self.request_reset("").reason == "INVALID_REQUEST_ID"
-        assert self.request_reset("test-reset-oversized", request_id="x" * 129).reason == (
+        assert self.request_reset("x" * 129).reason == (
             "INVALID_REQUEST_ID"
         )
         assert self.request_reset(
