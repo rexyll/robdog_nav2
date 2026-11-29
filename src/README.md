@@ -6,7 +6,8 @@ The ROS 2 package slices currently scaffolded:
 - `robodog_gnss_transport`: libusb-backed GNSS USB ingress publisher. It owns the transport runtime, serializes queue consumption on one publisher thread, and publishes reliable ordered event messages. Real receiver/DDS stress validation remains pending.
 - `robodog_lite3_bridge`: read-only state topic mock publisher and topic freshness diagnostics. It does not connect to the vendor SDK and never publishes cmd_vel.
 - `robodog_localization_core`: ROS-independent C++17 estimator reset coordinator with standalone CMake exports and CTest coverage.
-- `robodog_localization_ros`: lifecycle-managed diagnostics-only ROS 2 shell linked to the core; no estimator backend, Odometry/TF, or motion-command publisher yet.
+- `robodog_localization_interfaces`: ROSIDL contracts for estimator reset requests and localization epoch/status reporting.
+- `robodog_localization_ros`: lifecycle-managed reset-control shell linked to the core and interfaces. It publishes diagnostics/status and exposes a fail-closed reset service; no estimator backend, Odometry/TF, or motion-command publisher exists yet.
 
 Additional packages planned after hardware interface and safety contracts are confirmed:
 - robodog_description
