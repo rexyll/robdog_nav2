@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.326
+- 文档版本：v0.3.327
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,27 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## 本轮 synthetic TF 内容与频率验收完成（2026-11-29 / v0.3.327）
+
+### 用户 VM 实测结果（opt-in 模式）
+
+- 用户在 `start_mock_tf:=true` 的 bringup 下运行 `ros2 topic echo /tf --field transforms`，实际捕获两类 TransformStamped：
+  - `header.frame_id=map`、`child_frame_id=odom`；
+  - `header.frame_id=odom`、`child_frame_id=base_link`。
+- 两条 edge 的 translation 均为 (0, 0, 0)，rotation 均为 quaternion (0, 0, 0, 1)，即 identity transform；消息时间戳持续变化。
+- 用户运行 `ros2 topic hz /tf --window 20`，连续得到 average rate 19.996 Hz、20.003 Hz、19.999 Hz；符合两个独立 10 Hz broadcaster 合并到同一 `/tf` topic 的预期。采样中 min=0.000s / max≈0.100s 反映两个发布源在同一 topic 上交错到达，不应误读为单节点 20 Hz。
+- 结合此前实测：opt-in 节点列表包含两个 mock broadcaster；`/tf` publisher count=3；`tf2_echo map base_link` 最终成功解析；默认模式两个 mock broadcaster 均不存在且 `/tf` publisher count=1（仅 RSP）。由此确认 synthetic TF 的 opt-in/默认关闭、两条 frame edge、identity 内容、合并频率和 TF consumer 连通性。
+- 默认模式 `/tf` 无消息与孤立单-link URDF 相符；RSP endpoint 存在但不发布 transform。
+
+### Gate 状态
+
+- `robodog_tf_fixture` 的 **VM runtime TF connectivity/data/frequency/default-off Gate 通过**（Ubuntu 24.04.5 / ROS 2 Jazzy / x86_64）。
+- 此 Gate 仅验证 ROS 2 TF 软件链路与静止 identity fixture，不验证定位、里程计、姿态/运动估计、时间同步精度、真实传感器、机器人几何或导航能力。
+- 当前工作区此前已能启动新 launch 并执行上述节点/话题命令；但本轮对话未收到完整 `colcon build` 原始输出和退出码，故不把独立 build log archival gate 标记为已完成。后续全 workspace build/test 基线仍需按统一测试阶段完成。
+- 下一阶段转入真实定位与状态估计架构设计，不继续扩展 synthetic TF：明确四足腿式里程计/厂商状态估计接口、IMU、GNSS、双目/VIO 的可用性与时间语义；定义状态融合、covariance/quality gating、TF authority、初始化、退化、lost/recovery 和故障 fail-safe。真实系统必须由唯一 authority 接管对应 frame，关闭 mock broadcaster。
+- 本体 Lite3 Venture、MID-360、双目相机、RTK、Jetson 仍为预选，尚未采购/确认；不把任何 VM mock 结果外推为 ARM64、真机性能或运动安全证据。
+- 仅 `nav` 分支；不创建新分支、不合并 `main`。
 
 ## 本轮 mock TF 默认关闭行为复核（2026-11-29 / v0.3.326）
 
