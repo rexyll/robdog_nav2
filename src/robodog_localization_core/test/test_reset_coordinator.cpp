@@ -114,6 +114,7 @@ InitializationQualityPolicy quality_policy(EstimatorMode mode)
   p.imu_device_id = "synthetic-imu";
   p.lidar_device_id = "synthetic-lidar";
   p.calibration_hash = "synthetic-calibration-sha256";
+  p.clock_domain_id = "synthetic-monotonic";
   p.test_only = true;
   p.minimum_imu_samples = 10;
   p.minimum_lidar_scans = 2;
@@ -136,6 +137,7 @@ InitializationEvidence quality_evidence(std::uint64_t epoch, EstimatorMode mode)
   InitializationEvidence e;
   e.epoch = epoch;
   e.evidence_window_id = "synthetic-window-001";
+  e.evidence_window_sequence = 1;
   e.imu_device_id = "synthetic-imu";
   e.lidar_device_id = "synthetic-lidar";
   e.calibration_hash = "synthetic-calibration-sha256";
@@ -146,7 +148,7 @@ InitializationEvidence quality_evidence(std::uint64_t epoch, EstimatorMode mode)
   e.lidar_point_count = 1000;
   e.first_sample_stamp_ns = 1000000000ULL;
   e.last_sample_stamp_ns = 2000000000ULL;
-  e.maximum_sample_age_ns = 1000000ULL;
+  e.evaluation_stamp_ns = 2001000000ULL;
   e.maximum_imu_gap_ns = 5000000ULL;
   e.clock_uncertainty_ns = 1000ULL;
   e.clock_synchronized = true;
@@ -383,6 +385,7 @@ int main()
       "replay guard rejects reuse of consumed evidence window");
     auto fresh_window = quality_evidence(epoch, EstimatorMode::Output30);
     fresh_window.evidence_window_id = "synthetic-window-002";
+    fresh_window.evidence_window_sequence = 2;
     check(coordinator.complete_initialization(
       epoch, quality_policy(EstimatorMode::Output30), fresh_window).accepted,
       "replay guard accepts a fresh evidence window");
