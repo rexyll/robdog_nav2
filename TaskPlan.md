@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.328
+- 文档版本：v0.3.329
 - 更新日期：2026-11-29
 - 默认分支：`main`
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,50 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## 本轮定位相关仓库资产与 VM 软件盘点（2026-11-29 / v0.3.329）
+
+### VM 基线（用户实测）
+
+- 分支 `nav`，HEAD 与 `origin/nav` 同为 `7fe419e`（本轮盘点时）；工作区存在既有 `.gitignore` 修改、kernel-source-audit 未跟踪目录/文件和 log 证据。均保留，不执行 reset/clean/覆盖。
+- `colcon list` 共发现 9 个构建单元：8 个 ROS 2 包（bringup、description、GNSS interfaces/quality/time/transport、Lite3 bridge、TF fixture）+ 1 个独立 CMake 工程 `navigation/ubx_rtcm_stream`。后者不是 ROS 2 节点包。
+- 用户 VM 已安装并由 `ros2 pkg prefix` 确认位于 `/opt/ros/jazzy`：`robot_localization`、`nav2_bringup`、`slam_toolbox`。Nav2 核心包亦出现在 `ros2 pkg list`。
+- `point_lio` 未出现在 `ros2 pkg list`，`ros2 pkg prefix point_lio` 返回 Package not found。此结果只说明当前 VM ROS 环境未发现已安装/overlay 的 point_lio package，不否定仓库已有 POC 设计/脚本或 GitHub Actions 的构建证据。
+- 用户粘贴的末尾 shell 命令在反斜线空格与终端粘贴处损坏（`doneros2 ...`），但前面的 Git、colcon、package list 和四个 prefix 结果可独立采信；无需重做已成功部分。
+
+### 仓库已有 GNSS 资产：能力与边界
+
+1. `robodog_gnss_interfaces` 已定义 generation-fenced ingress、receiver time、UBX decoded NAV-PVT/HPPOSLLH/COV/STATUS、joined `GnssObservation`、`GnssQualityStatus`、`HostTimeSyncStatus` 等接口。
+   - Observation 同时携带 GPS week/iTOW、process session、USB connection generation、receiver GPST source timestamp/source clock ID 和 host monotonic receive timestamp。
+   - 真实 ROS `Header.stamp` 不可替代 receiver GPST 或 host monotonic freshness；iTOW 是周内计数，不能独立构造全局时间。
+   - UBX 四消息要求 exact iTOW + generation/week/session 一致，并限制 host monotonic callback skew；NAV-COV NED covariance 转 ENU 时包含 Down cross-term 符号变换。
+2. `robodog_gnss_quality` 有 transport-independent pure Python RTK quality gate：要求 GNSS fix valid + 明确 carrier solution Fixed；fresh/monotonic source epoch；坐标/有限值；已知且非退化 covariance，检查对称、PSD、水平/垂直标准差；位置跳变合理；连续 Fixed 样本恢复；长时间断档重新进入 qualification。阈值必须由实机数据与运行包线确定。
+   - 该包尚无 ROS quality node/receiver subscription/NavSatFix publisher；没有接入 `robot_localization`、EKF 或 TF。
+   - RTK Float、Single、unknown、stale/unqualified 均不得进入全局定位输入。
+3. `robodog_gnss_time` 已有 receiver-time、clock-domain 和 ROS adapter/policy 代码；UTC 与 GPST 分离。NavSatFix handoff contract 要求 exact observation-quality identity join、可信 leap/UTC mapping、`use_sim_time=false`、可信 host SystemTime↔UTC monitor、antenna frame/lever-arm TF readiness。当前 trusted leap-source allowlist 为空；NavSatFix 必须保持 suppressed，不能绕过 Gate。
+4. `robodog_gnss_transport` 是 C++ ROS USB ingress transport slice；`navigation/ubx_rtcm_stream` 是 ROS-independent C++17 UBX/RTCM/NMEA parser/queue/USB lifecycle slice。README 明确真实 F9P 与 ROS runtime/driver integration、hotplug/reconnect 和物理 receiver validation 尚未完成。不能把 parser/transport unit tests 等同于真实 ZED-F9P 已接入。
+5. GNSS 当前主要定位价值在于未来全局位置约束与地理航点；不是近距离避障输入，也不能假定单天线 GNSS 给出静止航向。
+
+### Lite3 状态输入现状
+
+- `robodog_lite3_bridge` 中 `telemetry_contract.py` 定义的是通用 telemetry envelope/sequence/frame/unit/time metadata validation seam（含 imu、joint_state、contact_state、robot_status、base_odometry 等类型），不是已验证的 Lite3 厂商 SDK/协议驱动。
+- 当前实际 publisher 是 `mock_state_publisher.py`：发布 synthetic `/mock/lite3/leg_odom2`、`/mock/lite3/imu/data`、`/mock/lite3/joint_states`；odom frame 为 `mock_odom/mock_base_link` 且 pose/twist covariance 对角线 1e6；IMU orientation covariance[0]=-1 表示 orientation unavailable，angular velocity/accel covariance 1e6；JointState 数组为空，不猜测关节名/位置。
+- 因此当前 bridge 不提供可融合的真实腿式里程计、接触状态或 IMU。不得把 mock topic remap 成真实定位输入。Lite3 厂商接口、时间戳、frame、单位、协方差、接触/滑移状态和估计器内部语义仍需书面资料/真实数据确认。
+
+### Point-LIO / 定位资产审计发现
+
+- 仓库已有固定来源 Point-LIO ROS 2 Jazzy POC 基线文档和受控准备/构建脚本；文档记录 GitHub Actions x86_64 Jazzy build 与通用 ARM64 Ubuntu/Jazzy build 已通过。用户当前 VM 没有发现安装的 `point_lio` ROS package；不得将 CI 构建通过描述为用户 VM 已安装或已运行。
+- POC 定义的后续门槛仍未完成：真实 MID-360 bag/timebase/PTP/offset_time/外参验证、Orin JetPack 目标环境、四足运动条件测试、APE/RPE 真值对比、Lite3 融合验证。
+- POC 上游 Point-LIO 的 ESEKF 内部维护 covariance（`get_P()` 可访问），但现有 ROS Odometry 发布路径没有把内部 covariance 导出；默认 IMU-input 模式下发布函数也未填 angular twist。不得直接把当前 Point-LIO Odometry 当作完整可信的 `base_link` 状态送入 EKF。需要版本锁定状态快照 API、误差状态索引/局部切空间映射、IMU 到 base_link lever-arm Jacobian/cross-covariance 传播和发布有效性验证。
+- 现有 ADR-0001（传感器职责与定位融合架构）状态为 Proposed（待硬件基线确认），建议 LiDAR 作为第一几何避障源、双目 RGB 作为独立深度/语义源、RTK 作为全局约束，local/global EKF 分离，Nav2 不替代四足步态/落足规划。此 ADR 尚未 Accepted，需在真实传感器/时间/状态估计证据和阶段指标完成后再批准。
+
+### 当前设计判断与下阶段 Gate
+
+- 先保持分层职责：局部连续 `odom -> base_link` 与全局校正 `map -> odom` 分离；每个 child frame 在运行时只允许一个 authority。
+- 不直接宣布 `robot_localization` 双 EKF + `navsat_transform_node` 为最终方案。它是可用的软件基线，但 GNSS quality/UTC/antenna handoff、Point-LIO covariance、Lite3 真实里程计输入都尚未满足。先补齐输入契约和输出状态语义，再用 bag/replay 比较。
+- 下一步先做 POC 资产位置/状态确认，并形成统一输入契约矩阵（来源、测量时刻、接收时刻、clock ID、frame、单位、covariance、quality、更新率、dropout/reconnect、authority、验证等级）；然后设计 local estimator 输出与 global correction handoff。
+- 用户 VM 当前只需做只读文件/目录盘点，不安装依赖、不运行 POC 构建、不启动传感器/运动命令。真实硬件候选仍未采购；所有硬件相关字段标记待确认。
+- 仅 `nav` 分支推进，不创建新分支、不合并 `main`。
 
 ## 本轮 TF fixture runtime Gate 关闭与真实定位设计启动（2026-11-29 / v0.3.328）
 
