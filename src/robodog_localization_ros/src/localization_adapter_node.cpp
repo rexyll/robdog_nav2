@@ -2,6 +2,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
+#include <vector>
+
+#include "robodog_localization_core/reset_coordinator.hpp"
 #include <memory>
 #include <mutex>
 #include <string>
@@ -25,8 +29,15 @@ namespace robodog_localization_ros
 class LocalizationAdapterNode final : public rclcpp_lifecycle::LifecycleNode
 {
 public:
-  explicit LocalizationAdapterNode(const rclcpp::NodeOptions & options)
-  : rclcpp_lifecycle::LifecycleNode("robodog_localization_adapter", options)
+  using CandidateResolver = std::function<bool(
+    const ResetEstimator::Request &, robodog_localization::ResetCandidate &, std::string &)>;
+
+  explicit LocalizationAdapterNode(
+    const rclcpp::NodeOptions & options,
+    std::shared_ptr<robodog_localization::ResetBackend> backend = nullptr,
+    CandidateResolver candidate_resolver = {})
+  : rclcpp_lifecycle::LifecycleNode("robodog_localization_adapter", options),
+    backend_(std::move(backend)), candidate_resolver_(std::move(candidate_resolver))
   {
     diagnostics_topic_ = declare_parameter<std::string>(
       "diagnostics_topic", "/diagnostics/robodog_localization");
@@ -34,6 +45,9 @@ public:
       "status_topic", "/localization/status");
     reset_service_name_ = declare_parameter<std::string>(
       "reset_service", "/robodog_localization_adapter/reset_estimator");
+    if (backend_ && candidate_resolver_) {
+      coordinator_ = std::make_unique<robodog_localization::ResetCoordinator>(*backend_);
+    }
   }
 
 private:
@@ -173,14 +187,50 @@ private:
     } else if (request.expected_epoch != epoch_) {
       response.reason = "STALE_EPOCH";
     } else {
-      // This lifecycle shell deliberately has no estimator/backend instance.
-      // A valid request is therefore rejected without mutating epoch or phase.
-      response.reason = "BACKEND_UNAVAILABLE";
+      if (!coordinator_ || !candidate_resolver_) {
+        response.reason = "BACKEND_UNAVAILABLE";
+      } else {
+        robodog_localization::ResetCandidate candidate;
+        std::string resolution_error;
+        if (!candidate_resolver_(request, candidate, resolution_error)) {
+          response.reason = resolution_error.empty() ? "PROFILE_OR_POLICY_REJECTED" : resolution_error;
+        } else if (!coordinator_->reset(candidate)) {
+          sync_from_coordinator();
+          response.reason = phase_ == LocalizationStatus::PHASE_FAULTED ?
+            "RESET_BACKEND_FAILURE" : "RESET_REJECTED";
+        } else {
+          sync_from_coordinator();
+          response.accepted = true;
+          response.reason = "RESET_COMMITTED_WAITING_FOR_INITIALIZATION";
+        }
+      }
     }
 
     last_error_code_ = response.reason;
     cache_reset_response(request.request_id, fingerprint, response);
     publish_status();
+  }
+
+  void sync_from_coordinator()
+  {
+    if (!coordinator_) return;
+    const auto snapshot = coordinator_->snapshot();
+    epoch_ = snapshot.epoch;
+    mode_ = snapshot.mode == robodog_localization::EstimatorMode::Input24 ?
+      LocalizationStatus::MODE_INPUT_24 : LocalizationStatus::MODE_OUTPUT_30;
+    switch (snapshot.phase) {
+      case robodog_localization::ResetPhase::Uninitialized:
+        phase_ = LocalizationStatus::PHASE_UNINITIALIZED; break;
+      case robodog_localization::ResetPhase::Tracking:
+        phase_ = LocalizationStatus::PHASE_TRACKING; break;
+      case robodog_localization::ResetPhase::Resetting:
+        phase_ = LocalizationStatus::PHASE_RESETTING; break;
+      case robodog_localization::ResetPhase::WaitingForInitialization:
+        phase_ = LocalizationStatus::PHASE_WAITING_FOR_INITIALIZATION; break;
+      case robodog_localization::ResetPhase::Faulted:
+        phase_ = LocalizationStatus::PHASE_FAULTED; break;
+    }
+    output_enabled_ = snapshot.output_enabled;
   }
 
   void cache_reset_response(
@@ -222,14 +272,16 @@ private:
         status.values.push_back(std::move(item));
       };
 
-    add_value("backend_connected", "false");
-    add_value("reset_backend_available", "false");
-    add_value("estimator_output_enabled", "false");
+    const bool backend_ready = static_cast<bool>(coordinator_);
+    add_value("backend_connected", backend_ready ? "true" : "false");
+    add_value("reset_backend_available", backend_ready ? "true" : "false");
+    add_value("estimator_output_enabled", output_enabled_ ? "true" : "false");
     add_value("odometry_published", "false");
     add_value("tf_published", "false");
     add_value("motion_commands_published", "false");
     add_value("core_linked", "true");
-    add_value("integration_stage", "reset_control_shell_no_backend");
+    add_value("integration_stage", backend_ready ?
+      "reset_coordinator_injected_backend_no_estimator_outputs" : "reset_control_shell_no_backend");
 
     message.status.push_back(std::move(status));
     diagnostics_publisher_->publish(message);
@@ -247,12 +299,16 @@ private:
     status.mode = mode_;
     status.phase = phase_;
     status.output_enabled = output_enabled_;
-    status.backend_connected = false;
-    status.reset_backend_available = false;
+    status.backend_connected = static_cast<bool>(coordinator_);
+    status.reset_backend_available = static_cast<bool>(coordinator_);
     status.active_request_id.clear();
     status.last_error_code = last_error_code_;
     status_publisher_->publish(status);
   }
+
+  std::shared_ptr<robodog_localization::ResetBackend> backend_;
+  CandidateResolver candidate_resolver_;
+  std::unique_ptr<robodog_localization::ResetCoordinator> coordinator_;
 
   std::string diagnostics_topic_;
   std::string status_topic_;
@@ -277,11 +333,49 @@ private:
 
 }  // namespace robodog_localization_ros
 
+#ifdef ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND
+namespace
+{
+class TestOnlyFakeBackend final : public robodog_localization::ResetBackend
+{
+public:
+  bool reset_filter_state(robodog_localization::EstimatorMode, const std::vector<double> &) override { return true; }
+  bool reset_covariance(robodog_localization::EstimatorMode, const std::vector<double> &) override { return true; }
+  bool reset_context(std::uint64_t) override { return true; }
+  bool verify_readback(robodog_localization::EstimatorMode, const std::vector<double> &,
+    const std::vector<double> &, std::uint64_t) override { return true; }
+};
+}
+#endif
+
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
+#ifdef ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND
+  auto backend = std::make_shared<TestOnlyFakeBackend>();
+  auto resolver = [](const robodog_localization_interfaces::srv::ResetEstimator::Request & request,
+      robodog_localization::ResetCandidate & candidate, std::string & error) {
+      if (request.calibration_profile_id != "synthetic-test-profile" ||
+        request.initialization_policy_id != "synthetic-test-policy") {
+        error = "TEST_PROFILE_OR_POLICY_NOT_ALLOWED";
+        return false;
+      }
+      candidate.mode = request.target_mode == 1 ?
+        robodog_localization::EstimatorMode::Input24 : robodog_localization::EstimatorMode::Output30;
+      const auto n = robodog_localization::ResetCoordinator::state_dof(candidate.mode);
+      candidate.state.assign(n, 0.0);
+      candidate.covariance.assign(n * n, 0.0);
+      for (std::size_t i = 0; i < n; ++i) candidate.covariance[i * n + i] = 1.0;
+      candidate.covariance_provenance = robodog_localization::CovarianceProvenance::SyntheticTestFixture;
+      candidate.test_only = true;
+      return true;
+    };
+  auto node = std::make_shared<robodog_localization_ros::LocalizationAdapterNode>(
+    rclcpp::NodeOptions{}, backend, resolver);
+#else
   auto node = std::make_shared<robodog_localization_ros::LocalizationAdapterNode>(
     rclcpp::NodeOptions{});
+#endif
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(node->get_node_base_interface());
   executor.spin();
