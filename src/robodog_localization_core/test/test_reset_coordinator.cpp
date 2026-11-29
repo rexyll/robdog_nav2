@@ -106,6 +106,64 @@ ResetCandidate candidate(EstimatorMode mode = EstimatorMode::Output30)
   c.covariance_provenance = CovarianceProvenance::SyntheticTestFixture;
   return c;
 }
+InitializationQualityPolicy quality_policy(EstimatorMode mode)
+{
+  InitializationQualityPolicy p;
+  p.policy_id = "synthetic-quality-policy";
+  p.version = "test-v1";
+  p.imu_device_id = "synthetic-imu";
+  p.lidar_device_id = "synthetic-lidar";
+  p.calibration_hash = "synthetic-calibration-sha256";
+  p.test_only = true;
+  p.minimum_imu_samples = 10;
+  p.minimum_lidar_scans = 2;
+  p.minimum_lidar_points = 100;
+  p.maximum_sample_age_ns = 1000000000ULL;
+  p.maximum_imu_gap_ns = 20000000ULL;
+  p.maximum_clock_uncertainty_ns = 1000000ULL;
+  p.maximum_gyro_mean_rad_s = 0.05;
+  p.maximum_gyro_stddev_rad_s = 0.02;
+  p.acceleration_magnitude_mps2 = 9.81;
+  p.acceleration_magnitude_tolerance_mps2 = 0.5;
+  p.maximum_acceleration_stddev_mps2 = 0.1;
+  p.maximum_lidar_registration_residual = 0.1;
+  p.minimum_lidar_inlier_ratio = 0.7;
+  (void)mode;
+  return p;
+}
+InitializationEvidence quality_evidence(std::uint64_t epoch, EstimatorMode mode)
+{
+  InitializationEvidence e;
+  e.epoch = epoch;
+  e.evidence_window_id = "synthetic-window-001";
+  e.imu_device_id = "synthetic-imu";
+  e.lidar_device_id = "synthetic-lidar";
+  e.calibration_hash = "synthetic-calibration-sha256";
+  e.clock_domain_id = "synthetic-monotonic";
+  e.test_only = true;
+  e.imu_sample_count = 100;
+  e.lidar_scan_count = 5;
+  e.lidar_point_count = 1000;
+  e.first_sample_stamp_ns = 1000000000ULL;
+  e.last_sample_stamp_ns = 2000000000ULL;
+  e.maximum_sample_age_ns = 1000000ULL;
+  e.maximum_imu_gap_ns = 5000000ULL;
+  e.clock_uncertainty_ns = 1000ULL;
+  e.clock_synchronized = true;
+  e.gyro_mean_norm_rad_s = 0.001;
+  e.gyro_stddev_max_rad_s = 0.002;
+  e.acceleration_mean_magnitude_mps2 = 9.81;
+  e.acceleration_stddev_max_mps2 = 0.01;
+  e.lidar_converged = true;
+  e.lidar_registration_residual = 0.01;
+  e.lidar_inlier_ratio = 0.95;
+  e.estimator_converged = true;
+  e.covariance_healthy = true;
+  e.state_dimension = ResetCoordinator::state_dof(mode);
+  e.covariance_dimension = ResetCoordinator::state_dof(mode);
+  e.readback_epoch = epoch;
+  return e;
+}
 void reset_failure_test(const std::string & stage)
 {
   FakeBackend backend;
@@ -138,7 +196,9 @@ int main()
     check(s.phase == ResetPhase::WaitingForInitialization && !s.output_enabled,
       "reset waits for initialization");
     check(!coordinator.accepts_generation(s.epoch), "output gated before init");
-    check(coordinator.complete_initialization(s.epoch, true), "initialization opens gate");
+    check(coordinator.complete_initialization(
+      s.epoch, quality_policy(mode), quality_evidence(s.epoch, mode)).accepted,
+      "typed initialization evidence opens gate");
     check(coordinator.accepts_generation(s.epoch), "current epoch accepted");
     check(!coordinator.accepts_generation(s.epoch - 1U), "stale epoch rejected");
   }
@@ -193,7 +253,9 @@ int main()
     check(accepted.load() == 1, "concurrent reset admits exactly one caller");
     check(s.epoch == 1 && s.phase == ResetPhase::WaitingForInitialization &&
       !s.output_enabled, "concurrent reset leaves one closed pending epoch");
-    check(coordinator.complete_initialization(s.epoch, true),
+    check(coordinator.complete_initialization(
+      s.epoch, quality_policy(EstimatorMode::Output30),
+      quality_evidence(s.epoch, EstimatorMode::Output30)).accepted,
       "concurrent reset epoch can initialize");
     check(coordinator.accepts_generation(s.epoch),
       "concurrent reset current generation accepted after initialization");
@@ -250,9 +312,56 @@ int main()
       pending.phase == ResetPhase::WaitingForInitialization &&
       !pending.output_enabled,
       "RST-06 rejected reset preserves pending epoch and closed output gate");
-    check(coordinator.complete_initialization(epoch, true), "RST-06 initialize first epoch");
+    check(coordinator.complete_initialization(
+      epoch, quality_policy(EstimatorMode::Output30),
+      quality_evidence(epoch, EstimatorMode::Output30)).accepted,
+      "RST-06 initialize first epoch");
     check(coordinator.reset(candidate(EstimatorMode::Input24)), "RST-08 mode switch via fresh reset");
     check(!coordinator.accepts_generation(epoch), "RST-08 prior mode epoch invalidated");
+  }
+
+  // Typed quality-gate policy/evidence validation: no bare boolean can open tracking.
+  {
+    const auto mode = EstimatorMode::Output30;
+    const auto policy = quality_policy(mode);
+    const auto good = quality_evidence(7, mode);
+    check(evaluate_initialization_quality(mode, 7, policy, good).accepted,
+      "typed quality gate accepts complete current-epoch test evidence");
+    auto stale = good;
+    stale.epoch = 6;
+    check(evaluate_initialization_quality(mode, 7, policy, stale).code ==
+      InitializationGateCode::EpochMismatch, "typed quality gate rejects stale epoch");
+    auto wrong_calibration = good;
+    wrong_calibration.calibration_hash = "wrong-hash";
+    check(evaluate_initialization_quality(mode, 7, policy, wrong_calibration).code ==
+      InitializationGateCode::CalibrationMismatch,
+      "typed quality gate rejects calibration hash mismatch");
+    auto insufficient_imu = good;
+    insufficient_imu.imu_sample_count = 1;
+    check(evaluate_initialization_quality(mode, 7, policy, insufficient_imu).code ==
+      InitializationGateCode::InsufficientImuSamples,
+      "typed quality gate rejects insufficient IMU samples");
+    auto unsynchronized = good;
+    unsynchronized.clock_synchronized = false;
+    check(evaluate_initialization_quality(mode, 7, policy, unsynchronized).code ==
+      InitializationGateCode::ClockUnsynchronized,
+      "typed quality gate rejects unsynchronized clocks");
+    auto nonfinite = good;
+    nonfinite.gyro_mean_norm_rad_s = std::numeric_limits<double>::quiet_NaN();
+    check(evaluate_initialization_quality(mode, 7, policy, nonfinite).code ==
+      InitializationGateCode::ImuQualityRejected,
+      "typed quality gate rejects non-finite IMU metrics");
+    auto production_policy = policy;
+    production_policy.test_only = false;
+    production_policy.production_approved = true;
+    check(evaluate_initialization_quality(mode, 7, production_policy, good).code ==
+      InitializationGateCode::TestEvidenceNotAllowed,
+      "production policy rejects synthetic test evidence");
+    auto invalid_policy = policy;
+    invalid_policy.maximum_imu_gap_ns = 0;
+    check(evaluate_initialization_quality(mode, 7, invalid_policy, good).code ==
+      InitializationGateCode::InvalidPolicy,
+      "typed quality gate rejects incomplete policy");
   }
 
   // RST-07: failed initialization gate cannot enable output.
@@ -260,7 +369,11 @@ int main()
     FakeBackend backend; ResetCoordinator coordinator(backend);
     check(coordinator.reset(candidate()), "RST-07 reset");
     const auto epoch = coordinator.snapshot().epoch;
-    check(!coordinator.complete_initialization(epoch, false), "RST-07 failed quality gate");
+    auto evidence = quality_evidence(epoch, EstimatorMode::Output30);
+    evidence.estimator_converged = false;
+    check(!coordinator.complete_initialization(
+      epoch, quality_policy(EstimatorMode::Output30), evidence).accepted,
+      "RST-07 failed quality gate");
     check(!coordinator.snapshot().output_enabled, "RST-07 output remains closed");
   }
 
