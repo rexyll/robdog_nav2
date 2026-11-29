@@ -315,7 +315,7 @@ Driver2 `lddc.cpp` 通过 `create_publisher(topic, queue_size)` 使用 ROS 2 默
 - 同时广播 `camera_init → body` TF；
 - 发布 QoS 由 `create_publisher(..., 1000)` 默认 profile 决定；输入订阅使用 `rclcpp::QoS(200000)`，也是默认可靠性/持久性 profile，不是 SensorDataQoS。
 
-在该 patch 的 `publish_odometry()` 修改中，只更新 pose 并发布 Odometry/TF，没有填充 `pose.covariance` 或 `twist.covariance`。固定 upstream 的状态估计内部虽有 ESEKF covariance，但该 ROS 发布路径没有把内部 covariance 映射到 ROS 36 项矩阵。因此当前输出的零 covariance 不能作为可信测量不确定度；也不能直接交给 robot_localization 当作高置信度状态。
+在该 patch 的 `publish_odometry()` 修改中，只调用 `set_posestamp(odomAftMapped.pose.pose)` 更新 pose 并发布 Odometry/TF。固定 upstream 的 `set_posestamp()` 只写 position 和 orientation；没有写 `twist.twist.linear` / `twist.twist.angular`，也没有填充 `pose.covariance` 或 `twist.covariance`。这些字段因此保持消息默认零值。固定 upstream 内部虽有 ESEKF velocity state 与 covariance，但当前 ROS 发布路径没有把它们映射到 Odometry twist 和 ROS 36 项 covariance。因此当前输出的零 twist 与零 covariance 不能作为可信速度/测量不确定度；不能直接交给 robot_localization 或 Nav2 当作完整高置信度状态。
 
 当前输出 frame 是 `camera_init/body`，不是项目约定的 `odom/base_link`。需由单独 adapter/TF ownership 设计处理 frame 语义和 LIO sensor/body lever arm，不能在 launch 中仅改字符串。Point-LIO 同时广播 TF，若项目 local estimator/TF fixture 也发布同一 child `body` 或其重命名后的同一边，会形成双 authority。
 
@@ -328,6 +328,6 @@ Driver2 `lddc.cpp` 通过 `create_publisher(topic, queue_size)` 使用 ROS 2 默
 - [ ] 将 Driver2 `build.sh` 的工作区级 `rm -rf build/devel/install` 和 manifest/launch 替换副作用隔离；禁止在长期/用户 workspace 执行。
 - [ ] 设计可复现且非破坏性的 Driver2 Jazzy build flow，并覆盖 ROS2 manifest 选择、launch 安装、colcon package discovery 与安装结果。
 - [ ] 为 Livox IMU 明确 orientation unavailable 和真实噪声协方差；禁止默认零 covariance 进入估计器。
-- [ ] 为 Point-LIO ROS2 输出定义经验证的 covariance 来源/映射；未解决前不接 robot_localization。
+- [ ] 为 Point-LIO ROS2 输出定义经验证的 pose/twist/covariance 来源/映射；未解决前不接 robot_localization。
 - [ ] 设计 `camera_init/body` 到项目 `odom/base_link` 的 frame adapter 和唯一 TF owner。
 - [ ] 用真实 ROS graph/bag 验证发布 QoS、消息频率、stamp、frame、covariance 和数据年龄。
