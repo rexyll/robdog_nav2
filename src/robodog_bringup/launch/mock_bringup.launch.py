@@ -1,8 +1,9 @@
-"""Software-only bringup: mock robot description and optional Lite3 telemetry fixture.
+"""Software-only bringup with opt-in synthetic state and TF fixtures.
 
 This launch file does not start Nav2, a motion controller, or any command publisher.
-The synthetic Lite3 state remains in its own /mock namespace and does not provide
-the odom -> base_link transform required by Nav2.
+The Lite3 telemetry mock is isolated under /mock. The TF fixture publishes only
+stationary identity transforms for frame-connectivity tests; it is not localization
+or odometry and must not run alongside real TF authorities.
 """
 
 from launch import LaunchDescription
@@ -28,6 +29,13 @@ def generate_launch_description():
             "mock_state.launch.py",
         ]
     )
+    mock_tf_launch = PathJoinSubstitution(
+        [
+            FindPackageShare("robodog_tf_fixture"),
+            "launch",
+            "mock_tf.launch.py",
+        ]
+    )
 
     return LaunchDescription(
         [
@@ -36,6 +44,11 @@ def generate_launch_description():
                 default_value="true",
                 description="Start synthetic Lite3 topics and read-only freshness diagnostics",
             ),
+            DeclareLaunchArgument(
+                "start_mock_tf",
+                default_value="false",
+                description="Start stationary synthetic map->odom and odom->base_link TF publishers",
+            ),
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(description_launch),
                 launch_arguments={"use_sim_time": "false"}.items(),
@@ -43,6 +56,10 @@ def generate_launch_description():
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(mock_state_launch),
                 condition=IfCondition(LaunchConfiguration("start_mock_state")),
+            ),
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(mock_tf_launch),
+                condition=IfCondition(LaunchConfiguration("start_mock_tf")),
             ),
         ]
     )
