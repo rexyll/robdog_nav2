@@ -1,0 +1,122 @@
+SOURCE_BACKUP=src/laserMapping.cpp.pre_path_fix_20261130_120803
+PATH_PATCH_APPLIED=PASS
+
+===== PATCH DIFF =====
+--- src/laserMapping.cpp.pre_path_fix_20261130_120803	2026-11-30 10:53:01.748280995 +0000
++++ src/laserMapping.cpp	2026-11-30 12:08:03.312522167 +0000
+@@ -423,12 +423,19 @@
+   set_posestamp(msg_body_pose.pose);
+   msg_body_pose.header.stamp = stamp_from_sec(lidar_end_time);
+   msg_body_pose.header.frame_id = "camera_init";
+-  static int jjj = 0;
+-  jjj++;
+-  {
+-    path.poses.emplace_back(msg_body_pose);
+-    pubPath->publish(path);
++
++  // Keep the Path header synchronized with its newest pose.
++  path.header.stamp = msg_body_pose.header.stamp;
++  path.header.frame_id = msg_body_pose.header.frame_id;
++
++  // Bound visualization history to avoid unbounded memory and message growth.
++  constexpr size_t max_path_poses = 2000;
++  path.poses.emplace_back(msg_body_pose);
++  while (path.poses.size() > max_path_poses) {
++    path.poses.erase(path.poses.begin());
+   }
++
++  pubPath->publish(path);
+ }
+ 
+ int main(int argc, char ** argv)
+
+===== BUILD POINT-LIO ONLY =====
+Starting >>> point_lio
+[ 14%] Building CXX object CMakeFiles/pointlio_mapping.dir/src/laserMapping.cpp.o
+In file included from /usr/include/boost/bind/detail/requires_cxx11.hpp:9,
+                 from /usr/include/boost/bind/bind.hpp:24,
+                 from /usr/include/boost/bind.hpp:29,
+                 from /work/src/point_lio/include/../include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp:42,
+                 from /work/src/point_lio/include/common_lib.h:13,
+                 from /work/src/point_lio/src/li_initialization.h:3,
+                 from /work/src/point_lio/src/laserMapping.cpp:13:
+/usr/include/boost/bind.hpp:36:1: note: ‘#pragma message: The practice of declaring the Bind placeholders (_1, _2, ...) in the global namespace is deprecated. Please use <boost/bind/bind.hpp> + using namespace boost::placeholders, or define BOOST_BIND_GLOBAL_PLACEHOLDERS to retain the current behavior.’
+   36 | BOOST_PRAGMA_MESSAGE(
+      | ^~~~~~~~~~~~~~~~~~~~
+[ 28%] Linking CXX executable pointlio_mapping
+[100%] Built target pointlio_mapping
+-- Install configuration: "Release"
+-- Installing: /work/install/point_lio/lib/point_lio/pointlio_mapping
+-- Set non-toolchain portion of runtime path of "/work/install/point_lio/lib/point_lio/pointlio_mapping" to ""
+-- Up-to-date: /work/install/point_lio/share/point_lio/config
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/velodyne_urbanloco.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/avia.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/mid360_ros2.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/horizon.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/velody16.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/avia_ros2.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/ouster64.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/launch
+-- Up-to-date: /work/install/point_lio/share/point_lio/launch/mapping.launch.py
+-- Up-to-date: /work/install/point_lio/share/ament_index/resource_index/package_run_dependencies/point_lio
+-- Up-to-date: /work/install/point_lio/share/ament_index/resource_index/parent_prefix_path/point_lio
+-- Up-to-date: /work/install/point_lio/share/point_lio/environment/ament_prefix_path.sh
+-- Up-to-date: /work/install/point_lio/share/point_lio/environment/ament_prefix_path.dsv
+-- Up-to-date: /work/install/point_lio/share/point_lio/environment/path.sh
+-- Up-to-date: /work/install/point_lio/share/point_lio/environment/path.dsv
+-- Up-to-date: /work/install/point_lio/share/point_lio/local_setup.bash
+-- Up-to-date: /work/install/point_lio/share/point_lio/local_setup.sh
+-- Up-to-date: /work/install/point_lio/share/point_lio/local_setup.zsh
+-- Up-to-date: /work/install/point_lio/share/point_lio/local_setup.dsv
+-- Installing: /work/install/point_lio/share/point_lio/package.dsv
+-- Up-to-date: /work/install/point_lio/share/ament_index/resource_index/packages/point_lio
+-- Up-to-date: /work/install/point_lio/share/point_lio/cmake/point_lioConfig.cmake
+-- Up-to-date: /work/install/point_lio/share/point_lio/cmake/point_lioConfig-version.cmake
+-- Up-to-date: /work/install/point_lio/share/point_lio/package.xml
+Finished <<< point_lio [27.8s]
+--- stderr: point_lio
+In file included from /usr/include/boost/bind/detail/requires_cxx11.hpp:9,
+                 from /usr/include/boost/bind/bind.hpp:24,
+                 from /usr/include/boost/bind.hpp:29,
+                 from /work/src/point_lio/include/../include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp:42,
+                 from /work/src/point_lio/include/common_lib.h:13,
+                 from /work/src/point_lio/src/li_initialization.h:3,
+                 from /work/src/point_lio/src/laserMapping.cpp:13:
+/usr/include/boost/bind.hpp:36:1: note: ‘#pragma message: The practice of declaring the Bind placeholders (_1, _2, ...) in the global namespace is deprecated. Please use <boost/bind/bind.hpp> + using namespace boost::placeholders, or define BOOST_BIND_GLOBAL_PLACEHOLDERS to retain the current behavior.’
+   36 | BOOST_PRAGMA_MESSAGE(
+      | ^~~~~~~~~~~~~~~~~~~~
+---
+
+Summary: 1 package finished [27.9s]
+  1 package had stderr output: point_lio
+
+===== BUILD RESULT =====
+POINTLIO_EXECUTABLE=PASS
+
+===== PATCH SOURCE CHECK =====
+421:void publish_path()
+422-{
+423-  set_posestamp(msg_body_pose.pose);
+424-  msg_body_pose.header.stamp = stamp_from_sec(lidar_end_time);
+425-  msg_body_pose.header.frame_id = "camera_init";
+426-
+427-  // Keep the Path header synchronized with its newest pose.
+428-  path.header.stamp = msg_body_pose.header.stamp;
+429-  path.header.frame_id = msg_body_pose.header.frame_id;
+430-
+431-  // Bound visualization history to avoid unbounded memory and message growth.
+432-  constexpr size_t max_path_poses = 2000;
+433-  path.poses.emplace_back(msg_body_pose);
+434-  while (path.poses.size() > max_path_poses) {
+435-    path.poses.erase(path.poses.begin());
+436-  }
+437-
+438-  pubPath->publish(path);
+439-}
+440-
+441-int main(int argc, char ** argv)
+442-{
+443-  try {
+
+PATH_FIX_BUILD=PASS
+DOCKER_EXIT_CODE=0
