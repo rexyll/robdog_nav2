@@ -1,0 +1,398 @@
+===== 1. CMAKE LIST =====
+cmake_minimum_required(VERSION 3.8)
+project(point_lio)
+
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O3 -pthread")
+
+add_definitions(-DROOT_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}/\")
+
+set(MP_PROC_NUM_CPUSET "0" CACHE STRING
+    "Override MP_PROC_NUM from cpuset config (0 = auto-detect by core-count)")
+
+message("Current CPU architecture: ${CMAKE_SYSTEM_PROCESSOR}")
+include(ProcessorCount)
+ProcessorCount(N)
+message("Processor number: ${N}")
+if(MP_PROC_NUM_CPUSET GREATER 0)
+  if(MP_PROC_NUM_CPUSET GREATER 1)
+    add_definitions(-DMP_EN)
+  endif()
+  add_definitions(-DMP_PROC_NUM=${MP_PROC_NUM_CPUSET})
+  message("core for MP: ${MP_PROC_NUM_CPUSET} (from CPUSET_ALGO)")
+elseif(N GREATER 5)
+  add_definitions(-DMP_EN)
+  add_definitions(-DMP_PROC_NUM=4)
+  message("core for MP: 4")
+elseif(N GREATER 3)
+  math(EXPR PROC_NUM "${N} - 2")
+  add_definitions(-DMP_EN)
+  add_definitions(-DMP_PROC_NUM=${PROC_NUM})
+  message("core for MP: ${PROC_NUM}")
+else()
+  add_definitions(-DMP_PROC_NUM=1)
+endif()
+
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
+find_package(pcl_conversions REQUIRED)
+find_package(livox_ros_driver2 REQUIRED)
+
+find_package(OpenMP QUIET)
+if(OpenMP_CXX_FOUND)
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${OpenMP_CXX_FLAGS}")
+  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${OpenMP_C_FLAGS}")
+endif()
+
+find_package(Eigen3 REQUIRED)
+find_package(PCL 1.8 REQUIRED)
+
+set(dependencies
+  rclcpp
+  geometry_msgs
+  nav_msgs
+  sensor_msgs
+  std_msgs
+  tf2
+  tf2_ros
+  tf2_geometry_msgs
+  pcl_conversions
+  livox_ros_driver2
+)
+
+include_directories(
+  ${EIGEN3_INCLUDE_DIR}
+  ${PCL_INCLUDE_DIRS}
+  include
+  src
+)
+
+link_directories(${PCL_LIBRARY_DIRS})
+
+add_executable(pointlio_mapping
+  src/laserMapping.cpp
+  src/li_initialization.cpp
+  src/parameters.cpp
+  src/preprocess.cpp
+  src/Estimator.cpp
+  src/IMU_Processing.cpp
+)
+ament_target_dependencies(pointlio_mapping ${dependencies})
+target_link_libraries(pointlio_mapping ${PCL_LIBRARIES})
+
+install(TARGETS pointlio_mapping
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+install(DIRECTORY config launch
+  DESTINATION share/${PROJECT_NAME}
+  PATTERN "*.launch" EXCLUDE
+)
+
+option(ENABLE_PROFILING "Enable end-to-end latency profiling CSV" OFF)
+set(PROFILING_CSV_CPU "-1" CACHE STRING "CPU to pin the CSV writer thread to (-1 = auto-detect outside algo cpuset)")
+if(ENABLE_PROFILING)
+  add_compile_definitions(ENABLE_PROFILING)
+  add_compile_definitions(PROFILING_CSV_CPU=${PROFILING_CSV_CPU})
+endif()
+
+# SCHED_FIFO priority is set from the shell (sudo chrt) before launching the
+# algo process -- see run_benchmark.sh. Doing it via setcap on this binary
+# instead puts it in the kernel's secure-execution mode, which makes the
+# dynamic linker ignore LD_LIBRARY_PATH and breaks loading of every ROS2
+# shared library sourced via setup.bash.
+
+ament_package()
+
+===== 2. PACKAGE XML =====
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>point_lio</name>
+  <version>1.0.0</version>
+  <description>Point-LIO ROS2 port</description>
+  <maintainer email="dev@example.com">dev</maintainer>
+  <license>BSD-3-Clause</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>rclcpp</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>std_msgs</depend>
+  <depend>tf2</depend>
+  <depend>tf2_ros</depend>
+  <depend>tf2_geometry_msgs</depend>
+  <depend>pcl_conversions</depend>
+  <depend>livox_ros_driver2</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
+
+===== 3. EXECUTABLE AND INSTALL RULES =====
+grep: Unmatched ( or \(
+
+===== 4. CPP ENTRY POINTS =====
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:432:int main(int argc, char ** argv)
+
+===== 5. ROS2 NODE AND TOPIC REFERENCES =====
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:46:void readParameters(rclcpp::Node::SharedPtr node)
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:51:  node->declare_parameter<bool>("prop_at_freq_of_imu", true);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:54:  node->declare_parameter<bool>("use_imu_as_input", false);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:57:  node->declare_parameter<bool>("check_satu", true);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:60:  node->declare_parameter<int>("init_map_size", 10);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:63:  node->declare_parameter<bool>("space_down_sample", true);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:66:  node->declare_parameter<double>("mapping.satu_acc", 3.0);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:69:  node->declare_parameter<double>("mapping.satu_gyro", 35.0);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:72:  node->declare_parameter<double>("mapping.acc_norm", 1.0);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:75:  node->declare_parameter<float>("mapping.plane_thr", 0.05f);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:78:  node->declare_parameter<int>("point_filter_num", 2);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:81:  node->declare_parameter<std::string>("common.lid_topic", "/livox/lidar");
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:84:  node->declare_parameter<std::string>("common.imu_topic", "/livox/imu");
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:87:  node->declare_parameter<bool>("common.con_frame", false);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:90:  node->declare_parameter<int>("common.con_frame_num", 1);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:93:  node->declare_parameter<bool>("common.cut_frame", false);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:96:  node->declare_parameter<double>("common.cut_frame_time_interval", 0.1);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:99:  node->declare_parameter<double>("common.time_diff_lidar_to_imu", 0.0);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:102:  node->declare_parameter<double>("filter_size_surf", 0.5);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:105:  node->declare_parameter<double>("filter_size_map", 0.5);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:108:  node->declare_parameter<float>("mapping.det_range", 300.f);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:111:  node->declare_parameter<double>("mapping.fov_degree", 180.0);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:114:  node->declare_parameter<bool>("mapping.imu_en", true);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:117:  node->declare_parameter<bool>("mapping.extrinsic_est_en", true);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:120:  node->declare_parameter<double>("mapping.imu_time_inte", 0.005);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:123:  node->declare_parameter<double>("mapping.lidar_meas_cov", 0.1);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:126:  node->declare_parameter<double>("mapping.acc_cov_input", 0.1);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:129:  node->declare_parameter<double>("mapping.vel_cov", 20.0);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:132:  node->declare_parameter<double>("mapping.gyr_cov_input", 0.1);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:135:  node->declare_parameter<double>("mapping.gyr_cov_output", 0.1);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:138:  node->declare_parameter<double>("mapping.acc_cov_output", 0.1);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:141:  node->declare_parameter<double>("mapping.b_gyr_cov", 0.0001);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:144:  node->declare_parameter<double>("mapping.b_acc_cov", 0.0001);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:147:  node->declare_parameter<double>("mapping.imu_meas_acc_cov", 0.1);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:150:  node->declare_parameter<double>("mapping.imu_meas_omg_cov", 0.1);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:153:  node->declare_parameter<double>("preprocess.blind", 1.0);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:156:  node->declare_parameter<int>("preprocess.lidar_type", 1);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:159:  node->declare_parameter<int>("preprocess.scan_line", 16);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:162:  node->declare_parameter<int>("preprocess.scan_rate", 10);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:165:  node->declare_parameter<int>("preprocess.timestamp_unit", 1);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:168:  node->declare_parameter<double>("mapping.match_s", 81.0);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:171:  node->declare_parameter<std::vector<double>>("mapping.gravity", std::vector<double>());
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:174:  node->declare_parameter<std::vector<double>>("mapping.gravity_init", std::vector<double>());
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:177:  node->declare_parameter<std::vector<double>>("mapping.extrinsic_T", std::vector<double>());
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:180:  node->declare_parameter<std::vector<double>>("mapping.extrinsic_R", std::vector<double>());
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:183:  node->declare_parameter<bool>("odometry.publish_odometry_without_downsample", false);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:186:  node->declare_parameter<bool>("publish.path_en", true);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:189:  node->declare_parameter<bool>("publish.scan_publish_en", true);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:192:  node->declare_parameter<bool>("publish.scan_bodyframe_pub_en", true);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:195:  node->declare_parameter<bool>("runtime_pos_log_enable", false);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:198:  node->declare_parameter<bool>("pcd_save.pcd_save_en", false);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:201:  node->declare_parameter<int>("pcd_save.interval", -1);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:204:  node->declare_parameter<double>("mapping.lidar_time_inte", 0.1);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:207:  node->declare_parameter<float>("mapping.ivox_grid_resolution", 0.2f);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/parameters.cpp:210:  node->declare_parameter<int>("ivox_nearby_type", 18);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:178:rclcpp::Node::SharedPtr g_node;
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:435:    rclcpp::init(argc, argv);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:436:    g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:437:    auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:528:      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:531:      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:535:      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:538:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:540:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:541:    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:543:      g_node->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:544:    pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+/tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/src/laserMapping.cpp:551:      executor->spin_some();
+
+===== 6. LAUNCH FILE =====
+import os
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+from ament_index_python.packages import get_package_share_directory
+
+
+def generate_launch_description():
+    package_share = get_package_share_directory('point_lio')
+    default_config = os.path.join(package_share, 'config', 'avia_ros2.yaml')
+
+    config_arg = DeclareLaunchArgument(
+        'config', default_value=default_config, description='Path to config yaml'
+    )
+
+    return LaunchDescription([
+        config_arg,
+        Node(
+            package='point_lio',
+            executable='pointlio_mapping',
+            name='pointlio_mapping',
+            output='screen',
+            parameters=[LaunchConfiguration('config')],
+        ),
+    ])
+
+===== 7. CONFIGURATION FILES =====
+--- /tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/config/avia_ros2.yaml
+2:pointlio_mapping:
+3:  ros__parameters:
+4:    prop_at_freq_of_imu: true
+5:    use_imu_as_input: false
+6:    check_satu: true
+7:    init_map_size: 100
+8:    space_down_sample: true
+9:    point_filter_num: 4
+10:    filter_size_surf: 0.5
+11:    filter_size_map: 0.5
+12:    runtime_pos_log_enable: false
+13:    ivox_nearby_type: 18
+15:    common:
+16:      lid_topic: "/livox/lidar"
+17:      imu_topic: "/livox/imu"
+18:      con_frame: false
+19:      con_frame_num: 1
+20:      cut_frame: false
+21:      cut_frame_time_interval: 0.1
+22:      time_diff_lidar_to_imu: 0.0
+24:    preprocess:
+25:      lidar_type: 1
+26:      scan_line: 6
+27:      scan_rate: 10
+28:      timestamp_unit: 1
+29:      blind: 4.0
+31:    mapping:
+32:      imu_en: true
+33:      extrinsic_est_en: false
+34:      imu_time_inte: 0.005
+35:      lidar_time_inte: 0.1
+36:      satu_acc: 3.0
+37:      satu_gyro: 35.0
+38:      acc_norm: 1.0
+39:      lidar_meas_cov: 0.01
+40:      acc_cov_output: 500.0
+41:      gyr_cov_output: 1000.0
+42:      b_acc_cov: 0.0001
+43:      b_gyr_cov: 0.0001
+44:      imu_meas_acc_cov: 0.1
+45:      imu_meas_omg_cov: 0.1
+46:      gyr_cov_input: 0.01
+47:      acc_cov_input: 0.1
+48:      plane_thr: 0.1
+49:      match_s: 81.0
+50:      ivox_grid_resolution: 2.0
+51:      gravity: [0.0, 0.0, -9.810]
+52:      gravity_init: [0.0, 0.0, -9.810]
+53:      extrinsic_T: [0.04165, 0.02326, -0.0284]
+54:      extrinsic_R: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+56:    odometry:
+57:      publish_odometry_without_downsample: false
+59:    publish:
+60:      path_en: false
+61:      scan_publish_en: true
+62:      scan_bodyframe_pub_en: false
+64:    pcd_save:
+65:      pcd_save_en: false
+66:      interval: -1
+--- /tmp/robodog_pointlio_poc_rebuild_20261130/src/point_lio/config/mid360_ros2.yaml
+1:pointlio_mapping:
+2:  ros__parameters:
+3:    prop_at_freq_of_imu: true
+4:    use_imu_as_input: false
+5:    check_satu: true
+6:    init_map_size: 100
+7:    space_down_sample: true
+8:    point_filter_num: 2
+9:    filter_size_surf: 0.5
+10:    filter_size_map: 0.5
+11:    runtime_pos_log_enable: false
+12:    ivox_nearby_type: 18
+14:    common:
+15:      lid_topic: "/livox/lidar"
+16:      imu_topic: "/livox/imu"
+17:      con_frame: false
+18:      con_frame_num: 1
+19:      cut_frame: false
+20:      cut_frame_time_interval: 0.1
+21:      time_diff_lidar_to_imu: 0.0
+23:    preprocess:
+24:      lidar_type: 1
+25:      scan_line: 4
+26:      scan_rate: 10
+27:      timestamp_unit: 2
+28:      blind: 0.5
+30:    mapping:
+31:      imu_en: true
+32:      extrinsic_est_en: false
+33:      imu_time_inte: 0.005
+34:      lidar_time_inte: 0.1
+35:      satu_acc: 3.0
+36:      satu_gyro: 35.0
+37:      acc_norm: 1.0
+38:      lidar_meas_cov: 0.01
+39:      acc_cov_output: 500.0
+40:      gyr_cov_output: 1000.0
+41:      b_acc_cov: 0.0001
+42:      b_gyr_cov: 0.0001
+43:      imu_meas_acc_cov: 0.1
+44:      imu_meas_omg_cov: 0.1
+45:      gyr_cov_input: 0.01
+46:      acc_cov_input: 0.1
+47:      vel_cov: 20.0
+48:      plane_thr: 0.1
+49:      match_s: 81.0
+50:      fov_degree: 360.0
+51:      det_range: 100.0
+52:      ivox_grid_resolution: 2.0
+53:      gravity: [0.0, 0.0, -9.810]
+54:      gravity_init: [0.0, 0.0, -9.810]
+55:      extrinsic_T: [-0.011, -0.02329, 0.04412]
+56:      extrinsic_R: [1.0, 0.0, 0.0,
+60:    odometry:
+61:      publish_odometry_without_downsample: false
+63:    publish:
+64:      path_en: true
+65:      scan_publish_en: true
+66:      scan_bodyframe_pub_en: false
+68:    pcd_save:
+69:      pcd_save_en: false
+70:      interval: -1
+
+===== 8. SYSTEM ROS DEPENDENCY STATUS =====
+--- rclcpp
+/opt/ros/jazzy
+--- sensor_msgs
+/opt/ros/jazzy
+--- nav_msgs
+/opt/ros/jazzy
+--- geometry_msgs
+/opt/ros/jazzy
+--- tf2_ros
+/opt/ros/jazzy
+--- pcl_conversions
+/opt/ros/jazzy
+--- pcl_ros
+/opt/ros/jazzy
+--- livox_ros_driver2
+Package not found
+
+===== 9. WORKSPACE IDENTITY =====
+17c0aa47913b791a285d84dd4a421d35c8ef9705
+upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
+intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
+patches=0001,0002,0003
