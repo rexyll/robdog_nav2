@@ -1,0 +1,725 @@
+===== 1. Set_init IMPLEMENTATION =====
+  after_imu_init_   = false;
+  
+  time_last_scan = 0.0;
+}
+
+void ImuProcess::Set_init(Eigen::Vector3d &tmp_gravity, Eigen::Matrix3d &rot)
+{
+  M3D hat_grav;
+  hat_grav << 0.0, gravity_(2), -gravity_(1),
+              -gravity_(2), 0.0, gravity_(0),
+              gravity_(1), -gravity_(0), 0.0;
+  double align_norm = (hat_grav * tmp_gravity).norm() / gravity_.norm() / tmp_gravity.norm();
+  double align_cos = gravity_.transpose() * tmp_gravity;
+  align_cos = align_cos / gravity_.norm() / tmp_gravity.norm();
+  if (align_norm < 1e-6)
+  {
+    if (align_cos > 1e-6)
+    {
+      rot = Eye3d;
+    }
+    else
+    {
+      rot = -Eye3d;
+    }
+  }
+  else
+  {
+    V3D align_angle = hat_grav * tmp_gravity / (hat_grav * tmp_gravity).norm() * acos(align_cos); 
+    rot = Exp(align_angle(0), align_angle(1), align_angle(2));
+  }
+}
+
+void ImuProcess::IMU_init(const MeasureGroup &meas, int &N)
+{
+
+===== 2. MID360 CONFIGURATION =====
+4-    use_imu_as_input: false
+5-    check_satu: true
+6:    init_map_size: 100
+7-    space_down_sample: true
+8:    point_filter_num: 2
+9:    filter_size_surf: 0.5
+10:    filter_size_map: 0.5
+11-    runtime_pos_log_enable: false
+12-    ivox_nearby_type: 18
+--
+23-    preprocess:
+24-      lidar_type: 1
+25:      scan_line: 4
+26:      scan_rate: 10
+27-      timestamp_unit: 2
+28:      blind: 0.5
+29-
+30-    mapping:
+31-      imu_en: true
+32:      extrinsic_est_en: false
+33:      imu_time_inte: 0.005
+34-      lidar_time_inte: 0.1
+35-      satu_acc: 3.0
+36-      satu_gyro: 35.0
+37:      acc_norm: 1.0
+38-      lidar_meas_cov: 0.01
+39-      acc_cov_output: 500.0
+--
+49-      match_s: 81.0
+50-      fov_degree: 360.0
+51:      det_range: 100.0
+52-      ivox_grid_resolution: 2.0
+53:      gravity: [0.0, 0.0, -9.810]
+54:      gravity_init: [0.0, 0.0, -9.810]
+55:      extrinsic_T: [-0.011, -0.02329, 0.04412]
+56:      extrinsic_R: [1.0, 0.0, 0.0,
+57-                    0.0, 1.0, 0.0,
+58-                    0.0, 0.0, 1.0]
+
+===== 3. CONFIG PARAMETER DECLARATIONS AND DEFAULTS =====
+/work/src/point_lio/src/Estimator.h:32:extern double G_m_s2;
+/work/src/point_lio/src/preprocess.h:18:enum E_jump{Nr_nor, Nr_zero, Nr_180, Nr_inf, Nr_blind};
+/work/src/point_lio/src/preprocess.h:121:  int lidar_type, point_filter_num, N_SCANS, SCAN_RATE, time_unit;
+/work/src/point_lio/src/preprocess.h:122:  double blind, det_range;
+/work/src/point_lio/src/Estimator.cpp:24:double G_m_s2 = 9.81;
+/work/src/point_lio/src/Estimator.cpp:328:	ekfom_data.z_IMU.block<3,1>(3, 0) = acc_avr * G_m_s2 / acc_norm - s.acc - s.ba;
+/work/src/point_lio/src/parameters.cpp:17:int  init_map_size = 10, con_frame_num = 1;
+/work/src/point_lio/src/parameters.cpp:24:double laser_point_cov = 0.01, acc_norm;
+/work/src/point_lio/src/parameters.cpp:29:std::vector<double> gravity_init, gravity;
+/work/src/point_lio/src/parameters.cpp:60:  node->declare_parameter<int>("init_map_size", 10);
+/work/src/point_lio/src/parameters.cpp:61:  node->get_parameter("init_map_size", init_map_size);
+/work/src/point_lio/src/parameters.cpp:72:  node->declare_parameter<double>("mapping.acc_norm", 1.0);
+/work/src/point_lio/src/parameters.cpp:73:  node->get_parameter("mapping.acc_norm", acc_norm);
+/work/src/point_lio/src/parameters.cpp:78:  node->declare_parameter<int>("point_filter_num", 2);
+/work/src/point_lio/src/parameters.cpp:79:  node->get_parameter("point_filter_num", p_pre->point_filter_num);
+/work/src/point_lio/src/parameters.cpp:108:  node->declare_parameter<float>("mapping.det_range", 300.f);
+/work/src/point_lio/src/parameters.cpp:109:  node->get_parameter("mapping.det_range", DET_RANGE);
+/work/src/point_lio/src/parameters.cpp:153:  node->declare_parameter<double>("preprocess.blind", 1.0);
+/work/src/point_lio/src/parameters.cpp:154:  node->get_parameter("preprocess.blind", p_pre->blind);
+/work/src/point_lio/src/parameters.cpp:160:  node->get_parameter("preprocess.scan_line", p_pre->N_SCANS);
+/work/src/point_lio/src/parameters.cpp:174:  node->declare_parameter<std::vector<double>>("mapping.gravity_init", std::vector<double>());
+/work/src/point_lio/src/parameters.cpp:175:  node->get_parameter("mapping.gravity_init", gravity_init);
+/work/src/point_lio/src/parameters.h:41:extern int  init_map_size, con_frame_num;
+/work/src/point_lio/src/parameters.h:48:extern double laser_point_cov, acc_norm;
+/work/src/point_lio/src/parameters.h:53:extern std::vector<double> gravity_init, gravity;
+/work/src/point_lio/src/laserMapping.cpp:607:          G_m_s2 =
+/work/src/point_lio/src/laserMapping.cpp:640:              tmp_gravity = -p_imu->mean_acc / p_imu->mean_acc.norm() * G_m_s2;
+/work/src/point_lio/src/laserMapping.cpp:642:              tmp_gravity << VEC_FROM_ARRAY(gravity_init);
+/work/src/point_lio/src/laserMapping.cpp:665:          if ((int)init_feats_world->size() < init_map_size) {
+/work/src/point_lio/src/laserMapping.cpp:940:                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/work/src/point_lio/src/laserMapping.cpp:951:                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/work/src/point_lio/src/laserMapping.cpp:1055:                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/work/src/point_lio/src/laserMapping.cpp:1075:                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/work/src/point_lio/src/preprocess.cpp:8:Preprocess::Preprocess() : lidar_type(AVIA), blind(0.01), point_filter_num(1), det_range(1000)
+/work/src/point_lio/src/preprocess.cpp:11:  N_SCANS = 6;
+/work/src/point_lio/src/preprocess.cpp:40:  blind = bld;
+/work/src/point_lio/src/preprocess.cpp:41:  point_filter_num = pfilt_num;
+/work/src/point_lio/src/preprocess.cpp:105:      (msg->points[i].line < N_SCANS) &&
+/work/src/point_lio/src/preprocess.cpp:108:      if (valid_point_num % point_filter_num == 0) {
+/work/src/point_lio/src/preprocess.cpp:118:        if (dist < blind * blind || dist > det_range * det_range) continue;
+/work/src/point_lio/src/preprocess.cpp:207:        dist < blind * blind || dist > det_range * det_range || isnan(added_pt.x) ||
+/work/src/point_lio/src/preprocess.cpp:235:      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+/work/src/point_lio/src/preprocess.cpp:257:        dist < blind * blind || dist > det_range * det_range || isnan(added_pt.x) ||
+/work/src/point_lio/src/preprocess.cpp:261:      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+/work/src/point_lio/src/preprocess.cpp:284:        dist < blind * blind || dist > det_range * det_range || isnan(added_pt.x) ||
+/work/src/point_lio/src/preprocess.cpp:288:      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+/work/src/point_lio/src/preprocess.cpp:340:  for (int i = 0; i < N_SCANS; i++) {
+/work/src/point_lio/src/preprocess.cpp:348:      (msg->points[i].line < N_SCANS) &&
+/work/src/point_lio/src/preprocess.cpp:351:      if (valid_num % point_filter_num == 0) {
+/work/src/point_lio/src/preprocess.cpp:361:        if (dist < blind * blind || dist > det_range * det_range) continue;
+/work/src/point_lio/src/preprocess.cpp:385:  // printf("Pt size = %d, N_SCANS = %d\r\n", plsize, N_SCANS);
+/work/src/point_lio/src/preprocess.cpp:387:    if (i % point_filter_num != 0) continue;
+/work/src/point_lio/src/preprocess.cpp:394:      range < (blind * blind) || range > det_range * det_range || isnan(pl_orig.points[i].x) ||
+/work/src/point_lio/src/preprocess.cpp:427:  std::vector<bool> is_first(N_SCANS, true);
+/work/src/point_lio/src/preprocess.cpp:428:  std::vector<double> yaw_fp(N_SCANS, 0.0);    // yaw of first scan point
+/work/src/point_lio/src/preprocess.cpp:429:  std::vector<float> yaw_last(N_SCANS, 0.0);   // yaw of last scan point
+/work/src/point_lio/src/preprocess.cpp:430:  std::vector<float> time_last(N_SCANS, 0.0);  // last offset time
+/work/src/point_lio/src/preprocess.cpp:461:      i % point_filter_num != 0 || std::isnan(added_pt.x) || std::isnan(added_pt.y) ||
+/work/src/point_lio/src/preprocess.cpp:497:    // if (i % point_filter_num == 0 && !std::isnan(added_pt.x) && !std::isnan(added_pt.y) && !std::isnan(added_pt.z))
+/work/src/point_lio/src/preprocess.cpp:500:      if (dist > (blind * blind) && dist < (det_range * det_range)) {
+/work/src/point_lio/src/preprocess.cpp:521:  std::vector<bool> is_first(N_SCANS, true);
+/work/src/point_lio/src/preprocess.cpp:522:  std::vector<double> yaw_fp(N_SCANS, 0.0);    // yaw of first scan point
+/work/src/point_lio/src/preprocess.cpp:523:  std::vector<float> yaw_last(N_SCANS, 0.0);   // yaw of last scan point
+/work/src/point_lio/src/preprocess.cpp:524:  std::vector<float> time_last(N_SCANS, 0.0);  // last offset time
+/work/src/point_lio/src/preprocess.cpp:585:      i % point_filter_num == 0 && !std::isnan(added_pt.x) && !std::isnan(added_pt.y) &&
+/work/src/point_lio/src/preprocess.cpp:589:          (blind * blind) &&
+/work/src/point_lio/src/preprocess.cpp:591:          (det_range * det_range)) {
+/work/src/point_lio/src/preprocess.cpp:608:  while (types[head].range < blind) {
+/work/src/point_lio/src/preprocess.cpp:625:    if (types[i].range < blind) {
+/work/src/point_lio/src/preprocess.cpp:667:    if (types[i].range < blind || types[i].ftype >= Real_Plane) {
+/work/src/point_lio/src/preprocess.cpp:684:      if (types[i + m].range < blind) {
+/work/src/point_lio/src/preprocess.cpp:688:          types[i].edj[j] = Nr_blind;
+/work/src/point_lio/src/preprocess.cpp:740:    if (types[i].range < blind || types[i - 1].range < blind || types[i + 1].range < blind) {
+/work/src/point_lio/src/preprocess.cpp:774:      if (j == uint(last_surface + point_filter_num - 1)) {
+/work/src/point_lio/src/preprocess.cpp:823:    if (types[i_nex].range < blind) {
+/work/src/point_lio/src/preprocess.cpp:833:    if (types[i_nex].range < blind) {
+/work/src/point_lio/src/preprocess.cpp:912:    if (types[i - 1].range < blind || types[i - 2].range < blind) {
+/work/src/point_lio/src/preprocess.cpp:916:    if (types[i + 1].range < blind || types[i + 2].range < blind) {
+/work/src/point_lio/config/velodyne_urbanloco.yaml:10:    init_map_size: 10
+/work/src/point_lio/config/velodyne_urbanloco.yaml:12:    point_filter_num: 4          # one out of four LiDAR points (Point-LIO paper)
+/work/src/point_lio/config/velodyne_urbanloco.yaml:32:      blind: 2.0
+/work/src/point_lio/config/velodyne_urbanloco.yaml:41:      acc_norm: 1.0
+/work/src/point_lio/config/velodyne_urbanloco.yaml:55:      gravity_init: [0.0, 0.0, -9.810]
+/work/src/point_lio/config/avia.yaml:14:    blind: 0.5 
+/work/src/point_lio/config/avia.yaml:23:    acc_norm: 1.0 # 9.810 # 1.0 for g as unit, 9.81 for m/s^2 as unit of the IMU's acceleration
+/work/src/point_lio/config/avia.yaml:37:    gravity_init: [0.0, 0.0, -9.810] # preknown gravity in the initial IMU frame for unstationary start or in the initial LiDAR frame for using without IMU
+/work/src/point_lio/config/mid360_ros2.yaml:6:    init_map_size: 100
+/work/src/point_lio/config/mid360_ros2.yaml:8:    point_filter_num: 2
+/work/src/point_lio/config/mid360_ros2.yaml:28:      blind: 0.5
+/work/src/point_lio/config/mid360_ros2.yaml:37:      acc_norm: 1.0
+/work/src/point_lio/config/mid360_ros2.yaml:51:      det_range: 100.0
+/work/src/point_lio/config/mid360_ros2.yaml:54:      gravity_init: [0.0, 0.0, -9.810]
+/work/src/point_lio/config/horizon.yaml:14:    blind: 4.0 
+/work/src/point_lio/config/horizon.yaml:23:    acc_norm: 1.0 # 1.0 for g as unit, 9.81 for m/s^2 as unit of the IMU's acceleration
+/work/src/point_lio/config/horizon.yaml:37:    gravity_init: [0.0, 0.0, -9.810] # preknown gravity in the initial IMU frame for unstationary start or in the initial LiDAR frame for using without IMU
+/work/src/point_lio/config/velody16.yaml:14:    blind: 2.0 
+/work/src/point_lio/config/velody16.yaml:23:    acc_norm: 9.81 # 1.0 for g as unit, 9.81 for m/s^2 as unit of the IMU's acceleration
+/work/src/point_lio/config/velody16.yaml:37:    gravity_init: [0.0, 0.0, -9.810] # preknown gravity in the initial IMU frame for unstationary start or in the initial LiDAR frame for using without IMU
+/work/src/point_lio/config/avia_ros2.yaml:7:    init_map_size: 100
+/work/src/point_lio/config/avia_ros2.yaml:9:    point_filter_num: 4
+/work/src/point_lio/config/avia_ros2.yaml:29:      blind: 4.0
+/work/src/point_lio/config/avia_ros2.yaml:38:      acc_norm: 1.0
+/work/src/point_lio/config/avia_ros2.yaml:52:      gravity_init: [0.0, 0.0, -9.810]
+/work/src/point_lio/config/ouster64.yaml:14:    blind: 4.0
+/work/src/point_lio/config/ouster64.yaml:23:    acc_norm: 9.81 # 1.0 for g as unit, 9.81 for m/s^2 as unit of the IMU's acceleration
+/work/src/point_lio/config/ouster64.yaml:37:    gravity_init: [0.0, 0.0, -9.810] # preknown gravity in the initial IMU frame for unstationary start or in the initial LiDAR frame for using without IMU
+
+===== 4. CONFIGURATION LOADING =====
+/work/src/point_lio/src/parameters.cpp-14-std::string lid_topic, imu_topic;
+/work/src/point_lio/src/parameters.cpp-15-bool prop_at_freq_of_imu = true, check_satu = true, con_frame = false, cut_frame = false;
+/work/src/point_lio/src/parameters.cpp-16-bool use_imu_as_input = false, space_down_sample = true, publish_odometry_without_downsample = false;
+/work/src/point_lio/src/parameters.cpp:17:int  init_map_size = 10, con_frame_num = 1;
+/work/src/point_lio/src/parameters.cpp-18-double match_s = 81, satu_acc, satu_gyro, cut_frame_time_interval = 0.1;
+/work/src/point_lio/src/parameters.cpp-19-float  plane_thr = 0.1f;
+/work/src/point_lio/src/parameters.cpp-20-double filter_size_surf_min = 0.5, filter_size_map_min = 0.5, fov_deg = 180;
+/work/src/point_lio/src/parameters.cpp-21-float  DET_RANGE = 450;
+/work/src/point_lio/src/parameters.cpp-22-bool   imu_en = true;
+/work/src/point_lio/src/parameters.cpp-23-double imu_time_inte = 0.005;
+/work/src/point_lio/src/parameters.cpp:24:double laser_point_cov = 0.01, acc_norm;
+/work/src/point_lio/src/parameters.cpp-25-double vel_cov, acc_cov_input, gyr_cov_input;
+/work/src/point_lio/src/parameters.cpp-26-double gyr_cov_output, acc_cov_output, b_gyr_cov, b_acc_cov;
+/work/src/point_lio/src/parameters.cpp-27-double imu_meas_acc_cov, imu_meas_omg_cov; 
+/work/src/point_lio/src/parameters.cpp-28-int    lidar_type, pcd_save_interval;
+/work/src/point_lio/src/parameters.cpp:29:std::vector<double> gravity_init, gravity;
+/work/src/point_lio/src/parameters.cpp-30-bool   runtime_pos_log, pcd_save_en, path_en, extrinsic_est_en = true;
+/work/src/point_lio/src/parameters.cpp-31-bool   scan_pub_en, scan_body_pub_en;
+/work/src/point_lio/src/parameters.cpp-32-shared_ptr<Preprocess> p_pre;
+--
+/work/src/point_lio/src/parameters.cpp-57-  node->declare_parameter<bool>("check_satu", true);
+/work/src/point_lio/src/parameters.cpp-58-  node->get_parameter("check_satu", check_satu);
+/work/src/point_lio/src/parameters.cpp-59-
+/work/src/point_lio/src/parameters.cpp:60:  node->declare_parameter<int>("init_map_size", 10);
+/work/src/point_lio/src/parameters.cpp:61:  node->get_parameter("init_map_size", init_map_size);
+/work/src/point_lio/src/parameters.cpp-62-
+/work/src/point_lio/src/parameters.cpp-63-  node->declare_parameter<bool>("space_down_sample", true);
+/work/src/point_lio/src/parameters.cpp-64-  node->get_parameter("space_down_sample", space_down_sample);
+--
+/work/src/point_lio/src/parameters.cpp-69-  node->declare_parameter<double>("mapping.satu_gyro", 35.0);
+/work/src/point_lio/src/parameters.cpp-70-  node->get_parameter("mapping.satu_gyro", satu_gyro);
+/work/src/point_lio/src/parameters.cpp-71-
+/work/src/point_lio/src/parameters.cpp:72:  node->declare_parameter<double>("mapping.acc_norm", 1.0);
+/work/src/point_lio/src/parameters.cpp:73:  node->get_parameter("mapping.acc_norm", acc_norm);
+/work/src/point_lio/src/parameters.cpp-74-
+/work/src/point_lio/src/parameters.cpp-75-  node->declare_parameter<float>("mapping.plane_thr", 0.05f);
+/work/src/point_lio/src/parameters.cpp-76-  node->get_parameter("mapping.plane_thr", plane_thr);
+/work/src/point_lio/src/parameters.cpp-77-
+/work/src/point_lio/src/parameters.cpp:78:  node->declare_parameter<int>("point_filter_num", 2);
+/work/src/point_lio/src/parameters.cpp:79:  node->get_parameter("point_filter_num", p_pre->point_filter_num);
+/work/src/point_lio/src/parameters.cpp-80-
+/work/src/point_lio/src/parameters.cpp-81-  node->declare_parameter<std::string>("common.lid_topic", "/livox/lidar");
+/work/src/point_lio/src/parameters.cpp-82-  node->get_parameter("common.lid_topic", lid_topic);
+--
+/work/src/point_lio/src/parameters.cpp-105-  node->declare_parameter<double>("filter_size_map", 0.5);
+/work/src/point_lio/src/parameters.cpp-106-  node->get_parameter("filter_size_map", filter_size_map_min);
+/work/src/point_lio/src/parameters.cpp-107-
+/work/src/point_lio/src/parameters.cpp:108:  node->declare_parameter<float>("mapping.det_range", 300.f);
+/work/src/point_lio/src/parameters.cpp:109:  node->get_parameter("mapping.det_range", DET_RANGE);
+/work/src/point_lio/src/parameters.cpp-110-
+/work/src/point_lio/src/parameters.cpp-111-  node->declare_parameter<double>("mapping.fov_degree", 180.0);
+/work/src/point_lio/src/parameters.cpp-112-  node->get_parameter("mapping.fov_degree", fov_deg);
+--
+/work/src/point_lio/src/parameters.cpp-150-  node->declare_parameter<double>("mapping.imu_meas_omg_cov", 0.1);
+/work/src/point_lio/src/parameters.cpp-151-  node->get_parameter("mapping.imu_meas_omg_cov", imu_meas_omg_cov);
+/work/src/point_lio/src/parameters.cpp-152-
+/work/src/point_lio/src/parameters.cpp:153:  node->declare_parameter<double>("preprocess.blind", 1.0);
+/work/src/point_lio/src/parameters.cpp:154:  node->get_parameter("preprocess.blind", p_pre->blind);
+/work/src/point_lio/src/parameters.cpp-155-
+/work/src/point_lio/src/parameters.cpp-156-  node->declare_parameter<int>("preprocess.lidar_type", 1);
+/work/src/point_lio/src/parameters.cpp-157-  node->get_parameter("preprocess.lidar_type", lidar_type);
+/work/src/point_lio/src/parameters.cpp-158-
+/work/src/point_lio/src/parameters.cpp-159-  node->declare_parameter<int>("preprocess.scan_line", 16);
+/work/src/point_lio/src/parameters.cpp:160:  node->get_parameter("preprocess.scan_line", p_pre->N_SCANS);
+/work/src/point_lio/src/parameters.cpp-161-
+/work/src/point_lio/src/parameters.cpp-162-  node->declare_parameter<int>("preprocess.scan_rate", 10);
+/work/src/point_lio/src/parameters.cpp-163-  node->get_parameter("preprocess.scan_rate", p_pre->SCAN_RATE);
+--
+/work/src/point_lio/src/parameters.cpp-171-  node->declare_parameter<std::vector<double>>("mapping.gravity", std::vector<double>());
+/work/src/point_lio/src/parameters.cpp-172-  node->get_parameter("mapping.gravity", gravity);
+/work/src/point_lio/src/parameters.cpp-173-
+/work/src/point_lio/src/parameters.cpp:174:  node->declare_parameter<std::vector<double>>("mapping.gravity_init", std::vector<double>());
+/work/src/point_lio/src/parameters.cpp:175:  node->get_parameter("mapping.gravity_init", gravity_init);
+/work/src/point_lio/src/parameters.cpp-176-
+/work/src/point_lio/src/parameters.cpp-177-  node->declare_parameter<std::vector<double>>("mapping.extrinsic_T", std::vector<double>());
+/work/src/point_lio/src/parameters.cpp-178-  node->get_parameter("mapping.extrinsic_T", extrinT);
+--
+/work/src/point_lio/src/laserMapping.cpp-639-            if (imu_en) {
+/work/src/point_lio/src/laserMapping.cpp-640-              tmp_gravity = -p_imu->mean_acc / p_imu->mean_acc.norm() * G_m_s2;
+/work/src/point_lio/src/laserMapping.cpp-641-            } else {
+/work/src/point_lio/src/laserMapping.cpp:642:              tmp_gravity << VEC_FROM_ARRAY(gravity_init);
+/work/src/point_lio/src/laserMapping.cpp-643-              p_imu->after_imu_init_ = true;
+/work/src/point_lio/src/laserMapping.cpp-644-            }
+/work/src/point_lio/src/laserMapping.cpp-645-            M3D rot_init;
+--
+/work/src/point_lio/src/laserMapping.cpp-662-          for (size_t i = 0; i < feats_down_world->size(); i++) {
+/work/src/point_lio/src/laserMapping.cpp-663-            init_feats_world->points.emplace_back(feats_down_world->points[i]);
+/work/src/point_lio/src/laserMapping.cpp-664-          }
+/work/src/point_lio/src/laserMapping.cpp:665:          if ((int)init_feats_world->size() < init_map_size) {
+/work/src/point_lio/src/laserMapping.cpp-666-            init_map = false;
+/work/src/point_lio/src/laserMapping.cpp-667-          } else {
+/work/src/point_lio/src/laserMapping.cpp-668-            ivox_->AddPoints(init_feats_world->points);
+--
+/work/src/point_lio/src/laserMapping.cpp-937-                    imu_last.angular_velocity.z;
+/work/src/point_lio/src/laserMapping.cpp-938-                  input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp-939-                    imu_last.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp:940:                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/work/src/point_lio/src/laserMapping.cpp-941-                }
+/work/src/point_lio/src/laserMapping.cpp-942-              }
+/work/src/point_lio/src/laserMapping.cpp-943-
+--
+/work/src/point_lio/src/laserMapping.cpp-948-                  imu_last.angular_velocity.z;
+/work/src/point_lio/src/laserMapping.cpp-949-                input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp-950-                  imu_last.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp:951:                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/work/src/point_lio/src/laserMapping.cpp-952-                double dt = rclcpp::Time(imu_last.header.stamp).seconds() - t_last;
+/work/src/point_lio/src/laserMapping.cpp-953-
+/work/src/point_lio/src/laserMapping.cpp-954-                double dt_cov = rclcpp::Time(imu_last.header.stamp).seconds() - time_update_last;
+--
+/work/src/point_lio/src/laserMapping.cpp-1052-                    imu_last.angular_velocity.z;
+/work/src/point_lio/src/laserMapping.cpp-1053-                  input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp-1054-                    imu_last.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp:1055:                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/work/src/point_lio/src/laserMapping.cpp-1056-
+/work/src/point_lio/src/laserMapping.cpp-1057-                  is_first_frame = false;
+/work/src/point_lio/src/laserMapping.cpp-1058-                }
+--
+/work/src/point_lio/src/laserMapping.cpp-1072-                    imu_next.angular_velocity.z;
+/work/src/point_lio/src/laserMapping.cpp-1073-                  input_in.acc << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp-1074-                    imu_next.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp:1075:                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/work/src/point_lio/src/laserMapping.cpp-1076-                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-1077-                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp-1078-                  imu_last = imu_next;
+
+===== 5. PREPROCESS INITIALIZATION =====
+/work/src/point_lio/src/preprocess.cpp-5-
+/work/src/point_lio/src/preprocess.cpp-6-const bool time_list_cut_frame(PointType & x, PointType & y) { return (x.curvature < y.curvature); }
+/work/src/point_lio/src/preprocess.cpp-7-
+/work/src/point_lio/src/preprocess.cpp:8:Preprocess::Preprocess() : lidar_type(AVIA), blind(0.01), point_filter_num(1), det_range(1000)
+/work/src/point_lio/src/preprocess.cpp-9-{
+/work/src/point_lio/src/preprocess.cpp-10-  inf_bound = 10;
+/work/src/point_lio/src/preprocess.cpp:11:  N_SCANS = 6;
+/work/src/point_lio/src/preprocess.cpp-12-  SCAN_RATE = 10;
+/work/src/point_lio/src/preprocess.cpp-13-  group_size = 8;
+/work/src/point_lio/src/preprocess.cpp-14-  disA = 0.01;
+--
+/work/src/point_lio/src/preprocess.cpp-24-  edgeb = 0.1;
+/work/src/point_lio/src/preprocess.cpp-25-  smallp_intersect = 172.5;
+/work/src/point_lio/src/preprocess.cpp-26-  smallp_ratio = 1.2;
+/work/src/point_lio/src/preprocess.cpp:27:  given_offset_time = false;
+/work/src/point_lio/src/preprocess.cpp-28-
+/work/src/point_lio/src/preprocess.cpp-29-  jump_up_limit = cos(jump_up_limit / 180 * M_PI);
+/work/src/point_lio/src/preprocess.cpp-30-  jump_down_limit = cos(jump_down_limit / 180 * M_PI);
+--
+/work/src/point_lio/src/preprocess.cpp-34-
+/work/src/point_lio/src/preprocess.cpp-35-Preprocess::~Preprocess() {}
+/work/src/point_lio/src/preprocess.cpp-36-
+/work/src/point_lio/src/preprocess.cpp:37:void Preprocess::set(bool feat_en, int lid_type, double bld, int pfilt_num)
+/work/src/point_lio/src/preprocess.cpp-38-{
+/work/src/point_lio/src/preprocess.cpp-39-  lidar_type = lid_type;
+/work/src/point_lio/src/preprocess.cpp:40:  blind = bld;
+/work/src/point_lio/src/preprocess.cpp:41:  point_filter_num = pfilt_num;
+/work/src/point_lio/src/preprocess.cpp-42-}
+/work/src/point_lio/src/preprocess.cpp-43-
+/work/src/point_lio/src/preprocess.cpp-44-void Preprocess::process(
+--
+/work/src/point_lio/src/preprocess.cpp-102-
+/work/src/point_lio/src/preprocess.cpp-103-  for (uint i = 1; i < plsize; i++) {
+/work/src/point_lio/src/preprocess.cpp-104-    if (
+/work/src/point_lio/src/preprocess.cpp:105:      (msg->points[i].line < N_SCANS) &&
+/work/src/point_lio/src/preprocess.cpp-106-      ((msg->points[i].tag & 0x30) == 0x10 || (msg->points[i].tag & 0x30) == 0x00)) {
+/work/src/point_lio/src/preprocess.cpp-107-      valid_point_num++;
+/work/src/point_lio/src/preprocess.cpp:108:      if (valid_point_num % point_filter_num == 0) {
+/work/src/point_lio/src/preprocess.cpp-109-        pl_full[i].x = msg->points[i].x;
+/work/src/point_lio/src/preprocess.cpp-110-        pl_full[i].y = msg->points[i].y;
+/work/src/point_lio/src/preprocess.cpp-111-        pl_full[i].z = msg->points[i].z;
+/work/src/point_lio/src/preprocess.cpp-112-        pl_full[i].intensity = msg->points[i].reflectivity;
+/work/src/point_lio/src/preprocess.cpp-113-        //use curvature as time of each laser points，unit: ms
+/work/src/point_lio/src/preprocess.cpp:114:        pl_full[i].curvature = msg->points[i].offset_time / float(1000000);
+/work/src/point_lio/src/preprocess.cpp-115-
+/work/src/point_lio/src/preprocess.cpp-116-        double dist =
+/work/src/point_lio/src/preprocess.cpp-117-          pl_full[i].x * pl_full[i].x + pl_full[i].y * pl_full[i].y + pl_full[i].z * pl_full[i].z;
+/work/src/point_lio/src/preprocess.cpp:118:        if (dist < blind * blind || dist > det_range * det_range) continue;
+/work/src/point_lio/src/preprocess.cpp-119-
+/work/src/point_lio/src/preprocess.cpp-120-        if (
+/work/src/point_lio/src/preprocess.cpp-121-          (abs(pl_full[i].x - pl_full[i - 1].x) > 1e-7) ||
+--
+/work/src/point_lio/src/preprocess.cpp-139-  PointCloudXYZI pcl_cut;
+/work/src/point_lio/src/preprocess.cpp-140-  for (uint i = 1; i < valid_pcl_size; i++) {
+/work/src/point_lio/src/preprocess.cpp-141-    valid_num++;
+/work/src/point_lio/src/preprocess.cpp:142:    //Compute new opffset time of each point：ms
+/work/src/point_lio/src/preprocess.cpp-143-    pl_surf[i].curvature += rclcpp::Time(msg->header.stamp).seconds() * 1000 - last_frame_end_time;
+/work/src/point_lio/src/preprocess.cpp-144-    pcl_cut.push_back(pl_surf[i]);
+/work/src/point_lio/src/preprocess.cpp-145-    if (valid_num == (int((cut_num + 1) * valid_pcl_size / required_cut_num) - 1)) {
+--
+/work/src/point_lio/src/preprocess.cpp-173-    double yaw_fp[MAX_LINE_NUM] = {0};      // yaw of first scan point
+/work/src/point_lio/src/preprocess.cpp-174-    double omega_l = 3.61;                  // scan angular velocity (deg/ms)
+/work/src/point_lio/src/preprocess.cpp-175-    float yaw_last[MAX_LINE_NUM] = {0.0};   // yaw of last scan point
+/work/src/point_lio/src/preprocess.cpp:176:    float time_last[MAX_LINE_NUM] = {0.0};  // last offset time
+/work/src/point_lio/src/preprocess.cpp-177-
+/work/src/point_lio/src/preprocess.cpp-178-    bool has_time_field = false;
+/work/src/point_lio/src/preprocess.cpp-179-    for (const auto & field : msg->fields) {
+--
+/work/src/point_lio/src/preprocess.cpp-184-    }
+/work/src/point_lio/src/preprocess.cpp-185-
+/work/src/point_lio/src/preprocess.cpp-186-    if (has_time_field && pl_orig.points[plsize - 1].time > 0) {
+/work/src/point_lio/src/preprocess.cpp:187:      given_offset_time = true;
+/work/src/point_lio/src/preprocess.cpp-188-    } else {
+/work/src/point_lio/src/preprocess.cpp:189:      cout << "Compute offset time using constant rotation model." << endl;
+/work/src/point_lio/src/preprocess.cpp:190:      given_offset_time = false;
+/work/src/point_lio/src/preprocess.cpp:191:      memset(is_first, true, sizeof(is_first));
+/work/src/point_lio/src/preprocess.cpp-192-    }
+/work/src/point_lio/src/preprocess.cpp-193-
+/work/src/point_lio/src/preprocess.cpp-194-    for (int i = 0; i < plsize; i++) {
+--
+/work/src/point_lio/src/preprocess.cpp-204-
+/work/src/point_lio/src/preprocess.cpp-205-      double dist = added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z;
+/work/src/point_lio/src/preprocess.cpp-206-      if (
+/work/src/point_lio/src/preprocess.cpp:207:        dist < blind * blind || dist > det_range * det_range || isnan(added_pt.x) ||
+/work/src/point_lio/src/preprocess.cpp-208-        isnan(added_pt.y) || isnan(added_pt.z))
+/work/src/point_lio/src/preprocess.cpp-209-        continue;
+/work/src/point_lio/src/preprocess.cpp-210-
+/work/src/point_lio/src/preprocess.cpp:211:      if (!given_offset_time) {
+/work/src/point_lio/src/preprocess.cpp-212-        int layer = pl_orig.points[i].ring;
+/work/src/point_lio/src/preprocess.cpp-213-        double yaw_angle = atan2(added_pt.y, added_pt.x) * 57.2957;
+/work/src/point_lio/src/preprocess.cpp-214-
+--
+/work/src/point_lio/src/preprocess.cpp-220-          time_last[layer] = added_pt.curvature;
+/work/src/point_lio/src/preprocess.cpp-221-          continue;
+/work/src/point_lio/src/preprocess.cpp-222-        }
+/work/src/point_lio/src/preprocess.cpp:223:        // compute offset time
+/work/src/point_lio/src/preprocess.cpp-224-        if (yaw_angle <= yaw_fp[layer]) {
+/work/src/point_lio/src/preprocess.cpp-225-          added_pt.curvature = (yaw_fp[layer] - yaw_angle) / omega_l;
+/work/src/point_lio/src/preprocess.cpp-226-        } else {
+--
+/work/src/point_lio/src/preprocess.cpp-232-        time_last[layer] = added_pt.curvature;
+/work/src/point_lio/src/preprocess.cpp-233-      }
+/work/src/point_lio/src/preprocess.cpp-234-
+/work/src/point_lio/src/preprocess.cpp:235:      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+/work/src/point_lio/src/preprocess.cpp-236-        pl_surf.points.push_back(added_pt);
+/work/src/point_lio/src/preprocess.cpp-237-      }
+/work/src/point_lio/src/preprocess.cpp-238-    }
+--
+/work/src/point_lio/src/preprocess.cpp-254-
+/work/src/point_lio/src/preprocess.cpp-255-      double dist = added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z;
+/work/src/point_lio/src/preprocess.cpp-256-      if (
+/work/src/point_lio/src/preprocess.cpp:257:        dist < blind * blind || dist > det_range * det_range || isnan(added_pt.x) ||
+/work/src/point_lio/src/preprocess.cpp-258-        isnan(added_pt.y) || isnan(added_pt.z))
+/work/src/point_lio/src/preprocess.cpp-259-        continue;
+/work/src/point_lio/src/preprocess.cpp-260-
+/work/src/point_lio/src/preprocess.cpp:261:      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+/work/src/point_lio/src/preprocess.cpp-262-        pl_surf.points.push_back(added_pt);
+/work/src/point_lio/src/preprocess.cpp-263-      }
+/work/src/point_lio/src/preprocess.cpp-264-    }
+--
+/work/src/point_lio/src/preprocess.cpp-281-
+/work/src/point_lio/src/preprocess.cpp-282-      double dist = added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z;
+/work/src/point_lio/src/preprocess.cpp-283-      if (
+/work/src/point_lio/src/preprocess.cpp:284:        dist < blind * blind || dist > det_range * det_range || isnan(added_pt.x) ||
+/work/src/point_lio/src/preprocess.cpp-285-        isnan(added_pt.y) || isnan(added_pt.z))
+/work/src/point_lio/src/preprocess.cpp-286-        continue;
+/work/src/point_lio/src/preprocess.cpp-287-
+/work/src/point_lio/src/preprocess.cpp:288:      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+/work/src/point_lio/src/preprocess.cpp-289-        pl_surf.points.push_back(added_pt);
+/work/src/point_lio/src/preprocess.cpp-290-      }
+/work/src/point_lio/src/preprocess.cpp-291-    }
+--
+/work/src/point_lio/src/preprocess.cpp-337-  pl_surf.reserve(plsize);
+/work/src/point_lio/src/preprocess.cpp-338-  pl_full.resize(plsize);
+/work/src/point_lio/src/preprocess.cpp-339-
+/work/src/point_lio/src/preprocess.cpp:340:  for (int i = 0; i < N_SCANS; i++) {
+/work/src/point_lio/src/preprocess.cpp-341-    pl_buff[i].clear();
+/work/src/point_lio/src/preprocess.cpp-342-    pl_buff[i].reserve(plsize);
+/work/src/point_lio/src/preprocess.cpp-343-  }
+--
+/work/src/point_lio/src/preprocess.cpp-345-
+/work/src/point_lio/src/preprocess.cpp-346-  for (uint i = 1; i < plsize; i++) {
+/work/src/point_lio/src/preprocess.cpp-347-    if (
+/work/src/point_lio/src/preprocess.cpp:348:      (msg->points[i].line < N_SCANS) &&
+/work/src/point_lio/src/preprocess.cpp-349-      ((msg->points[i].tag & 0x30) == 0x10 || (msg->points[i].tag & 0x30) == 0x00)) {
+/work/src/point_lio/src/preprocess.cpp-350-      valid_num++;
+/work/src/point_lio/src/preprocess.cpp:351:      if (valid_num % point_filter_num == 0) {
+/work/src/point_lio/src/preprocess.cpp-352-        pl_full[i].x = msg->points[i].x;
+/work/src/point_lio/src/preprocess.cpp-353-        pl_full[i].y = msg->points[i].y;
+/work/src/point_lio/src/preprocess.cpp-354-        pl_full[i].z = msg->points[i].z;
+/work/src/point_lio/src/preprocess.cpp-355-        pl_full[i].intensity = msg->points[i].reflectivity;  // z; //
+/work/src/point_lio/src/preprocess.cpp-356-        pl_full[i].curvature =
+/work/src/point_lio/src/preprocess.cpp:357:          msg->points[i].offset_time /
+/work/src/point_lio/src/preprocess.cpp-358-          float(1000000);  // use curvature as time of each laser points, curvature unit: ms
+/work/src/point_lio/src/preprocess.cpp-359-        double dist =
+/work/src/point_lio/src/preprocess.cpp-360-          pl_full[i].x * pl_full[i].x + pl_full[i].y * pl_full[i].y + pl_full[i].z * pl_full[i].z;
+/work/src/point_lio/src/preprocess.cpp:361:        if (dist < blind * blind || dist > det_range * det_range) continue;
+/work/src/point_lio/src/preprocess.cpp-362-        if (((abs(pl_full[i].x - pl_full[i - 1].x) > 1e-7) ||
+/work/src/point_lio/src/preprocess.cpp-363-             (abs(pl_full[i].y - pl_full[i - 1].y) > 1e-7) ||
+/work/src/point_lio/src/preprocess.cpp-364-             (abs(pl_full[i].z - pl_full[i - 1].z) > 1e-7))) {
+--
+/work/src/point_lio/src/preprocess.cpp-382-
+/work/src/point_lio/src/preprocess.cpp-383-  double time_stamp = rclcpp::Time(msg->header.stamp).seconds();
+/work/src/point_lio/src/preprocess.cpp-384-  // cout << "===================================" << endl;
+/work/src/point_lio/src/preprocess.cpp:385:  // printf("Pt size = %d, N_SCANS = %d\r\n", plsize, N_SCANS);
+/work/src/point_lio/src/preprocess.cpp-386-  for (int i = 0; i < pl_orig.points.size(); i++) {
+/work/src/point_lio/src/preprocess.cpp:387:    if (i % point_filter_num != 0) continue;
+/work/src/point_lio/src/preprocess.cpp-388-
+/work/src/point_lio/src/preprocess.cpp-389-    double range = pl_orig.points[i].x * pl_orig.points[i].x +
+/work/src/point_lio/src/preprocess.cpp-390-                   pl_orig.points[i].y * pl_orig.points[i].y +
+/work/src/point_lio/src/preprocess.cpp-391-                   pl_orig.points[i].z * pl_orig.points[i].z;
+/work/src/point_lio/src/preprocess.cpp-392-
+/work/src/point_lio/src/preprocess.cpp-393-    if (
+/work/src/point_lio/src/preprocess.cpp:394:      range < (blind * blind) || range > det_range * det_range || isnan(pl_orig.points[i].x) ||
+/work/src/point_lio/src/preprocess.cpp-395-      isnan(pl_orig.points[i].y) || isnan(pl_orig.points[i].z))
+/work/src/point_lio/src/preprocess.cpp-396-      continue;
+/work/src/point_lio/src/preprocess.cpp-397-
+--
+/work/src/point_lio/src/preprocess.cpp-424-
+/work/src/point_lio/src/preprocess.cpp-425-  /*** These variables only works when no point timestamps given ***/
+/work/src/point_lio/src/preprocess.cpp-426-  double omega_l = 0.361 * SCAN_RATE;  // scan angular velocity
+/work/src/point_lio/src/preprocess.cpp:427:  std::vector<bool> is_first(N_SCANS, true);
+/work/src/point_lio/src/preprocess.cpp:428:  std::vector<double> yaw_fp(N_SCANS, 0.0);    // yaw of first scan point
+/work/src/point_lio/src/preprocess.cpp:429:  std::vector<float> yaw_last(N_SCANS, 0.0);   // yaw of last scan point
+/work/src/point_lio/src/preprocess.cpp:430:  std::vector<float> time_last(N_SCANS, 0.0);  // last offset time
+/work/src/point_lio/src/preprocess.cpp-431-  /*****************************************************************/
+/work/src/point_lio/src/preprocess.cpp-432-
+/work/src/point_lio/src/preprocess.cpp-433-  bool has_time_field = false;
+--
+/work/src/point_lio/src/preprocess.cpp-439-  }
+/work/src/point_lio/src/preprocess.cpp-440-
+/work/src/point_lio/src/preprocess.cpp-441-  if (has_time_field && pl_orig.points[plsize - 1].time > 0) {
+/work/src/point_lio/src/preprocess.cpp:442:    given_offset_time = true;
+/work/src/point_lio/src/preprocess.cpp-443-  } else {
+/work/src/point_lio/src/preprocess.cpp:444:    given_offset_time = false;
+/work/src/point_lio/src/preprocess.cpp-445-  }
+/work/src/point_lio/src/preprocess.cpp-446-
+/work/src/point_lio/src/preprocess.cpp-447-  for (int i = 0; i < plsize; i++) {
+--
+/work/src/point_lio/src/preprocess.cpp-458-    added_pt.curvature = pl_orig.points[i].time *
+/work/src/point_lio/src/preprocess.cpp-459-                         time_unit_scale;  // curvature unit: ms // cout<<added_pt.curvature<<endl;
+/work/src/point_lio/src/preprocess.cpp-460-    if (
+/work/src/point_lio/src/preprocess.cpp:461:      i % point_filter_num != 0 || std::isnan(added_pt.x) || std::isnan(added_pt.y) ||
+/work/src/point_lio/src/preprocess.cpp-462-      std::isnan(added_pt.z))
+/work/src/point_lio/src/preprocess.cpp-463-      continue;
+/work/src/point_lio/src/preprocess.cpp-464-
+/work/src/point_lio/src/preprocess.cpp:465:    if (!given_offset_time) {
+/work/src/point_lio/src/preprocess.cpp-466-      // int unit_size = plsize / 16;
+/work/src/point_lio/src/preprocess.cpp-467-      // int layer = i / unit_size; // pl_orig.points[i].ring;
+/work/src/point_lio/src/preprocess.cpp-468-      // cout << "check layer:" << unit_size << ";" << i << ";" << layer << endl;
+--
+/work/src/point_lio/src/preprocess.cpp-479-        continue;
+/work/src/point_lio/src/preprocess.cpp-480-      }
+/work/src/point_lio/src/preprocess.cpp-481-
+/work/src/point_lio/src/preprocess.cpp:482:      // compute offset time
+/work/src/point_lio/src/preprocess.cpp-483-      if (yaw_angle < yaw_fp[layer]) {
+/work/src/point_lio/src/preprocess.cpp-484-        added_pt.curvature = (yaw_fp[layer] - yaw_angle) / omega_l;
+/work/src/point_lio/src/preprocess.cpp-485-        // added_pt.curvature = (yaw_angle + 360.0 - yaw_fp[layer]) / omega_l;
+--
+/work/src/point_lio/src/preprocess.cpp-494-      // time_last[layer]=added_pt.curvature;
+/work/src/point_lio/src/preprocess.cpp-495-    }
+/work/src/point_lio/src/preprocess.cpp-496-
+/work/src/point_lio/src/preprocess.cpp:497:    // if (i % point_filter_num == 0 && !std::isnan(added_pt.x) && !std::isnan(added_pt.y) && !std::isnan(added_pt.z))
+/work/src/point_lio/src/preprocess.cpp-498-    double dist = added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z;
+/work/src/point_lio/src/preprocess.cpp-499-    {
+/work/src/point_lio/src/preprocess.cpp:500:      if (dist > (blind * blind) && dist < (det_range * det_range)) {
+/work/src/point_lio/src/preprocess.cpp-501-        pl_surf.points.push_back(added_pt);
+/work/src/point_lio/src/preprocess.cpp-502-      }
+/work/src/point_lio/src/preprocess.cpp-503-    }
+--
+/work/src/point_lio/src/preprocess.cpp-518-
+/work/src/point_lio/src/preprocess.cpp-519-  /*** These variables only works when no point timestamps given ***/
+/work/src/point_lio/src/preprocess.cpp-520-  double omega_l = 0.361 * SCAN_RATE;  // scan angular velocity
+/work/src/point_lio/src/preprocess.cpp:521:  std::vector<bool> is_first(N_SCANS, true);
+/work/src/point_lio/src/preprocess.cpp:522:  std::vector<double> yaw_fp(N_SCANS, 0.0);    // yaw of first scan point
+/work/src/point_lio/src/preprocess.cpp:523:  std::vector<float> yaw_last(N_SCANS, 0.0);   // yaw of last scan point
+/work/src/point_lio/src/preprocess.cpp:524:  std::vector<float> time_last(N_SCANS, 0.0);  // last offset time
+/work/src/point_lio/src/preprocess.cpp-525-  /*****************************************************************/
+/work/src/point_lio/src/preprocess.cpp-526-
+/work/src/point_lio/src/preprocess.cpp-527-  if (pl_orig.points[plsize - 1].timestamp > 0) {
+/work/src/point_lio/src/preprocess.cpp:528:    given_offset_time = true;
+/work/src/point_lio/src/preprocess.cpp-529-  } else {
+/work/src/point_lio/src/preprocess.cpp:530:    given_offset_time = false;
+/work/src/point_lio/src/preprocess.cpp-531-    double yaw_first = atan2(pl_orig.points[0].y, pl_orig.points[0].x) * 57.29578;
+/work/src/point_lio/src/preprocess.cpp-532-    double yaw_end = yaw_first;
+/work/src/point_lio/src/preprocess.cpp-533-    int layer_first = pl_orig.points[0].ring;
+--
+/work/src/point_lio/src/preprocess.cpp-554-    added_pt.intensity = pl_orig.points[i].intensity;
+/work/src/point_lio/src/preprocess.cpp-555-    added_pt.curvature = (pl_orig.points[i].timestamp - time_head) *
+/work/src/point_lio/src/preprocess.cpp-556-                         time_unit_scale;  // curvature unit: ms // cout<<added_pt.curvature<<endl;
+/work/src/point_lio/src/preprocess.cpp:557:    if (!given_offset_time) {
+/work/src/point_lio/src/preprocess.cpp-558-      int layer = pl_orig.points[i].ring;
+/work/src/point_lio/src/preprocess.cpp-559-      double yaw_angle = atan2(added_pt.y, added_pt.x) * 57.2957;
+/work/src/point_lio/src/preprocess.cpp-560-
+--
+/work/src/point_lio/src/preprocess.cpp-568-        continue;
+/work/src/point_lio/src/preprocess.cpp-569-      }
+/work/src/point_lio/src/preprocess.cpp-570-
+/work/src/point_lio/src/preprocess.cpp:571:      // compute offset time
+/work/src/point_lio/src/preprocess.cpp-572-      if (yaw_angle <= yaw_fp[layer]) {
+/work/src/point_lio/src/preprocess.cpp-573-        added_pt.curvature = (yaw_fp[layer] - yaw_angle) / omega_l;
+/work/src/point_lio/src/preprocess.cpp-574-      } else {
+--
+/work/src/point_lio/src/preprocess.cpp-582-    }
+/work/src/point_lio/src/preprocess.cpp-583-
+/work/src/point_lio/src/preprocess.cpp-584-    if (
+/work/src/point_lio/src/preprocess.cpp:585:      i % point_filter_num == 0 && !std::isnan(added_pt.x) && !std::isnan(added_pt.y) &&
+/work/src/point_lio/src/preprocess.cpp-586-      !std::isnan(added_pt.z)) {
+/work/src/point_lio/src/preprocess.cpp-587-      if (
+/work/src/point_lio/src/preprocess.cpp-588-        added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z >
+/work/src/point_lio/src/preprocess.cpp:589:          (blind * blind) &&
+/work/src/point_lio/src/preprocess.cpp-590-        added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z <
+/work/src/point_lio/src/preprocess.cpp:591:          (det_range * det_range)) {
+/work/src/point_lio/src/preprocess.cpp-592-        pl_surf.points.push_back(added_pt);
+/work/src/point_lio/src/preprocess.cpp-593-      }
+/work/src/point_lio/src/preprocess.cpp-594-    }
+--
+/work/src/point_lio/src/preprocess.cpp-605-  }
+/work/src/point_lio/src/preprocess.cpp-606-  uint head = 0;
+/work/src/point_lio/src/preprocess.cpp-607-
+/work/src/point_lio/src/preprocess.cpp:608:  while (types[head].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-609-    head++;
+/work/src/point_lio/src/preprocess.cpp-610-  }
+/work/src/point_lio/src/preprocess.cpp-611-
+--
+/work/src/point_lio/src/preprocess.cpp-622-  int plane_type;
+/work/src/point_lio/src/preprocess.cpp-623-
+/work/src/point_lio/src/preprocess.cpp-624-  for (uint i = head; i < plsize2; i++) {
+/work/src/point_lio/src/preprocess.cpp:625:    if (types[i].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-626-      continue;
+/work/src/point_lio/src/preprocess.cpp-627-    }
+/work/src/point_lio/src/preprocess.cpp-628-
+--
+/work/src/point_lio/src/preprocess.cpp-664-
+/work/src/point_lio/src/preprocess.cpp-665-  plsize2 = plsize > 3 ? plsize - 3 : 0;
+/work/src/point_lio/src/preprocess.cpp-666-  for (uint i = head + 3; i < plsize2; i++) {
+/work/src/point_lio/src/preprocess.cpp:667:    if (types[i].range < blind || types[i].ftype >= Real_Plane) {
+/work/src/point_lio/src/preprocess.cpp-668-      continue;
+/work/src/point_lio/src/preprocess.cpp-669-    }
+/work/src/point_lio/src/preprocess.cpp-670-
+--
+/work/src/point_lio/src/preprocess.cpp-681-        m = 1;
+/work/src/point_lio/src/preprocess.cpp-682-      }
+/work/src/point_lio/src/preprocess.cpp-683-
+/work/src/point_lio/src/preprocess.cpp:684:      if (types[i + m].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-685-        if (types[i].range > inf_bound) {
+/work/src/point_lio/src/preprocess.cpp-686-          types[i].edj[j] = Nr_inf;
+/work/src/point_lio/src/preprocess.cpp-687-        } else {
+/work/src/point_lio/src/preprocess.cpp:688:          types[i].edj[j] = Nr_blind;
+/work/src/point_lio/src/preprocess.cpp-689-        }
+/work/src/point_lio/src/preprocess.cpp-690-        continue;
+/work/src/point_lio/src/preprocess.cpp-691-      }
+--
+/work/src/point_lio/src/preprocess.cpp-737-  plsize2 = plsize - 1;
+/work/src/point_lio/src/preprocess.cpp-738-  double ratio;
+/work/src/point_lio/src/preprocess.cpp-739-  for (uint i = head + 1; i < plsize2; i++) {
+/work/src/point_lio/src/preprocess.cpp:740:    if (types[i].range < blind || types[i - 1].range < blind || types[i + 1].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-741-      continue;
+/work/src/point_lio/src/preprocess.cpp-742-    }
+/work/src/point_lio/src/preprocess.cpp-743-
+--
+/work/src/point_lio/src/preprocess.cpp-771-        last_surface = j;
+/work/src/point_lio/src/preprocess.cpp-772-      }
+/work/src/point_lio/src/preprocess.cpp-773-
+/work/src/point_lio/src/preprocess.cpp:774:      if (j == uint(last_surface + point_filter_num - 1)) {
+/work/src/point_lio/src/preprocess.cpp-775-        PointType ap;
+/work/src/point_lio/src/preprocess.cpp-776-        ap.x = pl[j].x;
+/work/src/point_lio/src/preprocess.cpp-777-        ap.y = pl[j].y;
+--
+/work/src/point_lio/src/preprocess.cpp-820-  disarr.reserve(20);
+/work/src/point_lio/src/preprocess.cpp-821-
+/work/src/point_lio/src/preprocess.cpp-822-  for (i_nex = i_cur; i_nex < i_cur + group_size; i_nex++) {
+/work/src/point_lio/src/preprocess.cpp:823:    if (types[i_nex].range < blind) {
+/work/src/point_lio/src/preprocess.cpp:824:      curr_direct.setZero();
+/work/src/point_lio/src/preprocess.cpp-825-      return 2;
+/work/src/point_lio/src/preprocess.cpp-826-    }
+/work/src/point_lio/src/preprocess.cpp-827-    disarr.push_back(types[i_nex].dista);
+--
+/work/src/point_lio/src/preprocess.cpp-830-  for (;;) {
+/work/src/point_lio/src/preprocess.cpp-831-    if ((i_cur >= pl.size()) || (i_nex >= pl.size())) break;
+/work/src/point_lio/src/preprocess.cpp-832-
+/work/src/point_lio/src/preprocess.cpp:833:    if (types[i_nex].range < blind) {
+/work/src/point_lio/src/preprocess.cpp:834:      curr_direct.setZero();
+/work/src/point_lio/src/preprocess.cpp-835-      return 2;
+/work/src/point_lio/src/preprocess.cpp-836-    }
+/work/src/point_lio/src/preprocess.cpp-837-    vx = pl[i_nex].x - pl[i_cur].x;
+--
+/work/src/point_lio/src/preprocess.cpp-864-  }
+/work/src/point_lio/src/preprocess.cpp-865-
+/work/src/point_lio/src/preprocess.cpp-866-  if ((leng_wid <= 0) || ((two_dis * two_dis / leng_wid) < p2l_ratio)) {
+/work/src/point_lio/src/preprocess.cpp:867:    curr_direct.setZero();
+/work/src/point_lio/src/preprocess.cpp-868-    return 0;
+/work/src/point_lio/src/preprocess.cpp-869-  }
+/work/src/point_lio/src/preprocess.cpp-870-
+--
+/work/src/point_lio/src/preprocess.cpp-880-  }
+/work/src/point_lio/src/preprocess.cpp-881-
+/work/src/point_lio/src/preprocess.cpp-882-  if ((disarrsize < 2) || (disarr[disarr.size() - 2] < 1e-16)) {
+/work/src/point_lio/src/preprocess.cpp:883:    curr_direct.setZero();
+/work/src/point_lio/src/preprocess.cpp-884-    return 0;
+/work/src/point_lio/src/preprocess.cpp-885-  }
+/work/src/point_lio/src/preprocess.cpp-886-
+--
+/work/src/point_lio/src/preprocess.cpp-889-    double dismid_min = disarr[disarrsize / 2] / disarr[disarrsize - 2];
+/work/src/point_lio/src/preprocess.cpp-890-
+/work/src/point_lio/src/preprocess.cpp-891-    if (dismax_mid >= limit_maxmid || dismid_min >= limit_midmin) {
+/work/src/point_lio/src/preprocess.cpp:892:      curr_direct.setZero();
+/work/src/point_lio/src/preprocess.cpp-893-      return 0;
+/work/src/point_lio/src/preprocess.cpp-894-    }
+/work/src/point_lio/src/preprocess.cpp-895-  } else {
+/work/src/point_lio/src/preprocess.cpp-896-    double dismax_min = disarr[0] / disarr[disarrsize - 2];
+/work/src/point_lio/src/preprocess.cpp-897-    if (dismax_min >= limit_maxmin) {
+/work/src/point_lio/src/preprocess.cpp:898:      curr_direct.setZero();
+/work/src/point_lio/src/preprocess.cpp-899-      return 0;
+/work/src/point_lio/src/preprocess.cpp-900-    }
+/work/src/point_lio/src/preprocess.cpp-901-  }
+--
+/work/src/point_lio/src/preprocess.cpp-909-  const PointCloudXYZI & pl, vector<orgtype> & types, uint i, Surround nor_dir)
+/work/src/point_lio/src/preprocess.cpp-910-{
+/work/src/point_lio/src/preprocess.cpp-911-  if (nor_dir == 0) {
+/work/src/point_lio/src/preprocess.cpp:912:    if (types[i - 1].range < blind || types[i - 2].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-913-      return false;
+/work/src/point_lio/src/preprocess.cpp-914-    }
+/work/src/point_lio/src/preprocess.cpp-915-  } else if (nor_dir == 1) {
+/work/src/point_lio/src/preprocess.cpp:916:    if (types[i + 1].range < blind || types[i + 2].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-917-      return false;
+/work/src/point_lio/src/preprocess.cpp-918-    }
+/work/src/point_lio/src/preprocess.cpp-919-  }
+--
+/work/src/point_lio/src/preprocess.h-15-enum TIME_UNIT{SEC = 0, MS = 1, US = 2, NS = 3};
+/work/src/point_lio/src/preprocess.h-16-enum Feature{Nor, Poss_Plane, Real_Plane, Edge_Jump, Edge_Plane, Wire, ZeroPoint};
+/work/src/point_lio/src/preprocess.h-17-enum Surround{Prev, Next};
+/work/src/point_lio/src/preprocess.h:18:enum E_jump{Nr_nor, Nr_zero, Nr_180, Nr_inf, Nr_blind};
+/work/src/point_lio/src/preprocess.h-19-
+/work/src/point_lio/src/preprocess.h-20-const bool time_list_cut_frame(PointType &x, PointType &y);
+/work/src/point_lio/src/preprocess.h-21-
+--
+/work/src/point_lio/src/preprocess.h-112- 
+/work/src/point_lio/src/preprocess.h-113-  void process(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg, PointCloudXYZI::Ptr &pcl_out);
+/work/src/point_lio/src/preprocess.h-114-  void process(const sensor_msgs::msg::PointCloud2::SharedPtr msg, PointCloudXYZI::Ptr &pcl_out);
+/work/src/point_lio/src/preprocess.h:115:  void set(bool feat_en, int lid_type, double bld, int pfilt_num);
+/work/src/point_lio/src/preprocess.h-116-
+/work/src/point_lio/src/preprocess.h-117-  PointCloudXYZI pl_full, pl_corn, pl_surf;
+/work/src/point_lio/src/preprocess.h-118-  PointCloudXYZI pl_buff[128]; //maximum 128 line lidar
+/work/src/point_lio/src/preprocess.h-119-  vector<orgtype> typess[128]; //maximum 128 line lidar
+/work/src/point_lio/src/preprocess.h-120-  float time_unit_scale;
+/work/src/point_lio/src/preprocess.h:121:  int lidar_type, point_filter_num, N_SCANS, SCAN_RATE, time_unit;
+/work/src/point_lio/src/preprocess.h:122:  double blind, det_range;
+/work/src/point_lio/src/preprocess.h:123:  bool given_offset_time;
+/work/src/point_lio/src/preprocess.h-124-
+/work/src/point_lio/src/preprocess.h-125-  private:
+/work/src/point_lio/src/preprocess.h-126-  void avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg);
+
+===== 6. MAP INITIALIZATION SIZE =====
