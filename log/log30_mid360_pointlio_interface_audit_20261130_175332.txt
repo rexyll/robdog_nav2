@@ -1,0 +1,419 @@
+===== 1. POINT-LIO MID360 CONFIG =====
+pointlio_mapping:
+  ros__parameters:
+    prop_at_freq_of_imu: true
+    use_imu_as_input: false
+    check_satu: true
+    init_map_size: 100
+    space_down_sample: true
+    point_filter_num: 2
+    filter_size_surf: 0.5
+    filter_size_map: 0.5
+    runtime_pos_log_enable: false
+    ivox_nearby_type: 18
+
+    common:
+      lid_topic: "/livox/lidar"
+      imu_topic: "/livox/imu"
+      con_frame: false
+      con_frame_num: 1
+      cut_frame: false
+      cut_frame_time_interval: 0.1
+      time_diff_lidar_to_imu: 0.0
+
+    preprocess:
+      lidar_type: 1
+      scan_line: 4
+      scan_rate: 10
+      timestamp_unit: 2
+      blind: 0.5
+
+    mapping:
+      imu_en: true
+      extrinsic_est_en: false
+      imu_time_inte: 0.005
+      lidar_time_inte: 0.1
+      satu_acc: 3.0
+      satu_gyro: 35.0
+      acc_norm: 1.0
+      lidar_meas_cov: 0.01
+      acc_cov_output: 500.0
+      gyr_cov_output: 1000.0
+      b_acc_cov: 0.0001
+      b_gyr_cov: 0.0001
+      imu_meas_acc_cov: 0.1
+      imu_meas_omg_cov: 0.1
+      gyr_cov_input: 0.01
+      acc_cov_input: 0.1
+      vel_cov: 20.0
+      plane_thr: 0.1
+      match_s: 81.0
+      fov_degree: 360.0
+      det_range: 100.0
+      ivox_grid_resolution: 2.0
+      gravity: [0.0, 0.0, -9.810]
+      gravity_init: [0.0, 0.0, -9.810]
+      extrinsic_T: [-0.011, -0.02329, 0.04412]
+      extrinsic_R: [1.0, 0.0, 0.0,
+                    0.0, 1.0, 0.0,
+                    0.0, 0.0, 1.0]
+
+    odometry:
+      publish_odometry_without_downsample: false
+
+    publish:
+      path_en: true
+      scan_publish_en: true
+      scan_bodyframe_pub_en: false
+
+    pcd_save:
+      pcd_save_en: false
+      interval: -1
+
+===== 2. POINT-LIO LAUNCH =====
+import os
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+from ament_index_python.packages import get_package_share_directory
+
+
+def generate_launch_description():
+    package_share = get_package_share_directory('point_lio')
+    default_config = os.path.join(package_share, 'config', 'avia_ros2.yaml')
+
+    config_arg = DeclareLaunchArgument(
+        'config', default_value=default_config, description='Path to config yaml'
+    )
+
+    return LaunchDescription([
+        config_arg,
+        Node(
+            package='point_lio',
+            executable='pointlio_mapping',
+            name='pointlio_mapping',
+            output='screen',
+            parameters=[LaunchConfiguration('config')],
+        ),
+    ])
+
+===== 3. DRIVER2 MID360 LAUNCH =====
+import os
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch_ros.actions import Node
+import launch
+
+################### user configure parameters for ros2 start ###################
+xfer_format   = 1    # 0-Pointcloud2(PointXYZRTL), 1-customized pointcloud format
+multi_topic   = 0    # 0-All LiDARs share the same topic, 1-One LiDAR one topic
+data_src      = 0    # 0-lidar, others-Invalid data src
+publish_freq  = 10.0 # freqency of publish, 5.0, 10.0, 20.0, 50.0, etc.
+output_type   = 0
+frame_id      = 'livox_frame'
+lvx_file_path = '/home/livox/livox_test.lvx'
+cmdline_bd_code = 'livox0000000001'
+
+cur_path = os.path.split(os.path.realpath(__file__))[0] + '/'
+cur_config_path = cur_path + '../config'
+user_config_path = os.path.join(cur_config_path, 'MID360_config.json')
+################### user configure parameters for ros2 end #####################
+
+livox_ros2_params = [
+    {"xfer_format": xfer_format},
+    {"multi_topic": multi_topic},
+    {"data_src": data_src},
+    {"publish_freq": publish_freq},
+    {"output_data_type": output_type},
+    {"frame_id": frame_id},
+    {"lvx_file_path": lvx_file_path},
+    {"user_config_path": user_config_path},
+    {"cmdline_input_bd_code": cmdline_bd_code}
+]
+
+
+def generate_launch_description():
+    livox_driver = Node(
+        package='livox_ros_driver2',
+        executable='livox_ros_driver2_node',
+        name='livox_lidar_publisher',
+        output='screen',
+        parameters=livox_ros2_params
+        )
+
+    return LaunchDescription([
+        livox_driver,
+        # launch.actions.RegisterEventHandler(
+        #     event_handler=launch.event_handlers.OnProcessExit(
+        #         target_action=livox_rviz,
+        #         on_exit=[
+        #             launch.actions.EmitEvent(event=launch.events.Shutdown()),
+        #         ]
+        #     )
+        # )
+    ])
+
+===== 4. DRIVER2 MID360 CONFIG =====
+{
+  "lidar_summary_info" : {
+    "lidar_type": 8
+  },
+  "MID360": {
+    "lidar_net_info" : {
+      "cmd_data_port": 56100,
+      "push_msg_port": 56200,
+      "point_data_port": 56300,
+      "imu_data_port": 56400,
+      "log_data_port": 56500
+    },
+    "host_net_info" : {
+      "cmd_data_ip" : "192.168.1.5",
+      "cmd_data_port": 56101,
+      "push_msg_ip": "192.168.1.5",
+      "push_msg_port": 56201,
+      "point_data_ip": "192.168.1.5",
+      "point_data_port": 56301,
+      "imu_data_ip" : "192.168.1.5",
+      "imu_data_port": 56401,
+      "log_data_ip" : "",
+      "log_data_port": 56501
+    }
+  },
+  "lidar_configs" : [
+    {
+      "ip" : "192.168.1.12",
+      "pcl_data_type" : 1,
+      "pattern_mode" : 0,
+      "extrinsic_parameter" : {
+        "roll": 0.0,
+        "pitch": 0.0,
+        "yaw": 0.0,
+        "x": 0,
+        "y": 0,
+        "z": 0
+      }
+    }
+  ]
+}
+
+
+===== 5. DRIVER2 MID360S CONFIG =====
+{
+  "lidar_summary_info" : {
+    "lidar_type": 8
+  },
+  "Mid360s": {
+    "lidar_net_info" : {
+      "cmd_data_port"  : 56100,
+      "push_msg_port"  : 56200,
+      "point_data_port": 56300,
+      "imu_data_port"  : 56400,
+      "log_data_port"  : 56500
+    },
+    "host_net_info" : [
+      {
+        "host_ip"        : "192.168.1.5",
+        "cmd_data_port"  : 56101,
+        "push_msg_port"  : 56201,
+        "point_data_port": 56301,
+        "imu_data_port"  : 56401,
+        "log_data_port"  : 56501
+      }
+    ]
+  },
+  "lidar_configs" : [
+    {
+      "ip" : "192.168.1.12",
+      "pcl_data_type" : 1,
+      "pattern_mode" : 0,
+      "extrinsic_parameter" : {
+        "roll": 0.0,
+        "pitch": 0.0,
+        "yaw": 0.0,
+        "x": 0,
+        "y": 0,
+        "z": 0
+      }
+    }
+  ]
+}
+
+===== 6. DRIVER2 MESSAGE DEFINITIONS =====
+# Livox publish pointcloud msg format.
+
+std_msgs/Header header    # ROS standard message header
+uint64 timebase           # The time of first point
+uint32 point_num          # Total number of pointclouds
+uint8  lidar_id           # Lidar device id number
+uint8[3]  rsvd            # Reserved use
+CustomPoint[] points      # Pointcloud data
+
+# Livox costom pointcloud format.
+
+uint32 offset_time      # offset time relative to the base time
+float32 x               # X axis, unit:m
+float32 y               # Y axis, unit:m
+float32 z               # Z axis, unit:m
+uint8 reflectivity      # reflectivity, 0~255
+uint8 tag               # livox tag
+uint8 line              # laser number in lidar
+
+
+===== 7. POINT-LIO INPUT AND TIME CONFIG SOURCE =====
+/work/src/point_lio/src/preprocess.h:5:#include <livox_ros_driver2/msg/custom_msg.hpp>
+/work/src/point_lio/src/preprocess.h:109:  void process_cut_frame_livox(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg, deque<PointCloudXYZI::Ptr> &pcl_out, deque<double> &time_lidar, const int required_frame_num, int scan_count);
+/work/src/point_lio/src/preprocess.h:111:  void process_cut_frame_pcl2(const sensor_msgs::msg::PointCloud2::SharedPtr msg, deque<PointCloudXYZI::Ptr> &pcl_out, deque<double> &time_lidar, const int required_frame_num, int scan_count);
+/work/src/point_lio/src/preprocess.h:113:  void process(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg, PointCloudXYZI::Ptr &pcl_out);
+/work/src/point_lio/src/preprocess.h:114:  void process(const sensor_msgs::msg::PointCloud2::SharedPtr msg, PointCloudXYZI::Ptr &pcl_out);
+/work/src/point_lio/src/preprocess.h:121:  int lidar_type, point_filter_num, N_SCANS, SCAN_RATE, time_unit;
+/work/src/point_lio/src/preprocess.h:126:  void avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg);
+/work/src/point_lio/src/preprocess.h:127:  void oust64_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+/work/src/point_lio/src/preprocess.h:128:  void velodyne_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+/work/src/point_lio/src/preprocess.h:129:  void hesai_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+/work/src/point_lio/src/li_initialization.h:34:void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::SharedPtr msg); 
+/work/src/point_lio/src/li_initialization.h:35:void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg); 
+/work/src/point_lio/src/parameters.cpp:14:std::string lid_topic, imu_topic;
+/work/src/point_lio/src/parameters.cpp:28:int    lidar_type, pcd_save_interval;
+/work/src/point_lio/src/parameters.cpp:81:  node->declare_parameter<std::string>("common.lid_topic", "/livox/lidar");
+/work/src/point_lio/src/parameters.cpp:82:  node->get_parameter("common.lid_topic", lid_topic);
+/work/src/point_lio/src/parameters.cpp:84:  node->declare_parameter<std::string>("common.imu_topic", "/livox/imu");
+/work/src/point_lio/src/parameters.cpp:85:  node->get_parameter("common.imu_topic", imu_topic);
+/work/src/point_lio/src/parameters.cpp:156:  node->declare_parameter<int>("preprocess.lidar_type", 1);
+/work/src/point_lio/src/parameters.cpp:157:  node->get_parameter("preprocess.lidar_type", lidar_type);
+/work/src/point_lio/src/parameters.cpp:165:  node->declare_parameter<int>("preprocess.timestamp_unit", 1);
+/work/src/point_lio/src/parameters.cpp:166:  node->get_parameter("preprocess.timestamp_unit", p_pre->time_unit);
+/work/src/point_lio/src/parameters.h:8:#include <livox_ros_driver2/msg/custom_msg.hpp>
+/work/src/point_lio/src/parameters.h:37:extern std::string lid_topic, imu_topic;
+/work/src/point_lio/src/parameters.h:52:extern int    lidar_type, pcd_save_interval;
+/work/src/point_lio/src/IMU_Processing.h:38:  int    lidar_type;
+/work/src/point_lio/src/laserMapping.cpp:179:rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes;
+/work/src/point_lio/src/laserMapping.cpp:180:rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes_body;
+/work/src/point_lio/src/laserMapping.cpp:181:rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
+/work/src/point_lio/src/laserMapping.cpp:293:  sensor_msgs::msg::PointCloud2 laserCloudmsg;
+/work/src/point_lio/src/laserMapping.cpp:318:    sensor_msgs::msg::PointCloud2 laserCloudmsg;
+/work/src/point_lio/src/laserMapping.cpp:363:  sensor_msgs::msg::PointCloud2 laserCloudmsg;
+/work/src/point_lio/src/laserMapping.cpp:441:    cout << "lidar_type: " << lidar_type << endl;
+/work/src/point_lio/src/laserMapping.cpp:470:    p_imu->lidar_type = p_pre->lidar_type = lidar_type;
+/work/src/point_lio/src/laserMapping.cpp:527:    if (p_pre->lidar_type == AVIA) {
+/work/src/point_lio/src/laserMapping.cpp:528:      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+/work/src/point_lio/src/laserMapping.cpp:529:        lid_topic, rclcpp::QoS(200000), livox_pcl_cbk);
+/work/src/point_lio/src/laserMapping.cpp:531:      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+/work/src/point_lio/src/laserMapping.cpp:532:        lid_topic, rclcpp::QoS(200000), standard_pcl_cbk);
+/work/src/point_lio/src/laserMapping.cpp:535:      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+/work/src/point_lio/src/laserMapping.cpp:538:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+/work/src/point_lio/src/laserMapping.cpp:540:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+/work/src/point_lio/src/laserMapping.cpp:541:    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+/work/src/point_lio/src/li_initialization.cpp:44:void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::SharedPtr msg) 
+/work/src/point_lio/src/li_initialization.cpp:57:    if ((lidar_type == VELO16 || lidar_type == OUST64 || lidar_type == HESAIxt32) && cut_frame_init) {
+/work/src/point_lio/src/li_initialization.cpp:126:void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg) 
+/work/src/point_lio/src/preprocess.cpp:8:Preprocess::Preprocess() : lidar_type(AVIA), blind(0.01), point_filter_num(1), det_range(1000)
+/work/src/point_lio/src/preprocess.cpp:39:  lidar_type = lid_type;
+/work/src/point_lio/src/preprocess.cpp:45:  const livox_ros_driver2::msg::CustomMsg::SharedPtr msg, PointCloudXYZI::Ptr & pcl_out)
+/work/src/point_lio/src/preprocess.cpp:52:  const sensor_msgs::msg::PointCloud2::SharedPtr msg, PointCloudXYZI::Ptr & pcl_out)
+/work/src/point_lio/src/preprocess.cpp:72:  switch (lidar_type) {
+/work/src/point_lio/src/preprocess.cpp:93:  const livox_ros_driver2::msg::CustomMsg::SharedPtr msg, deque<PointCloudXYZI::Ptr> & pcl_out,
+/work/src/point_lio/src/preprocess.cpp:160:  const sensor_msgs::msg::PointCloud2::SharedPtr msg, deque<PointCloudXYZI::Ptr> & pcl_out,
+/work/src/point_lio/src/preprocess.cpp:166:  if (lidar_type == VELO16) {
+/work/src/point_lio/src/preprocess.cpp:239:  } else if (lidar_type == OUST64) {
+/work/src/point_lio/src/preprocess.cpp:265:  } else if (lidar_type == HESAIxt32) {
+/work/src/point_lio/src/preprocess.cpp:328:void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg)
+/work/src/point_lio/src/preprocess.cpp:372:void Preprocess::oust64_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+/work/src/point_lio/src/preprocess.cpp:413:void Preprocess::velodyne_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+/work/src/point_lio/src/preprocess.cpp:507:void Preprocess::hesai_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+/work/src/point_lio/src/preprocess.cpp:887:  if (lidar_type == AVIA) {
+/work/src/point_lio/config/velodyne_urbanloco.yaml:19:      lid_topic: "/velodyne_points_0"
+/work/src/point_lio/config/velodyne_urbanloco.yaml:20:      imu_topic: "/imu/data"
+/work/src/point_lio/config/velodyne_urbanloco.yaml:28:      lidar_type: 2
+/work/src/point_lio/config/velodyne_urbanloco.yaml:31:      timestamp_unit: 2
+/work/src/point_lio/config/avia.yaml:2:    lid_topic:  "/livox/lidar" 
+/work/src/point_lio/config/avia.yaml:3:    imu_topic:  "/livox/imu" 
+/work/src/point_lio/config/avia.yaml:11:    lidar_type: 1 # 4
+/work/src/point_lio/config/avia.yaml:13:    timestamp_unit: 1           # the unit of time/t field in the PointCloud2 rostopic: 0-second, 1-milisecond, 2-microsecond, 3-nanosecond.
+/work/src/point_lio/config/mid360_ros2.yaml:15:      lid_topic: "/livox/lidar"
+/work/src/point_lio/config/mid360_ros2.yaml:16:      imu_topic: "/livox/imu"
+/work/src/point_lio/config/mid360_ros2.yaml:24:      lidar_type: 1
+/work/src/point_lio/config/mid360_ros2.yaml:27:      timestamp_unit: 2
+/work/src/point_lio/config/horizon.yaml:2:    lid_topic:  "/livox/lidar"
+/work/src/point_lio/config/horizon.yaml:3:    imu_topic:  "/livox/imu"
+/work/src/point_lio/config/horizon.yaml:11:    lidar_type: 1 
+/work/src/point_lio/config/horizon.yaml:13:    timestamp_unit: 1   # the unit of time/t field in the PointCloud2 rostopic: 0-second, 1-milisecond, 2-microsecond, 3-nanosecond.
+/work/src/point_lio/config/velody16.yaml:2:    lid_topic: "/velodyne_points" 
+/work/src/point_lio/config/velody16.yaml:3:    imu_topic: "/imu/data" 
+/work/src/point_lio/config/velody16.yaml:11:    lidar_type: 2
+/work/src/point_lio/config/velody16.yaml:13:    timestamp_unit: 2           # the unit of time/t field in the PointCloud2 rostopic: 0-second, 1-milisecond, 2-microsecond, 3-nanosecond.
+/work/src/point_lio/config/avia_ros2.yaml:16:      lid_topic: "/livox/lidar"
+/work/src/point_lio/config/avia_ros2.yaml:17:      imu_topic: "/livox/imu"
+/work/src/point_lio/config/avia_ros2.yaml:25:      lidar_type: 1
+/work/src/point_lio/config/avia_ros2.yaml:28:      timestamp_unit: 1
+/work/src/point_lio/config/ouster64.yaml:2:    lid_topic:  "/os_cloud_node/points"
+/work/src/point_lio/config/ouster64.yaml:3:    imu_topic:  "/os_cloud_node/imu"
+/work/src/point_lio/config/ouster64.yaml:11:    lidar_type: 3 # 2 #velodyne                # 1 Livox Avia LiDAR
+/work/src/point_lio/config/ouster64.yaml:13:    timestamp_unit: 3           # the unit of time/t field in the PointCloud2 rostopic: 0-second, 1-milisecond, 2-microsecond, 3-nanosecond.
+
+===== 8. DRIVER2 TOPIC AND MESSAGE SOURCE =====
+/work/src/livox_ros_driver2/launch_ROS2/rviz_HAP_launch.py:8:xfer_format   = 0    # 0-Pointcloud2(PointXYZRTL), 1-customized pointcloud format
+/work/src/livox_ros_driver2/launch_ROS2/rviz_HAP_launch.py:9:multi_topic   = 0    # 0-All LiDARs share the same topic, 1-One LiDAR one topic
+/work/src/livox_ros_driver2/launch_ROS2/rviz_HAP_launch.py:13:frame_id      = 'livox_frame'
+/work/src/livox_ros_driver2/launch_ROS2/rviz_HAP_launch.py:24:    {"xfer_format": xfer_format},
+/work/src/livox_ros_driver2/launch_ROS2/rviz_HAP_launch.py:25:    {"multi_topic": multi_topic},
+/work/src/livox_ros_driver2/launch_ROS2/rviz_HAP_launch.py:29:    {"frame_id": frame_id},
+/work/src/livox_ros_driver2/launch_ROS2/rviz_mixed.py:8:xfer_format   = 0    # 0-Pointcloud2(PointXYZRTL), 1-customized pointcloud format
+/work/src/livox_ros_driver2/launch_ROS2/rviz_mixed.py:9:multi_topic   = 0    # 0-All LiDARs share the same topic, 1-One LiDAR one topic
+/work/src/livox_ros_driver2/launch_ROS2/rviz_mixed.py:13:frame_id      = 'livox_frame'
+/work/src/livox_ros_driver2/launch_ROS2/rviz_mixed.py:24:    {"xfer_format": xfer_format},
+/work/src/livox_ros_driver2/launch_ROS2/rviz_mixed.py:25:    {"multi_topic": multi_topic},
+/work/src/livox_ros_driver2/launch_ROS2/rviz_mixed.py:29:    {"frame_id": frame_id},
+/work/src/livox_ros_driver2/launch_ROS2/rviz_MID360_launch.py:8:xfer_format   = 0    # 0-Pointcloud2(PointXYZRTL), 1-customized pointcloud format
+/work/src/livox_ros_driver2/launch_ROS2/rviz_MID360_launch.py:9:multi_topic   = 0    # 0-All LiDARs share the same topic, 1-One LiDAR one topic
+/work/src/livox_ros_driver2/launch_ROS2/rviz_MID360_launch.py:13:frame_id      = 'livox_frame'
+/work/src/livox_ros_driver2/launch_ROS2/rviz_MID360_launch.py:24:    {"xfer_format": xfer_format},
+/work/src/livox_ros_driver2/launch_ROS2/rviz_MID360_launch.py:25:    {"multi_topic": multi_topic},
+/work/src/livox_ros_driver2/launch_ROS2/rviz_MID360_launch.py:29:    {"frame_id": frame_id},
+/work/src/livox_ros_driver2/launch_ROS2/rviz_MID360s_launch.py:8:xfer_format   = 0    # 0-Pointcloud2(PointXYZRTL), 1-customized pointcloud format
+/work/src/livox_ros_driver2/launch_ROS2/rviz_MID360s_launch.py:9:multi_topic   = 0    # 0-All LiDARs share the same topic, 1-One LiDAR one topic
+/work/src/livox_ros_driver2/launch_ROS2/rviz_MID360s_launch.py:13:frame_id      = 'livox_frame'
+/work/src/livox_ros_driver2/launch_ROS2/rviz_MID360s_launch.py:24:    {"xfer_format": xfer_format},
+/work/src/livox_ros_driver2/launch_ROS2/rviz_MID360s_launch.py:25:    {"multi_topic": multi_topic},
+/work/src/livox_ros_driver2/launch_ROS2/rviz_MID360s_launch.py:29:    {"frame_id": frame_id},
+/work/src/livox_ros_driver2/launch_ROS2/msg_MID360s_launch.py:8:xfer_format   = 1    # 0-Pointcloud2(PointXYZRTL), 1-customized pointcloud format
+/work/src/livox_ros_driver2/launch_ROS2/msg_MID360s_launch.py:9:multi_topic   = 0    # 0-All LiDARs share the same topic, 1-One LiDAR one topic
+/work/src/livox_ros_driver2/launch_ROS2/msg_MID360s_launch.py:13:frame_id      = 'livox_frame'
+/work/src/livox_ros_driver2/launch_ROS2/msg_MID360s_launch.py:23:    {"xfer_format": xfer_format},
+/work/src/livox_ros_driver2/launch_ROS2/msg_MID360s_launch.py:24:    {"multi_topic": multi_topic},
+/work/src/livox_ros_driver2/launch_ROS2/msg_MID360s_launch.py:28:    {"frame_id": frame_id},
+/work/src/livox_ros_driver2/launch_ROS2/msg_HAP_launch.py:8:xfer_format   = 1    # 0-Pointcloud2(PointXYZRTL), 1-customized pointcloud format
+/work/src/livox_ros_driver2/launch_ROS2/msg_HAP_launch.py:9:multi_topic   = 0    # 0-All LiDARs share the same topic, 1-One LiDAR one topic
+/work/src/livox_ros_driver2/launch_ROS2/msg_HAP_launch.py:13:frame_id      = 'livox_frame'
+/work/src/livox_ros_driver2/launch_ROS2/msg_HAP_launch.py:24:    {"xfer_format": xfer_format},
+/work/src/livox_ros_driver2/launch_ROS2/msg_HAP_launch.py:25:    {"multi_topic": multi_topic},
+/work/src/livox_ros_driver2/launch_ROS2/msg_HAP_launch.py:29:    {"frame_id": frame_id},
+/work/src/livox_ros_driver2/launch_ROS2/msg_MID360_launch.py:8:xfer_format   = 1    # 0-Pointcloud2(PointXYZRTL), 1-customizgrep: /work/src/livox_ros_driver2/driver_node: No such file or directory
+ed pointcloud format
+/work/src/livox_ros_driver2/launch_ROS2/msg_MID360_launch.py:9:multi_topic   = 0    # 0-All LiDARs share the same topic, 1-One LiDAR one topic
+/work/src/livox_ros_driver2/launch_ROS2/msg_MID360_launch.py:13:frame_id      = 'livox_frame'
+/work/src/livox_ros_driver2/launch_ROS2/msg_MID360_launch.py:23:    {"xfer_format": xfer_format},
+/work/src/livox_ros_driver2/launch_ROS2/msg_MID360_launch.py:24:    {"multi_topic": multi_topic},
+/work/src/livox_ros_driver2/launch_ROS2/msg_MID360_launch.py:28:    {"frame_id": frame_id},
+/work/src/livox_ros_driver2/config/display_point_cloud_ROS1.rviz:10:        - /PointCloud21
+/work/src/livox_ros_driver2/config/display_point_cloud_ROS1.rviz:31:    SyncSource: PointCloud2
+/work/src/livox_ros_driver2/config/display_point_cloud_ROS1.rviz:65:      Class: rviz/PointCloud2
+/work/src/livox_ros_driver2/config/display_point_cloud_ROS1.rviz:75:      Name: PointCloud2
+/work/src/livox_ros_driver2/config/display_point_cloud_ROS1.rviz:82:      Topic: /livox/lidar
+/work/src/livox_ros_driver2/config/display_point_cloud_ROS2.rviz:9:        - /PointCloud21
+/work/src/livox_ros_driver2/config/display_point_cloud_ROS2.rviz:54:      Class: rviz_default_plugins/PointCloud2
+/work/src/livox_ros_driver2/config/display_point_cloud_ROS2.rviz:64:      Name: PointCloud2
+/work/src/livox_ros_driver2/config/display_point_cloud_ROS2.rviz:71:      Topic: /livox/lidar
+
+===== 9. ROS LAUNCH ARGUMENTS =====
+Arguments (pass arguments as '<name>:=<value>'):
+
+    'config':
+        Path to config yaml
+        (default: '/work/install/point_lio/share/point_lio/config/avia_ros2.yaml')
+Arguments (pass arguments as '<name>:=<value>'):
+
+  No arguments.
+
+INTERFACE_AUDIT=COMPLETE
+DOCKER_EXEC_EXIT=0
