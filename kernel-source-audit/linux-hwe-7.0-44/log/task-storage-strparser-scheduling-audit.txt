@@ -1,0 +1,2113 @@
+
+========================
+FILE: net/strparser/strparser.c
+========================
+
+--- lines 201-225 ---
+201: 
+202: 			stm = _strp_msg(head);
+203: 			*strp->skb_nextp = skb;
+204: 			strp->skb_nextp = &skb->next;
+205: 			head->data_len += skb->len;
+206: 			head->len += skb->len;
+207: 			head->truesize += skb->truesize;
+208: 		}
+209: 
+210: 		if (!stm->strp.full_len) {
+211: 			ssize_t len;
+212: 
+213: 			len = (*strp->cb.parse_msg)(strp, head);
+214: 
+215: 			if (!len) {
+216: 				/* Need more header to determine length */
+217: 				if (!stm->accum_len) {
+218: 					/* Start RX timer for new message */
+219: 					strp_start_timer(strp, timeo);
+220: 				}
+221: 				stm->accum_len += cand_len;
+222: 				eaten += cand_len;
+223: 				STRP_STATS_INCR(strp->stats.need_more_hdr);
+224: 				WARN_ON(eaten != orig_len);
+225: 				break;
+
+--- lines 252-276 ---
+252: 
+253: 		extra = (ssize_t)(stm->accum_len + cand_len) -
+254: 			stm->strp.full_len;
+255: 
+256: 		if (extra < 0) {
+257: 			/* Message not complete yet. */
+258: 			if (stm->strp.full_len - stm->accum_len >
+259: 			    strp_peek_len(strp)) {
+260: 				/* Don't have the whole message in the socket
+261: 				 * buffer. Set strp->need_bytes to wait for
+262: 				 * the rest of the message. Also, set "early
+263: 				 * eaten" since we've already buffered the skb
+264: 				 * but don't consume yet per strp_read_sock.
+265: 				 */
+266: 
+267: 				if (!stm->accum_len) {
+268: 					/* Start RX timer for new message */
+269: 					strp_start_timer(strp, timeo);
+270: 				}
+271: 
+272: 				stm->accum_len += cand_len;
+273: 				eaten += cand_len;
+274: 				strp->need_bytes = stm->strp.full_len -
+275: 						       stm->accum_len;
+276: 				STRP_STATS_ADD(strp->stats.bytes, cand_len);
+
+--- lines 289-431 ---
+289: 
+290: 		WARN_ON(extra > cand_len);
+291: 
+292: 		eaten += (cand_len - extra);
+293: 
+294: 		/* Hurray, we have a new message! */
+295: 		cancel_delayed_work(&strp->msg_timer_work);
+296: 		strp->skb_head = NULL;
+297: 		strp->need_bytes = 0;
+298: 		STRP_STATS_INCR(strp->stats.msgs);
+299: 
+300: 		/* Give skb to upper layer */
+301: 		strp->cb.rcv_msg(strp, head);
+302: 
+303: 		if (unlikely(strp->paused)) {
+304: 			/* Upper layer paused strp */
+305: 			break;
+306: 		}
+307: 	}
+308: 
+309: 	if (cloned_orig)
+310: 		kfree_skb(orig_skb);
+311: 
+312: 	STRP_STATS_ADD(strp->stats.bytes, eaten);
+313: 
+314: 	return eaten;
+315: }
+316: 
+317: int strp_process(struct strparser *strp, struct sk_buff *orig_skb,
+318: 		 unsigned int orig_offset, size_t orig_len,
+319: 		 size_t max_msg_size, long timeo)
+320: {
+321: 	read_descriptor_t desc; /* Dummy arg to strp_recv */
+322: 
+323: 	desc.arg.data = strp;
+324: 
+325: 	return __strp_recv(&desc, orig_skb, orig_offset, orig_len,
+326: 			   max_msg_size, timeo);
+327: }
+328: EXPORT_SYMBOL_GPL(strp_process);
+329: 
+330: static int strp_recv(read_descriptor_t *desc, struct sk_buff *orig_skb,
+331: 		     unsigned int orig_offset, size_t orig_len)
+332: {
+333: 	struct strparser *strp = (struct strparser *)desc->arg.data;
+334: 
+335: 	return __strp_recv(desc, orig_skb, orig_offset, orig_len,
+336: 			   strp->sk->sk_rcvbuf, READ_ONCE(strp->sk->sk_rcvtimeo));
+337: }
+338: 
+339: static int default_read_sock_done(struct strparser *strp, int err)
+340: {
+341: 	return err;
+342: }
+343: 
+344: /* Called with lock held on lower socket */
+345: static int strp_read_sock(struct strparser *strp)
+346: {
+347: 	struct socket *sock = strp->sk->sk_socket;
+348: 	read_descriptor_t desc;
+349: 
+350: 	if (unlikely(!sock || !sock->ops))
+351: 		return -EBUSY;
+352: 
+353: 	if (unlikely(!strp->cb.read_sock && !sock->ops->read_sock))
+354: 		return -EBUSY;
+355: 
+356: 	desc.arg.data = strp;
+357: 	desc.error = 0;
+358: 	desc.count = 1; /* give more than one skb per call */
+359: 
+360: 	/* sk should be locked here, so okay to do read_sock */
+361: 	if (strp->cb.read_sock)
+362: 		strp->cb.read_sock(strp, &desc, strp_recv);
+363: 	else
+364: 		sock->ops->read_sock(strp->sk, &desc, strp_recv);
+365: 
+366: 	desc.error = strp->cb.read_sock_done(strp, desc.error);
+367: 
+368: 	return desc.error;
+369: }
+370: 
+371: /* Lower sock lock held */
+372: void strp_data_ready(struct strparser *strp)
+373: {
+374: 	if (unlikely(strp->stopped) || strp->paused)
+375: 		return;
+376: 
+377: 	/* This check is needed to synchronize with do_strp_work.
+378: 	 * do_strp_work acquires a process lock (lock_sock) whereas
+379: 	 * the lock held here is bh_lock_sock. The two locks can be
+380: 	 * held by different threads at the same time, but bh_lock_sock
+381: 	 * allows a thread in BH context to safely check if the process
+382: 	 * lock is held. In this case, if the lock is held, queue work.
+383: 	 */
+384: 	if (sock_owned_by_user_nocheck(strp->sk)) {
+385: 		queue_work(strp_wq, &strp->work);
+386: 		return;
+387: 	}
+388: 
+389: 	if (strp->need_bytes) {
+390: 		if (strp_peek_len(strp) < strp->need_bytes)
+391: 			return;
+392: 	}
+393: 
+394: 	if (strp_read_sock(strp) == -ENOMEM)
+395: 		queue_work(strp_wq, &strp->work);
+396: }
+397: EXPORT_SYMBOL_GPL(strp_data_ready);
+398: 
+399: static void do_strp_work(struct strparser *strp)
+400: {
+401: 	/* We need the read lock to synchronize with strp_data_ready. We
+402: 	 * need the socket lock for calling strp_read_sock.
+403: 	 */
+404: 	strp->cb.lock(strp);
+405: 
+406: 	if (unlikely(strp->stopped))
+407: 		goto out;
+408: 
+409: 	if (strp->paused)
+410: 		goto out;
+411: 
+412: 	if (strp_read_sock(strp) == -ENOMEM)
+413: 		queue_work(strp_wq, &strp->work);
+414: 
+415: out:
+416: 	strp->cb.unlock(strp);
+417: }
+418: 
+419: static void strp_work(struct work_struct *w)
+420: {
+421: 	do_strp_work(container_of(w, struct strparser, work));
+422: }
+423: 
+424: static void strp_msg_timeout(struct work_struct *w)
+425: {
+426: 	struct strparser *strp = container_of(w, struct strparser,
+427: 					      msg_timer_work.work);
+428: 
+429: 	/* Message assembly timed out */
+430: 	STRP_STATS_INCR(strp->stats.msg_timeouts);
+431: 	strp->cb.lock(strp);
+
+--- lines 434-538 ---
+434: }
+435: 
+436: static void strp_sock_lock(struct strparser *strp)
+437: {
+438: 	lock_sock(strp->sk);
+439: }
+440: 
+441: static void strp_sock_unlock(struct strparser *strp)
+442: {
+443: 	release_sock(strp->sk);
+444: }
+445: 
+446: int strp_init(struct strparser *strp, struct sock *sk,
+447: 	      const struct strp_callbacks *cb)
+448: {
+449: 
+450: 	if (!cb || !cb->rcv_msg || !cb->parse_msg)
+451: 		return -EINVAL;
+452: 
+453: 	/* The sk (sock) arg determines the mode of the stream parser.
+454: 	 *
+455: 	 * If the sock is set then the strparser is in receive callback mode.
+456: 	 * The upper layer calls strp_data_ready to kick receive processing
+457: 	 * and strparser calls the read_sock function on the socket to
+458: 	 * get packets.
+459: 	 *
+460: 	 * If the sock is not set then the strparser is in general mode.
+461: 	 * The upper layer calls strp_process for each skb to be parsed.
+462: 	 */
+463: 
+464: 	if (!sk) {
+465: 		if (!cb->lock || !cb->unlock)
+466: 			return -EINVAL;
+467: 	}
+468: 
+469: 	memset(strp, 0, sizeof(*strp));
+470: 
+471: 	strp->sk = sk;
+472: 
+473: 	strp->cb.lock = cb->lock ? : strp_sock_lock;
+474: 	strp->cb.unlock = cb->unlock ? : strp_sock_unlock;
+475: 	strp->cb.rcv_msg = cb->rcv_msg;
+476: 	strp->cb.parse_msg = cb->parse_msg;
+477: 	strp->cb.read_sock = cb->read_sock;
+478: 	strp->cb.read_sock_done = cb->read_sock_done ? : default_read_sock_done;
+479: 	strp->cb.abort_parser = cb->abort_parser ? : strp_abort_strp;
+480: 
+481: 	INIT_DELAYED_WORK(&strp->msg_timer_work, strp_msg_timeout);
+482: 	INIT_WORK(&strp->work, strp_work);
+483: 
+484: 	return 0;
+485: }
+486: EXPORT_SYMBOL_GPL(strp_init);
+487: 
+488: void strp_unpause(struct strparser *strp)
+489: {
+490: 	strp->paused = 0;
+491: 
+492: 	/* Sync setting paused with RX work */
+493: 	smp_mb();
+494: 
+495: 	queue_work(strp_wq, &strp->work);
+496: }
+497: EXPORT_SYMBOL_GPL(strp_unpause);
+498: 
+499: /* strp must already be stopped so that strp_recv will no longer be called.
+500:  * Note that strp_done is not called with the lower socket held.
+501:  */
+502: void strp_done(struct strparser *strp)
+503: {
+504: 	WARN_ON(!strp->stopped);
+505: 
+506: 	cancel_delayed_work_sync(&strp->msg_timer_work);
+507: 	cancel_work_sync(&strp->work);
+508: 
+509: 	if (strp->skb_head) {
+510: 		kfree_skb(strp->skb_head);
+511: 		strp->skb_head = NULL;
+512: 	}
+513: }
+514: EXPORT_SYMBOL_GPL(strp_done);
+515: 
+516: void strp_stop(struct strparser *strp)
+517: {
+518: 	strp->stopped = 1;
+519: }
+520: EXPORT_SYMBOL_GPL(strp_stop);
+521: 
+522: void strp_check_rcv(struct strparser *strp)
+523: {
+524: 	queue_work(strp_wq, &strp->work);
+525: }
+526: EXPORT_SYMBOL_GPL(strp_check_rcv);
+527: 
+528: static int __init strp_dev_init(void)
+529: {
+530: 	BUILD_BUG_ON(sizeof(struct sk_skb_cb) >
+531: 		     sizeof_field(struct sk_buff, cb));
+532: 
+533: 	strp_wq = create_singlethread_workqueue("kstrp");
+534: 	if (unlikely(!strp_wq))
+535: 		return -ENOMEM;
+536: 
+537: 	return 0;
+538: }
+
+========================
+FILE: include/net/strparser.h
+========================
+
+--- lines 28-63 ---
+28: 	unsigned long long msgs;
+29: 	unsigned long long bytes;
+30: 	unsigned int mem_fail;
+31: 	unsigned int need_more_hdr;
+32: 	unsigned int msg_too_big;
+33: 	unsigned int msg_timeouts;
+34: 	unsigned int bad_hdr_len;
+35: 	unsigned int aborts;
+36: 	unsigned int interrupted;
+37: 	unsigned int unrecov_intr;
+38: };
+39: 
+40: struct strparser;
+41: 
+42: /* Callbacks are called with lock held for the attached socket */
+43: struct strp_callbacks {
+44: 	int (*parse_msg)(struct strparser *strp, struct sk_buff *skb);
+45: 	void (*rcv_msg)(struct strparser *strp, struct sk_buff *skb);
+46: 	int (*read_sock)(struct strparser *strp, read_descriptor_t *desc,
+47: 			 sk_read_actor_t recv_actor);
+48: 	int (*read_sock_done)(struct strparser *strp, int err);
+49: 	void (*abort_parser)(struct strparser *strp, int err);
+50: 	void (*lock)(struct strparser *strp);
+51: 	void (*unlock)(struct strparser *strp);
+52: };
+53: 
+54: struct strp_msg {
+55: 	int full_len;
+56: 	int offset;
+57: };
+58: 
+59: struct _strp_msg {
+60: 	/* Internal cb structure. struct strp_msg must be first for passing
+61: 	 * to upper layer.
+62: 	 */
+63: 	struct strp_msg strp;
+
+--- lines 79-130 ---
+79: 	 * when dst_reg == src_reg.
+80: 	 */
+81: 	u64 temp_reg;
+82: };
+83: 
+84: static inline struct strp_msg *strp_msg(struct sk_buff *skb)
+85: {
+86: 	return (struct strp_msg *)((void *)skb->cb +
+87: 		offsetof(struct sk_skb_cb, strp));
+88: }
+89: 
+90: /* Structure for an attached lower socket */
+91: struct strparser {
+92: 	struct sock *sk;
+93: 
+94: 	u32 stopped : 1;
+95: 	u32 paused : 1;
+96: 	u32 aborted : 1;
+97: 	u32 interrupted : 1;
+98: 	u32 unrecov_intr : 1;
+99: 
+100: 	struct sk_buff **skb_nextp;
+101: 	struct sk_buff *skb_head;
+102: 	unsigned int need_bytes;
+103: 	struct delayed_work msg_timer_work;
+104: 	struct work_struct work;
+105: 	struct strp_stats stats;
+106: 	struct strp_callbacks cb;
+107: };
+108: 
+109: /* Must be called with lock held for attached socket */
+110: static inline void strp_pause(struct strparser *strp)
+111: {
+112: 	strp->paused = 1;
+113: }
+114: 
+115: /* May be called without holding lock for attached socket */
+116: void strp_unpause(struct strparser *strp);
+117: 
+118: static inline void save_strp_stats(struct strparser *strp,
+119: 				   struct strp_aggr_stats *agg_stats)
+120: {
+121: 	/* Save psock statistics in the mux when psock is being unattached. */
+122: 
+123: #define SAVE_PSOCK_STATS(_stat) (agg_stats->_stat +=		\
+124: 				 strp->stats._stat)
+125: 	SAVE_PSOCK_STATS(msgs);
+126: 	SAVE_PSOCK_STATS(bytes);
+127: 	SAVE_PSOCK_STATS(mem_fail);
+128: 	SAVE_PSOCK_STATS(need_more_hdr);
+129: 	SAVE_PSOCK_STATS(msg_too_big);
+130: 	SAVE_PSOCK_STATS(msg_timeouts);
+
+--- lines 148-170 ---
+148: 	SAVE_PSOCK_STATS(mem_fail);
+149: 	SAVE_PSOCK_STATS(need_more_hdr);
+150: 	SAVE_PSOCK_STATS(msg_too_big);
+151: 	SAVE_PSOCK_STATS(msg_timeouts);
+152: 	SAVE_PSOCK_STATS(bad_hdr_len);
+153: 	SAVE_PSOCK_STATS(aborts);
+154: 	SAVE_PSOCK_STATS(interrupted);
+155: 	SAVE_PSOCK_STATS(unrecov_intr);
+156: #undef SAVE_PSOCK_STATS
+157: 
+158: }
+159: 
+160: void strp_done(struct strparser *strp);
+161: void strp_stop(struct strparser *strp);
+162: void strp_check_rcv(struct strparser *strp);
+163: int strp_init(struct strparser *strp, struct sock *sk,
+164: 	      const struct strp_callbacks *cb);
+165: void strp_data_ready(struct strparser *strp);
+166: int strp_process(struct strparser *strp, struct sk_buff *orig_skb,
+167: 		 unsigned int orig_offset, size_t orig_len,
+168: 		 size_t max_msg_size, long timeo);
+169: 
+170: #endif /* __NET_STRPARSER_H_ */
+
+========================
+FILE: net/core/skmsg.c
+========================
+
+--- lines 882-906 ---
+882: 	if (psock->sk_pair)
+883: 		sock_put(psock->sk_pair);
+884: 	sock_put(psock->sk);
+885: 	kfree(psock);
+886: }
+887: 
+888: void sk_psock_drop(struct sock *sk, struct sk_psock *psock)
+889: {
+890: 	write_lock_bh(&sk->sk_callback_lock);
+891: 	sk_psock_restore_proto(sk, psock);
+892: 	rcu_assign_sk_user_data(sk, NULL);
+893: 	if (psock->progs.stream_parser)
+894: 		sk_psock_stop_strp(sk, psock);
+895: 	else if (psock->progs.stream_verdict || psock->progs.skb_verdict)
+896: 		sk_psock_stop_verdict(sk, psock);
+897: 	write_unlock_bh(&sk->sk_callback_lock);
+898: 
+899: 	sk_psock_stop(psock);
+900: 
+901: 	INIT_RCU_WORK(&psock->rwork, sk_psock_destroy);
+902: 	queue_rcu_work(system_percpu_wq, &psock->rwork);
+903: }
+904: EXPORT_SYMBOL_GPL(sk_psock_drop);
+905: 
+906: static int sk_psock_map_verd(int verdict, bool redir)
+
+--- lines 922-946 ---
+922: 	struct bpf_prog *prog;
+923: 	int ret;
+924: 
+925: 	rcu_read_lock();
+926: 	prog = READ_ONCE(psock->progs.msg_parser);
+927: 	if (unlikely(!prog)) {
+928: 		ret = __SK_PASS;
+929: 		goto out;
+930: 	}
+931: 
+932: 	sk_msg_compute_data_pointers(msg);
+933: 	msg->sk = sk;
+934: 	ret = bpf_prog_run_pin_on_cpu(prog, msg);
+935: 	msg->sk = NULL;
+936: 	ret = sk_psock_map_verd(ret, msg->sk_redir);
+937: 	psock->apply_bytes = msg->apply_bytes;
+938: 	if (ret == __SK_REDIRECT) {
+939: 		if (psock->sk_redir) {
+940: 			sock_put(psock->sk_redir);
+941: 			psock->sk_redir = NULL;
+942: 		}
+943: 		if (!msg->sk_redir) {
+944: 			ret = __SK_DROP;
+945: 			goto out;
+946: 		}
+
+--- lines 1008-1032 ---
+1008: 
+1009: int sk_psock_tls_strp_read(struct sk_psock *psock, struct sk_buff *skb)
+1010: {
+1011: 	struct bpf_prog *prog;
+1012: 	int ret = __SK_PASS;
+1013: 
+1014: 	rcu_read_lock();
+1015: 	prog = READ_ONCE(psock->progs.stream_verdict);
+1016: 	if (likely(prog)) {
+1017: 		skb->sk = psock->sk;
+1018: 		skb_dst_drop(skb);
+1019: 		skb_bpf_redirect_clear(skb);
+1020: 		ret = bpf_prog_run_pin_on_cpu(prog, skb);
+1021: 		ret = sk_psock_map_verd(ret, skb_bpf_redirect_fetch(skb));
+1022: 		skb->sk = NULL;
+1023: 	}
+1024: 	sk_psock_tls_verdict_apply(skb, psock, ret);
+1025: 	rcu_read_unlock();
+1026: 	return ret;
+1027: }
+1028: EXPORT_SYMBOL_GPL(sk_psock_tls_strp_read);
+1029: 
+1030: static int sk_psock_verdict_apply(struct sk_psock *psock, struct sk_buff *skb,
+1031: 				  int verdict)
+1032: {
+
+--- lines 1097-1240 ---
+1097: 	psock = sk_psock(sk);
+1098: 	if (likely(psock)) {
+1099: 		if (sk_psock_test_state(psock, SK_PSOCK_TX_ENABLED))
+1100: 			schedule_delayed_work(&psock->work, 0);
+1101: 		write_space = psock->saved_write_space;
+1102: 	}
+1103: 	rcu_read_unlock();
+1104: 	if (write_space)
+1105: 		write_space(sk);
+1106: }
+1107: 
+1108: #if IS_ENABLED(CONFIG_BPF_STREAM_PARSER)
+1109: static void sk_psock_strp_read(struct strparser *strp, struct sk_buff *skb)
+1110: {
+1111: 	struct sk_psock *psock;
+1112: 	struct bpf_prog *prog;
+1113: 	int ret = __SK_DROP;
+1114: 	struct sock *sk;
+1115: 
+1116: 	rcu_read_lock();
+1117: 	sk = strp->sk;
+1118: 	psock = sk_psock(sk);
+1119: 	if (unlikely(!psock)) {
+1120: 		sock_drop(sk, skb);
+1121: 		goto out;
+1122: 	}
+1123: 	prog = READ_ONCE(psock->progs.stream_verdict);
+1124: 	if (likely(prog)) {
+1125: 		skb->sk = sk;
+1126: 		skb_dst_drop(skb);
+1127: 		skb_bpf_redirect_clear(skb);
+1128: 		ret = bpf_prog_run_pin_on_cpu(prog, skb);
+1129: 		skb_bpf_set_strparser(skb);
+1130: 		ret = sk_psock_map_verd(ret, skb_bpf_redirect_fetch(skb));
+1131: 		skb->sk = NULL;
+1132: 	}
+1133: 	sk_psock_verdict_apply(psock, skb, ret);
+1134: out:
+1135: 	rcu_read_unlock();
+1136: }
+1137: 
+1138: static int sk_psock_strp_read_done(struct strparser *strp, int err)
+1139: {
+1140: 	return err;
+1141: }
+1142: 
+1143: static int sk_psock_strp_parse(struct strparser *strp, struct sk_buff *skb)
+1144: {
+1145: 	struct sk_psock *psock = container_of(strp, struct sk_psock, strp);
+1146: 	struct bpf_prog *prog;
+1147: 	int ret = skb->len;
+1148: 
+1149: 	rcu_read_lock();
+1150: 	prog = READ_ONCE(psock->progs.stream_parser);
+1151: 	if (likely(prog)) {
+1152: 		skb->sk = psock->sk;
+1153: 		ret = bpf_prog_run_pin_on_cpu(prog, skb);
+1154: 		skb->sk = NULL;
+1155: 	}
+1156: 	rcu_read_unlock();
+1157: 	return ret;
+1158: }
+1159: 
+1160: /* Called with socket lock held. */
+1161: static void sk_psock_strp_data_ready(struct sock *sk)
+1162: {
+1163: 	struct sk_psock *psock;
+1164: 
+1165: 	trace_sk_data_ready(sk);
+1166: 
+1167: 	rcu_read_lock();
+1168: 	psock = sk_psock(sk);
+1169: 	if (likely(psock)) {
+1170: 		if (tls_sw_has_ctx_rx(sk)) {
+1171: 			psock->saved_data_ready(sk);
+1172: 		} else {
+1173: 			read_lock_bh(&sk->sk_callback_lock);
+1174: 			strp_data_ready(&psock->strp);
+1175: 			read_unlock_bh(&sk->sk_callback_lock);
+1176: 		}
+1177: 	}
+1178: 	rcu_read_unlock();
+1179: }
+1180: 
+1181: int sk_psock_init_strp(struct sock *sk, struct sk_psock *psock)
+1182: {
+1183: 	int ret;
+1184: 
+1185: 	static const struct strp_callbacks cb = {
+1186: 		.rcv_msg	= sk_psock_strp_read,
+1187: 		.read_sock_done	= sk_psock_strp_read_done,
+1188: 		.parse_msg	= sk_psock_strp_parse,
+1189: 	};
+1190: 
+1191: 	ret = strp_init(&psock->strp, sk, &cb);
+1192: 	if (!ret)
+1193: 		sk_psock_set_state(psock, SK_PSOCK_RX_STRP_ENABLED);
+1194: 
+1195: 	if (sk_is_tcp(sk)) {
+1196: 		psock->strp.cb.read_sock = tcp_bpf_strp_read_sock;
+1197: 		psock->copied_seq = tcp_sk(sk)->copied_seq;
+1198: 	}
+1199: 	return ret;
+1200: }
+1201: 
+1202: void sk_psock_start_strp(struct sock *sk, struct sk_psock *psock)
+1203: {
+1204: 	if (psock->saved_data_ready)
+1205: 		return;
+1206: 
+1207: 	psock->saved_data_ready = sk->sk_data_ready;
+1208: 	WRITE_ONCE(sk->sk_data_ready, sk_psock_strp_data_ready);
+1209: 	WRITE_ONCE(sk->sk_write_space, sk_psock_write_space);
+1210: }
+1211: 
+1212: void sk_psock_stop_strp(struct sock *sk, struct sk_psock *psock)
+1213: {
+1214: 	psock_set_prog(&psock->progs.stream_parser, NULL);
+1215: 
+1216: 	if (!psock->saved_data_ready)
+1217: 		return;
+1218: 
+1219: 	WRITE_ONCE(sk->sk_data_ready, psock->saved_data_ready);
+1220: 	WRITE_ONCE(psock->saved_data_ready, NULL);
+1221: 	strp_stop(&psock->strp);
+1222: }
+1223: 
+1224: static void sk_psock_done_strp(struct sk_psock *psock)
+1225: {
+1226: 	/* Parser has been stopped */
+1227: 	if (sk_psock_test_state(psock, SK_PSOCK_RX_STRP_ENABLED))
+1228: 		strp_done(&psock->strp);
+1229: }
+1230: #else
+1231: static void sk_psock_done_strp(struct sk_psock *psock)
+1232: {
+1233: }
+1234: #endif /* CONFIG_BPF_STREAM_PARSER */
+1235: 
+1236: static int sk_psock_verdict_recv(struct sock *sk, struct sk_buff *skb)
+1237: {
+1238: 	struct sk_psock *psock;
+1239: 	struct bpf_prog *prog;
+1240: 	int ret = __SK_DROP;
+
+--- lines 1245-1269 ---
+1245: 	if (unlikely(!psock)) {
+1246: 		len = 0;
+1247: 		tcp_eat_skb(sk, skb);
+1248: 		sock_drop(sk, skb);
+1249: 		goto out;
+1250: 	}
+1251: 	prog = READ_ONCE(psock->progs.stream_verdict);
+1252: 	if (!prog)
+1253: 		prog = READ_ONCE(psock->progs.skb_verdict);
+1254: 	if (likely(prog)) {
+1255: 		skb_dst_drop(skb);
+1256: 		skb_bpf_redirect_clear(skb);
+1257: 		ret = bpf_prog_run_pin_on_cpu(prog, skb);
+1258: 		ret = sk_psock_map_verd(ret, skb_bpf_redirect_fetch(skb));
+1259: 	}
+1260: 	ret = sk_psock_verdict_apply(psock, skb, ret);
+1261: 	if (ret < 0)
+1262: 		len = ret;
+1263: out:
+1264: 	rcu_read_unlock();
+1265: 	return len;
+1266: }
+1267: 
+1268: static void sk_psock_verdict_data_ready(struct sock *sk)
+1269: {
+
+--- lines 1286-1316 ---
+1286: 		struct sk_psock *psock;
+1287: 
+1288: 		rcu_read_lock();
+1289: 		psock = sk_psock(sk);
+1290: 		if (psock)
+1291: 			sk_psock_data_ready(sk, psock);
+1292: 		rcu_read_unlock();
+1293: 	}
+1294: }
+1295: 
+1296: void sk_psock_start_verdict(struct sock *sk, struct sk_psock *psock)
+1297: {
+1298: 	if (psock->saved_data_ready)
+1299: 		return;
+1300: 
+1301: 	psock->saved_data_ready = sk->sk_data_ready;
+1302: 	WRITE_ONCE(sk->sk_data_ready, sk_psock_verdict_data_ready);
+1303: 	WRITE_ONCE(sk->sk_write_space, sk_psock_write_space);
+1304: }
+1305: 
+1306: void sk_psock_stop_verdict(struct sock *sk, struct sk_psock *psock)
+1307: {
+1308: 	psock_set_prog(&psock->progs.stream_verdict, NULL);
+1309: 	psock_set_prog(&psock->progs.skb_verdict, NULL);
+1310: 
+1311: 	if (!psock->saved_data_ready)
+1312: 		return;
+1313: 
+1314: 	WRITE_ONCE(sk->sk_data_ready, psock->saved_data_ready);
+1315: 	psock->saved_data_ready = NULL;
+1316: }
+
+========================
+FILE: net/ipv4/tcp_bpf.c
+========================
+
+--- lines 34-58 ---
+34: 			   struct sk_msg *msg, u32 apply_bytes)
+35: {
+36: 	bool apply = apply_bytes;
+37: 	struct scatterlist *sge;
+38: 	u32 size, copied = 0;
+39: 	struct sk_msg *tmp;
+40: 	int i, ret = 0;
+41: 
+42: 	tmp = kzalloc_obj(*tmp, __GFP_NOWARN | GFP_KERNEL);
+43: 	if (unlikely(!tmp))
+44: 		return -ENOMEM;
+45: 
+46: 	lock_sock(sk);
+47: 	tmp->sg.start = msg->sg.start;
+48: 	i = msg->sg.start;
+49: 	do {
+50: 		sge = sk_msg_elem(msg, i);
+51: 		size = (apply && apply_bytes < sge->length) ?
+52: 			apply_bytes : sge->length;
+53: 		if (!__sk_rmem_schedule(sk, size, false)) {
+54: 			if (!copied)
+55: 				ret = -ENOMEM;
+56: 			break;
+57: 		}
+58: 
+
+--- lines 75-99 ---
+75: 	} while (i != msg->sg.end);
+76: 
+77: 	if (!ret) {
+78: 		msg->sg.start = i;
+79: 		if (!sk_psock_queue_msg(psock, tmp))
+80: 			atomic_sub(copied, &sk->sk_rmem_alloc);
+81: 		sk_psock_data_ready(sk, psock);
+82: 	} else {
+83: 		sk_msg_free(sk, tmp);
+84: 		kfree(tmp);
+85: 	}
+86: 
+87: 	release_sock(sk);
+88: 	return ret;
+89: }
+90: 
+91: static int tcp_bpf_push(struct sock *sk, struct sk_msg *msg, u32 apply_bytes,
+92: 			int flags, bool uncharge)
+93: {
+94: 	struct msghdr msghdr = {};
+95: 	bool apply = apply_bytes;
+96: 	struct scatterlist *sge;
+97: 	struct page *page;
+98: 	int size, ret = 0;
+99: 	u32 off;
+
+--- lines 146-172 ---
+146: 		if (apply && !apply_bytes)
+147: 			break;
+148: 	}
+149: 
+150: 	return 0;
+151: }
+152: 
+153: static int tcp_bpf_push_locked(struct sock *sk, struct sk_msg *msg,
+154: 			       u32 apply_bytes, int flags, bool uncharge)
+155: {
+156: 	int ret;
+157: 
+158: 	lock_sock(sk);
+159: 	ret = tcp_bpf_push(sk, msg, apply_bytes, flags, uncharge);
+160: 	release_sock(sk);
+161: 	return ret;
+162: }
+163: 
+164: int tcp_bpf_sendmsg_redir(struct sock *sk, bool ingress,
+165: 			  struct sk_msg *msg, u32 bytes, int flags)
+166: {
+167: 	struct sk_psock *psock = sk_psock_get(sk);
+168: 	int ret;
+169: 
+170: 	if (unlikely(!psock))
+171: 		return -EPIPE;
+172: 
+
+--- lines 209-264 ---
+209: 	msg_rx = sk_psock_peek_msg(psock);
+210: 	i = msg_rx->sg.start;
+211: 	sge = sk_msg_elem(msg_rx, i);
+212: 	if (!sge->length) {
+213: 		struct sk_buff *skb = msg_rx->skb;
+214: 
+215: 		if (skb && TCP_SKB_CB(skb)->tcp_flags & TCPHDR_FIN)
+216: 			return true;
+217: 	}
+218: 	return false;
+219: }
+220: 
+221: static int tcp_bpf_recvmsg_parser(struct sock *sk,
+222: 				  struct msghdr *msg,
+223: 				  size_t len,
+224: 				  int flags,
+225: 				  int *addr_len)
+226: {
+227: 	int peek = flags & MSG_PEEK;
+228: 	struct sk_psock *psock;
+229: 	struct tcp_sock *tcp;
+230: 	int copied_from_self = 0;
+231: 	int copied = 0;
+232: 	u32 seq;
+233: 
+234: 	if (unlikely(flags & MSG_ERRQUEUE))
+235: 		return inet_recv_error(sk, msg, len, addr_len);
+236: 
+237: 	if (!len)
+238: 		return 0;
+239: 
+240: 	psock = sk_psock_get(sk);
+241: 	if (unlikely(!psock))
+242: 		return tcp_recvmsg(sk, msg, len, flags, addr_len);
+243: 
+244: 	lock_sock(sk);
+245: 	tcp = tcp_sk(sk);
+246: 	seq = tcp->copied_seq;
+247: 	/* We may have received data on the sk_receive_queue pre-accept and
+248: 	 * then we can not use read_skb in this context because we haven't
+249: 	 * assigned a sk_socket yet so have no link to the ops. The work-around
+250: 	 * is to check the sk_receive_queue and in these cases read skbs off
+251: 	 * queue again. The read_skb hook is not running at this point because
+252: 	 * of lock_sock so we avoid having multiple runners in read_skb.
+253: 	 */
+254: 	if (unlikely(!skb_queue_empty(&sk->sk_receive_queue))) {
+255: 		tcp_data_ready(sk);
+256: 		/* This handles the ENOMEM errors if we both receive data
+257: 		 * pre accept and are already under memory pressure. At least
+258: 		 * let user know to retry.
+259: 		 */
+260: 		if (unlikely(!skb_queue_empty(&sk->sk_receive_queue))) {
+261: 			copied = -EAGAIN;
+262: 			goto out;
+263: 		}
+264: 	}
+
+--- lines 319-343 ---
+319: 		if (data && !sk_psock_queue_empty(psock))
+320: 			goto msg_bytes_ready;
+321: 		copied = -EAGAIN;
+322: 	}
+323: out:
+324: 	if (!peek)
+325: 		WRITE_ONCE(tcp->copied_seq, seq);
+326: 	tcp_rcv_space_adjust(sk);
+327: 	if (copied > 0)
+328: 		__tcp_cleanup_rbuf(sk, copied);
+329: 
+330: unlock:
+331: 	release_sock(sk);
+332: 	sk_psock_put(sk, psock);
+333: 	return copied;
+334: }
+335: 
+336: static int tcp_bpf_ioctl(struct sock *sk, int cmd, int *karg)
+337: {
+338: 	bool slow;
+339: 
+340: 	if (cmd != SIOCINQ)
+341: 		return tcp_ioctl(sk, cmd, karg);
+342: 
+343: 	/* works similar as tcp_ioctl */
+
+--- lines 362-411 ---
+362: 
+363: 	if (!len)
+364: 		return 0;
+365: 
+366: 	psock = sk_psock_get(sk);
+367: 	if (unlikely(!psock))
+368: 		return tcp_recvmsg(sk, msg, len, flags, addr_len);
+369: 	if (!skb_queue_empty(&sk->sk_receive_queue) &&
+370: 	    sk_psock_queue_empty(psock)) {
+371: 		sk_psock_put(sk, psock);
+372: 		return tcp_recvmsg(sk, msg, len, flags, addr_len);
+373: 	}
+374: 	lock_sock(sk);
+375: msg_bytes_ready:
+376: 	copied = sk_msg_recvmsg(sk, psock, msg, len, flags);
+377: 	if (!copied) {
+378: 		long timeo;
+379: 		int data;
+380: 
+381: 		timeo = sock_rcvtimeo(sk, flags & MSG_DONTWAIT);
+382: 		data = tcp_msg_wait_data(sk, psock, timeo);
+383: 		if (data < 0) {
+384: 			ret = data;
+385: 			goto unlock;
+386: 		}
+387: 		if (data) {
+388: 			if (!sk_psock_queue_empty(psock))
+389: 				goto msg_bytes_ready;
+390: 			release_sock(sk);
+391: 			sk_psock_put(sk, psock);
+392: 			return tcp_recvmsg(sk, msg, len, flags, addr_len);
+393: 		}
+394: 		copied = -EAGAIN;
+395: 	}
+396: 	ret = copied;
+397: 
+398: unlock:
+399: 	release_sock(sk);
+400: 	sk_psock_put(sk, psock);
+401: 	return ret;
+402: }
+403: 
+404: static int tcp_bpf_send_verdict(struct sock *sk, struct sk_psock *psock,
+405: 				struct sk_msg *msg, int *copied, int flags)
+406: {
+407: 	bool cork = false, enospc = sk_msg_full(msg), redir_ingress;
+408: 	struct sock *sk_redir;
+409: 	u32 tosend, origsize, sent, delta = 0;
+410: 	u32 eval;
+411: 	int ret;
+
+--- lines 457-491 ---
+457: 		sk_redir = psock->sk_redir;
+458: 		sk_msg_apply_bytes(psock, tosend);
+459: 		if (!psock->apply_bytes) {
+460: 			/* Clean up before releasing the sock lock. */
+461: 			eval = psock->eval;
+462: 			psock->eval = __SK_NONE;
+463: 			psock->sk_redir = NULL;
+464: 		}
+465: 		if (psock->cork) {
+466: 			cork = true;
+467: 			psock->cork = NULL;
+468: 		}
+469: 		release_sock(sk);
+470: 
+471: 		origsize = msg->sg.size;
+472: 		ret = tcp_bpf_sendmsg_redir(sk_redir, redir_ingress,
+473: 					    msg, tosend, flags);
+474: 		sent = origsize - msg->sg.size;
+475: 
+476: 		if (eval == __SK_REDIRECT)
+477: 			sock_put(sk_redir);
+478: 
+479: 		lock_sock(sk);
+480: 		sk_mem_uncharge(sk, sent);
+481: 		if (unlikely(ret < 0)) {
+482: 			int free = sk_msg_free(sk, msg);
+483: 
+484: 			if (!cork)
+485: 				*copied -= free;
+486: 		}
+487: 		if (cork) {
+488: 			sk_msg_free(sk, msg);
+489: 			kfree(msg);
+490: 			msg = NULL;
+491: 			ret = 0;
+
+--- lines 522-546 ---
+522: 	struct sk_psock *psock;
+523: 	long timeo;
+524: 	int flags;
+525: 
+526: 	/* Don't let internal flags through */
+527: 	flags = (msg->msg_flags & ~MSG_SENDPAGE_DECRYPTED);
+528: 	flags |= MSG_NO_SHARED_FRAGS;
+529: 
+530: 	psock = sk_psock_get(sk);
+531: 	if (unlikely(!psock))
+532: 		return tcp_sendmsg(sk, msg, size);
+533: 
+534: 	lock_sock(sk);
+535: 	timeo = sock_sndtimeo(sk, msg->msg_flags & MSG_DONTWAIT);
+536: 	while (msg_data_left(msg)) {
+537: 		bool enospc = false;
+538: 		u32 copy, osize;
+539: 
+540: 		if (sk->sk_err) {
+541: 			err = -sk->sk_err;
+542: 			goto out_err;
+543: 		}
+544: 
+545: 		copy = msg_data_left(msg);
+546: 		if (!sk_stream_memory_free(sk))
+
+--- lines 589-613 ---
+589: 		set_bit(SOCK_NOSPACE, &sk->sk_socket->flags);
+590: wait_for_memory:
+591: 		err = sk_stream_wait_memory(sk, &timeo);
+592: 		if (err) {
+593: 			if (msg_tx && msg_tx != psock->cork)
+594: 				sk_msg_free(sk, msg_tx);
+595: 			goto out_err;
+596: 		}
+597: 	}
+598: out_err:
+599: 	if (err < 0)
+600: 		err = sk_stream_error(sk, msg->msg_flags, err);
+601: 	release_sock(sk);
+602: 	sk_psock_put(sk, psock);
+603: 	return copied > 0 ? copied : err;
+604: }
+605: 
+606: enum {
+607: 	TCP_BPF_IPV4,
+608: 	TCP_BPF_IPV6,
+609: 	TCP_BPF_NUM_PROTS,
+610: };
+611: 
+612: enum {
+613: 	TCP_BPF_BASE,
+
+--- lines 626-653 ---
+626: {
+627: 	prot[TCP_BPF_BASE]			= *base;
+628: 	prot[TCP_BPF_BASE].destroy		= sock_map_destroy;
+629: 	prot[TCP_BPF_BASE].close		= sock_map_close;
+630: 	prot[TCP_BPF_BASE].recvmsg		= tcp_bpf_recvmsg;
+631: 	prot[TCP_BPF_BASE].sock_is_readable	= sk_msg_is_readable;
+632: 	prot[TCP_BPF_BASE].ioctl		= tcp_bpf_ioctl;
+633: 
+634: 	prot[TCP_BPF_TX]			= prot[TCP_BPF_BASE];
+635: 	prot[TCP_BPF_TX].sendmsg		= tcp_bpf_sendmsg;
+636: 
+637: 	prot[TCP_BPF_RX]			= prot[TCP_BPF_BASE];
+638: 	prot[TCP_BPF_RX].recvmsg		= tcp_bpf_recvmsg_parser;
+639: 
+640: 	prot[TCP_BPF_TXRX]			= prot[TCP_BPF_TX];
+641: 	prot[TCP_BPF_TXRX].recvmsg		= tcp_bpf_recvmsg_parser;
+642: }
+643: 
+644: static void tcp_bpf_check_v6_needs_rebuild(struct proto *ops)
+645: {
+646: 	if (unlikely(ops != smp_load_acquire(&tcpv6_prot_saved))) {
+647: 		spin_lock_bh(&tcpv6_prot_lock);
+648: 		if (likely(ops != tcpv6_prot_saved)) {
+649: 			tcp_bpf_rebuild_protos(tcp_bpf_prots[TCP_BPF_IPV6], ops);
+650: 			smp_store_release(&tcpv6_prot_saved, ops);
+651: 		}
+652: 		spin_unlock_bh(&tcpv6_prot_lock);
+653: 	}
+
+--- lines 662-710 ---
+662: 
+663: static int tcp_bpf_assert_proto_ops(struct proto *ops)
+664: {
+665: 	/* In order to avoid retpoline, we make assumptions when we call
+666: 	 * into ops if e.g. a psock is not present. Make sure they are
+667: 	 * indeed valid assumptions.
+668: 	 */
+669: 	return ops->recvmsg  == tcp_recvmsg &&
+670: 	       ops->sendmsg  == tcp_sendmsg ? 0 : -ENOTSUPP;
+671: }
+672: 
+673: #if IS_ENABLED(CONFIG_BPF_STREAM_PARSER)
+674: int tcp_bpf_strp_read_sock(struct strparser *strp, read_descriptor_t *desc,
+675: 			   sk_read_actor_t recv_actor)
+676: {
+677: 	struct sock *sk = strp->sk;
+678: 	struct sk_psock *psock;
+679: 	struct tcp_sock *tp;
+680: 	int copied = 0;
+681: 
+682: 	tp = tcp_sk(sk);
+683: 	rcu_read_lock();
+684: 	psock = sk_psock(sk);
+685: 	if (WARN_ON_ONCE(!psock)) {
+686: 		desc->error = -EINVAL;
+687: 		goto out;
+688: 	}
+689: 
+690: 	psock->ingress_bytes = 0;
+691: 	copied = tcp_read_sock_noack(sk, desc, recv_actor, true,
+692: 				     &psock->copied_seq);
+693: 	if (copied < 0)
+694: 		goto out;
+695: 	/* recv_actor may redirect skb to another socket (SK_REDIRECT) or
+696: 	 * just put skb into ingress queue of current socket (SK_PASS).
+697: 	 * For SK_REDIRECT, we need to ack the frame immediately but for
+698: 	 * SK_PASS, we want to delay the ack until tcp_bpf_recvmsg_parser().
+699: 	 */
+700: 	tp->copied_seq = psock->copied_seq - psock->ingress_bytes;
+701: 	tcp_rcv_space_adjust(sk);
+702: 	__tcp_cleanup_rbuf(sk, copied - psock->ingress_bytes);
+703: out:
+704: 	rcu_read_unlock();
+705: 	return copied;
+706: }
+707: #endif /* CONFIG_BPF_STREAM_PARSER */
+708: 
+709: int tcp_bpf_update_proto(struct sock *sk, struct sk_psock *psock, bool restore)
+710: {
+
+========================
+FILE: net/core/sock.c
+========================
+
+--- lines 506-530 ---
+506: 
+507: 	/* we escape from rcu protected region, make sure we dont leak
+508: 	 * a norefcounted dst
+509: 	 */
+510: 	skb_dst_force(skb);
+511: 
+512: 	spin_lock_irqsave(&list->lock, flags);
+513: 	sock_skb_set_dropcount(sk, skb);
+514: 	__skb_queue_tail(list, skb);
+515: 	spin_unlock_irqrestore(&list->lock, flags);
+516: 
+517: 	if (!sock_flag(sk, SOCK_DEAD))
+518: 		sk->sk_data_ready(sk);
+519: 	return 0;
+520: }
+521: EXPORT_SYMBOL(__sock_queue_rcv_skb);
+522: 
+523: int sock_queue_rcv_skb_reason(struct sock *sk, struct sk_buff *skb,
+524: 			      enum skb_drop_reason *reason)
+525: {
+526: 	enum skb_drop_reason drop_reason;
+527: 	int err;
+528: 
+529: 	err = sk_filter_reason(sk, skb, &drop_reason);
+530: 	if (err)
+
+--- lines 560-585 ---
+560: 		goto discard_and_relse;
+561: 
+562: 	skb->dev = NULL;
+563: 
+564: 	if (sk_rcvqueues_full(sk, READ_ONCE(sk->sk_rcvbuf))) {
+565: 		sk_drops_inc(sk);
+566: 		reason = SKB_DROP_REASON_SOCKET_RCVBUFF;
+567: 		goto discard_and_relse;
+568: 	}
+569: 	if (nested)
+570: 		bh_lock_sock_nested(sk);
+571: 	else
+572: 		bh_lock_sock(sk);
+573: 	if (!sock_owned_by_user(sk)) {
+574: 		/*
+575: 		 * trylock + unlock semantics:
+576: 		 */
+577: 		mutex_acquire(&sk->sk_lock.dep_map, 0, 1, _RET_IP_);
+578: 
+579: 		rc = sk_backlog_rcv(sk, skb);
+580: 
+581: 		mutex_release(&sk->sk_lock.dep_map, _RET_IP_);
+582: 	} else if ((err = sk_add_backlog(sk, skb, READ_ONCE(sk->sk_rcvbuf)))) {
+583: 		bh_unlock_sock(sk);
+584: 		if (err == -ENOMEM)
+585: 			reason = SKB_DROP_REASON_PFMEMALLOC;
+
+--- lines 2458-2482 ---
+2458: 	else
+2459: 		lockdep_set_class_and_name(&sk->sk_callback_lock,
+2460: 			af_callback_keys + sk->sk_family,
+2461: 			af_family_clock_key_strings[sk->sk_family]);
+2462: }
+2463: 
+2464: /**
+2465:  * sk_clone - clone a socket
+2466:  * @sk: the socket to clone
+2467:  * @priority: for allocation (%GFP_KERNEL, %GFP_ATOMIC, etc)
+2468:  * @lock: if true, lock the cloned sk
+2469:  *
+2470:  * If @lock is true, the clone is locked by bh_lock_sock(), and
+2471:  * caller must unlock socket even in error path by bh_unlock_sock().
+2472:  */
+2473: struct sock *sk_clone(const struct sock *sk, const gfp_t priority,
+2474: 		      bool lock)
+2475: {
+2476: 	struct proto *prot = READ_ONCE(sk->sk_prot);
+2477: 	struct sk_filter *filter;
+2478: 	bool is_charged = true;
+2479: 	struct sock *newsk;
+2480: 
+2481: 	newsk = sk_prot_alloc(prot, priority, sk->sk_family);
+2482: 	if (!newsk)
+
+--- lines 2496-2520 ---
+2496: 		 * is not properly dismantling its kernel sockets at netns
+2497: 		 * destroy time.
+2498: 		 */
+2499: 		net_passive_inc(sock_net(newsk));
+2500: 		__netns_tracker_alloc(sock_net(newsk), &newsk->ns_tracker,
+2501: 				      false, priority);
+2502: 	}
+2503: 
+2504: 	sk_node_init(&newsk->sk_node);
+2505: 	sock_lock_init(newsk);
+2506: 
+2507: 	if (lock)
+2508: 		bh_lock_sock(newsk);
+2509: 
+2510: 	newsk->sk_backlog.head	= newsk->sk_backlog.tail = NULL;
+2511: 	newsk->sk_backlog.len = 0;
+2512: 
+2513: 	atomic_set(&newsk->sk_rmem_alloc, 0);
+2514: 
+2515: 	refcount_set(&newsk->sk_wmem_alloc, SK_WMEM_ALLOC_BIAS);
+2516: 
+2517: 	atomic_set(&newsk->sk_omem_alloc, 0);
+2518: 	sk_init_common(newsk);
+2519: 
+2520: 	newsk->sk_dst_cache	= NULL;
+
+--- lines 3178-3202 ---
+3178: void __lock_sock(struct sock *sk)
+3179: 	__releases(&sk->sk_lock.slock)
+3180: 	__acquires(&sk->sk_lock.slock)
+3181: {
+3182: 	DEFINE_WAIT(wait);
+3183: 
+3184: 	for (;;) {
+3185: 		prepare_to_wait_exclusive(&sk->sk_lock.wq, &wait,
+3186: 					TASK_UNINTERRUPTIBLE);
+3187: 		spin_unlock_bh(&sk->sk_lock.slock);
+3188: 		schedule();
+3189: 		spin_lock_bh(&sk->sk_lock.slock);
+3190: 		if (!sock_owned_by_user(sk))
+3191: 			break;
+3192: 	}
+3193: 	finish_wait(&sk->sk_lock.wq, &wait);
+3194: }
+3195: 
+3196: void __release_sock(struct sock *sk)
+3197: 	__releases(&sk->sk_lock.slock)
+3198: 	__acquires(&sk->sk_lock.slock)
+3199: {
+3200: 	struct sk_buff *skb, *next;
+3201: 	int nb = 0;
+3202: 
+
+--- lines 3709-3734 ---
+3709: 
+3710: 	sock_set_flag(sk, SOCK_ZAPPED);
+3711: 
+3712: 	if (sock) {
+3713: 		sk->sk_type	=	sock->type;
+3714: 		RCU_INIT_POINTER(sk->sk_wq, &sock->wq);
+3715: 		sock->sk	=	sk;
+3716: 	} else {
+3717: 		RCU_INIT_POINTER(sk->sk_wq, NULL);
+3718: 	}
+3719: 	sk->sk_uid	=	uid;
+3720: 
+3721: 	sk->sk_state_change	=	sock_def_wakeup;
+3722: 	sk->sk_data_ready	=	sock_def_readable;
+3723: 	sk->sk_write_space	=	sock_def_write_space;
+3724: 	sk->sk_error_report	=	sock_def_error_report;
+3725: 	sk->sk_destruct		=	sock_def_destruct;
+3726: 
+3727: 	sk->sk_frag.page	=	NULL;
+3728: 	sk->sk_frag.offset	=	0;
+3729: 	sk->sk_peek_off		=	-1;
+3730: 
+3731: 	sk->sk_peer_pid 	=	NULL;
+3732: 	sk->sk_peer_cred	=	NULL;
+3733: 	spin_lock_init(&sk->sk_peer_lock);
+3734: 
+
+--- lines 4491-4515 ---
+4491: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_write_rx, sk_drops);
+4492: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_write_rx, sk_peek_off);
+4493: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_write_rx, sk_error_queue);
+4494: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_write_rx, sk_receive_queue);
+4495: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_write_rx, sk_backlog);
+4496: 
+4497: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_read_rx, sk_rx_dst);
+4498: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_read_rx, sk_rx_dst_ifindex);
+4499: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_read_rx, sk_rx_dst_cookie);
+4500: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_read_rx, sk_rcvbuf);
+4501: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_read_rx, sk_filter);
+4502: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_read_rx, sk_wq);
+4503: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_read_rx, sk_data_ready);
+4504: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_read_rx, sk_rcvtimeo);
+4505: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_read_rx, sk_rcvlowat);
+4506: 
+4507: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_read_rxtx, sk_err);
+4508: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_read_rxtx, sk_socket);
+4509: #ifdef CONFIG_MEMCG
+4510: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_read_rxtx, sk_memcg);
+4511: #endif
+4512: 
+4513: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_write_rxtx, sk_lock);
+4514: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_write_rxtx, sk_reserved_mem);
+4515: 	CACHELINE_ASSERT_GROUP_MEMBER(struct sock, sock_write_rxtx, sk_forward_alloc);
+
+========================
+FILE: net/core/dev.c
+========================
+
+--- lines 1634-1668 ---
+1634:  * a device wants to inform the rest of the network about some sort of
+1635:  * reconfiguration such as a failover event or virtual machine
+1636:  * migration.
+1637:  */
+1638: void netdev_notify_peers(struct net_device *dev)
+1639: {
+1640: 	rtnl_lock();
+1641: 	__netdev_notify_peers(dev);
+1642: 	rtnl_unlock();
+1643: }
+1644: EXPORT_SYMBOL(netdev_notify_peers);
+1645: 
+1646: static int napi_threaded_poll(void *data);
+1647: 
+1648: static int napi_kthread_create(struct napi_struct *n)
+1649: {
+1650: 	int err = 0;
+1651: 
+1652: 	/* Create and wake up the kthread once to put it in
+1653: 	 * TASK_INTERRUPTIBLE mode to avoid the blocked task
+1654: 	 * warning and work with loadavg.
+1655: 	 */
+1656: 	n->thread = kthread_run(napi_threaded_poll, n, "napi/%s-%d",
+1657: 				n->dev->name, n->napi_id);
+1658: 	if (IS_ERR(n->thread)) {
+1659: 		err = PTR_ERR(n->thread);
+1660: 		pr_err("kthread_run failed with err %d\n", err);
+1661: 		n->thread = NULL;
+1662: 	}
+1663: 
+1664: 	return err;
+1665: }
+1666: 
+1667: static int __dev_open(struct net_device *dev, struct netlink_ext_ack *extack)
+1668: {
+
+--- lines 3454-3478 ---
+3454: 	}
+3455: 	get_kfree_skb_cb(skb)->reason = reason;
+3456: 	local_irq_save(flags);
+3457: 	skb->next = __this_cpu_read(softnet_data.completion_queue);
+3458: 	__this_cpu_write(softnet_data.completion_queue, skb);
+3459: 	raise_softirq_irqoff(NET_TX_SOFTIRQ);
+3460: 	local_irq_restore(flags);
+3461: }
+3462: EXPORT_SYMBOL(dev_kfree_skb_irq_reason);
+3463: 
+3464: void dev_kfree_skb_any_reason(struct sk_buff *skb, enum skb_drop_reason reason)
+3465: {
+3466: 	if (in_hardirq() || irqs_disabled())
+3467: 		dev_kfree_skb_irq_reason(skb, reason);
+3468: 	else
+3469: 		kfree_skb_reason(skb, reason);
+3470: }
+3471: EXPORT_SYMBOL(dev_kfree_skb_any_reason);
+3472: 
+3473: 
+3474: /**
+3475:  * netif_device_detach - mark device as removed
+3476:  * @dev: network device
+3477:  *
+3478:  * Mark device as removed from system and therefore no longer available.
+
+--- lines 4902-4935 ---
+4902: 
+4903: 	if (unlikely(!netif_running(dev) ||
+4904: 		     !netif_carrier_ok(dev)))
+4905: 		goto drop;
+4906: 
+4907: 	skb = validate_xmit_skb_list(skb, dev, &again);
+4908: 	if (skb != orig_skb)
+4909: 		goto drop;
+4910: 
+4911: 	skb_set_queue_mapping(skb, queue_id);
+4912: 	txq = skb_get_tx_queue(dev, skb);
+4913: 
+4914: 	local_bh_disable();
+4915: 
+4916: 	dev_xmit_recursion_inc();
+4917: 	HARD_TX_LOCK(dev, txq, smp_processor_id());
+4918: 	if (!netif_xmit_frozen_or_drv_stopped(txq))
+4919: 		ret = netdev_start_xmit(skb, dev, txq, false);
+4920: 	HARD_TX_UNLOCK(dev, txq);
+4921: 	dev_xmit_recursion_dec();
+4922: 
+4923: 	local_bh_enable();
+4924: 	return ret;
+4925: drop:
+4926: 	dev_core_stats_tx_dropped_inc(dev);
+4927: 	kfree_skb_list(skb);
+4928: 	return NET_XMIT_DROP;
+4929: }
+4930: EXPORT_SYMBOL(__dev_direct_xmit);
+4931: 
+4932: /*************************************************************************
+4933:  *			Receiver routines
+4934:  *************************************************************************/
+4935: static DEFINE_PER_CPU(struct task_struct *, backlog_napi);
+
+--- lines 4959-4983 ---
+4959: 				goto use_local_napi;
+4960: 
+4961: 			set_bit(NAPI_STATE_SCHED_THREADED, &napi->state);
+4962: 			wake_up_process(thread);
+4963: 			return;
+4964: 		}
+4965: 	}
+4966: 
+4967: use_local_napi:
+4968: 	DEBUG_NET_WARN_ON_ONCE(!list_empty(&napi->poll_list));
+4969: 	list_add_tail(&napi->poll_list, &sd->poll_list);
+4970: 	WRITE_ONCE(napi->list_owner, smp_processor_id());
+4971: 	/* If not called from net_rx_action()
+4972: 	 * we have to raise NET_RX_SOFTIRQ.
+4973: 	 */
+4974: 	if (!sd->in_net_rx_action)
+4975: 		raise_softirq_irqoff(NET_RX_SOFTIRQ);
+4976: }
+4977: 
+4978: #ifdef CONFIG_RPS
+4979: 
+4980: struct static_key_false rps_needed __read_mostly;
+4981: EXPORT_SYMBOL(rps_needed);
+4982: struct static_key_false rfs_needed __read_mostly;
+4983: EXPORT_SYMBOL(rfs_needed);
+
+--- lines 5073-5097 ---
+5073: 			WRITE_ONCE(old_rflow->filter, RPS_NO_FILTER);
+5074: 	out:
+5075: #endif
+5076: 		head = READ_ONCE(per_cpu(softnet_data, next_cpu).input_queue_head);
+5077: 		rps_input_queue_tail_save(&rflow->last_qtail, head);
+5078: 	}
+5079: 
+5080: 	WRITE_ONCE(rflow->cpu, next_cpu);
+5081: 	return rflow;
+5082: }
+5083: 
+5084: /*
+5085:  * get_rps_cpu is called from netif_receive_skb and returns the target
+5086:  * CPU from the RPS map of the receiving queue for a given skb.
+5087:  * rcu_read_lock must be held on entry.
+5088:  */
+5089: static int get_rps_cpu(struct net_device *dev, struct sk_buff *skb,
+5090: 		       struct rps_dev_flow **rflowp)
+5091: {
+5092: 	const struct rps_sock_flow_table *sock_flow_table;
+5093: 	struct netdev_rx_queue *rxqueue = dev->_rx;
+5094: 	struct rps_dev_flow_table *flow_table;
+5095: 	struct rps_map *map;
+5096: 	int cpu = -1;
+5097: 	u32 tcpu;
+
+--- lines 5239-5282 ---
+5239: {
+5240: 	struct softnet_data *sd = data;
+5241: 
+5242: 	__raise_softirq_irqoff(NET_RX_SOFTIRQ);
+5243: 	smp_store_release(&sd->defer_ipi_scheduled, 0);
+5244: }
+5245: 
+5246: /*
+5247:  * After we queued a packet into sd->input_pkt_queue,
+5248:  * we need to make sure this queue is serviced soon.
+5249:  *
+5250:  * - If this is another cpu queue, link it to our rps_ipi_list,
+5251:  *   and make sure we will process rps_ipi_list from net_rx_action().
+5252:  *
+5253:  * - If this is our own queue, NAPI schedule our backlog.
+5254:  *   Note that this also raises NET_RX_SOFTIRQ.
+5255:  */
+5256: static void napi_schedule_rps(struct softnet_data *sd)
+5257: {
+5258: 	struct softnet_data *mysd = this_cpu_ptr(&softnet_data);
+5259: 
+5260: #ifdef CONFIG_RPS
+5261: 	if (sd != mysd) {
+5262: 		if (use_backlog_threads()) {
+5263: 			__napi_schedule_irqoff(&sd->backlog);
+5264: 			return;
+5265: 		}
+5266: 
+5267: 		sd->rps_ipi_next = mysd->rps_ipi_list;
+5268: 		mysd->rps_ipi_list = sd;
+5269: 
+5270: 		/* If not called from net_rx_action() or napi_threaded_poll()
+5271: 		 * we have to raise NET_RX_SOFTIRQ.
+5272: 		 */
+5273: 		if (!mysd->in_net_rx_action && !mysd->in_napi_threaded_poll)
+5274: 			__raise_softirq_irqoff(NET_RX_SOFTIRQ);
+5275: 		return;
+5276: 	}
+5277: #endif /* CONFIG_RPS */
+5278: 	__napi_schedule_irqoff(&mysd->backlog);
+5279: }
+5280: 
+5281: void kick_defer_list_purge(unsigned int cpu)
+5282: {
+
+--- lines 5730-5759 ---
+5730:  *
+5731:  *	return values:
+5732:  *	NET_RX_SUCCESS	(no congestion)
+5733:  *	NET_RX_DROP     (packet was dropped)
+5734:  *
+5735:  */
+5736: int netif_rx(struct sk_buff *skb)
+5737: {
+5738: 	bool need_bh_off = !(hardirq_count() | softirq_count());
+5739: 	int ret;
+5740: 
+5741: 	if (need_bh_off)
+5742: 		local_bh_disable();
+5743: 	trace_netif_rx_entry(skb);
+5744: 	ret = netif_rx_internal(skb);
+5745: 	trace_netif_rx_exit(ret);
+5746: 	if (need_bh_off)
+5747: 		local_bh_enable();
+5748: 	return ret;
+5749: }
+5750: EXPORT_SYMBOL(netif_rx);
+5751: 
+5752: static __latent_entropy void net_tx_action(void)
+5753: {
+5754: 	struct softnet_data *sd = this_cpu_ptr(&softnet_data);
+5755: 
+5756: 	if (sd->completion_queue) {
+5757: 		struct sk_buff *clist;
+5758: 
+5759: 		local_irq_disable();
+
+--- lines 6175-6223 ---
+6175: 	struct net_device *orig_dev = skb->dev;
+6176: 	struct packet_type *pt_prev = NULL;
+6177: 	int ret;
+6178: 
+6179: 	ret = __netif_receive_skb_core(&skb, pfmemalloc, &pt_prev);
+6180: 	if (pt_prev)
+6181: 		ret = INDIRECT_CALL_INET(pt_prev->func, ipv6_rcv, ip_rcv, skb,
+6182: 					 skb->dev, pt_prev, orig_dev);
+6183: 	return ret;
+6184: }
+6185: 
+6186: /**
+6187:  *	netif_receive_skb_core - special purpose version of netif_receive_skb
+6188:  *	@skb: buffer to process
+6189:  *
+6190:  *	More direct receive version of netif_receive_skb().  It should
+6191:  *	only be used by callers that have a need to skip RPS and Generic XDP.
+6192:  *	Caller must also take care of handling if ``(page_is_)pfmemalloc``.
+6193:  *
+6194:  *	This function may only be called from softirq context and interrupts
+6195:  *	should be enabled.
+6196:  *
+6197:  *	Return values (usually ignored):
+6198:  *	NET_RX_SUCCESS: no congestion
+6199:  *	NET_RX_DROP: packet was dropped
+6200:  */
+6201: int netif_receive_skb_core(struct sk_buff *skb)
+6202: {
+6203: 	int ret;
+6204: 
+6205: 	rcu_read_lock();
+6206: 	ret = __netif_receive_skb_one_core(skb, false);
+6207: 	rcu_read_unlock();
+6208: 
+6209: 	return ret;
+6210: }
+6211: EXPORT_SYMBOL(netif_receive_skb_core);
+6212: 
+6213: static inline void __netif_receive_skb_list_ptype(struct list_head *head,
+6214: 						  struct packet_type *pt_prev,
+6215: 						  struct net_device *orig_dev)
+6216: {
+6217: 	struct sk_buff *skb, *next;
+6218: 
+6219: 	if (!pt_prev)
+6220: 		return;
+6221: 	if (list_empty(head))
+6222: 		return;
+6223: 	if (pt_prev->list_func != NULL)
+
+--- lines 6407-6462 ---
+6407: 				/* Will be handled, remove from list */
+6408: 				skb_list_del_init(skb);
+6409: 				enqueue_to_backlog(skb, cpu, &rflow->last_qtail);
+6410: 			}
+6411: 		}
+6412: 	}
+6413: #endif
+6414: 	__netif_receive_skb_list(head);
+6415: 	rcu_read_unlock();
+6416: }
+6417: 
+6418: /**
+6419:  *	netif_receive_skb - process receive buffer from network
+6420:  *	@skb: buffer to process
+6421:  *
+6422:  *	netif_receive_skb() is the main receive data processing function.
+6423:  *	It always succeeds. The buffer may be dropped during processing
+6424:  *	for congestion control or by the protocol layers.
+6425:  *
+6426:  *	This function may only be called from softirq context and interrupts
+6427:  *	should be enabled.
+6428:  *
+6429:  *	Return values (usually ignored):
+6430:  *	NET_RX_SUCCESS: no congestion
+6431:  *	NET_RX_DROP: packet was dropped
+6432:  */
+6433: int netif_receive_skb(struct sk_buff *skb)
+6434: {
+6435: 	int ret;
+6436: 
+6437: 	trace_netif_receive_skb_entry(skb);
+6438: 
+6439: 	ret = netif_receive_skb_internal(skb);
+6440: 	trace_netif_receive_skb_exit(ret);
+6441: 
+6442: 	return ret;
+6443: }
+6444: EXPORT_SYMBOL(netif_receive_skb);
+6445: 
+6446: /**
+6447:  *	netif_receive_skb_list - process many receive buffers from network
+6448:  *	@head: list of skbs to process.
+6449:  *
+6450:  *	Since return value of netif_receive_skb() is normally ignored, and
+6451:  *	wouldn't be meaningful for a list, this function returns void.
+6452:  *
+6453:  *	This function may only be called from softirq context and interrupts
+6454:  *	should be enabled.
+6455:  */
+6456: void netif_receive_skb_list(struct list_head *head)
+6457: {
+6458: 	struct sk_buff *skb;
+6459: 
+6460: 	if (list_empty(head))
+6461: 		return;
+6462: 	if (trace_netif_receive_skb_list_entry_enabled()) {
+
+--- lines 6467-6513 ---
+6467: 	trace_netif_receive_skb_list_exit(0);
+6468: }
+6469: EXPORT_SYMBOL(netif_receive_skb_list);
+6470: 
+6471: /* Network device is going away, flush any packets still pending */
+6472: static void flush_backlog(struct work_struct *work)
+6473: {
+6474: 	struct sk_buff *skb, *tmp;
+6475: 	struct sk_buff_head list;
+6476: 	struct softnet_data *sd;
+6477: 
+6478: 	__skb_queue_head_init(&list);
+6479: 	local_bh_disable();
+6480: 	sd = this_cpu_ptr(&softnet_data);
+6481: 
+6482: 	backlog_lock_irq_disable(sd);
+6483: 	skb_queue_walk_safe(&sd->input_pkt_queue, skb, tmp) {
+6484: 		if (READ_ONCE(skb->dev->reg_state) == NETREG_UNREGISTERING) {
+6485: 			__skb_unlink(skb, &sd->input_pkt_queue);
+6486: 			__skb_queue_tail(&list, skb);
+6487: 			rps_input_queue_head_incr(sd);
+6488: 		}
+6489: 	}
+6490: 	backlog_unlock_irq_enable(sd);
+6491: 
+6492: 	local_lock_nested_bh(&softnet_data.process_queue_bh_lock);
+6493: 	skb_queue_walk_safe(&sd->process_queue, skb, tmp) {
+6494: 		if (READ_ONCE(skb->dev->reg_state) == NETREG_UNREGISTERING) {
+6495: 			__skb_unlink(skb, &sd->process_queue);
+6496: 			__skb_queue_tail(&list, skb);
+6497: 			rps_input_queue_head_incr(sd);
+6498: 		}
+6499: 	}
+6500: 	local_unlock_nested_bh(&softnet_data.process_queue_bh_lock);
+6501: 	local_bh_enable();
+6502: 
+6503: 	__skb_queue_purge_reason(&list, SKB_DROP_REASON_DEV_READY);
+6504: }
+6505: 
+6506: static bool flush_required(int cpu)
+6507: {
+6508: #if IS_ENABLED(CONFIG_RPS)
+6509: 	struct softnet_data *sd = &per_cpu(softnet_data, cpu);
+6510: 	bool do_flush;
+6511: 
+6512: 	backlog_lock_irq_disable(sd);
+6513: 
+
+--- lines 6611-6642 ---
+6611: 		local_irq_enable();
+6612: }
+6613: 
+6614: static bool sd_has_rps_ipi_waiting(struct softnet_data *sd)
+6615: {
+6616: #ifdef CONFIG_RPS
+6617: 	return !use_backlog_threads() && sd->rps_ipi_list;
+6618: #else
+6619: 	return false;
+6620: #endif
+6621: }
+6622: 
+6623: static int process_backlog(struct napi_struct *napi, int quota)
+6624: {
+6625: 	struct softnet_data *sd = container_of(napi, struct softnet_data, backlog);
+6626: 	bool again = true;
+6627: 	int work = 0;
+6628: 
+6629: 	/* Check if we have pending ipi, its better to send them now,
+6630: 	 * not waiting net_rx_action() end.
+6631: 	 */
+6632: 	if (sd_has_rps_ipi_waiting(sd)) {
+6633: 		local_irq_disable();
+6634: 		net_rps_action_and_irq_enable(sd);
+6635: 	}
+6636: 
+6637: 	napi->weight = READ_ONCE(net_hotdata.dev_rx_weight);
+6638: 	while (again) {
+6639: 		struct sk_buff *skb;
+6640: 
+6641: 		local_lock_nested_bh(&softnet_data.process_queue_bh_lock);
+6642: 		while ((skb = __skb_dequeue(&sd->process_queue))) {
+
+--- lines 6871-6920 ---
+6871: 	/* Busy polling means there is a high chance device driver hard irq
+6872: 	 * could not grab NAPI_STATE_SCHED, and that NAPI_STATE_MISSED was
+6873: 	 * set in napi_schedule_prep().
+6874: 	 * Since we are about to call napi->poll() once more, we can safely
+6875: 	 * clear NAPI_STATE_MISSED.
+6876: 	 *
+6877: 	 * Note: x86 could use a single "lock and ..." instruction
+6878: 	 * to perform these two clear_bit()
+6879: 	 */
+6880: 	clear_bit(NAPI_STATE_MISSED, &napi->state);
+6881: 	clear_bit(NAPI_STATE_IN_BUSY_POLL, &napi->state);
+6882: 
+6883: 	local_bh_disable();
+6884: 	bpf_net_ctx = bpf_net_ctx_set(&__bpf_net_ctx);
+6885: 
+6886: 	if (flags & NAPI_F_PREFER_BUSY_POLL) {
+6887: 		napi->defer_hard_irqs_count = napi_get_defer_hard_irqs(napi);
+6888: 		timeout = napi_get_gro_flush_timeout(napi);
+6889: 		if (napi->defer_hard_irqs_count && timeout) {
+6890: 			hrtimer_start(&napi->timer, ns_to_ktime(timeout), HRTIMER_MODE_REL_PINNED);
+6891: 			skip_schedule = true;
+6892: 		}
+6893: 	}
+6894: 
+6895: 	/* All we really want here is to re-enable device interrupts.
+6896: 	 * Ideally, a new ndo_busy_poll_stop() could avoid another round.
+6897: 	 */
+6898: 	rc = napi->poll(napi, budget);
+6899: 	/* We can't gro_normal_list() here, because napi->poll() might have
+6900: 	 * rearmed the napi (napi_complete_done()) in which case it could
+6901: 	 * already be running on another CPU.
+6902: 	 */
+6903: 	trace_napi_poll(napi, rc, budget);
+6904: 	netpoll_poll_unlock(have_poll_lock);
+6905: 	if (rc == budget)
+6906: 		__busy_poll_stop(napi, skip_schedule);
+6907: 	bpf_net_ctx_clear(bpf_net_ctx);
+6908: 	local_bh_enable();
+6909: }
+6910: 
+6911: static void __napi_busy_loop(unsigned int napi_id,
+6912: 		      bool (*loop_end)(void *, unsigned long),
+6913: 		      void *loop_end_arg, unsigned flags, u16 budget)
+6914: {
+6915: 	unsigned long start_time = loop_end ? busy_loop_current_time() : 0;
+6916: 	int (*napi_poll)(struct napi_struct *napi, int budget);
+6917: 	struct bpf_net_context __bpf_net_ctx, *bpf_net_ctx;
+6918: 	void *have_poll_lock = NULL;
+6919: 	struct napi_struct *napi;
+6920: 
+
+--- lines 6923-6947 ---
+6923: restart:
+6924: 	napi_poll = NULL;
+6925: 
+6926: 	napi = napi_by_id(napi_id);
+6927: 	if (!napi)
+6928: 		return;
+6929: 
+6930: 	if (!IS_ENABLED(CONFIG_PREEMPT_RT))
+6931: 		preempt_disable();
+6932: 	for (;;) {
+6933: 		int work = 0;
+6934: 
+6935: 		local_bh_disable();
+6936: 		bpf_net_ctx = bpf_net_ctx_set(&__bpf_net_ctx);
+6937: 		if (!napi_poll) {
+6938: 			unsigned long val = READ_ONCE(napi->state);
+6939: 
+6940: 			/* If multiple threads are competing for this napi,
+6941: 			 * we avoid dirtying napi->state as much as we can.
+6942: 			 */
+6943: 			if (val & (NAPIF_STATE_DISABLE | NAPIF_STATE_SCHED |
+6944: 				   NAPIF_STATE_IN_BUSY_POLL)) {
+6945: 				if (flags & NAPI_F_PREFER_BUSY_POLL)
+6946: 					set_bit(NAPI_STATE_PREFER_BUSY_POLL, &napi->state);
+6947: 				goto count;
+
+--- lines 6956-6980 ---
+6956: 			have_poll_lock = netpoll_poll_lock(napi);
+6957: 			napi_poll = napi->poll;
+6958: 		}
+6959: 		work = napi_poll(napi, budget);
+6960: 		trace_napi_poll(napi, work, budget);
+6961: 		gro_normal_list(&napi->gro);
+6962: count:
+6963: 		if (work > 0)
+6964: 			__NET_ADD_STATS(dev_net(napi->dev),
+6965: 					LINUX_MIB_BUSYPOLLRXPACKETS, work);
+6966: 		skb_defer_free_flush();
+6967: 		bpf_net_ctx_clear(bpf_net_ctx);
+6968: 		local_bh_enable();
+6969: 
+6970: 		if (!loop_end || loop_end(loop_end_arg, start_time))
+6971: 			break;
+6972: 
+6973: 		if (unlikely(need_resched())) {
+6974: 			if (flags & NAPI_F_END_ON_RESCHED)
+6975: 				break;
+6976: 			if (napi_poll)
+6977: 				busy_poll_stop(napi, have_poll_lock, flags, budget);
+6978: 			if (!IS_ENABLED(CONFIG_PREEMPT_RT))
+6979: 				preempt_enable();
+6980: 			rcu_read_unlock();
+
+--- lines 7036-7062 ---
+7036: {
+7037: 	struct napi_struct *napi;
+7038: 
+7039: 	rcu_read_lock();
+7040: 	napi = napi_by_id(napi_id);
+7041: 	if (napi) {
+7042: 		/* If irq_suspend_timeout is set to 0 between the call to
+7043: 		 * napi_suspend_irqs and now, the original value still
+7044: 		 * determines the safety timeout as intended and napi_watchdog
+7045: 		 * will resume irq processing.
+7046: 		 */
+7047: 		if (napi_get_irq_suspend_timeout(napi)) {
+7048: 			local_bh_disable();
+7049: 			napi_schedule(napi);
+7050: 			local_bh_enable();
+7051: 		}
+7052: 	}
+7053: 	rcu_read_unlock();
+7054: }
+7055: 
+7056: #endif /* CONFIG_NET_RX_BUSY_POLL */
+7057: 
+7058: static void __napi_hash_add_with_id(struct napi_struct *napi,
+7059: 				    unsigned int napi_id)
+7060: {
+7061: 	napi->gro.cached_napi_id = napi_id;
+7062: 
+
+--- lines 7515-7543 ---
+7515: }
+7516: 
+7517: /* Double check that napi_get_frags() allocates skbs with
+7518:  * skb->head being backed by slab, not a page fragment.
+7519:  * This is to make sure bug fixed in 3226b158e67c
+7520:  * ("net: avoid 32 x truesize under-estimation for tiny skbs")
+7521:  * does not accidentally come back.
+7522:  */
+7523: static void napi_get_frags_check(struct napi_struct *napi)
+7524: {
+7525: 	struct sk_buff *skb;
+7526: 
+7527: 	local_bh_disable();
+7528: 	skb = napi_get_frags(napi);
+7529: 	WARN_ON_ONCE(skb && skb->head_frag);
+7530: 	napi_free_frags(napi);
+7531: 	local_bh_enable();
+7532: }
+7533: 
+7534: void netif_napi_add_weight_locked(struct net_device *dev,
+7535: 				  struct napi_struct *napi,
+7536: 				  int (*poll)(struct napi_struct *, int),
+7537: 				  int weight)
+7538: {
+7539: 	netdev_assert_locked(dev);
+7540: 	if (WARN_ON(test_and_set_bit(NAPI_STATE_LISTED, &napi->state)))
+7541: 		return;
+7542: 
+7543: 	INIT_LIST_HEAD(&napi->poll_list);
+
+--- lines 7810-7875 ---
+7810: 
+7811: static void napi_threaded_poll_loop(struct napi_struct *napi,
+7812: 				    unsigned long *busy_poll_last_qs)
+7813: {
+7814: 	unsigned long last_qs = busy_poll_last_qs ? *busy_poll_last_qs : jiffies;
+7815: 	struct bpf_net_context __bpf_net_ctx, *bpf_net_ctx;
+7816: 	struct softnet_data *sd;
+7817: 
+7818: 	for (;;) {
+7819: 		bool repoll = false;
+7820: 		void *have;
+7821: 
+7822: 		local_bh_disable();
+7823: 		bpf_net_ctx = bpf_net_ctx_set(&__bpf_net_ctx);
+7824: 
+7825: 		sd = this_cpu_ptr(&softnet_data);
+7826: 		sd->in_napi_threaded_poll = true;
+7827: 
+7828: 		have = netpoll_poll_lock(napi);
+7829: 		__napi_poll(napi, &repoll);
+7830: 		netpoll_poll_unlock(have);
+7831: 
+7832: 		sd->in_napi_threaded_poll = false;
+7833: 		barrier();
+7834: 
+7835: 		if (sd_has_rps_ipi_waiting(sd)) {
+7836: 			local_irq_disable();
+7837: 			net_rps_action_and_irq_enable(sd);
+7838: 		}
+7839: 		skb_defer_free_flush();
+7840: 		bpf_net_ctx_clear(bpf_net_ctx);
+7841: 
+7842: 		/* When busy poll is enabled, the old packets are not flushed in
+7843: 		 * napi_complete_done. So flush them here.
+7844: 		 */
+7845: 		if (busy_poll_last_qs)
+7846: 			gro_flush_normal(&napi->gro, HZ >= 1000);
+7847: 		local_bh_enable();
+7848: 
+7849: 		/* Call cond_resched here to avoid watchdog warnings. */
+7850: 		if (repoll || busy_poll_last_qs) {
+7851: 			rcu_softirq_qs_periodic(last_qs);
+7852: 			cond_resched();
+7853: 		}
+7854: 
+7855: 		if (!repoll)
+7856: 			break;
+7857: 	}
+7858: 
+7859: 	if (busy_poll_last_qs)
+7860: 		*busy_poll_last_qs = last_qs;
+7861: }
+7862: 
+7863: static int napi_threaded_poll(void *data)
+7864: {
+7865: 	struct napi_struct *napi = data;
+7866: 	unsigned long last_qs = jiffies;
+7867: 	bool want_busy_poll;
+7868: 	bool in_busy_poll;
+7869: 	unsigned long val;
+7870: 
+7871: 	while (!napi_thread_wait(napi)) {
+7872: 		val = READ_ONCE(napi->state);
+7873: 
+7874: 		want_busy_poll = val & NAPIF_STATE_THREADED_BUSY_POLL;
+7875: 		in_busy_poll = val & NAPIF_STATE_IN_BUSY_POLL;
+
+--- lines 7878-7902 ---
+7878: 			want_busy_poll = false;
+7879: 
+7880: 		if (want_busy_poll != in_busy_poll)
+7881: 			assign_bit(NAPI_STATE_IN_BUSY_POLL, &napi->state,
+7882: 				   want_busy_poll);
+7883: 
+7884: 		napi_threaded_poll_loop(napi, want_busy_poll ? &last_qs : NULL);
+7885: 	}
+7886: 
+7887: 	return 0;
+7888: }
+7889: 
+7890: static __latent_entropy void net_rx_action(void)
+7891: {
+7892: 	struct softnet_data *sd = this_cpu_ptr(&softnet_data);
+7893: 	unsigned long time_limit = jiffies +
+7894: 		usecs_to_jiffies(READ_ONCE(net_hotdata.netdev_budget_usecs));
+7895: 	struct bpf_net_context __bpf_net_ctx, *bpf_net_ctx;
+7896: 	int budget = READ_ONCE(net_hotdata.netdev_budget);
+7897: 	LIST_HEAD(list);
+7898: 	LIST_HEAD(repoll);
+7899: 
+7900: 	bpf_net_ctx = bpf_net_ctx_set(&__bpf_net_ctx);
+7901: start:
+7902: 	sd->in_net_rx_action = true;
+
+--- lines 12716-12749 ---
+12716: 	/* Append completion queue from offline CPU. */
+12717: 	*list_skb = oldsd->completion_queue;
+12718: 	oldsd->completion_queue = NULL;
+12719: 
+12720: 	/* Append output queue from offline CPU. */
+12721: 	if (oldsd->output_queue) {
+12722: 		*sd->output_queue_tailp = oldsd->output_queue;
+12723: 		sd->output_queue_tailp = oldsd->output_queue_tailp;
+12724: 		oldsd->output_queue = NULL;
+12725: 		oldsd->output_queue_tailp = &oldsd->output_queue;
+12726: 	}
+12727: 	/* Append NAPI poll list from offline CPU, with one exception :
+12728: 	 * process_backlog() must be called by cpu owning percpu backlog.
+12729: 	 * We properly handle process_queue & input_pkt_queue later.
+12730: 	 */
+12731: 	while (!list_empty(&oldsd->poll_list)) {
+12732: 		struct napi_struct *napi = list_first_entry(&oldsd->poll_list,
+12733: 							    struct napi_struct,
+12734: 							    poll_list);
+12735: 
+12736: 		list_del_init(&napi->poll_list);
+12737: 		if (napi->poll == process_backlog)
+12738: 			napi->state &= NAPIF_STATE_THREADED;
+12739: 		else
+12740: 			____napi_schedule(sd, napi);
+12741: 	}
+12742: 
+12743: 	raise_softirq_irqoff(NET_TX_SOFTIRQ);
+12744: 	local_irq_enable();
+12745: 
+12746: 	if (!use_backlog_threads()) {
+12747: #ifdef CONFIG_RPS
+12748: 		remsd = oldsd->rps_ipi_list;
+12749: 		oldsd->rps_ipi_list = NULL;
+
+--- lines 13254-13278 ---
+13254: #ifdef CONFIG_XFRM_OFFLOAD
+13255: 		skb_queue_head_init(&sd->xfrm_backlog);
+13256: #endif
+13257: 		INIT_LIST_HEAD(&sd->poll_list);
+13258: 		sd->output_queue_tailp = &sd->output_queue;
+13259: #ifdef CONFIG_RPS
+13260: 		INIT_CSD(&sd->csd, rps_trigger_softirq, sd);
+13261: 		sd->cpu = i;
+13262: #endif
+13263: 		INIT_CSD(&sd->defer_csd, trigger_rx_softirq, sd);
+13264: 
+13265: 		gro_init(&sd->backlog.gro);
+13266: 		sd->backlog.poll = process_backlog;
+13267: 		sd->backlog.weight = weight_p;
+13268: 		INIT_LIST_HEAD(&sd->backlog.poll_list);
+13269: 
+13270: 		if (net_page_pool_create(i))
+13271: 			goto out;
+13272: 	}
+13273: 	net_hotdata.skb_defer_nodes =
+13274: 		 __alloc_percpu(sizeof(struct skb_defer_node) * nr_node_ids,
+13275: 				__alignof__(struct skb_defer_node));
+13276: 	if (!net_hotdata.skb_defer_nodes)
+13277: 		goto out;
+13278: 	if (use_backlog_threads())
+
+--- lines 13287-13311 ---
+13287: 	 * keeping the loopback device as the first device on the
+13288: 	 * list of network devices.  Ensuring the loopback devices
+13289: 	 * is the first device that appears and the last network device
+13290: 	 * that disappears.
+13291: 	 */
+13292: 	if (register_pernet_device(&loopback_net_ops))
+13293: 		goto out;
+13294: 
+13295: 	if (register_pernet_device(&default_device_ops))
+13296: 		goto out;
+13297: 
+13298: 	open_softirq(NET_TX_SOFTIRQ, net_tx_action);
+13299: 	open_softirq(NET_RX_SOFTIRQ, net_rx_action);
+13300: 
+13301: 	rc = cpuhp_setup_state_nocalls(CPUHP_NET_DEV_DEAD, "net/dev:dead",
+13302: 				       NULL, dev_cpu_dead);
+13303: 	WARN_ON(rc < 0);
+13304: 	rc = 0;
+13305: 
+13306: 	/* avoid static key IPIs to isolated CPUs */
+13307: 	if (housekeeping_enabled(HK_TYPE_MISC))
+13308: 		net_enable_timestamp();
+13309: out:
+13310: 	if (rc < 0) {
+13311: 		for_each_possible_cpu(i) {
+
+========================
+CONTEXT MARKERS: net/strparser/strparser.c
+========================
+385: 		queue_work(strp_wq, &strp->work);
+395: 		queue_work(strp_wq, &strp->work);
+413: 		queue_work(strp_wq, &strp->work);
+495: 	queue_work(strp_wq, &strp->work);
+524: 	queue_work(strp_wq, &strp->work);
+
+========================
+CONTEXT MARKERS: net/core/skmsg.c
+========================
+
+========================
+CONTEXT MARKERS: net/ipv4/tcp_bpf.c
+========================
+
+========================
+CONTEXT MARKERS: net/core/sock.c
+========================

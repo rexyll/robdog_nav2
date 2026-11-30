@@ -1,0 +1,1294 @@
+===== SOURCE VERSION / PACKAGE MARKERS =====
+# SPDX-License-Identifier: GPL-2.0
+VERSION = 7
+PATCHLEVEL = 0
+SUBLEVEL = 0
+EXTRAVERSION =
+NAME = Baby Opossum Posse
+
+# *DOCUMENTATION*
+# To see a list of typical targets execute "make help"
+# More info can be located in ./README
+# Comments in this file are targeted only to the developer, do not
+# expect to learn how to build the kernel reading this file.
+
+ifeq ($(filter output-sync,$(.FEATURES)),)
+$(error GNU Make >= 4.0 is required. Your Make version is $(MAKE_VERSION))
+endif
+
+$(if $(filter __%, $(MAKECMDGOALS)), \
+	$(error targets prefixed with '__' are only for internal use))
+
+# That's our default target when none is given on the command line
+PHONY := __all
+__all:
+
+# We are using a recursive build, so we need to do a little thinking
+
+===== TASK STORAGE IMPLEMENTATION =====
+     1	// SPDX-License-Identifier: GPL-2.0
+     2	/*
+     3	 * Copyright (c) 2020 Facebook
+     4	 * Copyright 2020 Google LLC.
+     5	 */
+     6	
+     7	#include <linux/pid.h>
+     8	#include <linux/sched.h>
+     9	#include <linux/rculist.h>
+    10	#include <linux/list.h>
+    11	#include <linux/hash.h>
+    12	#include <linux/types.h>
+    13	#include <linux/spinlock.h>
+    14	#include <linux/bpf.h>
+    15	#include <linux/bpf_local_storage.h>
+    16	#include <linux/filter.h>
+    17	#include <uapi/linux/btf.h>
+    18	#include <linux/btf_ids.h>
+    19	#include <linux/rcupdate_trace.h>
+    20	
+    21	DEFINE_BPF_STORAGE_CACHE(task_cache);
+    22	
+    23	static struct bpf_local_storage __rcu **task_storage_ptr(void *owner)
+    24	{
+    25		struct task_struct *task = owner;
+    26	
+    27		return &task->bpf_storage;
+    28	}
+    29	
+    30	static struct bpf_local_storage_data *
+    31	task_storage_lookup(struct task_struct *task, struct bpf_map *map,
+    32			    bool cacheit_lockit)
+    33	{
+    34		struct bpf_local_storage *task_storage;
+    35		struct bpf_local_storage_map *smap;
+    36	
+    37		task_storage =
+    38			rcu_dereference_check(task->bpf_storage, bpf_rcu_lock_held());
+    39		if (!task_storage)
+    40			return NULL;
+    41	
+    42		smap = (struct bpf_local_storage_map *)map;
+    43		return bpf_local_storage_lookup(task_storage, smap, cacheit_lockit);
+    44	}
+    45	
+    46	void bpf_task_storage_free(struct task_struct *task)
+    47	{
+    48		struct bpf_local_storage *local_storage;
+    49	
+    50		rcu_read_lock();
+    51	
+    52		local_storage = rcu_dereference(task->bpf_storage);
+    53		if (!local_storage)
+    54			goto out;
+    55	
+    56		bpf_local_storage_destroy(local_storage);
+    57	out:
+    58		rcu_read_unlock();
+    59	}
+    60	
+    61	static void *bpf_pid_task_storage_lookup_elem(struct bpf_map *map, void *key)
+    62	{
+    63		struct bpf_local_storage_data *sdata;
+    64		struct task_struct *task;
+    65		unsigned int f_flags;
+    66		struct pid *pid;
+    67		int fd, err;
+    68	
+    69		fd = *(int *)key;
+    70		pid = pidfd_get_pid(fd, &f_flags);
+    71		if (IS_ERR(pid))
+    72			return ERR_CAST(pid);
+    73	
+    74		/* We should be in an RCU read side critical section, it should be safe
+    75		 * to call pid_task.
+    76		 */
+    77		WARN_ON_ONCE(!rcu_read_lock_held());
+    78		task = pid_task(pid, PIDTYPE_PID);
+    79		if (!task) {
+    80			err = -ENOENT;
+    81			goto out;
+    82		}
+    83	
+    84		sdata = task_storage_lookup(task, map, true);
+    85		put_pid(pid);
+    86		return sdata ? sdata->data : NULL;
+    87	out:
+    88		put_pid(pid);
+    89		return ERR_PTR(err);
+    90	}
+    91	
+    92	static long bpf_pid_task_storage_update_elem(struct bpf_map *map, void *key,
+    93						     void *value, u64 map_flags)
+    94	{
+    95		struct bpf_local_storage_data *sdata;
+    96		struct task_struct *task;
+    97		unsigned int f_flags;
+    98		struct pid *pid;
+    99		int fd, err;
+   100	
+   101		if ((map_flags & BPF_F_LOCK) && btf_record_has_field(map->record, BPF_UPTR))
+   102			return -EOPNOTSUPP;
+   103	
+   104		fd = *(int *)key;
+   105		pid = pidfd_get_pid(fd, &f_flags);
+   106		if (IS_ERR(pid))
+   107			return PTR_ERR(pid);
+   108	
+   109		/* We should be in an RCU read side critical section, it should be safe
+   110		 * to call pid_task.
+   111		 */
+   112		WARN_ON_ONCE(!rcu_read_lock_held());
+   113		task = pid_task(pid, PIDTYPE_PID);
+   114		if (!task) {
+   115			err = -ENOENT;
+   116			goto out;
+   117		}
+   118	
+   119		sdata = bpf_local_storage_update(
+   120			task, (struct bpf_local_storage_map *)map, value, map_flags,
+   121			true, GFP_ATOMIC);
+   122	
+   123		err = PTR_ERR_OR_ZERO(sdata);
+   124	out:
+   125		put_pid(pid);
+   126		return err;
+   127	}
+   128	
+   129	static int task_storage_delete(struct task_struct *task, struct bpf_map *map)
+   130	{
+   131		struct bpf_local_storage_data *sdata;
+   132	
+   133		sdata = task_storage_lookup(task, map, false);
+   134		if (!sdata)
+   135			return -ENOENT;
+   136	
+   137		return bpf_selem_unlink(SELEM(sdata));
+   138	}
+   139	
+   140	static long bpf_pid_task_storage_delete_elem(struct bpf_map *map, void *key)
+   141	{
+   142		struct task_struct *task;
+   143		unsigned int f_flags;
+   144		struct pid *pid;
+   145		int fd, err;
+   146	
+   147		fd = *(int *)key;
+   148		pid = pidfd_get_pid(fd, &f_flags);
+   149		if (IS_ERR(pid))
+   150			return PTR_ERR(pid);
+   151	
+   152		/* We should be in an RCU read side critical section, it should be safe
+   153		 * to call pid_task.
+   154		 */
+   155		WARN_ON_ONCE(!rcu_read_lock_held());
+   156		task = pid_task(pid, PIDTYPE_PID);
+   157		if (!task) {
+   158			err = -ENOENT;
+   159			goto out;
+   160		}
+   161	
+   162		err = task_storage_delete(task, map);
+   163	out:
+   164		put_pid(pid);
+   165		return err;
+   166	}
+   167	
+   168	/* *gfp_flags* is a hidden argument provided by the verifier */
+   169	BPF_CALL_5(bpf_task_storage_get, struct bpf_map *, map, struct task_struct *,
+   170		   task, void *, value, u64, flags, gfp_t, gfp_flags)
+   171	{
+   172		struct bpf_local_storage_data *sdata;
+   173	
+   174		WARN_ON_ONCE(!bpf_rcu_lock_held());
+   175		if (flags & ~BPF_LOCAL_STORAGE_GET_F_CREATE || !task)
+   176			return (unsigned long)NULL;
+   177	
+   178		sdata = task_storage_lookup(task, map, true);
+   179		if (sdata)
+   180			return (unsigned long)sdata->data;
+   181	
+   182		/* only allocate new storage, when the task is refcounted */
+   183		if (refcount_read(&task->usage) &&
+   184		    (flags & BPF_LOCAL_STORAGE_GET_F_CREATE)) {
+   185			sdata = bpf_local_storage_update(
+   186				task, (struct bpf_local_storage_map *)map, value,
+   187				BPF_NOEXIST, false, gfp_flags);
+   188			return IS_ERR(sdata) ? (unsigned long)NULL : (unsigned long)sdata->data;
+   189		}
+   190	
+   191		return (unsigned long)NULL;
+   192	}
+   193	
+   194	BPF_CALL_2(bpf_task_storage_delete, struct bpf_map *, map, struct task_struct *,
+   195		   task)
+   196	{
+   197		WARN_ON_ONCE(!bpf_rcu_lock_held());
+   198		if (!task)
+   199			return -EINVAL;
+   200	
+   201		/* This helper must only be called from places where the lifetime of the task
+   202		 * is guaranteed. Either by being refcounted or by being protected
+   203		 * by an RCU read-side critical section.
+   204		 */
+   205		return task_storage_delete(task, map);
+   206	}
+   207	
+   208	static int notsupp_get_next_key(struct bpf_map *map, void *key, void *next_key)
+   209	{
+   210		return -ENOTSUPP;
+   211	}
+   212	
+   213	static struct bpf_map *task_storage_map_alloc(union bpf_attr *attr)
+   214	{
+   215		return bpf_local_storage_map_alloc(attr, &task_cache, true);
+   216	}
+   217	
+   218	static void task_storage_map_free(struct bpf_map *map)
+   219	{
+   220		bpf_local_storage_map_free(map, &task_cache);
+   221	}
+   222	
+   223	BTF_ID_LIST_GLOBAL_SINGLE(bpf_local_storage_map_btf_id, struct, bpf_local_storage_map)
+   224	const struct bpf_map_ops task_storage_map_ops = {
+   225		.map_meta_equal = bpf_map_meta_equal,
+   226		.map_alloc_check = bpf_local_storage_map_alloc_check,
+   227		.map_alloc = task_storage_map_alloc,
+   228		.map_free = task_storage_map_free,
+   229		.map_get_next_key = notsupp_get_next_key,
+   230		.map_lookup_elem = bpf_pid_task_storage_lookup_elem,
+   231		.map_update_elem = bpf_pid_task_storage_update_elem,
+   232		.map_delete_elem = bpf_pid_task_storage_delete_elem,
+   233		.map_check_btf = bpf_local_storage_map_check_btf,
+   234		.map_mem_usage = bpf_local_storage_map_mem_usage,
+   235		.map_btf_id = &bpf_local_storage_map_btf_id[0],
+   236		.map_owner_storage_ptr = task_storage_ptr,
+   237	};
+   238	
+   239	const struct bpf_func_proto bpf_task_storage_get_proto = {
+   240		.func = bpf_task_storage_get,
+   241		.gpl_only = false,
+   242		.ret_type = RET_PTR_TO_MAP_VALUE_OR_NULL,
+   243		.arg1_type = ARG_CONST_MAP_PTR,
+   244		.arg2_type = ARG_PTR_TO_BTF_ID_OR_NULL,
+   245		.arg2_btf_id = &btf_tracing_ids[BTF_TRACING_TYPE_TASK],
+   246		.arg3_type = ARG_PTR_TO_MAP_VALUE_OR_NULL,
+   247		.arg4_type = ARG_ANYTHING,
+   248	};
+   249	
+   250	const struct bpf_func_proto bpf_task_storage_delete_proto = {
+   251		.func = bpf_task_storage_delete,
+   252		.gpl_only = false,
+   253		.ret_type = RET_INTEGER,
+   254		.arg1_type = ARG_CONST_MAP_PTR,
+   255		.arg2_type = ARG_PTR_TO_BTF_ID_OR_NULL,
+   256		.arg2_btf_id = &btf_tracing_ids[BTF_TRACING_TYPE_TASK],
+   257	};
+
+===== LOCAL STORAGE: ALLOCATION AND RCU FREE =====
+    90	
+    91			if (value) {
+    92				/* No need to call check_and_init_map_value as memory is zero init */
+    93				copy_map_value(&smap->map, SDATA(selem)->data, value);
+    94				if (swap_uptrs)
+    95					bpf_obj_swap_uptrs(smap->map.record, SDATA(selem)->data, value);
+    96			}
+    97			return selem;
+    98		}
+    99	
+   100		mem_uncharge(smap, owner, smap->elem_size);
+   101	
+   102		return NULL;
+   103	}
+   104	
+   105	/* rcu tasks trace callback for use_kmalloc_nolock == false */
+   106	static void __bpf_local_storage_free_trace_rcu(struct rcu_head *rcu)
+   107	{
+   108		struct bpf_local_storage *local_storage;
+   109	
+   110		/*
+   111		 * RCU Tasks Trace grace period implies RCU grace period, do
+   112		 * kfree() directly.
+   113		 */
+   114		local_storage = container_of(rcu, struct bpf_local_storage, rcu);
+   115		kfree(local_storage);
+   116	}
+   117	
+   118	/* Handle use_kmalloc_nolock == false */
+   119	static void __bpf_local_storage_free(struct bpf_local_storage *local_storage,
+   120					     bool vanilla_rcu)
+   121	{
+   122		if (vanilla_rcu)
+   123			kfree_rcu(local_storage, rcu);
+   124		else
+   125			call_rcu_tasks_trace(&local_storage->rcu,
+   126					     __bpf_local_storage_free_trace_rcu);
+   127	}
+   128	
+   129	static void bpf_local_storage_free_rcu(struct rcu_head *rcu)
+   130	{
+   131		struct bpf_local_storage *local_storage;
+   132	
+   133		local_storage = container_of(rcu, struct bpf_local_storage, rcu);
+   134		kfree_nolock(local_storage);
+   135	}
+   136	
+   137	static void bpf_local_storage_free_trace_rcu(struct rcu_head *rcu)
+   138	{
+   139		/*
+   140		 * RCU Tasks Trace grace period implies RCU grace period, do
+   141		 * kfree() directly.
+   142		 */
+   143		bpf_local_storage_free_rcu(rcu);
+   144	}
+   145	
+   146	static void bpf_local_storage_free(struct bpf_local_storage *local_storage,
+   147					   bool reuse_now)
+   148	{
+   149		if (!local_storage)
+   150			return;
+   151	
+   152		if (!local_storage->use_kmalloc_nolock) {
+   153			__bpf_local_storage_free(local_storage, reuse_now);
+   154			return;
+   155		}
+   156	
+   157		if (reuse_now) {
+   158			call_rcu(&local_storage->rcu, bpf_local_storage_free_rcu);
+   159			return;
+   160		}
+   161	
+   162		call_rcu_tasks_trace(&local_storage->rcu,
+   163				     bpf_local_storage_free_trace_rcu);
+   164	}
+   165	
+   166	/* rcu callback for use_kmalloc_nolock == false */
+   167	static void __bpf_selem_free_rcu(struct rcu_head *rcu)
+   168	{
+   169		struct bpf_local_storage_elem *selem;
+   170		struct bpf_local_storage_map *smap;
+   171	
+   172		selem = container_of(rcu, struct bpf_local_storage_elem, rcu);
+   173		/* bpf_selem_unlink_nofail may have already cleared smap and freed fields. */
+   174		smap = rcu_dereference_check(SDATA(selem)->smap, 1);
+   175	
+   176		if (smap)
+   177			bpf_obj_free_fields(smap->map.record, SDATA(selem)->data);
+   178		kfree(selem);
+   179	}
+   180	
+   181	/* rcu tasks trace callback for use_kmalloc_nolock == false */
+   182	static void __bpf_selem_free_trace_rcu(struct rcu_head *rcu)
+   183	{
+   184		/*
+   185		 * RCU Tasks Trace grace period implies RCU grace period, do
+   186		 * kfree() directly.
+   187		 */
+   188		__bpf_selem_free_rcu(rcu);
+   189	}
+   190	
+   191	/* Handle use_kmalloc_nolock == false */
+   192	static void __bpf_selem_free(struct bpf_local_storage_elem *selem,
+   193				     bool vanilla_rcu)
+   194	{
+   195		if (vanilla_rcu)
+   196			call_rcu(&selem->rcu, __bpf_selem_free_rcu);
+   197		else
+   198			call_rcu_tasks_trace(&selem->rcu, __bpf_selem_free_trace_rcu);
+   199	}
+   200	
+   201	static void bpf_selem_free_rcu(struct rcu_head *rcu)
+   202	{
+   203		struct bpf_local_storage_elem *selem;
+   204		struct bpf_local_storage_map *smap;
+   205	
+   206		selem = container_of(rcu, struct bpf_local_storage_elem, rcu);
+   207		/* The bpf_local_storage_map_free will wait for rcu_barrier */
+   208		smap = rcu_dereference_check(SDATA(selem)->smap, 1);
+   209	
+   210		if (smap)
+   211			bpf_obj_free_fields(smap->map.record, SDATA(selem)->data);
+   212		kfree_nolock(selem);
+   213	}
+   214	
+   215	static void bpf_selem_free_trace_rcu(struct rcu_head *rcu)
+   216	{
+   217		/*
+   218		 * RCU Tasks Trace grace period implies RCU grace period, do
+   219		 * kfree() directly.
+   220		 */
+   221		bpf_selem_free_rcu(rcu);
+   222	}
+   223	
+   224	void bpf_selem_free(struct bpf_local_storage_elem *selem,
+   225			    bool reuse_now)
+   226	{
+   227		if (!selem->use_kmalloc_nolock) {
+   228			/*
+   229			 * No uptr will be unpin even when reuse_now == false since uptr
+   230			 * is only supported in task local storage, where
+   231			 * smap->use_kmalloc_nolock == true.
+   232			 */
+   233			__bpf_selem_free(selem, reuse_now);
+   234			return;
+   235		}
+   236	
+   237		if (reuse_now) {
+   238			/*
+   239			 * While it is okay to call bpf_obj_free_fields() that unpins uptr when
+   240			 * reuse_now == true, keep it in bpf_selem_free_rcu() for simplicity.
+   241			 */
+   242			call_rcu(&selem->rcu, bpf_selem_free_rcu);
+   243			return;
+   244		}
+   245	
+   246		call_rcu_tasks_trace(&selem->rcu, bpf_selem_free_trace_rcu);
+   247	}
+   248	
+   249	static void bpf_selem_free_list(struct hlist_head *list, bool reuse_now)
+   250	{
+   251		struct bpf_local_storage_elem *selem;
+   252		struct hlist_node *n;
+   253	
+   254		/* The "_safe" iteration is needed.
+   255		 * The loop is not removing the selem from the list
+   256		 * but bpf_selem_free will use the selem->rcu_head
+   257		 * which is union-ized with the selem->free_node.
+   258		 */
+   259		hlist_for_each_entry_safe(selem, n, list, free_node)
+   260			bpf_selem_free(selem, reuse_now);
+
+===== LOCAL STORAGE: UNLINK AND ELEMENT FREE =====
+   380	{
+   381		hlist_add_head_rcu(&selem->map_node, &b->list);
+   382	}
+   383	
+   384	/*
+   385	 * Unlink an selem from map and local storage with lock held.
+   386	 * This is the common path used by local storages to delete an selem.
+   387	 */
+   388	int bpf_selem_unlink(struct bpf_local_storage_elem *selem)
+   389	{
+   390		struct bpf_local_storage *local_storage;
+   391		bool free_local_storage = false;
+   392		HLIST_HEAD(selem_free_list);
+   393		unsigned long flags;
+   394		int err;
+   395	
+   396		if (unlikely(!selem_linked_to_storage_lockless(selem)))
+   397			/* selem has already been unlinked from sk */
+   398			return 0;
+   399	
+   400		local_storage = rcu_dereference_check(selem->local_storage,
+   401						      bpf_rcu_lock_held());
+   402	
+   403		err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+   404		if (err)
+   405			return err;
+   406	
+   407		if (likely(selem_linked_to_storage(selem))) {
+   408			/* Always unlink from map before unlinking from local_storage
+   409			 * because selem will be freed after successfully unlinked from
+   410			 * the local_storage.
+   411			 */
+   412			err = bpf_selem_unlink_map(selem);
+   413			if (err)
+   414				goto out;
+   415	
+   416			free_local_storage = bpf_selem_unlink_storage_nolock(
+   417				local_storage, selem, &selem_free_list);
+   418		}
+   419	out:
+   420		raw_res_spin_unlock_irqrestore(&local_storage->lock, flags);
+   421	
+   422		bpf_selem_free_list(&selem_free_list, false);
+   423	
+   424		if (free_local_storage)
+   425			bpf_local_storage_free(local_storage, false);
+   426	
+   427		return err;
+   428	}
+   429	
+   430	/*
+   431	 * Unlink an selem from map and local storage with lockless fallback if callers
+   432	 * are racing or rqspinlock returns error. It should only be called by
+   433	 * bpf_local_storage_destroy() or bpf_local_storage_map_free().
+   434	 */
+   435	static void bpf_selem_unlink_nofail(struct bpf_local_storage_elem *selem,
+   436					    struct bpf_local_storage_map_bucket *b)
+   437	{
+   438		bool in_map_free = !!b, free_storage = false;
+   439		struct bpf_local_storage *local_storage;
+   440		struct bpf_local_storage_map *smap;
+   441		unsigned long flags;
+   442		int err, unlink = 0;
+   443	
+   444		local_storage = rcu_dereference_check(selem->local_storage, bpf_rcu_lock_held());
+   445		smap = rcu_dereference_check(SDATA(selem)->smap, bpf_rcu_lock_held());
+   446	
+   447		if (smap) {
+   448			b = b ? : select_bucket(smap, local_storage);
+   449			err = raw_res_spin_lock_irqsave(&b->lock, flags);
+   450			if (!err) {
+   451				/*
+   452				 * Call bpf_obj_free_fields() under b->lock to make sure it is done
+   453				 * exactly once for an selem. Safe to free special fields immediately
+   454				 * as no BPF program should be referencing the selem.
+   455				 */
+   456				if (likely(selem_linked_to_map(selem))) {
+   457					hlist_del_init_rcu(&selem->map_node);
+   458					bpf_obj_free_fields(smap->map.record, SDATA(selem)->data);
+   459					unlink++;
+   460				}
+   461				raw_res_spin_unlock_irqrestore(&b->lock, flags);
+   462			}
+   463			/*
+   464			 * Highly unlikely scenario: resource leak
+   465			 *
+   466			 * When map_free(selem1), destroy(selem1) and destroy(selem2) are racing
+   467			 * and both selem belong to the same bucket, if destroy(selem2) acquired
+   468			 * b->lock and block for too long, neither map_free(selem1) and
+   469			 * destroy(selem1) will be able to free the special field associated
+   470			 * with selem1 as raw_res_spin_lock_irqsave() returns -ETIMEDOUT.
+   471			 */
+   472			WARN_ON_ONCE(err && in_map_free);
+   473			if (!err || in_map_free)
+   474				RCU_INIT_POINTER(SDATA(selem)->smap, NULL);
+   475		}
+   476	
+   477		if (local_storage) {
+   478			err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+   479			if (!err) {
+   480				if (likely(selem_linked_to_storage(selem))) {
+   481					free_storage = hlist_is_singular_node(&selem->snode,
+   482									      &local_storage->list);
+   483					 /*
+   484					  * Okay to skip clearing owner_storage and storage->owner in
+   485					  * destroy() since the owner is going away. No user or bpf
+   486					  * programs should be able to reference it.
+   487					  */
+   488					if (smap && in_map_free)
+   489						bpf_selem_unlink_storage_nolock_misc(
+   490							selem, smap, local_storage,
+   491							free_storage, true);
+   492					hlist_del_init_rcu(&selem->snode);
+   493					unlink++;
+   494				}
+   495				raw_res_spin_unlock_irqrestore(&local_storage->lock, flags);
+   496			}
+   497			if (!err || !in_map_free)
+   498				RCU_INIT_POINTER(selem->local_storage, NULL);
+   499		}
+   500	
+   501		if (unlink != 2)
+   502			atomic_or(in_map_free ? SELEM_MAP_UNLINKED : SELEM_STORAGE_UNLINKED, &selem->state);
+   503	
+   504		/*
+   505		 * Normally, an selem can be unlinked under local_storage->lock and b->lock, and
+   506		 * then freed after an RCU grace period. However, if destroy() and map_free() are
+   507		 * racing or rqspinlock returns errors in unlikely situations (unlink != 2), free
+   508		 * the selem only after both map_free() and destroy() see the selem.
+   509		 */
+   510		if (unlink == 2 ||
+   511		    atomic_cmpxchg(&selem->state, SELEM_UNLINKED, SELEM_TOFREE) == SELEM_UNLINKED)
+   512			bpf_selem_free(selem, true);
+   513	
+   514		if (free_storage)
+   515			bpf_local_storage_free(local_storage, true);
+   516	}
+   517	
+   518	void __bpf_local_storage_insert_cache(struct bpf_local_storage *local_storage,
+   519					      struct bpf_local_storage_map *smap,
+   520					      struct bpf_local_storage_elem *selem)
+   521	{
+   522		unsigned long flags;
+   523		int err;
+   524	
+   525		/* spinlock is needed to avoid racing with the
+   526		 * parallel delete.  Otherwise, publishing an already
+   527		 * deleted sdata to the cache will become a use-after-free
+   528		 * problem in the next bpf_local_storage_lookup().
+   529		 */
+   530		err = raw_res_spin_lock_irqsave(&local_storage->lock, flags);
+   531		if (err)
+   532			return;
+   533	
+   534		if (selem_linked_to_storage(selem))
+   535			rcu_assign_pointer(local_storage->cache[smap->cache_idx], SDATA(selem));
+
+===== LOCAL STORAGE: UPDATE AND DESTROY =====
+   560		struct bpf_local_storage_map_bucket *b;
+   561		unsigned long flags;
+   562		int err;
+   563	
+   564		err = mem_charge(smap, owner, sizeof(*storage));
+   565		if (err)
+   566			return err;
+   567	
+   568		if (smap->use_kmalloc_nolock)
+   569			storage = bpf_map_kmalloc_nolock(&smap->map, sizeof(*storage),
+   570							 __GFP_ZERO, NUMA_NO_NODE);
+   571		else
+   572			storage = bpf_map_kzalloc(&smap->map, sizeof(*storage),
+   573						  gfp_flags | __GFP_NOWARN);
+   574		if (!storage) {
+   575			err = -ENOMEM;
+   576			goto uncharge;
+   577		}
+   578	
+   579		INIT_HLIST_HEAD(&storage->list);
+   580		raw_res_spin_lock_init(&storage->lock);
+   581		storage->owner = owner;
+   582		storage->mem_charge = sizeof(*storage);
+   583		storage->use_kmalloc_nolock = smap->use_kmalloc_nolock;
+   584		refcount_set(&storage->owner_refcnt, 1);
+   585	
+   586		bpf_selem_link_storage_nolock(storage, first_selem);
+   587	
+   588		b = select_bucket(smap, storage);
+   589		err = raw_res_spin_lock_irqsave(&b->lock, flags);
+   590		if (err)
+   591			goto uncharge;
+   592	
+   593		bpf_selem_link_map_nolock(b, first_selem);
+   594	
+   595		owner_storage_ptr =
+   596			(struct bpf_local_storage **)owner_storage(smap, owner);
+   597		/* Publish storage to the owner.
+   598		 * Instead of using any lock of the kernel object (i.e. owner),
+   599		 * cmpxchg will work with any kernel object regardless what
+   600		 * the running context is, bh, irq...etc.
+   601		 *
+   602		 * From now on, the owner->storage pointer (e.g. sk->sk_bpf_storage)
+   603		 * is protected by the storage->lock.  Hence, when freeing
+   604		 * the owner->storage, the storage->lock must be held before
+   605		 * setting owner->storage ptr to NULL.
+   606		 */
+   607		prev_storage = cmpxchg(owner_storage_ptr, NULL, storage);
+   608		if (unlikely(prev_storage)) {
+   609			bpf_selem_unlink_map_nolock(first_selem);
+   610			raw_res_spin_unlock_irqrestore(&b->lock, flags);
+   611			err = -EAGAIN;
+   612			goto uncharge;
+   613		}
+   614		raw_res_spin_unlock_irqrestore(&b->lock, flags);
+   615	
+   616		return 0;
+   617	
+   618	uncharge:
+   619		bpf_local_storage_free(storage, true);
+   620		mem_uncharge(smap, owner, sizeof(*storage));
+   621		return err;
+   622	}
+   623	
+   624	/* sk cannot be going away because it is linking new elem
+   625	 * to sk->sk_bpf_storage. (i.e. sk->sk_refcnt cannot be 0).
+   626	 * Otherwise, it will become a leak (and other memory issues
+   627	 * during map destruction).
+   628	 */
+   629	struct bpf_local_storage_data *
+   630	bpf_local_storage_update(void *owner, struct bpf_local_storage_map *smap,
+   631				 void *value, u64 map_flags, bool swap_uptrs, gfp_t gfp_flags)
+   632	{
+   633		struct bpf_local_storage_data *old_sdata = NULL;
+   634		struct bpf_local_storage_elem *alloc_selem, *selem = NULL;
+   635		struct bpf_local_storage *local_storage;
+   636		struct bpf_local_storage_map_bucket *b;
+   637		HLIST_HEAD(old_selem_free_list);
+   638		unsigned long flags, b_flags;
+   639		int err;
+   640	
+   641		/* BPF_EXIST and BPF_NOEXIST cannot be both set */
+   642		if (unlikely((map_flags & ~BPF_F_LOCK) > BPF_EXIST) ||
+   643		    /* BPF_F_LOCK can only be used in a value with spin_lock */
+   644		    unlikely((map_flags & BPF_F_LOCK) &&
+   645			     !btf_record_has_field(smap->map.record, BPF_SPIN_LOCK)))
+   646			return ERR_PTR(-EINVAL);
+   647	
+   648		if (gfp_flags == GFP_KERNEL && (map_flags & ~BPF_F_LOCK) != BPF_NOEXIST)
+   649			return ERR_PTR(-EINVAL);
+   650	
+   651		local_storage = rcu_dereference_check(*owner_storage(smap, owner),
+   652						      bpf_rcu_lock_held());
+   653		if (!local_storage || hlist_empty(&local_storage->list)) {
+   654			/* Very first elem for the owner */
+   655			err = check_flags(NULL, map_flags);
+   656			if (err)
+   657				return ERR_PTR(err);
+   658	
+   659			selem = bpf_selem_alloc(smap, owner, value, swap_uptrs, gfp_flags);
+   660			if (!selem)
+   661				return ERR_PTR(-ENOMEM);
+   662	
+   663			err = bpf_local_storage_alloc(owner, smap, selem, gfp_flags);
+   664			if (err) {
+   665				bpf_selem_free(selem, true);
+   666				mem_uncharge(smap, owner, smap->elem_size);
+   667				return ERR_PTR(err);
+   668			}
+   669	
+   670			return SDATA(selem);
+   671		}
+   672	
+   673		if ((map_flags & BPF_F_LOCK) && !(map_flags & BPF_NOEXIST)) {
+   674			/* Hoping to find an old_sdata to do inline update
+   675			 * such that it can avoid taking the local_storage->lock
+   676			 * and changing the lists.
+   677			 */
+   678			old_sdata =
+   679				bpf_local_storage_lookup(local_storage, smap, false);
+   680			err = check_flags(old_sdata, map_flags);
+   681			if (err)
+   682				return ERR_PTR(err);
+   683			if (old_sdata && selem_linked_to_storage_lockless(SELEM(old_sdata))) {
+   684				copy_map_value_locked(&smap->map, old_sdata->data,
+   685						      value, false);
+   686				return old_sdata;
+   687			}
+   688		}
+   689	
+   690		/* A lookup has just been done before and concluded a new selem is
+   800	
+   801		return 0;
+   802	}
+   803	
+   804	int bpf_local_storage_map_check_btf(struct bpf_map *map,
+   805					    const struct btf *btf,
+   806					    const struct btf_type *key_type,
+   807					    const struct btf_type *value_type)
+   808	{
+   809		if (!btf_type_is_i32(key_type))
+   810			return -EINVAL;
+   811	
+   812		return 0;
+   813	}
+   814	
+   815	/*
+   816	 * Destroy local storage when the owner is going away. Caller must uncharge memory
+   817	 * if memory charging is used.
+   818	 */
+   819	u32 bpf_local_storage_destroy(struct bpf_local_storage *local_storage)
+   820	{
+   821		struct bpf_local_storage_elem *selem;
+   822	
+   823		/* Neither the bpf_prog nor the bpf_map's syscall
+   824		 * could be modifying the local_storage->list now.
+   825		 * Thus, no elem can be added to or deleted from the
+   826		 * local_storage->list by the bpf_prog or by the bpf_map's syscall.
+   827		 *
+   828		 * It is racing with bpf_local_storage_map_free() alone
+   829		 * when unlinking elem from the local_storage->list and
+   830		 * the map's bucket->list.
+   831		 */
+   832		hlist_for_each_entry_rcu(selem, &local_storage->list, snode)
+   833			bpf_selem_unlink_nofail(selem, NULL);
+   834	
+   835		if (!refcount_dec_and_test(&local_storage->owner_refcnt)) {
+   836			while (refcount_read(&local_storage->owner_refcnt))
+   837				cpu_relax();
+   838			/*
+   839			 * Paired with refcount_dec() in bpf_selem_unlink_nofail()
+   840			 * to make sure destroy() sees the correct local_storage->mem_charge.
+   841			 */
+   842			smp_mb();
+   843		}
+   844	
+   845		return local_storage->mem_charge;
+   846	}
+   847	
+   848	u64 bpf_local_storage_map_mem_usage(const struct bpf_map *map)
+   849	{
+   850		struct bpf_local_storage_map *smap = (struct bpf_local_storage_map *)map;
+   851		u64 usage = sizeof(*smap);
+   852	
+   853		/* The dynamically callocated selems are not counted currently. */
+   854		usage += sizeof(*smap->buckets) * (1ULL << smap->bucket_log);
+   855		return usage;
+   856	}
+   857	
+   858	struct bpf_map *
+   859	bpf_local_storage_map_alloc(union bpf_attr *attr,
+   860				    struct bpf_local_storage_cache *cache,
+   861				    bool use_kmalloc_nolock)
+   862	{
+   863		struct bpf_local_storage_map *smap;
+   864		unsigned int i;
+   865		u32 nbuckets;
+   866		int err;
+   867	
+   868		smap = bpf_map_area_alloc(sizeof(*smap), NUMA_NO_NODE);
+   869		if (!smap)
+   870			return ERR_PTR(-ENOMEM);
+   871		bpf_map_init_from_attr(&smap->map, attr);
+   872	
+   873		nbuckets = roundup_pow_of_two(num_possible_cpus());
+   874		/* Use at least 2 buckets, select_bucket() is undefined behavior with 1 bucket */
+   875		nbuckets = max_t(u32, 2, nbuckets);
+   876		smap->bucket_log = ilog2(nbuckets);
+   877	
+   878		smap->buckets = bpf_map_kvcalloc(&smap->map, nbuckets,
+   879						 sizeof(*smap->buckets), GFP_USER | __GFP_NOWARN);
+   880		if (!smap->buckets) {
+   881			err = -ENOMEM;
+   882			goto free_smap;
+   883		}
+   884	
+   885		for (i = 0; i < nbuckets; i++) {
+   886			INIT_HLIST_HEAD(&smap->buckets[i].list);
+   887			raw_res_spin_lock_init(&smap->buckets[i].lock);
+   888		}
+   889	
+   890		smap->elem_size = offsetof(struct bpf_local_storage_elem,
+   891					   sdata.data[attr->value_size]);
+   892	
+   893		/* In PREEMPT_RT, kmalloc(GFP_ATOMIC) is still not safe in non
+   894		 * preemptible context. Thus, enforce all storages to use
+   895		 * kmalloc_nolock() when CONFIG_PREEMPT_RT is enabled.
+   896		 */
+   897		smap->use_kmalloc_nolock = IS_ENABLED(CONFIG_PREEMPT_RT) ? true : use_kmalloc_nolock;
+   898	
+   899		smap->cache_idx = bpf_local_storage_cache_idx_get(cache);
+   900		return &smap->map;
+   901	
+   902	free_smap:
+   903		kvfree(smap->buckets);
+   904		bpf_map_area_free(smap);
+   905		return ERR_PTR(err);
+   906	}
+   907	
+   908	void bpf_local_storage_map_free(struct bpf_map *map,
+   909					struct bpf_local_storage_cache *cache)
+   910	{
+   911		struct bpf_local_storage_map_bucket *b;
+   912		struct bpf_local_storage_elem *selem;
+   913		struct bpf_local_storage_map *smap;
+   914		unsigned int i;
+   915	
+   916		smap = (struct bpf_local_storage_map *)map;
+   917		bpf_local_storage_cache_idx_free(cache, smap->cache_idx);
+   918	
+   919		/* Note that this map might be concurrently cloned from
+   920		 * bpf_sk_storage_clone. Wait for any existing bpf_sk_storage_clone
+   921		 * RCU read section to finish before proceeding. New RCU
+   922		 * read sections should be prevented via bpf_map_inc_not_zero.
+   923		 */
+   924		synchronize_rcu();
+   925	
+   926		/* bpf prog and the userspace can no longer access this map
+   927		 * now.  No new selem (of this map) can be added
+   928		 * to the owner->storage or to the map bucket's list.
+   929		 *
+   930		 * The elem of this map can be cleaned up here
+   931		 * or when the storage is freed e.g.
+   932		 * by bpf_sk_storage_free() during __sk_destruct().
+   933		 */
+   934		for (i = 0; i < (1U << smap->bucket_log); i++) {
+   935			b = &smap->buckets[i];
+   936	
+   937			rcu_read_lock();
+   938			/* No one is adding to b->list now */
+   939	restart:
+   940			hlist_for_each_entry_rcu(selem, &b->list, map_node) {
+   941				bpf_selem_unlink_nofail(selem, b);
+   942	
+   943				if (need_resched()) {
+   944					cond_resched_rcu();
+   945					goto restart;
+   946				}
+   947			}
+   948			rcu_read_unlock();
+   949		}
+   950	
+   951		/* While freeing the storage we may still need to access the map.
+   952		 *
+   953		 * e.g. when bpf_sk_storage_free() has unlinked selem from the map
+   954		 * which then made the above while((selem = ...)) loop
+   955		 * exit immediately.
+   956		 *
+   957		 * However, while freeing the storage one still needs to access the
+   958		 * smap->elem_size to do the uncharging in
+   959		 * bpf_selem_unlink_storage_nolock().
+   960		 *
+   961		 * Hence, wait another rcu grace period for the storage to be freed.
+   962		 */
+   963		synchronize_rcu();
+   964	
+   965		/* smap remains in use regardless of kmalloc_nolock, so wait unconditionally. */
+   966		rcu_barrier_tasks_trace();
+   967		rcu_barrier();
+   968		kvfree(smap->buckets);
+   969		bpf_map_area_free(smap);
+   970	}
+
+===== TASK FINAL FREE =====
+   510		}
+   511	}
+   512	
+   513	static void release_task_stack(struct task_struct *tsk)
+   514	{
+   515		if (WARN_ON(READ_ONCE(tsk->__state) != TASK_DEAD))
+   516			return;  /* Better to leak the stack than to free prematurely */
+   517	
+   518		free_thread_stack(tsk);
+   519	}
+   520	
+   521	#ifdef CONFIG_THREAD_INFO_IN_TASK
+   522	void put_task_stack(struct task_struct *tsk)
+   523	{
+   524		if (refcount_dec_and_test(&tsk->stack_refcount))
+   525			release_task_stack(tsk);
+   526	}
+   527	#endif
+   528	
+   529	void free_task(struct task_struct *tsk)
+   530	{
+   531	#ifdef CONFIG_SECCOMP
+   532		WARN_ON_ONCE(tsk->seccomp.filter);
+   533	#endif
+   534		release_user_cpus_ptr(tsk);
+   535		scs_release(tsk);
+   536	
+   537	#ifndef CONFIG_THREAD_INFO_IN_TASK
+   538		/*
+   539		 * The task is finally done with both the stack and thread_info,
+   540		 * so free both.
+   541		 */
+   542		release_task_stack(tsk);
+   543	#else
+   544		/*
+   545		 * If the task had a separate stack allocation, it should be gone
+   546		 * by now.
+   547		 */
+   548		WARN_ON_ONCE(refcount_read(&tsk->stack_refcount) != 0);
+   549	#endif
+   550		rt_mutex_debug_task_free(tsk);
+   551		ftrace_graph_exit_task(tsk);
+   552		arch_release_task_struct(tsk);
+   553		if (tsk->flags & PF_KTHREAD)
+   554			free_kthread_struct(tsk);
+   555		bpf_task_storage_free(tsk);
+   556		free_task_struct(tsk);
+   557	}
+   558	EXPORT_SYMBOL(free_task);
+   559	
+   560	void dup_mm_exe_file(struct mm_struct *mm, struct mm_struct *oldmm)
+   561	{
+   562		struct file *exe_file;
+   563	
+   564		exe_file = get_mm_exe_file(oldmm);
+   565		RCU_INIT_POINTER(mm->exe_file, exe_file);
+   760		sched_autogroup_exit(sig);
+   761		/*
+   762		 * __mmdrop is not safe to call from softirq context on x86 due to
+   763		 * pgd_dtor so postpone it to the async context
+   764		 */
+   765		if (sig->oom_mm)
+   766			mmdrop_async(sig->oom_mm);
+   767		kmem_cache_free(signal_cachep, sig);
+   768	}
+   769	
+   770	static inline void put_signal_struct(struct signal_struct *sig)
+   771	{
+   772		if (refcount_dec_and_test(&sig->sigcnt))
+   773			free_signal_struct(sig);
+   774	}
+   775	
+   776	void __put_task_struct(struct task_struct *tsk)
+   777	{
+   778		WARN_ON(!tsk->exit_state);
+   779		WARN_ON(refcount_read(&tsk->usage));
+   780		WARN_ON(tsk == current);
+   781	
+   782		unwind_task_free(tsk);
+   783		io_uring_free(tsk);
+   784		cgroup_task_free(tsk);
+   785		task_numa_free(tsk, true);
+   786		security_task_free(tsk);
+   787		exit_creds(tsk);
+   788		delayacct_tsk_free(tsk);
+   789		put_signal_struct(tsk->signal);
+   790		sched_core_free(tsk);
+   791		free_task(tsk);
+   792	}
+   793	EXPORT_SYMBOL_GPL(__put_task_struct);
+   794	
+   795	void __put_task_struct_rcu_cb(struct rcu_head *rhp)
+   796	{
+   797		struct task_struct *task = container_of(rhp, struct task_struct, rcu);
+   798	
+   799		__put_task_struct(task);
+   800	}
+   801	EXPORT_SYMBOL_GPL(__put_task_struct_rcu_cb);
+   802	
+   803	void __init __weak arch_task_cache_init(void) { }
+   804	
+   805	/*
+  1895		if (pidfd < 0)
+  1896			return pidfd;
+  1897	
+  1898		pidfs_file = pidfs_alloc_file(pid, flags | O_RDWR);
+  1899		if (IS_ERR(pidfs_file))
+  1900			return PTR_ERR(pidfs_file);
+  1901	
+  1902		*ret_file = pidfs_file;
+  1903		return take_fd(pidfd);
+  1904	}
+  1905	
+  1906	static void __delayed_free_task(struct rcu_head *rhp)
+  1907	{
+  1908		struct task_struct *tsk = container_of(rhp, struct task_struct, rcu);
+  1909	
+  1910		free_task(tsk);
+  1911	}
+  1912	
+  1913	static __always_inline void delayed_free_task(struct task_struct *tsk)
+  1914	{
+  1915		if (IS_ENABLED(CONFIG_MEMCG))
+  1916			call_rcu(&tsk->rcu, __delayed_free_task);
+  1917		else
+  1918			free_task(tsk);
+  1919	}
+  1920	
+  1921	static void copy_oom_score_adj(u64 clone_flags, struct task_struct *tsk)
+  1922	{
+  1923		/* Skip if kernel thread */
+  1924		if (!tsk->mm)
+  1925			return;
+
+===== TASK EXIT AND REFERENCE RELEASE =====
+   215		tsk->sighand = NULL;
+   216		spin_unlock(&sighand->siglock);
+   217	
+   218		__cleanup_sighand(sighand);
+   219		if (group_dead)
+   220			tty_kref_put(tty);
+   221	}
+   222	
+   223	static void delayed_put_task_struct(struct rcu_head *rhp)
+   224	{
+   225		struct task_struct *tsk = container_of(rhp, struct task_struct, rcu);
+   226	
+   227		kprobe_flush_task(tsk);
+   228		rethook_flush_task(tsk);
+   229		perf_event_delayed_put(tsk);
+   230		trace_sched_process_free(tsk);
+   231		put_task_struct(tsk);
+   232	}
+   233	
+   234	void put_task_struct_rcu_user(struct task_struct *task)
+   235	{
+   236		if (refcount_dec_and_test(&task->rcu_users))
+   237			call_rcu(&task->rcu, delayed_put_task_struct);
+   238	}
+   239	
+   240	void __weak release_thread(struct task_struct *dead_task)
+   241	{
+   242	}
+   243	
+   244	void release_task(struct task_struct *p)
+   245	{
+   246		struct release_task_post post;
+   247		struct task_struct *leader;
+   248		struct pid *thread_pid;
+   249		int zap_leader;
+   250	repeat:
+   251		memset(&post, 0, sizeof(post));
+   252	
+   253		/* don't need to get the RCU readlock here - the process is dead and
+   254		 * can't be modifying its own credentials. */
+   255		dec_rlimit_ucounts(task_ucounts(p), UCOUNT_RLIMIT_NPROC, 1);
+   256	
+   257		pidfs_exit(p);
+   258		cgroup_task_release(p);
+   259	
+   260		/* Retrieve @thread_pid before __unhash_process() may set it to NULL. */
+   261		thread_pid = task_pid(p);
+   262	
+   263		write_lock_irq(&tasklist_lock);
+   264		ptrace_release_task(p);
+   265		__exit_signal(&post, p);
+   266	
+   267		/*
+   268		 * If we are the last non-leader member of the thread
+   269		 * group, and the leader is zombie, then notify the
+   270		 * group leader's parent process. (if it wants notification.)
+   271		 */
+   272		zap_leader = 0;
+   273		leader = p->group_leader;
+   274		if (leader != p && thread_group_empty(leader)
+   275				&& leader->exit_state == EXIT_ZOMBIE) {
+   276			/* for pidfs_exit() and do_notify_parent() */
+   277			if (leader->signal->flags & SIGNAL_GROUP_EXIT)
+   278				leader->exit_code = leader->signal->group_exit_code;
+   279			/*
+   280			 * If we were the last child thread and the leader has
+   281			 * exited already, and the leader's parent ignores SIGCHLD,
+   282			 * then we are the one who should release the leader.
+   283			 */
+   284			zap_leader = do_notify_parent(leader, leader->exit_signal);
+   285			if (zap_leader)
+   286				leader->exit_state = EXIT_DEAD;
+   287		}
+   288	
+   289		write_unlock_irq(&tasklist_lock);
+   290		/* @thread_pid can't go away until free_pids() below */
+   291		proc_flush_pid(thread_pid);
+   292		exit_cred_namespaces(p);
+   293		add_device_randomness(&p->se.sum_exec_runtime,
+   294				      sizeof(p->se.sum_exec_runtime));
+   295		free_pids(post.pids);
+   296		release_thread(p);
+   297		/*
+   298		 * This task was already removed from the process/thread/pid lists
+   299		 * and lock_task_sighand(p) can't succeed. Nobody else can touch
+   300		 * ->pending or, if group dead, signal->shared_pending. We can call
+   301		 * flush_sigqueue() lockless.
+   302		 */
+   303		flush_sigqueue(&p->pending);
+   304		if (thread_group_leader(p))
+   305			flush_sigqueue(&p->signal->shared_pending);
+   306	
+   307		put_task_struct_rcu_user(p);
+   308	
+   309		p = leader;
+   310		if (unlikely(zap_leader))
+   311			goto repeat;
+   312	}
+   313	
+   314	int rcuwait_wake_up(struct rcuwait *w)
+   315	{
+   890		spin_unlock_irq(&sighand->siglock);
+   891	
+   892		if (unlikely(core_state))
+   893			coredump_task_exit(tsk, core_state);
+   894	}
+   895	
+   896	void __noreturn do_exit(long code)
+   897	{
+   898		struct task_struct *tsk = current;
+   899		struct kthread *kthread;
+   900		int group_dead;
+   901	
+   902		WARN_ON(irqs_disabled());
+   903		WARN_ON(tsk->plug);
+   904	
+   905		kthread = tsk_is_kthread(tsk);
+   906		if (unlikely(kthread))
+   907			kthread_do_exit(kthread, code);
+   908	
+   909		kcov_task_exit(tsk);
+   910		kmsan_task_exit(tsk);
+   911	
+   912		synchronize_group_exit(tsk, code);
+   913		ptrace_event(PTRACE_EVENT_EXIT, code);
+   914		user_events_exit(tsk);
+   915	
+   916		io_uring_files_cancel();
+   917		sched_mm_cid_exit(tsk);
+   918		exit_signals(tsk);  /* sets PF_EXITING */
+   919	
+   920		seccomp_filter_release(tsk);
+   921	
+   922		acct_update_integrals(tsk);
+   923		group_dead = atomic_dec_and_test(&tsk->signal->live);
+   924		if (group_dead) {
+   925			/*
+   926			 * If the last thread of global init has exited, panic
+   927			 * immediately to get a useable coredump.
+   928			 */
+   929			if (unlikely(is_global_init(tsk)))
+   930				panic("Attempted to kill init! exitcode=0x%08x\n",
+   931					tsk->signal->group_exit_code ?: (int)code);
+   932	
+   933	#ifdef CONFIG_POSIX_TIMERS
+   934			hrtimer_cancel(&tsk->signal->real_timer);
+   935			exit_itimers(tsk);
+   936	#endif
+   937			if (tsk->mm)
+   938				setmax_mm_hiwater_rss(&tsk->signal->maxrss, tsk->mm);
+   939		}
+   940		acct_collect(code, group_dead);
+   941		if (group_dead)
+   942			tty_audit_exit();
+   943		audit_free(tsk);
+   944	
+   945		tsk->exit_code = code;
+   946		taskstats_exit(tsk, group_dead);
+   947		trace_sched_process_exit(tsk, group_dead);
+   948	
+   949		/*
+   950		 * Since sampling can touch ->mm, make sure to stop everything before we
+   951		 * tear it down.
+   952		 *
+   953		 * Also flushes inherited counters to the parent - before the parent
+   954		 * gets woken up by child-exit notifications.
+   955		 */
+   956		perf_event_exit_task(tsk);
+   957		/*
+   958		 * PF_EXITING (above) ensures unwind_deferred_request() will no
+   959		 * longer add new unwinds. While exit_mm() (below) will destroy the
+   960		 * abaility to do unwinds. So flush any pending unwinds here.
+   961		 */
+   962		unwind_deferred_task_exit(tsk);
+   963	
+   964		exit_mm();
+   965	
+   966		if (group_dead)
+   967			acct_process();
+   968	
+   969		exit_sem(tsk);
+   970		exit_shm(tsk);
+   971		exit_files(tsk);
+   972		exit_fs(tsk);
+   973		if (group_dead)
+   974			disassociate_ctty(1);
+   975		exit_nsproxy_namespaces(tsk);
+   976		exit_task_work(tsk);
+   977		exit_thread(tsk);
+   978	
+   979		sched_autogroup_exit_task(tsk);
+   980		cgroup_task_exit(tsk);
+   981	
+   982		/*
+   983		 * FIXME: do that only when needed, using sched_exit tracepoint
+   984		 */
+   985		flush_ptrace_hw_breakpoint(tsk);
+   986	
+   987		exit_tasks_rcu_start();
+   988		exit_notify(tsk, group_dead);
+   989		proc_exit_connector(tsk);
+   990		mpol_put_task_policy(tsk);
+   991	#ifdef CONFIG_FUTEX
+   992		if (unlikely(current->pi_state_cache))
+   993			kfree(current->pi_state_cache);
+   994	#endif
+   995		/*
+   996		 * Make sure we are holding no locks:
+   997		 */
+   998		debug_check_no_locks_held();
+   999	
+  1000		if (tsk->io_context)
+  1001			exit_io_context(tsk);
+  1002	
+  1003		if (tsk->splice_pipe)
+  1004			free_pipe_info(tsk->splice_pipe);
+  1005	
+  1006		if (tsk->task_frag.page)
+  1007			put_page(tsk->task_frag.page);
+  1008	
+  1009		exit_task_stack_account(tsk);
+  1010	
+  1011		check_stack_usage();
+  1012		preempt_disable();
+  1013		if (tsk->nr_dirtied)
+  1014			__this_cpu_add(dirty_throttle_leaks, tsk->nr_dirtied);
+  1015		exit_rcu();
+  1016		exit_tasks_rcu_finish();
+  1017	
+  1018		lockdep_free_task(tsk);
+  1019		do_task_dead();
+  1020	}
+  1021	EXPORT_SYMBOL(do_exit);
+  1022	
+  1023	void __noreturn make_task_dead(int signr)
+  1024	{
+  1025		/*
