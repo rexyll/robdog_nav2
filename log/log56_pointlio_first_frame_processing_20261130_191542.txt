@@ -1,0 +1,623 @@
+===== 1. IMU PROCESS COMPLETE FUNCTION =====
+void ImuProcess::Process(const MeasureGroup &meas, PointCloudXYZI::Ptr cur_pcl_un_)
+{  
+  if (imu_en)
+  {
+    if(meas.imu.empty())  return;
+
+    if (imu_need_init_)
+    {
+      
+      {
+        /// The very first lidar frame
+        IMU_init(meas, init_iter_num);
+
+        imu_need_init_ = true;
+
+        if (init_iter_num > MAX_INI_COUNT)
+        {
+          printf("IMU Initializing: %.1f %%\n", 100.0);
+          imu_need_init_ = false;
+          *cur_pcl_un_ = *(meas.lidar);
+        }
+      }
+      return;
+    }
+    if (!after_imu_init_) after_imu_init_ = true;
+    *cur_pcl_un_ = *(meas.lidar);
+    return;
+  }
+  else
+  {
+    *cur_pcl_un_ = *(meas.lidar);
+    return;
+  }
+}
+
+===== 2. AVIA HANDLER COMPLETE FUNCTION =====
+void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg)
+{
+  pl_surf.clear();
+  pl_corn.clear();
+  pl_full.clear();
+  double t1 = omp_get_wtime();
+  int plsize = msg->point_num;
+
+  pl_corn.reserve(plsize);
+  pl_surf.reserve(plsize);
+  pl_full.resize(plsize);
+
+  for (int i = 0; i < N_SCANS; i++) {
+    pl_buff[i].clear();
+    pl_buff[i].reserve(plsize);
+  }
+  uint valid_num = 0;
+
+  for (uint i = 1; i < plsize; i++) {
+    if (
+      (msg->points[i].line < N_SCANS) &&
+      ((msg->points[i].tag & 0x30) == 0x10 || (msg->points[i].tag & 0x30) == 0x00)) {
+      valid_num++;
+      if (valid_num % point_filter_num == 0) {
+        pl_full[i].x = msg->points[i].x;
+        pl_full[i].y = msg->points[i].y;
+        pl_full[i].z = msg->points[i].z;
+        pl_full[i].intensity = msg->points[i].reflectivity;  // z; //
+        pl_full[i].curvature =
+          msg->points[i].offset_time /
+          float(1000000);  // use curvature as time of each laser points, curvature unit: ms
+        double dist =
+          pl_full[i].x * pl_full[i].x + pl_full[i].y * pl_full[i].y + pl_full[i].z * pl_full[i].z;
+        if (dist < blind * blind || dist > det_range * det_range) continue;
+        if (((abs(pl_full[i].x - pl_full[i - 1].x) > 1e-7) ||
+             (abs(pl_full[i].y - pl_full[i - 1].y) > 1e-7) ||
+             (abs(pl_full[i].z - pl_full[i - 1].z) > 1e-7))) {
+          pl_surf.push_back(pl_full[i]);
+        }
+      }
+    }
+  }
+}
+
+===== 3. MAIN MAP INITIALIZATION AND FIRST FRAME =====
+        }
+        {
+          time_seq = time_compressing<int>(feats_down_body);
+          feats_down_size = feats_down_body->points.size();
+        }
+
+        if (!p_imu->after_imu_init_) {
+          if (!p_imu->imu_need_init_) {
+            V3D tmp_gravity;
+            if (imu_en) {
+              tmp_gravity = -p_imu->mean_acc / p_imu->mean_acc.norm() * G_m_s2;
+            } else {
+              tmp_gravity << VEC_FROM_ARRAY(gravity_init);
+              p_imu->after_imu_init_ = true;
+            }
+            M3D rot_init;
+            p_imu->Set_init(tmp_gravity, rot_init);
+            kf_input.x_.rot = rot_init;
+            kf_output.x_.rot = rot_init;
+            kf_output.x_.acc = -rot_init.transpose() * kf_output.x_.gravity;
+          } else {
+            continue;
+          }
+        }
+        /*** initialize the map ***/
+        if (!init_map) {
+          feats_down_world->resize(feats_undistort->size());
+          for (int i = 0; i < (int)feats_undistort->size(); i++) {
+            {
+              pointBodyToWorld(&(feats_undistort->points[i]), &(feats_down_world->points[i]));
+            }
+          }
+          for (size_t i = 0; i < feats_down_world->size(); i++) {
+            init_feats_world->points.emplace_back(feats_down_world->points[i]);
+          }
+          if ((int)init_feats_world->size() < init_map_size) {
+            init_map = false;
+          } else {
+            ivox_->AddPoints(init_feats_world->points);
+            publish_init_map();
+
+            init_feats_world.reset(new PointCloudXYZI());
+            init_map = true;
+          }
+          continue;
+        }
+
+        /*** ICP and Kalman filter update ***/
+        normvec->resize(feats_down_size);
+        feats_down_world->resize(feats_down_size);
+
+        Nearest_Points.resize(feats_down_size);
+
+        t2 = omp_get_wtime();
+
+        /*** iterated state estimation ***/
+        crossmat_list.reserve(feats_down_size);
+        pbody_list.reserve(feats_down_size);
+
+        for (size_t i = 0; i < feats_down_body->size(); i++) {
+          V3D point_this(
+            feats_down_body->points[i].x, feats_down_body->points[i].y,
+            feats_down_body->points[i].z);
+          pbody_list[i] = point_this;
+          if (!extrinsic_est_en) {
+            point_this = Lidar_R_wrt_IMU * point_this + Lidar_T_wrt_IMU;
+            M3D point_crossmat;
+            point_crossmat << SKEW_SYM_MATRX(point_this);
+            crossmat_list[i] = point_crossmat;
+          }
+        }
+        if (!use_imu_as_input) {
+          bool imu_upda_cov = false;
+          effct_feat_num = 0;
+          /**** point by point update ****/
+          if (time_seq.size() > 0) {
+            double pcl_beg_time = Measures.lidar_beg_time;
+            idx = -1;
+            for (k = 0; k < (int)time_seq.size(); k++) {
+              PointType & point_body = feats_down_body->points[idx + time_seq[k]];
+
+              time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+
+              if (is_first_frame) {
+                if (imu_en) {
+                  while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+                    imu_deque.pop_front();
+                    if (imu_deque.empty()) break;
+                    imu_last = imu_next;
+                    imu_next = *(imu_deque.front());
+                  }
+                  angvel_avr << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+                    imu_last.angular_velocity.z;
+                  acc_avr << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+                    imu_last.linear_acceleration.z;
+                }
+                is_first_frame = false;
+                imu_upda_cov = true;
+                time_update_last = time_current;
+                time_predict_last_const = time_current;
+              }
+              if (imu_en && !imu_deque.empty()) {
+                bool last_imu = rclcpp::Time(imu_next.header.stamp).seconds() ==
+                                rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+                while (rclcpp::Time(imu_next.header.stamp).seconds() < time_predict_last_const &&
+                       !imu_deque.empty()) {
+
+===== 4. FIRST FRAME IMU HANDLING =====
+                  kf_output.update_iterated_dyn_share_IMU();
+                  imu_deque.pop_front();
+                  if (imu_deque.empty()) break;
+                  imu_last = imu_next;
+                  imu_next = *(imu_deque.front());
+                } else {
+                  imu_deque.pop_front();
+                  if (imu_deque.empty()) break;
+                  imu_last = imu_next;
+                  imu_next = *(imu_deque.front());
+                }
+              }
+            }
+          }
+        } else {
+          bool imu_prop_cov = false;
+          effct_feat_num = 0;
+          if (time_seq.size() > 0) {
+            double pcl_beg_time = Measures.lidar_beg_time;
+            idx = -1;
+            for (k = 0; k < (int)time_seq.size(); k++) {
+              PointType & point_body = feats_down_body->points[idx + time_seq[k]];
+              time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+              if (is_first_frame) {
+                while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+                  imu_deque.pop_front();
+                  if (imu_deque.empty()) break;
+                  imu_last = imu_next;
+                  imu_next = *(imu_deque.front());
+                }
+                imu_prop_cov = true;
+
+                is_first_frame = false;
+                t_last = time_current;
+                time_update_last = time_current;
+                {
+                  input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+                    imu_last.angular_velocity.z;
+                  input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+                    imu_last.linear_acceleration.z;
+                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+                }
+              }
+
+              while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+                imu_deque.pop_front();
+
+                input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+                  imu_last.angular_velocity.z;
+                input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+                  imu_last.linear_acceleration.z;
+                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+                double dt = rclcpp::Time(imu_last.header.stamp).seconds() - t_last;
+
+                double dt_cov = rclcpp::Time(imu_last.header.stamp).seconds() - time_update_last;
+                if (dt_cov > 0.0) {
+                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+                  time_update_last = rclcpp::Time(imu_last.header.stamp).seconds();
+                }
+                kf_input.predict(dt, Q_input, input_in, true, false);
+                t_last = rclcpp::Time(imu_last.header.stamp).seconds();
+                imu_prop_cov = true;
+
+                if (imu_deque.empty()) break;
+                imu_last = imu_next;
+                imu_next = *(imu_deque.front());
+              }
+              if (flg_reset) {
+                break;
+              }
+              double dt = time_current - t_last;
+
+===== 5. IMU DEQUE AND LAST/NEXT SAMPLE OPERATIONS =====
+/work/src/point_lio/src/laserMapping.cpp-207-    rot_ang = SO3ToEuler(kf_input.x_.rot);
+/work/src/point_lio/src/laserMapping.cpp-208-  }
+/work/src/point_lio/src/laserMapping.cpp-209-
+/work/src/point_lio/src/laserMapping.cpp:210:  fprintf(fp, "%lf ", Measures.lidar_beg_time - first_lidar_time);
+/work/src/point_lio/src/laserMapping.cpp-211-  fprintf(fp, "%lf %lf %lf ", rot_ang(0), rot_ang(1), rot_ang(2));
+/work/src/point_lio/src/laserMapping.cpp-212-  if (use_imu_as_input) {
+/work/src/point_lio/src/laserMapping.cpp-213-    fprintf(fp, "%lf %lf %lf ", kf_input.x_.pos(0), kf_input.x_.pos(1), kf_input.x_.pos(2));
+--
+/work/src/point_lio/src/laserMapping.cpp-576-        }
+/work/src/point_lio/src/laserMapping.cpp-577-
+/work/src/point_lio/src/laserMapping.cpp-578-        if (flg_first_scan) {
+/work/src/point_lio/src/laserMapping.cpp:579:          first_lidar_time = Measures.lidar_beg_time;
+/work/src/point_lio/src/laserMapping.cpp-580-          flg_first_scan = false;
+/work/src/point_lio/src/laserMapping.cpp:581:          if (first_imu_time < 1) {
+/work/src/point_lio/src/laserMapping.cpp:582:            first_imu_time = rclcpp::Time(imu_next.header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp:583:            printf("first imu time: %f\n", first_imu_time);
+/work/src/point_lio/src/laserMapping.cpp-584-          }
+/work/src/point_lio/src/laserMapping.cpp-585-          time_current = 0.0;
+/work/src/point_lio/src/laserMapping.cpp-586-          if (imu_en) {
+--
+/work/src/point_lio/src/laserMapping.cpp-588-            kf_output.x_.gravity << VEC_FROM_ARRAY(gravity);
+/work/src/point_lio/src/laserMapping.cpp-589-
+/work/src/point_lio/src/laserMapping.cpp-590-            {
+/work/src/point_lio/src/laserMapping.cpp:591:              while (Measures.lidar_beg_time > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/work/src/point_lio/src/laserMapping.cpp-592-                imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-593-                if (imu_deque.empty()) {
+/work/src/point_lio/src/laserMapping.cpp-594-                  break;
+/work/src/point_lio/src/laserMapping.cpp-595-                }
+/work/src/point_lio/src/laserMapping.cpp:596:                imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:597:                imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-598-              }
+/work/src/point_lio/src/laserMapping.cpp-599-            }
+/work/src/point_lio/src/laserMapping.cpp-600-          } else {
+--
+/work/src/point_lio/src/laserMapping.cpp-633-          feats_down_size = feats_down_body->points.size();
+/work/src/point_lio/src/laserMapping.cpp-634-        }
+/work/src/point_lio/src/laserMapping.cpp-635-
+/work/src/point_lio/src/laserMapping.cpp:636:        if (!p_imu->after_imu_init_) {
+/work/src/point_lio/src/laserMapping.cpp-637-          if (!p_imu->imu_need_init_) {
+/work/src/point_lio/src/laserMapping.cpp-638-            V3D tmp_gravity;
+/work/src/point_lio/src/laserMapping.cpp-639-            if (imu_en) {
+/work/src/point_lio/src/laserMapping.cpp-640-              tmp_gravity = -p_imu->mean_acc / p_imu->mean_acc.norm() * G_m_s2;
+/work/src/point_lio/src/laserMapping.cpp-641-            } else {
+/work/src/point_lio/src/laserMapping.cpp-642-              tmp_gravity << VEC_FROM_ARRAY(gravity_init);
+/work/src/point_lio/src/laserMapping.cpp:643:              p_imu->after_imu_init_ = true;
+/work/src/point_lio/src/laserMapping.cpp-644-            }
+/work/src/point_lio/src/laserMapping.cpp-645-            M3D rot_init;
+/work/src/point_lio/src/laserMapping.cpp-646-            p_imu->Set_init(tmp_gravity, rot_init);
+--
+/work/src/point_lio/src/laserMapping.cpp-712-
+/work/src/point_lio/src/laserMapping.cpp-713-              if (is_first_frame) {
+/work/src/point_lio/src/laserMapping.cpp-714-                if (imu_en) {
+/work/src/point_lio/src/laserMapping.cpp:715:                  while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/work/src/point_lio/src/laserMapping.cpp-716-                    imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-717-                    if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp:718:                    imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:719:                    imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-720-                  }
+/work/src/point_lio/src/laserMapping.cpp:721:                  angvel_avr << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+/work/src/point_lio/src/laserMapping.cpp:722:                    imu_last.angular_velocity.z;
+/work/src/point_lio/src/laserMapping.cpp:723:                  acc_avr << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp:724:                    imu_last.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp-725-                }
+/work/src/point_lio/src/laserMapping.cpp-726-                is_first_frame = false;
+/work/src/point_lio/src/laserMapping.cpp-727-                imu_upda_cov = true;
+--
+/work/src/point_lio/src/laserMapping.cpp-729-                time_predict_last_const = time_current;
+/work/src/point_lio/src/laserMapping.cpp-730-              }
+/work/src/point_lio/src/laserMapping.cpp-731-              if (imu_en && !imu_deque.empty()) {
+/work/src/point_lio/src/laserMapping.cpp:732:                bool last_imu = rclcpp::Time(imu_next.header.stamp).seconds() ==
+/work/src/point_lio/src/laserMapping.cpp-733-                                rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp:734:                while (rclcpp::Time(imu_next.header.stamp).seconds() < time_predict_last_const &&
+/work/src/point_lio/src/laserMapping.cpp-735-                       !imu_deque.empty()) {
+/work/src/point_lio/src/laserMapping.cpp-736-                  if (!last_imu) {
+/work/src/point_lio/src/laserMapping.cpp:737:                    imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:738:                    imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-739-                    break;
+/work/src/point_lio/src/laserMapping.cpp-740-                  } else {
+/work/src/point_lio/src/laserMapping.cpp-741-                    imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-742-                    if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp:743:                    imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:744:                    imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-745-                  }
+/work/src/point_lio/src/laserMapping.cpp-746-                }
+/work/src/point_lio/src/laserMapping.cpp:747:                bool imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-748-                while (imu_comes) {
+/work/src/point_lio/src/laserMapping.cpp-749-                  imu_upda_cov = true;
+/work/src/point_lio/src/laserMapping.cpp:750:                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+/work/src/point_lio/src/laserMapping.cpp:751:                    imu_next.angular_velocity.z;
+/work/src/point_lio/src/laserMapping.cpp:752:                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp:753:                    imu_next.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp-754-
+/work/src/point_lio/src/laserMapping.cpp-755-                  /*** covariance update ***/
+/work/src/point_lio/src/laserMapping.cpp-756-                  double dt =
+/work/src/point_lio/src/laserMapping.cpp:757:                    rclcpp::Time(imu_next.header.stamp).seconds() - time_predict_last_const;
+/work/src/point_lio/src/laserMapping.cpp-758-                  kf_output.predict(dt, Q_output, input_in, true, false);
+/work/src/point_lio/src/laserMapping.cpp:759:                  time_predict_last_const = rclcpp::Time(imu_next.header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-760-
+/work/src/point_lio/src/laserMapping.cpp-761-                  {
+/work/src/point_lio/src/laserMapping.cpp-762-                    double dt_cov =
+/work/src/point_lio/src/laserMapping.cpp:763:                      rclcpp::Time(imu_next.header.stamp).seconds() - time_update_last;
+/work/src/point_lio/src/laserMapping.cpp-764-
+/work/src/point_lio/src/laserMapping.cpp-765-                    if (dt_cov > 0.0) {
+/work/src/point_lio/src/laserMapping.cpp:766:                      time_update_last = rclcpp::Time(imu_next.header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-767-#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp-768-                      double propag_imu_start = omp_get_wtime();
+/work/src/point_lio/src/laserMapping.cpp-769-#endif
+--
+/work/src/point_lio/src/laserMapping.cpp-780-                  }
+/work/src/point_lio/src/laserMapping.cpp-781-                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-782-                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp:783:                  imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:784:                  imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp:785:                  imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-786-                }
+/work/src/point_lio/src/laserMapping.cpp-787-              }
+/work/src/point_lio/src/laserMapping.cpp-788-              if (flg_reset) {
+--
+/work/src/point_lio/src/laserMapping.cpp-825-                publish_odometry();
+/work/src/point_lio/src/laserMapping.cpp-826-                if (runtime_pos_log) {
+/work/src/point_lio/src/laserMapping.cpp-827-                  euler_cur = SO3ToEuler(kf_output.x_.rot);
+/work/src/point_lio/src/laserMapping.cpp:828:                  fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+/work/src/point_lio/src/laserMapping.cpp-829-                           << euler_cur.transpose() << " " << kf_output.x_.pos.transpose() << " "
+/work/src/point_lio/src/laserMapping.cpp-830-                           << kf_output.x_.vel.transpose() << " " << kf_output.x_.omg.transpose()
+/work/src/point_lio/src/laserMapping.cpp-831-                           << " " << kf_output.x_.acc.transpose() << " "
+--
+/work/src/point_lio/src/laserMapping.cpp-848-            }
+/work/src/point_lio/src/laserMapping.cpp-849-          } else {
+/work/src/point_lio/src/laserMapping.cpp-850-            if (!imu_deque.empty()) {
+/work/src/point_lio/src/laserMapping.cpp:851:              imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:852:              imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-853-
+/work/src/point_lio/src/laserMapping.cpp:854:              while (rclcpp::Time(imu_next.header.stamp).seconds() > time_current &&
+/work/src/point_lio/src/laserMapping.cpp:855:                     ((rclcpp::Time(imu_next.header.stamp).seconds() <
+/work/src/point_lio/src/laserMapping.cpp-856-                       Measures.lidar_beg_time + lidar_time_inte))) {
+/work/src/point_lio/src/laserMapping.cpp-857-                if (is_first_frame) {
+/work/src/point_lio/src/laserMapping.cpp-858-                  {
+/work/src/point_lio/src/laserMapping.cpp-859-                    {
+/work/src/point_lio/src/laserMapping.cpp:860:                      while (rclcpp::Time(imu_next.header.stamp).seconds() <
+/work/src/point_lio/src/laserMapping.cpp-861-                             Measures.lidar_beg_time + lidar_time_inte) {
+/work/src/point_lio/src/laserMapping.cpp-862-                        imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-863-                        if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp:864:                        imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:865:                        imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-866-                      }
+/work/src/point_lio/src/laserMapping.cpp-867-                    }
+/work/src/point_lio/src/laserMapping.cpp-868-                  }
+/work/src/point_lio/src/laserMapping.cpp:869:                  angvel_avr << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+/work/src/point_lio/src/laserMapping.cpp:870:                    imu_last.angular_velocity.z;
+/work/src/point_lio/src/laserMapping.cpp-871-
+/work/src/point_lio/src/laserMapping.cpp:872:                  acc_avr << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp:873:                    imu_last.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp-874-
+/work/src/point_lio/src/laserMapping.cpp-875-                  imu_upda_cov = true;
+/work/src/point_lio/src/laserMapping.cpp-876-                  time_update_last = time_current;
+--
+/work/src/point_lio/src/laserMapping.cpp-878-
+/work/src/point_lio/src/laserMapping.cpp-879-                  is_first_frame = false;
+/work/src/point_lio/src/laserMapping.cpp-880-                }
+/work/src/point_lio/src/laserMapping.cpp:881:                time_current = rclcpp::Time(imu_next.header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-882-
+/work/src/point_lio/src/laserMapping.cpp-883-                if (!is_first_frame) {
+/work/src/point_lio/src/laserMapping.cpp-884-                  double dt = time_current - time_predict_last_const;
+--
+/work/src/point_lio/src/laserMapping.cpp-893-
+/work/src/point_lio/src/laserMapping.cpp-894-                  time_predict_last_const = time_current;
+/work/src/point_lio/src/laserMapping.cpp-895-
+/work/src/point_lio/src/laserMapping.cpp:896:                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+/work/src/point_lio/src/laserMapping.cpp:897:                    imu_next.angular_velocity.z;
+/work/src/point_lio/src/laserMapping.cpp:898:                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp:899:                    imu_next.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp-900-                  kf_output.update_iterated_dyn_share_IMU();
+/work/src/point_lio/src/laserMapping.cpp-901-                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-902-                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp:903:                  imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:904:                  imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-905-                } else {
+/work/src/point_lio/src/laserMapping.cpp-906-                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-907-                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp:908:                  imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:909:                  imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-910-                }
+/work/src/point_lio/src/laserMapping.cpp-911-              }
+/work/src/point_lio/src/laserMapping.cpp-912-            }
+--
+/work/src/point_lio/src/laserMapping.cpp-921-              PointType & point_body = feats_down_body->points[idx + time_seq[k]];
+/work/src/point_lio/src/laserMapping.cpp-922-              time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+/work/src/point_lio/src/laserMapping.cpp-923-              if (is_first_frame) {
+/work/src/point_lio/src/laserMapping.cpp:924:                while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/work/src/point_lio/src/laserMapping.cpp-925-                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-926-                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp:927:                  imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:928:                  imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-929-                }
+/work/src/point_lio/src/laserMapping.cpp-930-                imu_prop_cov = true;
+/work/src/point_lio/src/laserMapping.cpp-931-
+--
+/work/src/point_lio/src/laserMapping.cpp-933-                t_last = time_current;
+/work/src/point_lio/src/laserMapping.cpp-934-                time_update_last = time_current;
+/work/src/point_lio/src/laserMapping.cpp-935-                {
+/work/src/point_lio/src/laserMapping.cpp:936:                  input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+/work/src/point_lio/src/laserMapping.cpp:937:                    imu_last.angular_velocity.z;
+/work/src/point_lio/src/laserMapping.cpp:938:                  input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp:939:                    imu_last.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp-940-                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/work/src/point_lio/src/laserMapping.cpp-941-                }
+/work/src/point_lio/src/laserMapping.cpp-942-              }
+/work/src/point_lio/src/laserMapping.cpp-943-
+/work/src/point_lio/src/laserMapping.cpp:944:              while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/work/src/point_lio/src/laserMapping.cpp-945-                imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-946-
+/work/src/point_lio/src/laserMapping.cpp:947:                input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+/work/src/point_lio/src/laserMapping.cpp:948:                  imu_last.angular_velocity.z;
+/work/src/point_lio/src/laserMapping.cpp:949:                input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp:950:                  imu_last.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp-951-                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/work/src/point_lio/src/laserMapping.cpp:952:                double dt = rclcpp::Time(imu_last.header.stamp).seconds() - t_last;
+/work/src/point_lio/src/laserMapping.cpp-953-
+/work/src/point_lio/src/laserMapping.cpp:954:                double dt_cov = rclcpp::Time(imu_last.header.stamp).seconds() - time_update_last;
+/work/src/point_lio/src/laserMapping.cpp-955-                if (dt_cov > 0.0) {
+/work/src/point_lio/src/laserMapping.cpp-956-                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+/work/src/point_lio/src/laserMapping.cpp:957:                  time_update_last = rclcpp::Time(imu_last.header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-958-                }
+/work/src/point_lio/src/laserMapping.cpp-959-                kf_input.predict(dt, Q_input, input_in, true, false);
+/work/src/point_lio/src/laserMapping.cpp:960:                t_last = rclcpp::Time(imu_last.header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-961-                imu_prop_cov = true;
+/work/src/point_lio/src/laserMapping.cpp-962-
+/work/src/point_lio/src/laserMapping.cpp-963-                if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp:964:                imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:965:                imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-966-              }
+/work/src/point_lio/src/laserMapping.cpp-967-              if (flg_reset) {
+/work/src/point_lio/src/laserMapping.cpp-968-                break;
+--
+/work/src/point_lio/src/laserMapping.cpp-1005-                publish_odometry();
+/work/src/point_lio/src/laserMapping.cpp-1006-                if (runtime_pos_log) {
+/work/src/point_lio/src/laserMapping.cpp-1007-                  euler_cur = SO3ToEuler(kf_input.x_.rot);
+/work/src/point_lio/src/laserMapping.cpp:1008:                  fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+/work/src/point_lio/src/laserMapping.cpp-1009-                           << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " "
+/work/src/point_lio/src/laserMapping.cpp-1010-                           << kf_input.x_.vel.transpose() << " " << kf_input.x_.bg.transpose()
+/work/src/point_lio/src/laserMapping.cpp-1011-                           << " " << kf_input.x_.ba.transpose() << " "
+--
+/work/src/point_lio/src/laserMapping.cpp-1027-            }
+/work/src/point_lio/src/laserMapping.cpp-1028-          } else {
+/work/src/point_lio/src/laserMapping.cpp-1029-            if (!imu_deque.empty()) {
+/work/src/point_lio/src/laserMapping.cpp:1030:              imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:1031:              imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp:1032:              while (rclcpp::Time(imu_next.header.stamp).seconds() > time_current &&
+/work/src/point_lio/src/laserMapping.cpp:1033:                     ((rclcpp::Time(imu_next.header.stamp).seconds() <
+/work/src/point_lio/src/laserMapping.cpp-1034-                       Measures.lidar_beg_time + lidar_time_inte))) {
+/work/src/point_lio/src/laserMapping.cpp-1035-                if (is_first_frame) {
+/work/src/point_lio/src/laserMapping.cpp-1036-                  {
+/work/src/point_lio/src/laserMapping.cpp-1037-                    {
+/work/src/point_lio/src/laserMapping.cpp:1038:                      while (rclcpp::Time(imu_next.header.stamp).seconds() <
+/work/src/point_lio/src/laserMapping.cpp-1039-                             Measures.lidar_beg_time + lidar_time_inte) {
+/work/src/point_lio/src/laserMapping.cpp-1040-                        imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-1041-                        if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp:1042:                        imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:1043:                        imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-1044-                      }
+/work/src/point_lio/src/laserMapping.cpp-1045-                    }
+/work/src/point_lio/src/laserMapping.cpp-1046-                  }
+--
+/work/src/point_lio/src/laserMapping.cpp-1048-
+/work/src/point_lio/src/laserMapping.cpp-1049-                  t_last = time_current;
+/work/src/point_lio/src/laserMapping.cpp-1050-                  time_update_last = time_current;
+/work/src/point_lio/src/laserMapping.cpp:1051:                  input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+/work/src/point_lio/src/laserMapping.cpp:1052:                    imu_last.angular_velocity.z;
+/work/src/point_lio/src/laserMapping.cpp:1053:                  input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp:1054:                    imu_last.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp-1055-                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/work/src/point_lio/src/laserMapping.cpp-1056-
+/work/src/point_lio/src/laserMapping.cpp-1057-                  is_first_frame = false;
+/work/src/point_lio/src/laserMapping.cpp-1058-                }
+/work/src/point_lio/src/laserMapping.cpp:1059:                time_current = rclcpp::Time(imu_next.header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-1060-
+/work/src/point_lio/src/laserMapping.cpp-1061-                if (!is_first_frame) {
+/work/src/point_lio/src/laserMapping.cpp-1062-                  double dt = time_current - t_last;
+/work/src/point_lio/src/laserMapping.cpp-1063-
+/work/src/point_lio/src/laserMapping.cpp-1064-                  double dt_cov = time_current - time_update_last;
+/work/src/point_lio/src/laserMapping.cpp-1065-                  if (dt_cov > 0.0) {
+/work/src/point_lio/src/laserMapping.cpp:1066:                    time_update_last = rclcpp::Time(imu_next.header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-1067-                  }
+/work/src/point_lio/src/laserMapping.cpp-1068-
+/work/src/point_lio/src/laserMapping.cpp:1069:                  t_last = rclcpp::Time(imu_next.header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-1070-
+/work/src/point_lio/src/laserMapping.cpp:1071:                  input_in.gyro << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+/work/src/point_lio/src/laserMapping.cpp:1072:                    imu_next.angular_velocity.z;
+/work/src/point_lio/src/laserMapping.cpp:1073:                  input_in.acc << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp:1074:                    imu_next.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp-1075-                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/work/src/point_lio/src/laserMapping.cpp-1076-                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-1077-                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp:1078:                  imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:1079:                  imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-1080-                } else {
+/work/src/point_lio/src/laserMapping.cpp-1081-                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-1082-                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp:1083:                  imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:1084:                  imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-1085-                }
+/work/src/point_lio/src/laserMapping.cpp-1086-              }
+/work/src/point_lio/src/laserMapping.cpp-1087-            }
+--
+/work/src/point_lio/src/laserMapping.cpp-1159-          if (!publish_odometry_without_downsample) {
+/work/src/point_lio/src/laserMapping.cpp-1160-            if (!use_imu_as_input) {
+/work/src/point_lio/src/laserMapping.cpp-1161-              euler_cur = SO3ToEuler(kf_output.x_.rot);
+/work/src/point_lio/src/laserMapping.cpp:1162:              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+/work/src/point_lio/src/laserMapping.cpp-1163-                       << euler_cur.transpose() << " " << kf_output.x_.pos.transpose() << " "
+/work/src/point_lio/src/laserMapping.cpp-1164-                       << kf_output.x_.vel.transpose() << " " << kf_output.x_.omg.transpose() << " "
+/work/src/point_lio/src/laserMapping.cpp-1165-                       << kf_output.x_.acc.transpose() << " " << kf_output.x_.gravity.transpose()
+--
+/work/src/point_lio/src/laserMapping.cpp-1167-                       << " " << feats_undistort->points.size() << endl;
+/work/src/point_lio/src/laserMapping.cpp-1168-            } else {
+/work/src/point_lio/src/laserMapping.cpp-1169-              euler_cur = SO3ToEuler(kf_input.x_.rot);
+/work/src/point_lio/src/laserMapping.cpp:1170:              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+/work/src/point_lio/src/laserMapping.cpp-1171-                       << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " "
+/work/src/point_lio/src/laserMapping.cpp-1172-                       << kf_input.x_.vel.transpose() << " " << kf_input.x_.bg.transpose() << " "
+/work/src/point_lio/src/laserMapping.cpp-1173-                       << kf_input.x_.ba.transpose() << " " << kf_input.x_.gravity.transpose()
+--
+/work/src/point_lio/src/li_initialization.cpp-16-bool timediff_set_flg = false;
+/work/src/point_lio/src/li_initialization.cpp-17-V3D gravity_lio = V3D::Zero();
+/work/src/point_lio/src/li_initialization.cpp-18-mutex mtx_buffer;
+/work/src/point_lio/src/li_initialization.cpp:19:sensor_msgs::msg::Imu imu_last, imu_next;
+/work/src/point_lio/src/li_initialization.cpp-20-PointCloudXYZI::Ptr  ptr_con(new PointCloudXYZI());
+/work/src/point_lio/src/li_initialization.cpp-21-double T1[MAXN], s_plot[MAXN], s_plot2[MAXN], s_plot3[MAXN], s_plot11[MAXN];
+/work/src/point_lio/src/li_initialization.cpp-22-
+--
+/work/src/point_lio/src/li_initialization.cpp-323-        if (p_imu->imu_need_init_)
+/work/src/point_lio/src/li_initialization.cpp-324-        {
+/work/src/point_lio/src/li_initialization.cpp-325-            double imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/work/src/point_lio/src/li_initialization.cpp:326:            imu_next = *(imu_deque.front());
+/work/src/point_lio/src/li_initialization.cpp-327-            meas.imu.shrink_to_fit();
+/work/src/point_lio/src/li_initialization.cpp-328-            while (imu_time < lidar_end_time)
+/work/src/point_lio/src/li_initialization.cpp-329-            {
+/work/src/point_lio/src/li_initialization.cpp-330-                meas.imu.emplace_back(imu_deque.front());
+/work/src/point_lio/src/li_initialization.cpp:331:                imu_last = imu_next;
+/work/src/point_lio/src/li_initialization.cpp-332-                imu_deque.pop_front();
+/work/src/point_lio/src/li_initialization.cpp-333-                if(imu_deque.empty()) break;
+/work/src/point_lio/src/li_initialization.cpp-334-                imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/work/src/point_lio/src/li_initialization.cpp:335:                imu_next = *(imu_deque.front());
+/work/src/point_lio/src/li_initialization.cpp-336-            }
+/work/src/point_lio/src/li_initialization.cpp-337-        }
+/work/src/point_lio/src/li_initialization.cpp-338-        imu_pushed = true;
+--
+/work/src/point_lio/src/li_initialization.cpp-345-            double imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/work/src/point_lio/src/li_initialization.cpp-346-            meas.imu.shrink_to_fit();
+/work/src/point_lio/src/li_initialization.cpp-347-
+/work/src/point_lio/src/li_initialization.cpp:348:            imu_next = *(imu_deque.front());
+/work/src/point_lio/src/li_initialization.cpp-349-            while (imu_time < meas.lidar_beg_time + lidar_time_inte)
+/work/src/point_lio/src/li_initialization.cpp-350-            {
+/work/src/point_lio/src/li_initialization.cpp-351-                meas.imu.emplace_back(imu_deque.front());
+/work/src/point_lio/src/li_initialization.cpp:352:                imu_last = imu_next;
+/work/src/point_lio/src/li_initialization.cpp-353-                imu_deque.pop_front();
+/work/src/point_lio/src/li_initialization.cpp-354-                if(imu_deque.empty()) break;
+/work/src/point_lio/src/li_initialization.cpp-355-                imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/work/src/point_lio/src/li_initialization.cpp:356:                imu_next = *(imu_deque.front());
+/work/src/point_lio/src/li_initialization.cpp-357-            }
+/work/src/point_lio/src/li_initialization.cpp-358-        }
+/work/src/point_lio/src/li_initialization.cpp-359-        imu_pushed = true;
