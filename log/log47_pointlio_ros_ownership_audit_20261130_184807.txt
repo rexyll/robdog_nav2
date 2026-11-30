@@ -1,0 +1,179 @@
+===== 1. GLOBAL ROS OBJECTS =====
+      if (g_csv_stop.load(std::memory_order_acquire)) break;
+      struct timespec ts{1, 0};  // 1 s — reduces IO wakeups; ring holds 1024 rows
+      nanosleep(&ts, nullptr);
+      continue;
+    }
+    // Drain up to CSV_BATCH rows into line_buf, then fputs once each.
+    int n = 0;
+    while (n < CSV_BATCH) {
+      t = g_csv_ring.tail.load(std::memory_order_acquire);
+      h = g_csv_ring.head.load(std::memory_order_acquire);
+      if (t == h) break;
+      const CsvRow & r = g_csv_ring.buf[t & (CSV_RING_SIZE - 1)];
+      n += snprintf(
+             line_buf[n], sizeof(line_buf[n]),
+             "%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%d,%d,%d,%0.9f,%0."
+             "9f\n",
+             r.timestamp, r.recv_wall, r.recv_mono, r.t0, r.t1, r.t3, r.t5, r.end_wall,
+             r.propag_time, r.kf_solve_time, r.coord_xform_time, r.feats_down_size,
+             r.feats_undistort_size, r.raw_pts_size, r.queue_wait, r.s_plot11) > 0
+             ? 1
+             : 0;
+      g_csv_ring.tail.store(t + 1, std::memory_order_release);
+    }
+    for (int i = 0; i < n; ++i) fputs(line_buf[i], g_csv_fp);
+  }
+  fflush(g_csv_fp);
+  uint32_t total_drops = g_csv_drop_count.load(std::memory_order_relaxed);
+  if (total_drops > 0) {
+    fprintf(g_csv_fp, "# WARNING: %u row(s) dropped due to ring buffer overflow\n", total_drops);
+    fprintf(stderr, "[PROFILING] WARNING: total CSV rows dropped = %u\n", total_drops);
+    fflush(g_csv_fp);
+  }
+}
+
+static inline void csv_push(const CsvRow & row)
+{
+  uint32_t h = g_csv_ring.head.load(std::memory_order_relaxed);
+  uint32_t t = g_csv_ring.tail.load(std::memory_order_acquire);
+  if (h - t >= CSV_RING_SIZE) {
+    g_csv_drop_count.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  g_csv_ring.buf[h & (CSV_RING_SIZE - 1)] = row;
+  g_csv_ring.head.store(h + 1, std::memory_order_release);
+}
+#endif
+
+// Global node and publishers
+rclcpp::Node::SharedPtr g_node;
+rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes;
+rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes_body;
+rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
+rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
+
+static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+{
+  builtin_interfaces::msg::Time s;
+  s.sec = static_cast<int32_t>(t);
+  s.nanosec = static_cast<uint32_t>((t - s.sec) * 1e9);
+  return s;
+}
+
+void SigHandle(int sig)
+{
+  flg_exit = true;
+  printf("catch sig %d\n", sig);
+  sig_buffer.notify_all();
+}
+
+inline void dump_lio_state_to_log(FILE * fp)
+{
+  V3D rot_ang;
+  if (!use_imu_as_input) {
+    rot_ang = SO3ToEuler(kf_output.x_.rot);
+  } else {
+    rot_ang = SO3ToEuler(kf_input.x_.rot);
+  }
+
+  fprintf(fp, "%lf ", Measures.lidar_beg_time - first_lidar_time);
+  fprintf(fp, "%lf %lf %lf ", rot_ang(0), rot_ang(1), rot_ang(2));
+
+===== 2. GLOBAL ROS POINTER DECLARATIONS =====
+/work/src/point_lio/src/parameters.cpp:46:void readParameters(rclcpp::Node::SharedPtr node)
+/work/src/point_lio/src/parameters.h:72:void readParameters(rclcpp::Node::SharedPtr node);
+/work/src/point_lio/src/laserMapping.cpp:178:rclcpp::Node::SharedPtr g_node;
+/work/src/point_lio/src/laserMapping.cpp:179:rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes;
+/work/src/point_lio/src/laserMapping.cpp:180:rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes_body;
+/work/src/point_lio/src/laserMapping.cpp:181:rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
+/work/src/point_lio/src/laserMapping.cpp:182:rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+/work/src/point_lio/src/laserMapping.cpp:183:rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
+/work/src/point_lio/src/laserMapping.cpp:407:  static std::unique_ptr<tf2_ros::TransformBroadcaster> br;
+/work/src/point_lio/src/laserMapping.cpp:526:    rclcpp::SubscriptionBase::SharedPtr sub_pcl;
+
+===== 3. NODE / EXECUTOR INITIALIZATION =====
+  jjj++;
+  {
+    path.poses.emplace_back(msg_body_pose);
+    pubPath->publish(path);
+  }
+}
+
+int main(int argc, char ** argv)
+{
+  try {
+    rclcpp::init(argc, argv);
+    g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
+    auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+    executor->add_node(g_node);
+
+    readParameters(g_node);
+    cout << "lidar_type: " << lidar_type << endl;
+    ivox_ = std::make_shared<IVoxType>(ivox_options_);
+
+    path.header.stamp = stamp_from_sec(lidar_end_time);
+    path.header.frame_id = "camera_init";
+
+    /*** variables definition for counting ***/
+    int frame_num = 0;
+    double aver_time_consu = 0, aver_time_icp = 0, aver_time_match = 0, aver_time_incre = 0,
+           aver_time_solve = 0, aver_time_propag = 0;
+
+    memset(point_selected_surf, true, sizeof(point_selected_surf));
+    downSizeFilterSurf.setLeafSize(
+      filter_size_surf_min, filter_size_surf_min, filter_size_surf_min);
+    downSizeFilterMap.setLeafSize(filter_size_map_min, filter_size_map_min, filter_size_map_min);
+
+===== 4. ALL ROS ENTITY CREATION SITES =====
+/work/src/point_lio/src/laserMapping.cpp:407:  static std::unique_ptr<tf2_ros::TransformBroadcaster> br;
+/work/src/point_lio/src/laserMapping.cpp:408:  if (!br) br = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
+/work/src/point_lio/src/laserMapping.cpp:438:    executor->add_node(g_node);
+/work/src/point_lio/src/laserMapping.cpp:528:      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+/work/src/point_lio/src/laserMapping.cpp:531:      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+/work/src/point_lio/src/laserMapping.cpp:535:      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+/work/src/point_lio/src/laserMapping.cpp:538:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+/work/src/point_lio/src/laserMapping.cpp:540:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+/work/src/point_lio/src/laserMapping.cpp:541:    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+/work/src/point_lio/src/laserMapping.cpp:543:      g_node->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
+/work/src/point_lio/src/laserMapping.cpp:544:    pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+/work/src/point_lio/src/laserMapping.cpp:551:      executor->spin_some();
+
+===== 5. MAIN EXIT PATH =====
+                       << " " << feats_undistort->points.size() << endl;
+            }
+          }
+          dump_lio_state_to_log(fp);
+        }
+      }
+      loop_rate.sleep();
+    }
+    //--------------------------save map-----------------------------------
+    if (pcl_wait_save->size() > 0 && pcd_save_en) {
+      string file_name = string("scans.pcd");
+      string all_points_dir(string(string(ROOT_DIR) + "PCD/") + file_name);
+      pcl::PCDWriter pcd_writer;
+      pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
+    }
+    fout_out.close();
+    fout_imu_pbp.close();
+#ifdef ENABLE_PROFILING
+    if (g_csv_fp) {
+      g_csv_stop.store(true, std::memory_order_release);
+      if (g_csv_thread.joinable()) g_csv_thread.join();
+      fclose(g_csv_fp);
+      g_csv_fp = nullptr;
+    }
+#endif
+    rclcpp::shutdown();
+  } catch (const std::exception & e) {
+    RCLCPP_FATAL(
+      rclcpp::get_logger("pointlio_mapping"), "Unhandled exception in main: %s", e.what());
+    return 1;
+  }
+  return 0;
+}
+
+===== 6. SHUTDOWN / CONTEXT OWNERSHIP REFERENCES =====
+/work/src/point_lio/src/laserMapping.cpp:1195:    rclcpp::shutdown();
