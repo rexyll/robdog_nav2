@@ -1,0 +1,342 @@
+===== 1. GLOBAL ROS RESOURCE DECLARATIONS =====
+             r.feats_undistort_size, r.raw_pts_size, r.queue_wait, r.s_plot11) > 0
+             ? 1
+             : 0;
+      g_csv_ring.tail.store(t + 1, std::memory_order_release);
+    }
+    for (int i = 0; i < n; ++i) fputs(line_buf[i], g_csv_fp);
+  }
+  fflush(g_csv_fp);
+  uint32_t total_drops = g_csv_drop_count.load(std::memory_order_relaxed);
+  if (total_drops > 0) {
+    fprintf(g_csv_fp, "# WARNING: %u row(s) dropped due to ring buffer overflow\n", total_drops);
+    fprintf(stderr, "[PROFILING] WARNING: total CSV rows dropped = %u\n", total_drops);
+    fflush(g_csv_fp);
+  }
+}
+
+static inline void csv_push(const CsvRow & row)
+{
+  uint32_t h = g_csv_ring.head.load(std::memory_order_relaxed);
+  uint32_t t = g_csv_ring.tail.load(std::memory_order_acquire);
+  if (h - t >= CSV_RING_SIZE) {
+    g_csv_drop_count.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  g_csv_ring.buf[h & (CSV_RING_SIZE - 1)] = row;
+  g_csv_ring.head.store(h + 1, std::memory_order_release);
+}
+#endif
+
+// Global node and publishers
+rclcpp::Node::SharedPtr g_node;
+rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes;
+rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes_body;
+rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
+rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
+std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
+
+static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+{
+  builtin_interfaces::msg::Time s;
+  s.sec = static_cast<int32_t>(t);
+  s.nanosec = static_cast<uint32_t>((t - s.sec) * 1e9);
+  return s;
+}
+
+void SigHandle(int) noexcept
+{
+  flg_exit = 1;
+}
+
+inline void dump_lio_state_to_log(FILE * fp)
+{
+  V3D rot_ang;
+  if (!use_imu_as_input) {
+    rot_ang = SO3ToEuler(kf_output.x_.rot);
+  } else {
+    rot_ang = SO3ToEuler(kf_input.x_.rot);
+  }
+
+  fprintf(fp, "%lf ", Measures.lidar_beg_time - first_lidar_time);
+  fprintf(fp, "%lf %lf %lf ", rot_ang(0), rot_ang(1), rot_ang(2));
+  if (use_imu_as_input) {
+    fprintf(fp, "%lf %lf %lf ", kf_input.x_.pos(0), kf_input.x_.pos(1), kf_input.x_.pos(2));
+    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+    fprintf(fp, "%lf %lf %lf ", kf_input.x_.vel(0), kf_input.x_.vel(1), kf_input.x_.vel(2));
+
+===== 2. MAIN INITIALIZATION AND RESOURCE OWNERSHIP =====
+    path.poses.erase(path.poses.begin());
+  }
+
+  pubPath->publish(path);
+}
+
+int main(int argc, char ** argv)
+{
+  try {
+    rclcpp::init(argc, argv);
+    // Override rclcpp's default signal shutdown: let main own teardown.
+    std::signal(SIGINT, SigHandle);
+    std::signal(SIGTERM, SigHandle);
+    g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
+    auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+    executor->add_node(g_node);
+
+    readParameters(g_node);
+    cout << "lidar_type: " << lidar_type << endl;
+    ivox_ = std::make_shared<IVoxType>(ivox_options_);
+
+    path.header.stamp = stamp_from_sec(lidar_end_time);
+    path.header.frame_id = "camera_init";
+
+    /*** variables definition for counting ***/
+    int frame_num = 0;
+    double aver_time_consu = 0, aver_time_icp = 0, aver_time_match = 0, aver_time_incre = 0,
+           aver_time_solve = 0, aver_time_propag = 0;
+
+    memset(point_selected_surf, true, sizeof(point_selected_surf));
+    downSizeFilterSurf.setLeafSize(
+      filter_size_surf_min, filter_size_surf_min, filter_size_surf_min);
+    downSizeFilterMap.setLeafSize(filter_size_map_min, filter_size_map_min, filter_size_map_min);
+
+    Lidar_T_wrt_IMU << VEC_FROM_ARRAY(extrinT);
+    Lidar_R_wrt_IMU << MAT_FROM_ARRAY(extrinR);
+
+    if (extrinsic_est_en) {
+      if (!use_imu_as_input) {
+        kf_output.x_.offset_R_L_I = Lidar_R_wrt_IMU;
+        kf_output.x_.offset_T_L_I = Lidar_T_wrt_IMU;
+      } else {
+        kf_input.x_.offset_R_L_I = Lidar_R_wrt_IMU;
+        kf_input.x_.offset_T_L_I = Lidar_T_wrt_IMU;
+      }
+    }
+
+    p_imu->lidar_type = p_pre->lidar_type = lidar_type;
+    p_imu->imu_en = imu_en;
+
+    kf_input.init_dyn_share_modified_2h(get_f_input, df_dx_input, h_model_input);
+    kf_output.init_dyn_share_modified_3h(
+      get_f_output, df_dx_output, h_model_output, h_model_IMU_output);
+    Eigen::Matrix<double, 24, 24> P_init;
+    reset_cov(P_init);
+    kf_input.change_P(P_init);
+    Eigen::Matrix<double, 30, 30> P_init_output;
+    reset_cov_output(P_init_output);
+    kf_output.change_P(P_init_output);
+    Eigen::Matrix<double, 24, 24> Q_input = process_noise_cov_input();
+    Eigen::Matrix<double, 30, 30> Q_output = process_noise_cov_output();
+    /*** debug record ***/
+    FILE * fp;
+    {
+      string log_dir = root_dir + "/Log";
+      if (mkdir(log_dir.c_str(), 0755) != 0 && errno != EEXIST) {
+        std::cerr << "Failed to create log directory " << log_dir << ": " << strerror(errno)
+                  << std::endl;
+      }
+    }
+    string pos_log_dir = root_dir + "/Log/pos_log.txt";
+    fp = fopen(pos_log_dir.c_str(), "w");
+    open_file();
+
+#ifdef ENABLE_PROFILING
+    {
+      string log_dir = root_dir + "/Log";
+      if (mkdir(log_dir.c_str(), 0755) != 0 && errno != EEXIST) {
+        std::cerr << "Failed to create log directory " << log_dir << ": " << strerror(errno)
+                  << std::endl;
+      }
+      string csv_dir = log_dir + "/point_lio_profiling.csv";
+      g_csv_fp = fopen(csv_dir.c_str(), "w");
+      if (g_csv_fp) {
+        fprintf(
+          g_csv_fp,
+          "timestamp,recv_wall,recv_mono,t0,t1,t3,t5,end_wall,propag_time,kf_solve_time,coord_"
+          "xform_time,feats_down_size,feats_undistort_size,raw_pts_size,queue_wait,s_plot11\n");
+        fflush(g_csv_fp);
+        g_csv_stop.store(false);
+        g_csv_thread = std::thread(csv_writer_thread);
+        // Pin CSV writer outside the algorithm cpuset so it doesn't compete with P-cores.
+        if (!pin_csv_thread(g_csv_thread.native_handle()))
+          fprintf(
+            stderr, "[PROFILING] WARNING: could not pin CSV thread (PROFILING_CSV_CPU=%d)\n",
+            PROFILING_CSV_CPU);
+      } else {
+        fprintf(stderr, "[PROFILING] failed to open %s: %s\n", csv_dir.c_str(), strerror(errno));
+      }
+    }
+#endif
+
+    /*** ROS subscribe initialization ***/
+    rclcpp::SubscriptionBase::SharedPtr sub_pcl;
+    if (p_pre->lidar_type == AVIA) {
+      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+        lid_topic, rclcpp::QoS(200000), livox_pcl_cbk);
+    } else {
+      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+        lid_topic, rclcpp::QoS(200000), standard_pcl_cbk);
+    }
+    auto sub_imu =
+      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+
+    pubLaserCloudFullRes =
+      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+    pubLaserCloudFullRes_body =
+      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+    pubOdomAftMapped =
+      g_node->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
+    pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+
+    //------------------------------------------------------------------------------------------------------
+    rclcpp::Rate loop_rate(500);
+    while (rclcpp::ok()) {
+      if (flg_exit) break;
+      executor->spin_some();
+      if (sync_packages(Measures)) {
+        if (flg_reset) {
+          printf("reset when rosbag play back\n");
+          p_imu->Reset();
+          feats_undistort.reset(new PointCloudXYZI());
+          if (use_imu_as_input) {
+            state_in = state_input();
+            kf_input.change_P(P_init);
+
+===== 3. THREAD AND BACKGROUND WORKER LIFECYCLE =====
+21:#ifdef ENABLE_PROFILING
+58:#ifdef ENABLE_PROFILING
+84:std::thread g_csv_thread;
+85:std::atomic<bool> g_csv_stop{false};
+132:      if (g_csv_stop.load(std::memory_order_acquire)) break;
+509:#ifdef ENABLE_PROFILING
+524:        g_csv_stop.store(false);
+525:        g_csv_thread = std::thread(csv_writer_thread);
+527:        if (!pin_csv_thread(g_csv_thread.native_handle()))
+620:#ifdef ENABLE_PROFILING
+774:#ifdef ENABLE_PROFILING
+778:#ifdef ENABLE_PROFILING
+783:#ifdef ENABLE_PROFILING
+800:#ifdef ENABLE_PROFILING
+811:#ifdef ENABLE_PROFILING
+815:#ifdef ENABLE_PROFILING
+828:#ifdef ENABLE_PROFILING
+850:#ifdef ENABLE_PROFILING
+979:#ifdef ENABLE_PROFILING
+990:#ifdef ENABLE_PROFILING
+993:#ifdef ENABLE_PROFILING
+1008:#ifdef ENABLE_PROFILING
+1029:#ifdef ENABLE_PROFILING
+1103:#ifdef ENABLE_PROFILING
+1109:#ifdef ENABLE_PROFILING
+1198:#ifdef ENABLE_PROFILING
+1200:      g_csv_stop.store(true, std::memory_order_release);
+1201:      if (g_csv_thread.joinable()) g_csv_thread.join();
+
+===== 4. ALL ROS RESOURCE REFERENCES =====
+180:rclcpp::Node::SharedPtr g_node;
+181:rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes;
+182:rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes_body;
+183:rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
+184:rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+185:rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
+186:std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
+300:  pubLaserCloudMap->publish(laserCloudmsg);
+324:    pubLaserCloudFullRes->publish(laserCloudmsg);
+368:  pubLaserCloudFullRes_body->publish(laserCloudmsg);
+406:  pubOdomAftMapped->publish(odomAftMapped);
+408:  if (!g_tf_broadcaster) {
+409:    g_tf_broadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
+418:  g_tf_broadcaster->sendTransform(t);
+438:  pubPath->publish(path);
+448:    g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
+449:    auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+450:    executor->add_node(g_node);
+452:    readParameters(g_node);
+538:    rclcpp::SubscriptionBase::SharedPtr sub_pcl;
+540:      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+543:      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+546:    auto sub_imu =
+547:      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+549:    pubLaserCloudFullRes =
+550:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+551:    pubLaserCloudFullRes_body =
+552:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+553:    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+554:    pubOdomAftMapped =
+555:      g_node->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
+556:    pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+562:      executor->spin_some();
+1207:    // executor callback is active. Destroy ROS entities while the
+1209:    executor->cancel();
+1210:    executor->remove_node(g_node);
+1212:    sub_imu.reset();
+1213:    sub_pcl.reset();
+1215:    g_tf_broadcaster.reset();
+1216:    pubPath.reset();
+1217:    pubOdomAftMapped.reset();
+1218:    pubLaserCloudMap.reset();
+1219:    pubLaserCloudFullRes_body.reset();
+1220:    pubLaserCloudFullRes.reset();
+1222:    executor.reset();
+1223:    g_node.reset();
+
+===== 5. MAIN EXCEPTION AND CLEANUP TAIL =====
+                       << kf_input.x_.ba.transpose() << " " << kf_input.x_.gravity.transpose()
+                       << " " << feats_undistort->points.size() << endl;
+            }
+          }
+          dump_lio_state_to_log(fp);
+        }
+      }
+      loop_rate.sleep();
+    }
+    //--------------------------save map-----------------------------------
+    if (pcl_wait_save->size() > 0 && pcd_save_en) {
+      string file_name = string("scans.pcd");
+      string all_points_dir(string(string(ROOT_DIR) + "PCD/") + file_name);
+      pcl::PCDWriter pcd_writer;
+      pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
+    }
+    fout_out.close();
+    fout_imu_pbp.close();
+#ifdef ENABLE_PROFILING
+    if (g_csv_fp) {
+      g_csv_stop.store(true, std::memory_order_release);
+      if (g_csv_thread.joinable()) g_csv_thread.join();
+      fclose(g_csv_fp);
+      g_csv_fp = nullptr;
+    }
+#endif
+    // spin_some() runs on this main thread; after the loop exits, no
+    // executor callback is active. Destroy ROS entities while the
+    // ROS context and Fast DDS participant are still valid.
+    executor->cancel();
+    executor->remove_node(g_node);
+
+    sub_imu.reset();
+    sub_pcl.reset();
+
+    g_tf_broadcaster.reset();
+    pubPath.reset();
+    pubOdomAftMapped.reset();
+    pubLaserCloudMap.reset();
+    pubLaserCloudFullRes_body.reset();
+    pubLaserCloudFullRes.reset();
+
+    executor.reset();
+    g_node.reset();
+
+    rclcpp::shutdown();
+  } catch (const std::exception & e) {
+    RCLCPP_FATAL(
+      rclcpp::get_logger("pointlio_mapping"), "Unhandled exception in main: %s", e.what());
+    return 1;
+  }
+  return 0;
+}
+
+===== 6. CURRENT PATCH STATUS =====
+ M src/laserMapping.cpp
+?? src/laserMapping.cpp.pre_path_fix_20261130_120803
