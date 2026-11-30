@@ -1,0 +1,399 @@
+===== 1. GLOBAL RESOURCE DECLARATIONS =====
+    55	nav_msgs::msg::Odometry odomAftMapped;
+    56	geometry_msgs::msg::PoseStamped msg_body_pose;
+    57	
+    58	#ifdef ENABLE_PROFILING
+    59	double recv_wall = 0.0;  // CLOCK_REALTIME — only for S0 = recv_wall − timestamp
+    60	double recv_mono = 0.0;  // omp_get_wtime() (CLOCK_MONOTONIC) — anchor for TOTAL and T2
+    61	int raw_pts_size_last = 0;
+    62	
+    63	struct CsvRow
+    64	{
+    65	  double timestamp, recv_wall, recv_mono, t0, t1, t3, t5, end_wall;
+    66	  double propag_time, kf_solve_time, coord_xform_time;
+    67	  int feats_down_size;
+    68	  int feats_undistort_size;
+    69	  int raw_pts_size;
+    70	  double queue_wait, s_plot11;
+    71	};
+    72	
+    73	static constexpr int CSV_RING_SIZE = 1024;  // must be power-of-2
+    74	struct CsvRing
+    75	{
+    76	  CsvRow buf[CSV_RING_SIZE];
+    77	  // Each counter on its own cache line to prevent false sharing between
+    78	  // the producer (algo thread, P-core) and consumer (CSV thread, E-core).
+    79	  alignas(64) std::atomic<uint32_t> head{0};  // written by producer
+    80	  alignas(64) std::atomic<uint32_t> tail{0};  // written by consumer
+    81	} g_csv_ring;
+    82	
+    83	FILE * g_csv_fp = nullptr;
+    84	std::thread g_csv_thread;
+    85	std::atomic<bool> g_csv_stop{false};
+    86	std::atomic<uint32_t> g_csv_drop_count{0};
+    87	
+    88	static bool pin_csv_thread(pthread_t tid)
+    89	{
+    90	#if !defined(PROFILING_CSV_CPU)
+    91	  return false;
+    92	#else
+    93	  int target = PROFILING_CSV_CPU;
+    94	  if (target >= 0) {
+    95	    cpu_set_t s;
+    96	    CPU_ZERO(&s);
+    97	    CPU_SET(target, &s);
+    98	    return pthread_setaffinity_np(tid, sizeof(s), &s) == 0;
+    99	  }
+   100	  cpu_set_t proc_set;
+   101	  if (pthread_getaffinity_np(pthread_self(), sizeof(proc_set), &proc_set) != 0) return false;
+   102	  int ncpus = (int)sysconf(_SC_NPROCESSORS_ONLN);
+   103	  for (int c = 0; c < ncpus; ++c) {
+   104	    if (!CPU_ISSET(c, &proc_set)) {
+   105	      cpu_set_t s;
+   106	      CPU_ZERO(&s);
+   107	      CPU_SET(c, &s);
+   108	      return pthread_setaffinity_np(tid, sizeof(s), &s) == 0;
+   109	    }
+   110	  }
+   111	  return false;
+   112	#endif
+   113	}
+   114	
+   115	static constexpr int CSV_BATCH = 64;  // rows to drain per wakeup
+
+===== 2. LOG WRITER NULLABILITY / FILE USE =====
+   185	rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
+   186	std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
+   187	
+   188	static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+   189	{
+   190	  builtin_interfaces::msg::Time s;
+   191	  s.sec = static_cast<int32_t>(t);
+   192	  s.nanosec = static_cast<uint32_t>((t - s.sec) * 1e9);
+   193	  return s;
+   194	}
+   195	
+   196	void SigHandle(int) noexcept
+   197	{
+   198	  flg_exit = 1;
+   199	}
+   200	
+   201	inline void dump_lio_state_to_log(FILE * fp)
+   202	{
+   203	  V3D rot_ang;
+   204	  if (!use_imu_as_input) {
+   205	    rot_ang = SO3ToEuler(kf_output.x_.rot);
+   206	  } else {
+   207	    rot_ang = SO3ToEuler(kf_input.x_.rot);
+   208	  }
+   209	
+   210	  fprintf(fp, "%lf ", Measures.lidar_beg_time - first_lidar_time);
+   211	  fprintf(fp, "%lf %lf %lf ", rot_ang(0), rot_ang(1), rot_ang(2));
+   212	  if (use_imu_as_input) {
+   213	    fprintf(fp, "%lf %lf %lf ", kf_input.x_.pos(0), kf_input.x_.pos(1), kf_input.x_.pos(2));
+   214	    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+   215	    fprintf(fp, "%lf %lf %lf ", kf_input.x_.vel(0), kf_input.x_.vel(1), kf_input.x_.vel(2));
+   216	    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+   217	    fprintf(fp, "%lf %lf %lf ", kf_input.x_.bg(0), kf_input.x_.bg(1), kf_input.x_.bg(2));
+   218	    fprintf(fp, "%lf %lf %lf ", kf_input.x_.ba(0), kf_input.x_.ba(1), kf_input.x_.ba(2));
+   219	    fprintf(
+   220	      fp, "%lf %lf %lf ", kf_input.x_.gravity(0), kf_input.x_.gravity(1), kf_input.x_.gravity(2));
+   221	  } else {
+   222	    fprintf(fp, "%lf %lf %lf ", kf_output.x_.pos(0), kf_output.x_.pos(1), kf_output.x_.pos(2));
+   223	    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+   224	    fprintf(fp, "%lf %lf %lf ", kf_output.x_.vel(0), kf_output.x_.vel(1), kf_output.x_.vel(2));
+   225	    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+
+===== 3. MAIN INITIALIZATION AND RESOURCE SCOPES =====
+   430	
+   431	  // Bound visualization history to avoid unbounded memory and message growth.
+   432	  constexpr size_t max_path_poses = 2000;
+   433	  path.poses.emplace_back(msg_body_pose);
+   434	  while (path.poses.size() > max_path_poses) {
+   435	    path.poses.erase(path.poses.begin());
+   436	  }
+   437	
+   438	  pubPath->publish(path);
+   439	}
+   440	
+   441	int main(int argc, char ** argv)
+   442	{
+   443	  try {
+   444	    rclcpp::init(argc, argv);
+   445	    // Override rclcpp's default signal shutdown: let main own teardown.
+   446	    std::signal(SIGINT, SigHandle);
+   447	    std::signal(SIGTERM, SigHandle);
+   448	    g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
+   449	    auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+   450	    executor->add_node(g_node);
+   451	
+   452	    readParameters(g_node);
+   453	    cout << "lidar_type: " << lidar_type << endl;
+   454	    ivox_ = std::make_shared<IVoxType>(ivox_options_);
+   455	
+   456	    path.header.stamp = stamp_from_sec(lidar_end_time);
+   457	    path.header.frame_id = "camera_init";
+   458	
+   459	    /*** variables definition for counting ***/
+   460	    int frame_num = 0;
+   461	    double aver_time_consu = 0, aver_time_icp = 0, aver_time_match = 0, aver_time_incre = 0,
+   462	           aver_time_solve = 0, aver_time_propag = 0;
+   463	
+   464	    memset(point_selected_surf, true, sizeof(point_selected_surf));
+   465	    downSizeFilterSurf.setLeafSize(
+   466	      filter_size_surf_min, filter_size_surf_min, filter_size_surf_min);
+   467	    downSizeFilterMap.setLeafSize(filter_size_map_min, filter_size_map_min, filter_size_map_min);
+   468	
+   469	    Lidar_T_wrt_IMU << VEC_FROM_ARRAY(extrinT);
+   470	    Lidar_R_wrt_IMU << MAT_FROM_ARRAY(extrinR);
+   471	
+   472	    if (extrinsic_est_en) {
+   473	      if (!use_imu_as_input) {
+   474	        kf_output.x_.offset_R_L_I = Lidar_R_wrt_IMU;
+   475	        kf_output.x_.offset_T_L_I = Lidar_T_wrt_IMU;
+   476	      } else {
+   477	        kf_input.x_.offset_R_L_I = Lidar_R_wrt_IMU;
+   478	        kf_input.x_.offset_T_L_I = Lidar_T_wrt_IMU;
+   479	      }
+   480	    }
+   481	
+   482	    p_imu->lidar_type = p_pre->lidar_type = lidar_type;
+   483	    p_imu->imu_en = imu_en;
+   484	
+   485	    kf_input.init_dyn_share_modified_2h(get_f_input, df_dx_input, h_model_input);
+   486	    kf_output.init_dyn_share_modified_3h(
+   487	      get_f_output, df_dx_output, h_model_output, h_model_IMU_output);
+   488	    Eigen::Matrix<double, 24, 24> P_init;
+   489	    reset_cov(P_init);
+   490	    kf_input.change_P(P_init);
+   491	    Eigen::Matrix<double, 30, 30> P_init_output;
+   492	    reset_cov_output(P_init_output);
+   493	    kf_output.change_P(P_init_output);
+   494	    Eigen::Matrix<double, 24, 24> Q_input = process_noise_cov_input();
+   495	    Eigen::Matrix<double, 30, 30> Q_output = process_noise_cov_output();
+   496	    /*** debug record ***/
+   497	    FILE * fp;
+   498	    {
+   499	      string log_dir = root_dir + "/Log";
+   500	      if (mkdir(log_dir.c_str(), 0755) != 0 && errno != EEXIST) {
+   501	        std::cerr << "Failed to create log directory " << log_dir << ": " << strerror(errno)
+   502	                  << std::endl;
+   503	      }
+   504	    }
+   505	    string pos_log_dir = root_dir + "/Log/pos_log.txt";
+   506	    fp = fopen(pos_log_dir.c_str(), "w");
+   507	    open_file();
+   508	
+   509	#ifdef ENABLE_PROFILING
+   510	    {
+   511	      string log_dir = root_dir + "/Log";
+   512	      if (mkdir(log_dir.c_str(), 0755) != 0 && errno != EEXIST) {
+   513	        std::cerr << "Failed to create log directory " << log_dir << ": " << strerror(errno)
+   514	                  << std::endl;
+   515	      }
+   516	      string csv_dir = log_dir + "/point_lio_profiling.csv";
+   517	      g_csv_fp = fopen(csv_dir.c_str(), "w");
+   518	      if (g_csv_fp) {
+   519	        fprintf(
+   520	          g_csv_fp,
+   521	          "timestamp,recv_wall,recv_mono,t0,t1,t3,t5,end_wall,propag_time,kf_solve_time,coord_"
+   522	          "xform_time,feats_down_size,feats_undistort_size,raw_pts_size,queue_wait,s_plot11\n");
+   523	        fflush(g_csv_fp);
+   524	        g_csv_stop.store(false);
+   525	        g_csv_thread = std::thread(csv_writer_thread);
+   526	        // Pin CSV writer outside the algorithm cpuset so it doesn't compete with P-cores.
+   527	        if (!pin_csv_thread(g_csv_thread.native_handle()))
+   528	          fprintf(
+   529	            stderr, "[PROFILING] WARNING: could not pin CSV thread (PROFILING_CSV_CPU=%d)\n",
+   530	            PROFILING_CSV_CPU);
+   531	      } else {
+   532	        fprintf(stderr, "[PROFILING] failed to open %s: %s\n", csv_dir.c_str(), strerror(errno));
+   533	      }
+   534	    }
+   535	#endif
+   536	
+   537	    /*** ROS subscribe initialization ***/
+   538	    rclcpp::SubscriptionBase::SharedPtr sub_pcl;
+   539	    if (p_pre->lidar_type == AVIA) {
+   540	      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+   541	        lid_topic, rclcpp::QoS(200000), livox_pcl_cbk);
+   542	    } else {
+   543	      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+   544	        lid_topic, rclcpp::QoS(200000), standard_pcl_cbk);
+   545	    }
+   546	    auto sub_imu =
+   547	      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+   548	
+   549	    pubLaserCloudFullRes =
+   550	      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+   551	    pubLaserCloudFullRes_body =
+   552	      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+   553	    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+   554	    pubOdomAftMapped =
+   555	      g_node->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
+   556	    pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+   557	
+   558	    //------------------------------------------------------------------------------------------------------
+   559	    rclcpp::Rate loop_rate(500);
+   560	    while (rclcpp::ok()) {
+   561	      if (flg_exit) break;
+   562	      executor->spin_some();
+   563	      if (sync_packages(Measures)) {
+   564	        if (flg_reset) {
+   565	          printf("reset when rosbag play back\n");
+
+===== 4. MAIN LOOP AND FILE WRITES =====
+  1140	        if (scan_pub_en || pcd_save_en) publish_frame_world();
+  1141	        if (scan_pub_en && scan_body_pub_en) publish_frame_body();
+  1142	
+  1143	        /*** Debug variables Logging ***/
+  1144	        if (runtime_pos_log) {
+  1145	          frame_num++;
+  1146	          aver_time_consu = aver_time_consu * (frame_num - 1) / frame_num + (t5 - t0) / frame_num;
+  1147	          {
+  1148	            aver_time_icp = aver_time_icp * (frame_num - 1) / frame_num + update_time / frame_num;
+  1149	          }
+  1150	          aver_time_match =
+  1151	            aver_time_match * (frame_num - 1) / frame_num + (match_time) / frame_num;
+  1152	          aver_time_solve = aver_time_solve * (frame_num - 1) / frame_num + solve_time / frame_num;
+  1153	          aver_time_propag =
+  1154	            aver_time_propag * (frame_num - 1) / frame_num + propag_time / frame_num;
+  1155	          T1[time_log_counter] = Measures.lidar_beg_time;
+  1156	          s_plot[time_log_counter] = t5 - t0;
+  1157	          s_plot2[time_log_counter] = feats_undistort->points.size();
+  1158	          s_plot3[time_log_counter] = aver_time_consu;
+  1159	          time_log_counter++;
+  1160	          printf(
+  1161	            "[ mapping ]: time: IMU + Map + Input Downsample: %0.6f ave match: %0.6f ave solve: "
+  1162	            "%0.6f  ave ICP: %0.6f  map incre: %0.6f ave total: %0.6f icp: %0.6f propogate: %0.6f "
+  1163	            "\n",
+  1164	            t1 - t0, aver_time_match, aver_time_solve, t3 - t1, t5 - t3, aver_time_consu,
+  1165	            aver_time_icp, aver_time_propag);
+  1166	          if (!publish_odometry_without_downsample) {
+  1167	            if (!use_imu_as_input) {
+  1168	              euler_cur = SO3ToEuler(kf_output.x_.rot);
+  1169	              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+  1170	                       << euler_cur.transpose() << " " << kf_output.x_.pos.transpose() << " "
+  1171	                       << kf_output.x_.vel.transpose() << " " << kf_output.x_.omg.transpose() << " "
+  1172	                       << kf_output.x_.acc.transpose() << " " << kf_output.x_.gravity.transpose()
+  1173	                       << " " << kf_output.x_.bg.transpose() << " " << kf_output.x_.ba.transpose()
+  1174	                       << " " << feats_undistort->points.size() << endl;
+  1175	            } else {
+  1176	              euler_cur = SO3ToEuler(kf_input.x_.rot);
+  1177	              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+  1178	                       << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " "
+  1179	                       << kf_input.x_.vel.transpose() << " " << kf_input.x_.bg.transpose() << " "
+  1180	                       << kf_input.x_.ba.transpose() << " " << kf_input.x_.gravity.transpose()
+  1181	                       << " " << feats_undistort->points.size() << endl;
+  1182	            }
+  1183	          }
+  1184	          dump_lio_state_to_log(fp);
+  1185	        }
+  1186	      }
+  1187	      loop_rate.sleep();
+  1188	    }
+  1189	    //--------------------------save map-----------------------------------
+  1190	    if (pcl_wait_save->size() > 0 && pcd_save_en) {
+  1191	      string file_name = string("scans.pcd");
+  1192	      string all_points_dir(string(string(ROOT_DIR) + "PCD/") + file_name);
+  1193	      pcl::PCDWriter pcd_writer;
+  1194	      pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
+  1195	    }
+  1196	    fout_out.close();
+  1197	    fout_imu_pbp.close();
+  1198	#ifdef ENABLE_PROFILING
+  1199	    if (g_csv_fp) {
+  1200	      g_csv_stop.store(true, std::memory_order_release);
+  1201	      if (g_csv_thread.joinable()) g_csv_thread.join();
+  1202	      fclose(g_csv_fp);
+  1203	      g_csv_fp = nullptr;
+  1204	    }
+  1205	#endif
+  1206	    // spin_some() runs on this main thread; after the loop exits, no
+  1207	    // executor callback is active. Destroy ROS entities while the
+  1208	    // ROS context and Fast DDS participant are still valid.
+  1209	    executor->cancel();
+  1210	    executor->remove_node(g_node);
+  1211	
+  1212	    sub_imu.reset();
+  1213	    sub_pcl.reset();
+  1214	
+  1215	    g_tf_broadcaster.reset();
+  1216	    pubPath.reset();
+  1217	    pubOdomAftMapped.reset();
+  1218	    pubLaserCloudMap.reset();
+  1219	    pubLaserCloudFullRes_body.reset();
+  1220	    pubLaserCloudFullRes.reset();
+  1221	
+  1222	    executor.reset();
+  1223	    g_node.reset();
+  1224	
+  1225	    rclcpp::shutdown();
+  1226	  } catch (const std::exception & e) {
+  1227	    RCLCPP_FATAL(
+  1228	      rclcpp::get_logger("pointlio_mapping"), "Unhandled exception in main: %s", e.what());
+  1229	    return 1;
+  1230	  }
+  1231	  return 0;
+  1232	}
+
+===== 5. CSV WRITER STOP AND DRAIN SEMANTICS =====
+17:#include <cstring>
+32:string root_dir = ROOT_DIR;
+77:  // Each counter on its own cache line to prevent false sharing between
+81:} g_csv_ring;
+83:FILE * g_csv_fp = nullptr;
+84:std::thread g_csv_thread;
+85:std::atomic<bool> g_csv_stop{false};
+117:static void csv_writer_thread()
+122:    uint32_t t = g_csv_ring.tail.load(std::memory_order_acquire);
+123:    uint32_t h = g_csv_ring.head.load(std::memory_order_acquire);
+128:          stderr, "[PROFILING] WARNING: CSV ring buffer overflow, dropped %u row(s) so far\n",
+132:      if (g_csv_stop.load(std::memory_order_acquire)) break;
+133:      struct timespec ts{1, 0};  // 1 s — reduces IO wakeups; ring holds 1024 rows
+140:      t = g_csv_ring.tail.load(std::memory_order_acquire);
+141:      h = g_csv_ring.head.load(std::memory_order_acquire);
+143:      const CsvRow & r = g_csv_ring.buf[t & (CSV_RING_SIZE - 1)];
+153:      g_csv_ring.tail.store(t + 1, std::memory_order_release);
+155:    for (int i = 0; i < n; ++i) fputs(line_buf[i], g_csv_fp);
+157:  fflush(g_csv_fp);
+160:    fprintf(g_csv_fp, "# WARNING: %u row(s) dropped due to ring buffer overflow\n", total_drops);
+162:    fflush(g_csv_fp);
+166:static inline void csv_push(const CsvRow & row)
+168:  uint32_t h = g_csv_ring.head.load(std::memory_order_relaxed);
+169:  uint32_t t = g_csv_ring.tail.load(std::memory_order_acquire);
+174:  g_csv_ring.buf[h & (CSV_RING_SIZE - 1)] = row;
+175:  g_csv_ring.head.store(h + 1, std::memory_order_release);
+344:      string all_points_dir(
+345:        string(string(ROOT_DIR) + "PCD/scans_") + to_string(pcd_index) + string(".pcd"));
+499:      string log_dir = root_dir + "/Log";
+505:    string pos_log_dir = root_dir + "/Log/pos_log.txt";
+511:      string log_dir = root_dir + "/Log";
+516:      string csv_dir = log_dir + "/point_lio_profiling.csv";
+517:      g_csv_fp = fopen(csv_dir.c_str(), "w");
+518:      if (g_csv_fp) {
+520:          g_csv_fp,
+523:        fflush(g_csv_fp);
+524:        g_csv_stop.store(false);
+525:        g_csv_thread = std::thread(csv_writer_thread);
+527:        if (!pin_csv_thread(g_csv_thread.native_handle()))
+1128:          if (g_csv_fp) {
+1130:            csv_push(
+1191:      string file_name = string("scans.pcd");
+1192:      string all_points_dir(string(string(ROOT_DIR) + "PCD/") + file_name);
+1199:    if (g_csv_fp) {
+1200:      g_csv_stop.store(true, std::memory_order_release);
+1201:      if (g_csv_thread.joinable()) g_csv_thread.join();
+1202:      fclose(g_csv_fp);
+1203:      g_csv_fp = nullptr;
+
+===== 6. GLOBAL OUTPUT STREAM DECLARATIONS =====
+/work/point_lio_raii_poc_20261130/src/parameters.cpp:44:ofstream fout_out, fout_imu_pbp;
+/work/point_lio_raii_poc_20261130/src/parameters.cpp:248:void open_file()
+/work/point_lio_raii_poc_20261130/src/parameters.cpp:250:    fout_out.open(DEBUG_FILE_DIR("mat_out.txt"),ios::out);
+/work/point_lio_raii_poc_20261130/src/parameters.cpp:251:    fout_imu_pbp.open(DEBUG_FILE_DIR("imu_pbp.txt"),ios::out);
+/work/point_lio_raii_poc_20261130/src/parameters.cpp:252:    if (fout_out && fout_imu_pbp)
+/work/point_lio_raii_poc_20261130/src/parameters.h:71:extern ofstream fout_out, fout_imu_pbp;
+/work/point_lio_raii_poc_20261130/src/parameters.h:73:void open_file();
+
+===== 7. ISOLATED COPY STATUS =====
