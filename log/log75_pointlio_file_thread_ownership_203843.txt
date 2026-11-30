@@ -1,0 +1,406 @@
+===== 1. FILE AND STREAM GLOBAL DECLARATIONS =====
+#include <rclcpp/rclcpp.hpp>
+#include <csignal>
+#include <nav_msgs/msg/odometry.hpp>
+#include <nav_msgs/msg/path.hpp>
+#include <pcl_conversions/pcl_conversions.h>
+#include <pcl/point_cloud.h>
+#include <pcl/point_types.h>
+#include <pcl/filters/voxel_grid.h>
+#include <pcl/io/pcd_io.h>
+#include <tf2_ros/transform_broadcaster.h>
+#include <geometry_msgs/msg/transform_stamped.hpp>
+#include <builtin_interfaces/msg/time.hpp>
+#include "li_initialization.h"
+#include <malloc.h>
+#include <sys/stat.h>
+#include <cerrno>
+#include <cstring>
+#include <sched.h>
+#include <pthread.h>
+#include <unistd.h>
+#ifdef ENABLE_PROFILING
+#include <atomic>
+#include <thread>
+#endif
+
+using namespace std;
+
+#define PUBFRAME_PERIOD (20)
+
+const float MOV_THRESHOLD = 1.5f;
+
+string root_dir = ROOT_DIR;
+
+int time_log_counter = 0;
+
+bool init_map = false, flg_first_scan = true;
+
+// Time Log Variables
+double match_time = 0, solve_time = 0, propag_time = 0, update_time = 0;
+
+bool flg_reset = false;
+volatile std::sig_atomic_t flg_exit = 0;
+
+//surf feature in map
+PointCloudXYZI::Ptr feats_undistort(new PointCloudXYZI());
+PointCloudXYZI::Ptr feats_down_body_space(new PointCloudXYZI());
+PointCloudXYZI::Ptr init_feats_world(new PointCloudXYZI());
+std::deque<PointCloudXYZI::Ptr> depth_feats_world;
+pcl::VoxelGrid<PointType> downSizeFilterSurf;
+pcl::VoxelGrid<PointType> downSizeFilterMap;
+
+V3D euler_cur;
+
+nav_msgs::msg::Path path;
+nav_msgs::msg::Odometry odomAftMapped;
+geometry_msgs::msg::PoseStamped msg_body_pose;
+
+#ifdef ENABLE_PROFILING
+double recv_wall = 0.0;  // CLOCK_REALTIME — only for S0 = recv_wall − timestamp
+double recv_mono = 0.0;  // omp_get_wtime() (CLOCK_MONOTONIC) — anchor for TOTAL and T2
+int raw_pts_size_last = 0;
+
+struct CsvRow
+{
+  double timestamp, recv_wall, recv_mono, t0, t1, t3, t5, end_wall;
+  double propag_time, kf_solve_time, coord_xform_time;
+  int feats_down_size;
+  int feats_undistort_size;
+  int raw_pts_size;
+  double queue_wait, s_plot11;
+};
+
+static constexpr int CSV_RING_SIZE = 1024;  // must be power-of-2
+struct CsvRing
+{
+  CsvRow buf[CSV_RING_SIZE];
+  // Each counter on its own cache line to prevent false sharing between
+  // the producer (algo thread, P-core) and consumer (CSV thread, E-core).
+  alignas(64) std::atomic<uint32_t> head{0};  // written by producer
+  alignas(64) std::atomic<uint32_t> tail{0};  // written by consumer
+} g_csv_ring;
+
+FILE * g_csv_fp = nullptr;
+std::thread g_csv_thread;
+std::atomic<bool> g_csv_stop{false};
+std::atomic<uint32_t> g_csv_drop_count{0};
+
+static bool pin_csv_thread(pthread_t tid)
+{
+#if !defined(PROFILING_CSV_CPU)
+  return false;
+#else
+  int target = PROFILING_CSV_CPU;
+  if (target >= 0) {
+    cpu_set_t s;
+    CPU_ZERO(&s);
+    CPU_SET(target, &s);
+    return pthread_setaffinity_np(tid, sizeof(s), &s) == 0;
+  }
+  cpu_set_t proc_set;
+  if (pthread_getaffinity_np(pthread_self(), sizeof(proc_set), &proc_set) != 0) return false;
+  int ncpus = (int)sysconf(_SC_NPROCESSORS_ONLN);
+  for (int c = 0; c < ncpus; ++c) {
+    if (!CPU_ISSET(c, &proc_set)) {
+      cpu_set_t s;
+      CPU_ZERO(&s);
+      CPU_SET(c, &s);
+      return pthread_setaffinity_np(tid, sizeof(s), &s) == 0;
+    }
+  }
+  return false;
+#endif
+}
+
+static constexpr int CSV_BATCH = 64;  // rows to drain per wakeup
+
+static void csv_writer_thread()
+{
+  uint32_t last_seen_drops = 0;
+  char line_buf[CSV_BATCH][256];
+  while (true) {
+    uint32_t t = g_csv_ring.tail.load(std::memory_order_acquire);
+    uint32_t h = g_csv_ring.head.load(std::memory_order_acquire);
+    if (t == h) {
+      uint32_t drops = g_csv_drop_count.load(std::memory_order_relaxed);
+      if (drops != last_seen_drops) {
+        fprintf(
+          stderr, "[PROFILING] WARNING: CSV ring buffer overflow, dropped %u row(s) so far\n",
+          drops);
+        last_seen_drops = drops;
+      }
+      if (g_csv_stop.load(std::memory_order_acquire)) break;
+      struct timespec ts{1, 0};  // 1 s — reduces IO wakeups; ring holds 1024 rows
+      nanosleep(&ts, nullptr);
+      continue;
+    }
+    // Drain up to CSV_BATCH rows into line_buf, then fputs once each.
+    int n = 0;
+    while (n < CSV_BATCH) {
+      t = g_csv_ring.tail.load(std::memory_order_acquire);
+      h = g_csv_ring.head.load(std::memory_order_acquire);
+      if (t == h) break;
+      const CsvRow & r = g_csv_ring.buf[t & (CSV_RING_SIZE - 1)];
+      n += snprintf(
+             line_buf[n], sizeof(line_buf[n]),
+             "%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%d,%d,%d,%0.9f,%0."
+             "9f\n",
+             r.timestamp, r.recv_wall, r.recv_mono, r.t0, r.t1, r.t3, r.t5, r.end_wall,
+             r.propag_time, r.kf_solve_time, r.coord_xform_time, r.feats_down_size,
+             r.feats_undistort_size, r.raw_pts_size, r.queue_wait, r.s_plot11) > 0
+             ? 1
+             : 0;
+      g_csv_ring.tail.store(t + 1, std::memory_order_release);
+    }
+    for (int i = 0; i < n; ++i) fputs(line_buf[i], g_csv_fp);
+
+===== 2. FILE OPEN/CLOSE FUNCTIONS =====
+506:    fp = fopen(pos_log_dir.c_str(), "w");
+507:    open_file();
+517:      g_csv_fp = fopen(csv_dir.c_str(), "w");
+1196:    fout_out.close();
+1197:    fout_imu_pbp.close();
+1202:      fclose(g_csv_fp);
+
+===== 3. PROFILING WRITER THREAD =====
+  double timestamp, recv_wall, recv_mono, t0, t1, t3, t5, end_wall;
+  double propag_time, kf_solve_time, coord_xform_time;
+  int feats_down_size;
+  int feats_undistort_size;
+  int raw_pts_size;
+  double queue_wait, s_plot11;
+};
+
+static constexpr int CSV_RING_SIZE = 1024;  // must be power-of-2
+struct CsvRing
+{
+  CsvRow buf[CSV_RING_SIZE];
+  // Each counter on its own cache line to prevent false sharing between
+  // the producer (algo thread, P-core) and consumer (CSV thread, E-core).
+  alignas(64) std::atomic<uint32_t> head{0};  // written by producer
+  alignas(64) std::atomic<uint32_t> tail{0};  // written by consumer
+} g_csv_ring;
+
+FILE * g_csv_fp = nullptr;
+std::thread g_csv_thread;
+std::atomic<bool> g_csv_stop{false};
+std::atomic<uint32_t> g_csv_drop_count{0};
+
+static bool pin_csv_thread(pthread_t tid)
+{
+#if !defined(PROFILING_CSV_CPU)
+  return false;
+#else
+  int target = PROFILING_CSV_CPU;
+  if (target >= 0) {
+    cpu_set_t s;
+    CPU_ZERO(&s);
+    CPU_SET(target, &s);
+    return pthread_setaffinity_np(tid, sizeof(s), &s) == 0;
+  }
+  cpu_set_t proc_set;
+  if (pthread_getaffinity_np(pthread_self(), sizeof(proc_set), &proc_set) != 0) return false;
+  int ncpus = (int)sysconf(_SC_NPROCESSORS_ONLN);
+  for (int c = 0; c < ncpus; ++c) {
+    if (!CPU_ISSET(c, &proc_set)) {
+      cpu_set_t s;
+      CPU_ZERO(&s);
+      CPU_SET(c, &s);
+      return pthread_setaffinity_np(tid, sizeof(s), &s) == 0;
+    }
+  }
+  return false;
+#endif
+}
+
+static constexpr int CSV_BATCH = 64;  // rows to drain per wakeup
+
+static void csv_writer_thread()
+{
+  uint32_t last_seen_drops = 0;
+  char line_buf[CSV_BATCH][256];
+  while (true) {
+    uint32_t t = g_csv_ring.tail.load(std::memory_order_acquire);
+    uint32_t h = g_csv_ring.head.load(std::memory_order_acquire);
+    if (t == h) {
+      uint32_t drops = g_csv_drop_count.load(std::memory_order_relaxed);
+      if (drops != last_seen_drops) {
+        fprintf(
+          stderr, "[PROFILING] WARNING: CSV ring buffer overflow, dropped %u row(s) so far\n",
+          drops);
+        last_seen_drops = drops;
+      }
+      if (g_csv_stop.load(std::memory_order_acquire)) break;
+      struct timespec ts{1, 0};  // 1 s — reduces IO wakeups; ring holds 1024 rows
+      nanosleep(&ts, nullptr);
+      continue;
+    }
+    // Drain up to CSV_BATCH rows into line_buf, then fputs once each.
+    int n = 0;
+    while (n < CSV_BATCH) {
+      t = g_csv_ring.tail.load(std::memory_order_acquire);
+      h = g_csv_ring.head.load(std::memory_order_acquire);
+      if (t == h) break;
+      const CsvRow & r = g_csv_ring.buf[t & (CSV_RING_SIZE - 1)];
+      n += snprintf(
+             line_buf[n], sizeof(line_buf[n]),
+             "%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%d,%d,%d,%0.9f,%0."
+             "9f\n",
+             r.timestamp, r.recv_wall, r.recv_mono, r.t0, r.t1, r.t3, r.t5, r.end_wall,
+             r.propag_time, r.kf_solve_time, r.coord_xform_time, r.feats_down_size,
+             r.feats_undistort_size, r.raw_pts_size, r.queue_wait, r.s_plot11) > 0
+             ? 1
+             : 0;
+      g_csv_ring.tail.store(t + 1, std::memory_order_release);
+    }
+    for (int i = 0; i < n; ++i) fputs(line_buf[i], g_csv_fp);
+
+===== 4. PROFILING THREAD STOP AND FILE CLOSE =====
+        }
+      }
+      loop_rate.sleep();
+    }
+    //--------------------------save map-----------------------------------
+    if (pcl_wait_save->size() > 0 && pcd_save_en) {
+      string file_name = string("scans.pcd");
+      string all_points_dir(string(string(ROOT_DIR) + "PCD/") + file_name);
+      pcl::PCDWriter pcd_writer;
+      pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
+    }
+    fout_out.close();
+    fout_imu_pbp.close();
+#ifdef ENABLE_PROFILING
+    if (g_csv_fp) {
+      g_csv_stop.store(true, std::memory_order_release);
+      if (g_csv_thread.joinable()) g_csv_thread.join();
+      fclose(g_csv_fp);
+      g_csv_fp = nullptr;
+    }
+#endif
+    // spin_some() runs on this main thread; after the loop exits, no
+    // executor callback is active. Destroy ROS entities while the
+    // ROS context and Fast DDS participant are still valid.
+    executor->cancel();
+    executor->remove_node(g_node);
+
+    sub_imu.reset();
+    sub_pcl.reset();
+
+    g_tf_broadcaster.reset();
+    pubPath.reset();
+    pubOdomAftMapped.reset();
+    pubLaserCloudMap.reset();
+    pubLaserCloudFullRes_body.reset();
+    pubLaserCloudFullRes.reset();
+
+    executor.reset();
+    g_node.reset();
+
+    rclcpp::shutdown();
+  } catch (const std::exception & e) {
+    RCLCPP_FATAL(
+      rclcpp::get_logger("pointlio_mapping"), "Unhandled exception in main: %s", e.what());
+    return 1;
+  }
+  return 0;
+}
+
+===== 5. OUTPUT FILE DECLARATIONS AND USAGE =====
+83:FILE * g_csv_fp = nullptr;
+84:std::thread g_csv_thread;
+85:std::atomic<bool> g_csv_stop{false};
+132:      if (g_csv_stop.load(std::memory_order_acquire)) break;
+155:    for (int i = 0; i < n; ++i) fputs(line_buf[i], g_csv_fp);
+157:  fflush(g_csv_fp);
+160:    fprintf(g_csv_fp, "# WARNING: %u row(s) dropped due to ring buffer overflow\n", total_drops);
+162:    fflush(g_csv_fp);
+201:inline void dump_lio_state_to_log(FILE * fp)
+497:    FILE * fp;
+505:    string pos_log_dir = root_dir + "/Log/pos_log.txt";
+506:    fp = fopen(pos_log_dir.c_str(), "w");
+517:      g_csv_fp = fopen(csv_dir.c_str(), "w");
+518:      if (g_csv_fp) {
+520:          g_csv_fp,
+523:        fflush(g_csv_fp);
+524:        g_csv_stop.store(false);
+525:        g_csv_thread = std::thread(csv_writer_thread);
+527:        if (!pin_csv_thread(g_csv_thread.native_handle()))
+835:                  fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+1015:                  fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+1128:          if (g_csv_fp) {
+1169:              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+1177:              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+1196:    fout_out.close();
+1197:    fout_imu_pbp.close();
+1199:    if (g_csv_fp) {
+1200:      g_csv_stop.store(true, std::memory_order_release);
+1201:      if (g_csv_thread.joinable()) g_csv_thread.join();
+1202:      fclose(g_csv_fp);
+1203:      g_csv_fp = nullptr;
+
+===== 6. CALLBACK CAPTURE AND SHARED STATE =====
+76:  CsvRow buf[CSV_RING_SIZE];
+120:  char line_buf[CSV_BATCH][256];
+128:          stderr, "[PROFILING] WARNING: CSV ring buffer overflow, dropped %u row(s) so far\n",
+143:      const CsvRow & r = g_csv_ring.buf[t & (CSV_RING_SIZE - 1)];
+145:             line_buf[n], sizeof(line_buf[n]),
+155:    for (int i = 0; i < n; ++i) fputs(line_buf[i], g_csv_fp);
+161:    fprintf(stderr, "[PROFILING] WARNING: total CSV rows dropped = %u\n", total_drops);
+174:  g_csv_ring.buf[h & (CSV_RING_SIZE - 1)] = row;
+262:    PointType & point_world = feats_down_world->points[i];
+263:    if (!Nearest_Points[i].empty()) {
+264:      const PointVector & points_near = Nearest_Points[i];
+271:        Eigen::Vector3f dis_2_center = points_near[readd_i].getVector3fMap() - center;
+314:      laserCloudWorld->points[i].x = feats_down_world->points[i].x;
+315:      laserCloudWorld->points[i].y = feats_down_world->points[i].y;
+316:      laserCloudWorld->points[i].z = feats_down_world->points[i].z;
+317:      laserCloudWorld->points[i].intensity = feats_down_world->points[i].intensity;
+332:      laserCloudWorld->points[i].x = feats_down_world->points[i].x;
+333:      laserCloudWorld->points[i].y = feats_down_world->points[i].y;
+334:      laserCloudWorld->points[i].z = feats_down_world->points[i].z;
+335:      laserCloudWorld->points[i].intensity = feats_down_world->points[i].intensity;
+361:    pointBodyLidarToIMU(&feats_undistort->points[i], &laserCloudIMUBody->points[i]);
+379:    out.orientation.x = q.coeffs()[0];
+380:    out.orientation.y = q.coeffs()[1];
+381:    out.orientation.z = q.coeffs()[2];
+382:    out.orientation.w = q.coeffs()[3];
+388:    out.orientation.x = q.coeffs()[0];
+389:    out.orientation.y = q.coeffs()[1];
+390:    out.orientation.z = q.coeffs()[2];
+391:    out.orientation.w = q.coeffs()[3];
+529:            stderr, "[PROFILING] WARNING: could not pin CSV thread (PROFILING_CSV_CPU=%d)\n",
+532:        fprintf(stderr, "[PROFILING] failed to open %s: %s\n", csv_dir.c_str(), strerror(errno));
+615:            std::sqrt(gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2]);
+666:              pointBodyToWorld(&(feats_undistort->points[i]), &(feats_down_world->points[i]));
+670:            init_feats_world->points.emplace_back(feats_down_world->points[i]);
+698:            feats_down_body->points[i].x, feats_down_body->points[i].y,
+699:            feats_down_body->points[i].z);
+700:          pbody_list[i] = point_this;
+705:            crossmat_list[i] = point_crossmat;
+716:              PointType & point_body = feats_down_body->points[idx + time_seq[k]];
+821:                idx += time_seq[k];
+825:                idx = idx + time_seq[k];
+845:              for (int j = 0; j < time_seq[k]; j++) {
+846:                PointType & point_body_j = feats_down_body->points[idx + j + 1];
+847:                PointType & point_world_j = feats_down_world->points[idx + j + 1];
+854:              idx += time_seq[k];
+928:              PointType & point_body = feats_down_body->points[idx + time_seq[k]];
+1000:                idx += time_seq[k];
+1004:                idx = idx + time_seq[k];
+1024:              for (int j = 0; j < time_seq[k]; j++) {
+1025:                PointType & point_body_j = feats_down_body->points[idx + j + 1];
+1026:                PointType & point_world_j = feats_down_world->points[idx + j + 1];
+1033:              idx = idx + time_seq[k];
+1120:                "[PROFILING] lidar skip: +%d frame(s) (gap=%.3fs), total_skipped=%d\n", skipped,
+1129:            double queue_wait = t0 - (recv_mono + s_plot11[scan_count]);
+1133:               (int)feats_undistort->size(), raw_pts_size_last, queue_wait, s_plot11[scan_count]});
+1155:          T1[time_log_counter] = Measures.lidar_beg_time;
+1156:          s_plot[time_log_counter] = t5 - t0;
+1157:          s_plot2[time_log_counter] = feats_undistort->points.size();
+1158:          s_plot3[time_log_counter] = aver_time_consu;
+1161:            "[ mapping ]: time: IMU + Map + Input Downsample: %0.6f ave match: %0.6f ave solve: "
+
+===== 7. SOURCE DIFF SUMMARY =====
+ src/laserMapping.cpp | 58 +++++++++++++++++++++++++++++++++++++++-------------
+ 1 file changed, 44 insertions(+), 14 deletions(-)
