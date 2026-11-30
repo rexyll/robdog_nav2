@@ -1,0 +1,47 @@
+===== 1. INSTALLED PACKAGE =====
+/work/install/point_lio
+point_lio pointlio_mapping
+
+===== 2. LAUNCH FILE =====
+import os
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+from ament_index_python.packages import get_package_share_directory
+
+
+def generate_launch_description():
+    package_share = get_package_share_directory('point_lio')
+    default_config = os.path.join(package_share, 'config', 'avia_ros2.yaml')
+
+    config_arg = DeclareLaunchArgument(
+        'config', default_value=default_config, description='Path to config yaml'
+    )
+
+    return LaunchDescription([
+        config_arg,
+        Node(
+            package='point_lio',
+            executable='pointlio_mapping',
+            name='pointlio_mapping',
+            output='screen',
+            parameters=[LaunchConfiguration('config')],
+        ),
+    ])
+
+===== 3. LAUNCH ARGUMENTS =====
+Arguments (pass arguments as '<name>:=<value>'):
+
+    'config':
+        Path to config yaml
+        (default: '/work/install/point_lio/share/point_lio/config/avia_ros2.yaml')
+
+===== 4. INSTALLED MID360 CONFIG =====
+/work/install/point_lio/share/point_lio/config/mid360_ros2.yaml
+
+===== 5. POINT-LIO EXECUTABLE =====
+-rwxr-xr-x 1 root root 2.6M Nov 30 09:45 /work/install/point_lio/lib/point_lio/pointlio_mapping
+
+RUNTIME_SMOKE_PREREQUISITE=COMPLETE
+DOCKER_EXEC_EXIT=0
