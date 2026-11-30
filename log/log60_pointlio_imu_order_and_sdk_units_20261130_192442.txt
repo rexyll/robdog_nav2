@@ -1,0 +1,269 @@
+===== 1. MAIN LOOP: PROCESS TO GRAVITY ALIGNMENT =====
+          flg_reset = false;
+          init_map = false;
+
+          {
+            ivox_.reset(new IVoxType(ivox_options_));
+          }
+        }
+
+        if (flg_first_scan) {
+          first_lidar_time = Measures.lidar_beg_time;
+          flg_first_scan = false;
+          if (first_imu_time < 1) {
+            first_imu_time = rclcpp::Time(imu_next.header.stamp).seconds();
+            printf("first imu time: %f\n", first_imu_time);
+          }
+          time_current = 0.0;
+          if (imu_en) {
+            kf_input.x_.gravity << VEC_FROM_ARRAY(gravity);
+            kf_output.x_.gravity << VEC_FROM_ARRAY(gravity);
+
+            {
+              while (Measures.lidar_beg_time > rclcpp::Time(imu_next.header.stamp).seconds()) {
+                imu_deque.pop_front();
+                if (imu_deque.empty()) {
+                  break;
+                }
+                imu_last = imu_next;
+                imu_next = *(imu_deque.front());
+              }
+            }
+          } else {
+            kf_input.x_.gravity << VEC_FROM_ARRAY(gravity);
+            kf_output.x_.gravity << VEC_FROM_ARRAY(gravity);
+            kf_output.x_.acc << VEC_FROM_ARRAY(gravity);
+            kf_output.x_.acc *= -1;
+            p_imu->imu_need_init_ = false;
+          }
+          G_m_s2 =
+            std::sqrt(gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2]);
+        }
+
+        double t0, t1, t2, t3, t4, t5, match_start, solve_start;
+        match_time = 0;
+#ifdef ENABLE_PROFILING
+        solve_time = 0;
+        propag_time = 0;
+        update_time = 0;
+#endif
+        t0 = omp_get_wtime();
+
+        /*** downsample the feature points in a scan ***/
+        t1 = omp_get_wtime();
+        p_imu->Process(Measures, feats_undistort);
+        if (space_down_sample) {
+          downSizeFilterSurf.setInputCloud(feats_undistort);
+          downSizeFilterSurf.filter(*feats_down_body);
+          sort(feats_down_body->points.begin(), feats_down_body->points.end(), time_list);
+        } else {
+          feats_down_body = Measures.lidar;
+          sort(feats_down_body->points.begin(), feats_down_body->points.end(), time_list);
+        }
+        {
+          time_seq = time_compressing<int>(feats_down_body);
+          feats_down_size = feats_down_body->points.size();
+        }
+
+        if (!p_imu->after_imu_init_) {
+          if (!p_imu->imu_need_init_) {
+            V3D tmp_gravity;
+            if (imu_en) {
+              tmp_gravity = -p_imu->mean_acc / p_imu->mean_acc.norm() * G_m_s2;
+            } else {
+              tmp_gravity << VEC_FROM_ARRAY(gravity_init);
+              p_imu->after_imu_init_ = true;
+            }
+            M3D rot_init;
+            p_imu->Set_init(tmp_gravity, rot_init);
+            kf_input.x_.rot = rot_init;
+            kf_output.x_.rot = rot_init;
+            kf_output.x_.acc = -rot_init.transpose() * kf_output.x_.gravity;
+          } else {
+            continue;
+          }
+        }
+        /*** initialize the map ***/
+        if (!init_map) {
+          feats_down_world->resize(feats_undistort->size());
+          for (int i = 0; i < (int)feats_undistort->size(); i++) {
+            {
+              pointBodyToWorld(&(feats_undistort->points[i]), &(feats_down_world->points[i]));
+            }
+          }
+          for (size_t i = 0; i < feats_down_world->size(); i++) {
+            init_feats_world->points.emplace_back(feats_down_world->points[i]);
+          }
+          if ((int)init_feats_world->size() < init_map_size) {
+
+===== 2. ALL PROCESS CALL SITES =====
+/work/src/point_lio/src/laserMapping.cpp-617-#endif
+/work/src/point_lio/src/laserMapping.cpp-618-        t0 = omp_get_wtime();
+/work/src/point_lio/src/laserMapping.cpp-619-
+/work/src/point_lio/src/laserMapping.cpp-620-        /*** downsample the feature points in a scan ***/
+/work/src/point_lio/src/laserMapping.cpp-621-        t1 = omp_get_wtime();
+/work/src/point_lio/src/laserMapping.cpp:622:        p_imu->Process(Measures, feats_undistort);
+/work/src/point_lio/src/laserMapping.cpp-623-        if (space_down_sample) {
+/work/src/point_lio/src/laserMapping.cpp-624-          downSizeFilterSurf.setInputCloud(feats_undistort);
+/work/src/point_lio/src/laserMapping.cpp-625-          downSizeFilterSurf.filter(*feats_down_body);
+/work/src/point_lio/src/laserMapping.cpp-626-          sort(feats_down_body->points.begin(), feats_down_body->points.end(), time_list);
+/work/src/point_lio/src/laserMapping.cpp-627-        } else {
+--
+/work/src/point_lio/src/laserMapping.cpp-641-            } else {
+/work/src/point_lio/src/laserMapping.cpp-642-              tmp_gravity << VEC_FROM_ARRAY(gravity_init);
+/work/src/point_lio/src/laserMapping.cpp-643-              p_imu->after_imu_init_ = true;
+/work/src/point_lio/src/laserMapping.cpp-644-            }
+/work/src/point_lio/src/laserMapping.cpp-645-            M3D rot_init;
+/work/src/point_lio/src/laserMapping.cpp:646:            p_imu->Set_init(tmp_gravity, rot_init);
+/work/src/point_lio/src/laserMapping.cpp-647-            kf_input.x_.rot = rot_init;
+/work/src/point_lio/src/laserMapping.cpp-648-            kf_output.x_.rot = rot_init;
+/work/src/point_lio/src/laserMapping.cpp-649-            kf_output.x_.acc = -rot_init.transpose() * kf_output.x_.gravity;
+/work/src/point_lio/src/laserMapping.cpp-650-          } else {
+/work/src/point_lio/src/laserMapping.cpp-651-            continue;
+--
+/work/src/point_lio/src/IMU_Processing.cpp-35-  after_imu_init_   = false;
+/work/src/point_lio/src/IMU_Processing.cpp-36-  
+/work/src/point_lio/src/IMU_Processing.cpp-37-  time_last_scan = 0.0;
+/work/src/point_lio/src/IMU_Processing.cpp-38-}
+/work/src/point_lio/src/IMU_Processing.cpp-39-
+/work/src/point_lio/src/IMU_Processing.cpp:40:void ImuProcess::Set_init(Eigen::Vector3d &tmp_gravity, Eigen::Matrix3d &rot)
+/work/src/point_lio/src/IMU_Processing.cpp-41-{
+/work/src/point_lio/src/IMU_Processing.cpp-42-  M3D hat_grav;
+/work/src/point_lio/src/IMU_Processing.cpp-43-  hat_grav << 0.0, gravity_(2), -gravity_(1),
+/work/src/point_lio/src/IMU_Processing.cpp-44-              -gravity_(2), 0.0, gravity_(0),
+/work/src/point_lio/src/IMU_Processing.cpp-45-              gravity_(1), -gravity_(0), 0.0;
+
+===== 3. GRAVITY PARAMETER LOADING =====
+  node->declare_parameter<double>("mapping.imu_meas_omg_cov", 0.1);
+  node->get_parameter("mapping.imu_meas_omg_cov", imu_meas_omg_cov);
+
+  node->declare_parameter<double>("preprocess.blind", 1.0);
+  node->get_parameter("preprocess.blind", p_pre->blind);
+
+  node->declare_parameter<int>("preprocess.lidar_type", 1);
+  node->get_parameter("preprocess.lidar_type", lidar_type);
+
+  node->declare_parameter<int>("preprocess.scan_line", 16);
+  node->get_parameter("preprocess.scan_line", p_pre->N_SCANS);
+
+  node->declare_parameter<int>("preprocess.scan_rate", 10);
+  node->get_parameter("preprocess.scan_rate", p_pre->SCAN_RATE);
+
+  node->declare_parameter<int>("preprocess.timestamp_unit", 1);
+  node->get_parameter("preprocess.timestamp_unit", p_pre->time_unit);
+
+  node->declare_parameter<double>("mapping.match_s", 81.0);
+  node->get_parameter("mapping.match_s", match_s);
+
+  node->declare_parameter<std::vector<double>>("mapping.gravity", std::vector<double>());
+  node->get_parameter("mapping.gravity", gravity);
+
+  node->declare_parameter<std::vector<double>>("mapping.gravity_init", std::vector<double>());
+  node->get_parameter("mapping.gravity_init", gravity_init);
+
+  node->declare_parameter<std::vector<double>>("mapping.extrinsic_T", std::vector<double>());
+  node->get_parameter("mapping.extrinsic_T", extrinT);
+
+  node->declare_parameter<std::vector<double>>("mapping.extrinsic_R", std::vector<double>());
+  node->get_parameter("mapping.extrinsic_R", extrinR);
+
+  node->declare_parameter<bool>("odometry.publish_odometry_without_downsample", false);
+  node->get_parameter("odometry.publish_odometry_without_downsample", publish_odometry_without_downsample);
+
+  node->declare_parameter<bool>("publish.path_en", true);
+  node->get_parameter("publish.path_en", path_en);
+
+  node->declare_parameter<bool>("publish.scan_publish_en", true);
+  node->get_parameter("publish.scan_publish_en", scan_pub_en);
+
+  node->declare_parameter<bool>("publish.scan_bodyframe_pub_en", true);
+  node->get_parameter("publish.scan_bodyframe_pub_en", scan_body_pub_en);
+
+  node->declare_parameter<bool>("runtime_pos_log_enable", false);
+  node->get_parameter("runtime_pos_log_enable", runtime_pos_log);
+
+  node->declare_parameter<bool>("pcd_save.pcd_save_en", false);
+  node->get_parameter("pcd_save.pcd_save_en", pcd_save_en);
+
+  node->declare_parameter<int>("pcd_save.interval", -1);
+  node->get_parameter("pcd_save.interval", pcd_save_interval);
+
+  node->declare_parameter<double>("mapping.lidar_time_inte", 0.1);
+  node->get_parameter("mapping.lidar_time_inte", lidar_time_inte);
+
+  node->declare_parameter<float>("mapping.ivox_grid_resolution", 0.2f);
+  node->get_parameter("mapping.ivox_grid_resolution", ivox_options_.resolution_);
+
+  node->declare_parameter<int>("ivox_nearby_type", 18);
+  node->get_parameter("ivox_nearby_type", ivox_nearby_type);
+
+  if (ivox_nearby_type == 0) {
+    ivox_options_.nearby_type_ = IVoxType::NearbyType::CENTER;
+  } else if (ivox_nearby_type == 6) {
+    ivox_options_.nearby_type_ = IVoxType::NearbyType::NEARBY6;
+  } else if (ivox_nearby_type == 18) {
+    ivox_options_.nearby_type_ = IVoxType::NearbyType::NEARBY18;
+  } else if (ivox_nearby_type == 26) {
+    ivox_options_.nearby_type_ = IVoxType::NearbyType::NEARBY26;
+  } else {
+    ivox_options_.nearby_type_ = IVoxType::NearbyType::NEARBY18;
+  }
+    p_imu->gravity_ << VEC_FROM_ARRAY(gravity);
+}
+
+Eigen::Matrix<double, 3, 1> SO3ToEuler(const SO3 &rot) 
+{
+    double sy = sqrt(rot(0,0)*rot(0,0) + rot(1,0)*rot(1,0));
+    bool singular = sy < 1e-6;
+    double x, y, z;
+    if(!singular)
+    {
+        x = atan2(rot(2, 1), rot(2, 2));
+        y = atan2(-rot(2, 0), sy);   
+48-      plane_thr: 0.1
+49-      match_s: 81.0
+50-      fov_degree: 360.0
+51-      det_range: 100.0
+52-      ivox_grid_resolution: 2.0
+53:      gravity: [0.0, 0.0, -9.810]
+54-      gravity_init: [0.0, 0.0, -9.810]
+55-      extrinsic_T: [-0.011, -0.02329, 0.04412]
+56-      extrinsic_R: [1.0, 0.0, 0.0,
+57-                    0.0, 1.0, 0.0,
+58-                    0.0, 0.0, 1.0]
+
+===== 4. SDK IMU STRUCT DEFINITIONS =====
+/usr/local/include/livox_lidar_def.h:159:  float gyro_x;
+/usr/local/include/livox_lidar_def.h:162:  float acc_x;
+/usr/local/include/livox_lidar_def.h:165:} LivoxLidarImuRawPoint;
+/usr/local/include/livox_lidar_def.h:192:  kLivoxLidarImuData = 0,
+/usr/local/include/livox_lidar_def.h:525:typedef void (*LivoxLidarImuDataCallback)(const uint32_t handle, const uint8_t dev_type, LivoxLidarEthernetPacket* data, void* client_data);
+/usr/local/include/livox_lidar_api.h:96:void SetLivoxLidarImuDataCallback(LivoxLidarImuDataCallback cb, void* client_data);
+/usr/local/include/livox_lidar_api.h:220:livox_status SetLivoxLidarImuDataHostIPCfg(uint32_t handle, HostImuDataIPInfo* host_imu_ipcfg,
+/usr/local/include/livox_lidar_api.h:389:livox_status EnableLivoxLidarImuData(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data);
+/usr/local/include/livox_lidar_api.h:398:livox_status DisableLivoxLidarImuData(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data);
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h:37:  float gyro_x;        /**< Gyroscope X axis, Unit:rad/s */
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h:40:  float acc_x;         /**< Accelerometer X axis, Unit:g */
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h:54:  float gyro_x;        /**< Gyroscope X axis, Unit:rad/s */
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h:57:  float acc_x;         /**< Accelerometer X axis, Unit:g */
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:35:  data.gyro_x = imu_data->gyro_x;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:39:  data.acc_x = imu_data->acc_x;
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:111:  if (data->data_type == kLivoxLidarImuData) {
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:119:      imu_data.gyro_x = imu->gyro_x;
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:122:      imu_data.acc_x = imu->acc_x;
+/work/src/livox_ros_driver2/src/lddc.cpp:490:  imu_msg.angular_velocity.x = imu_data.gyro_x;
+/work/src/livox_ros_driver2/src/lddc.cpp:493:  imu_msg.linear_acceleration.x = imu_data.acc_x;
+/work/src/livox_ros_driver2/src/lddc.cpp:545:    else if (kLivoxImuMsg == msg_type)  {
+/work/src/livox_ros_driver2/src/lddc.cpp:678:      private_imu_pub_[handle] = CreatePublisher(kLivoxImuMsg, topic_name,
+/work/src/livox_ros_driver2/src/lddc.cpp:686:      global_imu_pub_ = CreatePublisher(kLivoxImuMsg, topic_name, queue_size);
+/work/src/livox_ros_driver2/src/call_back/livox_lidar_callback.cpp:108:  EnableLivoxLidarImuData(handle, LivoxLidarCallback::EnableLivoxLidarImuDataCallback, lds_lidar);
+/work/src/livox_ros_driver2/src/call_back/livox_lidar_callback.cpp:290:void LivoxLidarCallback::EnableLivoxLidarImuDataCallback(livox_status status, uint32_t handle,
+/work/src/livox_ros_driver2/src/call_back/livox_lidar_callback.cpp:312:    EnableLivoxLidarImuData(handle, LivoxLidarCallback::EnableLivoxLidarImuDataCallback, lds_lidar);
+/work/src/livox_ros_driver2/src/call_back/livox_lidar_callback.h:59:  static void EnableLivoxLidarImuDataCallback(livox_status status, uint32_t handle,
+/work/src/livox_ros_driver2/src/lddc.h:46:  kLivoxImuMsg = 3,
+
+===== 5. DRIVER SDK CALLBACK AND IMU CONVERSION =====
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:39:  data.acc_x = imu_data->acc_x;
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:122:      imu_data.acc_x = imu->acc_x;
+
+===== 6. DRIVER IMU DATA TYPE =====
