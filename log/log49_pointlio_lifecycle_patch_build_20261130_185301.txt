@@ -1,0 +1,290 @@
+===== 1. SOURCE PRECHECK =====
+BACKUP=/tmp/laserMapping.cpp.before_lifecycle_fix_20261130_105301
+PATCH_OK: include csignal
+PATCH_OK: signal-safe exit flag
+PATCH_OK: global TF broadcaster ownership
+PATCH_OK: async-signal-safe handler
+PATCH_OK: explicit TF broadcaster ownership
+PATCH_OK: install SIGINT and SIGTERM handlers
+PATCH_OK: TF broadcaster use
+PATCH_OK: remove late SIGINT-only handler
+PATCH_OK: ordered ROS entity teardown
+PATCH_COMPLETE
+
+===== 2. PATCH VALIDATION =====
+ src/laserMapping.cpp | 41 ++++++++++++++++++++++++++++++++---------
+ 1 file changed, 32 insertions(+), 9 deletions(-)
+diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
+index edc2ce4..db95c57 100755
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -1,4 +1,5 @@
+ #include <rclcpp/rclcpp.hpp>
++#include <csignal>
+ #include <nav_msgs/msg/odometry.hpp>
+ #include <nav_msgs/msg/path.hpp>
+ #include <pcl_conversions/pcl_conversions.h>
+@@ -37,7 +38,8 @@ bool init_map = false, flg_first_scan = true;
+ // Time Log Variables
+ double match_time = 0, solve_time = 0, propag_time = 0, update_time = 0;
+ 
+-bool flg_reset = false, flg_exit = false;
++bool flg_reset = false;
++volatile std::sig_atomic_t flg_exit = 0;
+ 
+ //surf feature in map
+ PointCloudXYZI::Ptr feats_undistort(new PointCloudXYZI());
+@@ -181,6 +183,7 @@ rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes
+ rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
+ rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+ rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
++std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
+ 
+ static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+ {
+@@ -190,11 +193,9 @@ static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+   return s;
+ }
+ 
+-void SigHandle(int sig)
++void SigHandle(int) noexcept
+ {
+-  flg_exit = true;
+-  printf("catch sig %d\n", sig);
+-  sig_buffer.notify_all();
++  flg_exit = 1;
+ }
+ 
+ inline void dump_lio_state_to_log(FILE * fp)
+@@ -404,8 +405,9 @@ void publish_odometry()
+ 
+   pubOdomAftMapped->publish(odomAftMapped);
+ 
+-  static std::unique_ptr<tf2_ros::TransformBroadcaster> br;
+-  if (!br) br = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
++  if (!g_tf_broadcaster) {
++    g_tf_broadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
++  }
+   geometry_msgs::msg::TransformStamped t;
+   t.header = odomAftMapped.header;
+   t.child_frame_id = "body";
+@@ -413,7 +415,7 @@ void publish_odometry()
+   t.transform.translation.y = odomAftMapped.pose.pose.position.y;
+   t.transform.translation.z = odomAftMapped.pose.pose.position.z;
+   t.transform.rotation = odomAftMapped.pose.pose.orientation;
+-  br->sendTransform(t);
++  g_tf_broadcaster->sendTransform(t);
+ }
+ 
+ void publish_path()
+@@ -433,6 +435,9 @@ int main(int argc, char ** argv)
+ {
+   try {
+     rclcpp::init(argc, argv);
++    // Override rclcpp's default signal shutdown: let main own teardown.
++    std::signal(SIGINT, SigHandle);
++    std::signal(SIGTERM, SigHandle);
+     g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
+     auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+     executor->add_node(g_node);
+@@ -544,7 +549,6 @@ int main(int argc, char ** argv)
+     pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+ 
+     //------------------------------------------------------------------------------------------------------
+-    signal(SIGINT, SigHandle);
+     rclcpp::Rate loop_rate(500);
+     while (rclcpp::ok()) {
+       if (flg_exit) break;
+@@ -1192,6 +1196,25 @@ int main(int argc, char ** argv)
+       g_csv_fp = nullptr;
+     }
+ #endif
++    // spin_some() runs on this main thread; after the loop exits, no
++    // executor callback is active. Destroy ROS entities while the
++    // ROS context and Fast DDS participant are still valid.
++    executor->cancel();
++    executor->remove_node(g_node);
++
++    sub_imu.reset();
++    sub_pcl.reset();
++
++    g_tf_broadcaster.reset();
++    pubPath.reset();
++    pubOdomAftMapped.reset();
++    pubLaserCloudMap.reset();
++    pubLaserCloudFullRes_body.reset();
++    pubLaserCloudFullRes.reset();
++
++    executor.reset();
++    g_node.reset();
++
+     rclcpp::shutdown();
+   } catch (const std::exception & e) {
+     RCLCPP_FATAL(
+
+===== 3. BUILD POINT-LIO ONLY =====
+Starting >>> point_lio
+Current CPU architecture: x86_64
+Processor number: 4
+core for MP: 2
+-- Found ament_cmake: 2.5.7 (/opt/ros/jazzy/share/ament_cmake/cmake)
+-- Found rclcpp: 28.1.23 (/opt/ros/jazzy/share/rclcpp/cmake)
+-- Found rosidl_generator_c: 4.6.10 (/opt/ros/jazzy/share/rosidl_generator_c/cmake)
+-- Found rosidl_generator_cpp: 4.6.10 (/opt/ros/jazzy/share/rosidl_generator_cpp/cmake)
+-- Using all available rosidl_typesupport_c: rosidl_typesupport_fastrtps_c;rosidl_typesupport_introspection_c
+-- Using all available rosidl_typesupport_cpp: rosidl_typesupport_fastrtps_cpp;rosidl_typesupport_introspection_cpp
+-- Found rmw_implementation_cmake: 7.3.4 (/opt/ros/jazzy/share/rmw_implementation_cmake/cmake)
+-- Found rmw_fastrtps_cpp: 8.4.5 (/opt/ros/jazzy/share/rmw_fastrtps_cpp/cmake)
+-- Using RMW implementation 'rmw_fastrtps_cpp' as default
+-- Found geometry_msgs: 5.3.8 (/opt/ros/jazzy/share/geometry_msgs/cmake)
+-- Found nav_msgs: 5.3.8 (/opt/ros/jazzy/share/nav_msgs/cmake)
+-- Found sensor_msgs: 5.3.8 (/opt/ros/jazzy/share/sensor_msgs/cmake)
+-- Found tf2: 0.36.23 (/opt/ros/jazzy/share/tf2/cmake)
+-- Found tf2_ros: 0.36.23 (/opt/ros/jazzy/share/tf2_ros/cmake)
+-- Found tf2_geometry_msgs: 0.36.23 (/opt/ros/jazzy/share/tf2_geometry_msgs/cmake)
+-- Found eigen3_cmake_module: 0.3.1 (/opt/ros/jazzy/share/eigen3_cmake_module/cmake)
+-- Ensuring Eigen3 include directory is part of orocos-kdl CMake target
+-- Found pcl_conversions: 2.6.5 (/opt/ros/jazzy/share/pcl_conversions/cmake)
+CMake Warning (dev) at /usr/lib/x86_64-linux-gnu/cmake/pcl/Modules/FindFLANN.cmake:45 (find_package):
+  Policy CMP0144 is not set: find_package uses upper-case <PACKAGENAME>_ROOT
+  variables.  Run "cmake --help-policy CMP0144" for policy details.  Use the
+  cmake_policy command to set the policy and suppress this warning.
+
+  CMake variable FLANN_ROOT is set to:
+
+    /usr
+
+  For compatibility, find_package is ignoring the variable, but code in a
+  .cmake module might still use it.
+Call Stack (most recent call first):
+  /usr/lib/x86_64-linux-gnu/cmake/pcl/PCLConfig.cmake:261 (find_package)
+  /usr/lib/x86_64-linux-gnu/cmake/pcl/PCLConfig.cmake:306 (find_flann)
+  /usr/lib/x86_64-linux-gnu/cmake/pcl/PCLConfig.cmake:570 (find_external_library)
+  /opt/ros/jazzy/share/pcl_conversions/cmake/ament_cmake_export_dependencies-extras.cmake:21 (find_package)
+  /opt/ros/jazzy/share/pcl_conversions/cmake/pcl_conversionsConfig.cmake:41 (include)
+  CMakeLists.txt:49 (find_package)
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+-- Found flann version 1.9.2
+-- OpenNI found (version: 1.5.4.0, include: /usr/include/ni, lib: /usr/lib/libOpenNI.so;libusb::libusb)
+-- OpenNI2 found (version: 2.2.0.33, include: /usr/include/openni2, lib: /usr/lib/x86_64-linux-gnu/libOpenNI2.so;libusb::libusb)
+-- Could NOT find Pcap (missing: PCAP_LIBRARIES PCAP_INCLUDE_DIRS) 
+-- OpenNI found (version: 1.5.4.0, include: /usr/include/ni, lib: /usr/lib/libOpenNI.so;libusb::libusb)
+-- OpenNI2 found (version: 2.2.0.33, include: /usr/include/openni2, lib: /usr/lib/x86_64-linux-gnu/libOpenNI2.so;libusb::libusb)
+-- Found Qhull version 8.0.2
+-- OpenNI found (version: 1.5.4.0, include: /usr/include/ni, lib: /usr/lib/libOpenNI.so;libusb::libusb)
+-- Found livox_ros_driver2: 1.0.0 (/work/install/livox_ros_driver2/share/livox_ros_driver2/cmake)
+CMake Warning (dev) at CMakeLists.txt:59 (find_package):
+  Policy CMP0074 is not set: find_package uses <PackageName>_ROOT variables.
+  Run "cmake --help-policy CMP0074" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+
+  CMake variable PCL_ROOT is set to:
+
+    /usr
+
+  For compatibility, CMake is ignoring the variable.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+-- Configuring done (1.9s)
+-- Generating done (0.0s)
+-- Build files have been written to: /work/build/point_lio
+[ 14%] Building CXX object CMakeFiles/pointlio_mapping.dir/src/laserMapping.cpp.o
+In file included from /usr/include/boost/bind/detail/requires_cxx11.hpp:9,
+                 from /usr/include/boost/bind/bind.hpp:24,
+                 from /usr/include/boost/bind.hpp:29,
+                 from /work/src/point_lio/include/../include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp:42,
+                 from /work/src/point_lio/include/common_lib.h:13,
+                 from /work/src/point_lio/src/li_initialization.h:3,
+                 from /work/src/point_lio/src/laserMapping.cpp:13:
+/usr/include/boost/bind.hpp:36:1: note: ‘#pragma message: The practice of declaring the Bind placeholders (_1, _2, ...) in the global namespace is deprecated. Please use <boost/bind/bind.hpp> + using namespace boost::placeholders, or define BOOST_BIND_GLOBAL_PLACEHOLDERS to retain the current behavior.’
+   36 | BOOST_PRAGMA_MESSAGE(
+      | ^~~~~~~~~~~~~~~~~~~~
+[ 28%] Linking CXX executable pointlio_mapping
+[100%] Built target pointlio_mapping
+[Processing: point_lio]
+-- Install configuration: "Release"
+-- Installing: /work/install/point_lio/lib/point_lio/pointlio_mapping
+-- Set non-toolchain portion of runtime path of "/work/install/point_lio/lib/point_lio/pointlio_mapping" to ""
+-- Up-to-date: /work/install/point_lio/share/point_lio/config
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/velodyne_urbanloco.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/avia.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/mid360_ros2.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/horizon.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/velody16.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/avia_ros2.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/config/ouster64.yaml
+-- Up-to-date: /work/install/point_lio/share/point_lio/launch
+-- Up-to-date: /work/install/point_lio/share/point_lio/launch/mapping.launch.py
+-- Up-to-date: /work/install/point_lio/share/ament_index/resource_index/package_run_dependencies/point_lio
+-- Up-to-date: /work/install/point_lio/share/ament_index/resource_index/parent_prefix_path/point_lio
+-- Up-to-date: /work/install/point_lio/share/point_lio/environment/ament_prefix_path.sh
+-- Up-to-date: /work/install/point_lio/share/point_lio/environment/ament_prefix_path.dsv
+-- Up-to-date: /work/install/point_lio/share/point_lio/environment/path.sh
+-- Up-to-date: /work/install/point_lio/share/point_lio/environment/path.dsv
+-- Up-to-date: /work/install/point_lio/share/point_lio/local_setup.bash
+-- Up-to-date: /work/install/point_lio/share/point_lio/local_setup.sh
+-- Up-to-date: /work/install/point_lio/share/point_lio/local_setup.zsh
+-- Up-to-date: /work/install/point_lio/share/point_lio/local_setup.dsv
+-- Installing: /work/install/point_lio/share/point_lio/package.dsv
+-- Up-to-date: /work/install/point_lio/share/ament_index/resource_index/packages/point_lio
+-- Up-to-date: /work/install/point_lio/share/point_lio/cmake/point_lioConfig.cmake
+-- Up-to-date: /work/install/point_lio/share/point_lio/cmake/point_lioConfig-version.cmake
+-- Up-to-date: /work/install/point_lio/share/point_lio/package.xml
+--- stderr: point_lio
+Current CPU architecture: x86_64
+Processor number: 4
+core for MP: 2
+CMake Warning (dev) at /usr/lib/x86_64-linux-gnu/cmake/pcl/Modules/FindFLANN.cmake:45 (find_package):
+  Policy CMP0144 is not set: find_package uses upper-case <PACKAGENAME>_ROOT
+  variables.  Run "cmake --help-policy CMP0144" for policy details.  Use the
+  cmake_policy command to set the policy and suppress this warning.
+
+  CMake variable FLANN_ROOT is set to:
+
+    /usr
+
+  For compatibility, find_package is ignoring the variable, but code in a
+  .cmake module might still use it.
+Call Stack (most recent call first):
+  /usr/lib/x86_64-linux-gnu/cmake/pcl/PCLConfig.cmake:261 (find_package)
+  /usr/lib/x86_64-linux-gnu/cmake/pcl/PCLConfig.cmake:306 (find_flann)
+  /usr/lib/x86_64-linux-gnu/cmake/pcl/PCLConfig.cmake:570 (find_external_library)
+  /opt/ros/jazzy/share/pcl_conversions/cmake/ament_cmake_export_dependencies-extras.cmake:21 (find_package)
+  /opt/ros/jazzy/share/pcl_conversions/cmake/pcl_conversionsConfig.cmake:41 (include)
+  CMakeLists.txt:49 (find_package)
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+CMake Warning (dev) at CMakeLists.txt:59 (find_package):
+  Policy CMP0074 is not set: find_package uses <PackageName>_ROOT variables.
+  Run "cmake --help-policy CMP0074" for policy details.  Use the cmake_policy
+  command to set the policy and suppress this warning.
+
+  CMake variable PCL_ROOT is set to:
+
+    /usr
+
+  For compatibility, CMake is ignoring the variable.
+This warning is for project developers.  Use -Wno-dev to suppress it.
+
+In file included from /usr/include/boost/bind/detail/requires_cxx11.hpp:9,
+                 from /usr/include/boost/bind/bind.hpp:24,
+                 from /usr/include/boost/bind.hpp:29,
+                 from /work/src/point_lio/include/../include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp:42,
+                 from /work/src/point_lio/include/common_lib.h:13,
+                 from /work/src/point_lio/src/li_initialization.h:3,
+                 from /work/src/point_lio/src/laserMapping.cpp:13:
+/usr/include/boost/bind.hpp:36:1: note: ‘#pragma message: The practice of declaring the Bind placeholders (_1, _2, ...) in the global namespace is deprecated. Please use <boost/bind/bind.hpp> + using namespace boost::placeholders, or define BOOST_BIND_GLOBAL_PLACEHOLDERS to retain the current behavior.’
+   36 | BOOST_PRAGMA_MESSAGE(
+      | ^~~~~~~~~~~~~~~~~~~~
+---
+Finished <<< point_lio [30.1s]
+
+Summary: 1 package finished [30.3s]
+  1 package had stderr output: point_lio
+
+===== 4. INSTALL VERIFICATION =====
+/work/install/point_lio
+/work/install/point_lio/lib/point_lio/pointlio_mapping: ELF 64-bit LSB pie executable, x86-64, version 1 (GNU/Linux), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=7637d49bbe9605d7cf6db679b999100540363d4d, for GNU/Linux 3.2.0, not stripped
+
+PATCH_BUILD_RESULT=SUCCESS
