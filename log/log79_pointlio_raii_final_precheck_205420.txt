@@ -1,0 +1,219 @@
+===== 1. INCLUDE LIST =====
+     1	#include <rclcpp/rclcpp.hpp>
+     2	#include <csignal>
+     3	#include <nav_msgs/msg/odometry.hpp>
+     4	#include <nav_msgs/msg/path.hpp>
+     5	#include <pcl_conversions/pcl_conversions.h>
+     6	#include <pcl/point_cloud.h>
+     7	#include <pcl/point_types.h>
+     8	#include <pcl/filters/voxel_grid.h>
+     9	#include <pcl/io/pcd_io.h>
+    10	#include <tf2_ros/transform_broadcaster.h>
+    11	#include <geometry_msgs/msg/transform_stamped.hpp>
+    12	#include <builtin_interfaces/msg/time.hpp>
+    13	#include "li_initialization.h"
+    14	#include <malloc.h>
+    15	#include <sys/stat.h>
+    16	#include <cerrno>
+    17	#include <cstring>
+    18	#include <sched.h>
+    19	#include <pthread.h>
+    20	#include <unistd.h>
+    21	#ifdef ENABLE_PROFILING
+    22	#include <atomic>
+    23	#include <thread>
+    24	#endif
+    25	
+    26	using namespace std;
+    27	
+    28	#define PUBFRAME_PERIOD (20)
+    29	
+    30	const float MOV_THRESHOLD = 1.5f;
+    31	
+    32	string root_dir = ROOT_DIR;
+    33	
+    34	int time_log_counter = 0;
+    35	
+    36	bool init_map = false, flg_first_scan = true;
+    37	
+    38	// Time Log Variables
+    39	double match_time = 0, solve_time = 0, propag_time = 0, update_time = 0;
+    40	
+    41	bool flg_reset = false;
+    42	volatile std::sig_atomic_t flg_exit = 0;
+    43	
+    44	//surf feature in map
+    45	PointCloudXYZI::Ptr feats_undistort(new PointCloudXYZI());
+    46	PointCloudXYZI::Ptr feats_down_body_space(new PointCloudXYZI());
+    47	PointCloudXYZI::Ptr init_feats_world(new PointCloudXYZI());
+    48	std::deque<PointCloudXYZI::Ptr> depth_feats_world;
+    49	pcl::VoxelGrid<PointType> downSizeFilterSurf;
+    50	pcl::VoxelGrid<PointType> downSizeFilterMap;
+    51	
+    52	V3D euler_cur;
+    53	
+    54	nav_msgs::msg::Path path;
+    55	nav_msgs::msg::Odometry odomAftMapped;
+
+===== 2. GLOBAL ROS RESOURCE DECLARATIONS =====
+   165	
+   166	static inline void csv_push(const CsvRow & row)
+   167	{
+   168	  uint32_t h = g_csv_ring.head.load(std::memory_order_relaxed);
+   169	  uint32_t t = g_csv_ring.tail.load(std::memory_order_acquire);
+   170	  if (h - t >= CSV_RING_SIZE) {
+   171	    g_csv_drop_count.fetch_add(1, std::memory_order_relaxed);
+   172	    return;
+   173	  }
+   174	  g_csv_ring.buf[h & (CSV_RING_SIZE - 1)] = row;
+   175	  g_csv_ring.head.store(h + 1, std::memory_order_release);
+   176	}
+   177	#endif
+   178	
+   179	// Global node and publishers
+   180	rclcpp::Node::SharedPtr g_node;
+   181	rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes;
+   182	rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes_body;
+   183	rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
+   184	rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+   185	rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
+   186	std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
+   187	
+   188	static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+   189	{
+   190	  builtin_interfaces::msg::Time s;
+
+===== 3. CSV WRITER COMPLETE FUNCTION =====
+   115	static constexpr int CSV_BATCH = 64;  // rows to drain per wakeup
+   116	
+   117	static void csv_writer_thread()
+   118	{
+   119	  uint32_t last_seen_drops = 0;
+   120	  char line_buf[CSV_BATCH][256];
+   121	  while (true) {
+   122	    uint32_t t = g_csv_ring.tail.load(std::memory_order_acquire);
+   123	    uint32_t h = g_csv_ring.head.load(std::memory_order_acquire);
+   124	    if (t == h) {
+   125	      uint32_t drops = g_csv_drop_count.load(std::memory_order_relaxed);
+   126	      if (drops != last_seen_drops) {
+   127	        fprintf(
+   128	          stderr, "[PROFILING] WARNING: CSV ring buffer overflow, dropped %u row(s) so far\n",
+   129	          drops);
+   130	        last_seen_drops = drops;
+   131	      }
+   132	      if (g_csv_stop.load(std::memory_order_acquire)) break;
+   133	      struct timespec ts{1, 0};  // 1 s — reduces IO wakeups; ring holds 1024 rows
+   134	      nanosleep(&ts, nullptr);
+   135	      continue;
+   136	    }
+   137	    // Drain up to CSV_BATCH rows into line_buf, then fputs once each.
+   138	    int n = 0;
+   139	    while (n < CSV_BATCH) {
+   140	      t = g_csv_ring.tail.load(std::memory_order_acquire);
+   141	      h = g_csv_ring.head.load(std::memory_order_acquire);
+   142	      if (t == h) break;
+   143	      const CsvRow & r = g_csv_ring.buf[t & (CSV_RING_SIZE - 1)];
+   144	      n += snprintf(
+   145	             line_buf[n], sizeof(line_buf[n]),
+   146	             "%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%0.9f,%d,%d,%d,%0.9f,%0."
+   147	             "9f\n",
+   148	             r.timestamp, r.recv_wall, r.recv_mono, r.t0, r.t1, r.t3, r.t5, r.end_wall,
+   149	             r.propag_time, r.kf_solve_time, r.coord_xform_time, r.feats_down_size,
+   150	             r.feats_undistort_size, r.raw_pts_size, r.queue_wait, r.s_plot11) > 0
+   151	             ? 1
+   152	             : 0;
+   153	      g_csv_ring.tail.store(t + 1, std::memory_order_release);
+   154	    }
+   155	    for (int i = 0; i < n; ++i) fputs(line_buf[i], g_csv_fp);
+   156	  }
+   157	  fflush(g_csv_fp);
+   158	  uint32_t total_drops = g_csv_drop_count.load(std::memory_order_relaxed);
+   159	  if (total_drops > 0) {
+   160	    fprintf(g_csv_fp, "# WARNING: %u row(s) dropped due to ring buffer overflow\n", total_drops);
+   161	    fprintf(stderr, "[PROFILING] WARNING: total CSV rows dropped = %u\n", total_drops);
+   162	    fflush(g_csv_fp);
+   163	  }
+   164	}
+   165	
+   166	static inline void csv_push(const CsvRow & row)
+
+===== 4. ALL POSITION FILE POINTER REFERENCES =====
+201:inline void dump_lio_state_to_log(FILE * fp)
+210:  fprintf(fp, "%lf ", Measures.lidar_beg_time - first_lidar_time);
+211:  fprintf(fp, "%lf %lf %lf ", rot_ang(0), rot_ang(1), rot_ang(2));
+213:    fprintf(fp, "%lf %lf %lf ", kf_input.x_.pos(0), kf_input.x_.pos(1), kf_input.x_.pos(2));
+214:    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+215:    fprintf(fp, "%lf %lf %lf ", kf_input.x_.vel(0), kf_input.x_.vel(1), kf_input.x_.vel(2));
+216:    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+217:    fprintf(fp, "%lf %lf %lf ", kf_input.x_.bg(0), kf_input.x_.bg(1), kf_input.x_.bg(2));
+218:    fprintf(fp, "%lf %lf %lf ", kf_input.x_.ba(0), kf_input.x_.ba(1), kf_input.x_.ba(2));
+220:      fp, "%lf %lf %lf ", kf_input.x_.gravity(0), kf_input.x_.gravity(1), kf_input.x_.gravity(2));
+222:    fprintf(fp, "%lf %lf %lf ", kf_output.x_.pos(0), kf_output.x_.pos(1), kf_output.x_.pos(2));
+223:    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+224:    fprintf(fp, "%lf %lf %lf ", kf_output.x_.vel(0), kf_output.x_.vel(1), kf_output.x_.vel(2));
+225:    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+226:    fprintf(fp, "%lf %lf %lf ", kf_output.x_.bg(0), kf_output.x_.bg(1), kf_output.x_.bg(2));
+227:    fprintf(fp, "%lf %lf %lf ", kf_output.x_.ba(0), kf_output.x_.ba(1), kf_output.x_.ba(2));
+229:      fp, "%lf %lf %lf ", kf_output.x_.gravity(0), kf_output.x_.gravity(1),
+232:  fprintf(fp, "\r\n");
+233:  fflush(fp);
+497:    FILE * fp;
+505:    string pos_log_dir = root_dir + "/Log/pos_log.txt";
+506:    fp = fopen(pos_log_dir.c_str(), "w");
+1184:          dump_lio_state_to_log(fp);
+
+===== 5. MAIN EXIT BLOCK =====
+  1185	        }
+  1186	      }
+  1187	      loop_rate.sleep();
+  1188	    }
+  1189	    //--------------------------save map-----------------------------------
+  1190	    if (pcl_wait_save->size() > 0 && pcd_save_en) {
+  1191	      string file_name = string("scans.pcd");
+  1192	      string all_points_dir(string(string(ROOT_DIR) + "PCD/") + file_name);
+  1193	      pcl::PCDWriter pcd_writer;
+  1194	      pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
+  1195	    }
+  1196	    fout_out.close();
+  1197	    fout_imu_pbp.close();
+  1198	#ifdef ENABLE_PROFILING
+  1199	    if (g_csv_fp) {
+  1200	      g_csv_stop.store(true, std::memory_order_release);
+  1201	      if (g_csv_thread.joinable()) g_csv_thread.join();
+  1202	      fclose(g_csv_fp);
+  1203	      g_csv_fp = nullptr;
+  1204	    }
+  1205	#endif
+  1206	    // spin_some() runs on this main thread; after the loop exits, no
+  1207	    // executor callback is active. Destroy ROS entities while the
+  1208	    // ROS context and Fast DDS participant are still valid.
+  1209	    executor->cancel();
+  1210	    executor->remove_node(g_node);
+  1211	
+  1212	    sub_imu.reset();
+  1213	    sub_pcl.reset();
+  1214	
+  1215	    g_tf_broadcaster.reset();
+  1216	    pubPath.reset();
+  1217	    pubOdomAftMapped.reset();
+  1218	    pubLaserCloudMap.reset();
+  1219	    pubLaserCloudFullRes_body.reset();
+  1220	    pubLaserCloudFullRes.reset();
+  1221	
+  1222	    executor.reset();
+  1223	    g_node.reset();
+  1224	
+  1225	    rclcpp::shutdown();
+  1226	  } catch (const std::exception & e) {
+  1227	    RCLCPP_FATAL(
+  1228	      rclcpp::get_logger("pointlio_mapping"), "Unhandled exception in main: %s", e.what());
+  1229	    return 1;
+  1230	  }
+  1231	  return 0;
+  1232	}
+
+===== 6. ISOLATED SOURCE BASELINE =====
+fatal: detected dubious ownership in repository at '/work/point_lio_raii_poc_20261130'
+To add an exception for this directory, call:
+
+	git config --global --add safe.directory /work/point_lio_raii_poc_20261130
