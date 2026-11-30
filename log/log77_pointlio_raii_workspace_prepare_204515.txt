@@ -1,0 +1,35 @@
+===== 1. SOURCE BASELINE =====
+17c0aa47913b791a285d84dd4a421d35c8ef9705
+ M src/laserMapping.cpp
+?? src/laserMapping.cpp.pre_path_fix_20261130_120803
+
+===== 2. COPY TO ISOLATED DIRECTORY =====
+
+===== 3. COPIED SOURCE VERIFICATION =====
+
+===== 4. BUILD METADATA =====
+/work/point_lio_raii_poc_20261130/CMakeLists.txt:8:set(CMAKE_CXX_STANDARD 17)
+/work/point_lio_raii_poc_20261130/CMakeLists.txt:9:set(CMAKE_CXX_STANDARD_REQUIRED ON)
+/work/point_lio_raii_poc_20261130/CMakeLists.txt:83:add_executable(pointlio_mapping
+/work/point_lio_raii_poc_20261130/CMakeLists.txt:84:  src/laserMapping.cpp
+
+===== 5. RAII IMPLEMENTATION INSERTION POINTS =====
+84:std::thread g_csv_thread;
+201:inline void dump_lio_state_to_log(FILE * fp)
+441:int main(int argc, char ** argv)
+449:    auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+497:    FILE * fp;
+507:    open_file();
+525:        g_csv_thread = std::thread(csv_writer_thread);
+527:        if (!pin_csv_thread(g_csv_thread.native_handle()))
+538:    rclcpp::SubscriptionBase::SharedPtr sub_pcl;
+540:      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+543:      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+546:    auto sub_imu =
+1201:      if (g_csv_thread.joinable()) g_csv_thread.join();
+1212:    sub_imu.reset();
+1213:    sub_pcl.reset();
+1225:    rclcpp::shutdown();
+
+===== 6. ISOLATED WORKSPACE STATUS =====
+DESTINATION=/work/point_lio_raii_poc_20261130
