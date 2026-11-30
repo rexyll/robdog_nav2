@@ -1,0 +1,2890 @@
+===== 1. SOURCE FILE INVENTORY =====
+/work/src/point_lio/include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp
+/work/src/point_lio/include/IKFoM/IKFoM_toolkit/esekfom/util.hpp
+/work/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp
+/work/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/src/SubManifold.hpp
+/work/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/src/mtkmath.hpp
+/work/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/src/vectview.hpp
+/work/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/startIdx.hpp
+/work/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/S2.hpp
+/work/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/SEn.hpp
+/work/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/SOn.hpp
+/work/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp
+/work/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/wrapped_cv_mat.hpp
+/work/src/point_lio/include/common_lib.h
+/work/src/point_lio/include/ivox/eigen_types.h
+/work/src/point_lio/include/ivox/hilbert.hpp
+/work/src/point_lio/include/ivox/ivox3d.h
+/work/src/point_lio/include/ivox/ivox3d_node.hpp
+/work/src/point_lio/include/matplotlibcpp.h
+/work/src/point_lio/include/so3_math.h
+/work/src/point_lio/src/Estimator.cpp
+/work/src/point_lio/src/Estimator.h
+/work/src/point_lio/src/IMU_Processing.cpp
+/work/src/point_lio/src/IMU_Processing.h
+/work/src/point_lio/src/laserMapping.cpp
+/work/src/point_lio/src/li_initialization.cpp
+/work/src/point_lio/src/li_initialization.h
+/work/src/point_lio/src/parameters.cpp
+/work/src/point_lio/src/parameters.h
+/work/src/point_lio/src/preprocess.cpp
+/work/src/point_lio/src/preprocess.h
+
+===== 2. CALLBACK AND SYNC SYMBOL LOCATIONS =====
+/work/src/point_lio/src/preprocess.h:126:  void avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg);
+/work/src/point_lio/src/li_initialization.h:34:void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::SharedPtr msg); 
+/work/src/point_lio/src/li_initialization.h:35:void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg); 
+/work/src/point_lio/src/li_initialization.h:36:void imu_cbk(const sensor_msgs::msg::Imu::SharedPtr msg_in); 
+/work/src/point_lio/src/li_initialization.h:37:bool sync_packages(MeasureGroup &meas);
+/work/src/point_lio/src/laserMapping.cpp:534:        lid_topic, rclcpp::QoS(200000), livox_pcl_cbk);
+/work/src/point_lio/src/laserMapping.cpp:537:        lid_topic, rclcpp::QoS(200000), standard_pcl_cbk);
+/work/src/point_lio/src/laserMapping.cpp:540:      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+/work/src/point_lio/src/laserMapping.cpp:556:      if (sync_packages(Measures)) {
+/work/src/point_lio/src/li_initialization.cpp:44:void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::SharedPtr msg) 
+/work/src/point_lio/src/li_initialization.cpp:126:void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg) 
+/work/src/point_lio/src/li_initialization.cpp:209:void imu_cbk(const sensor_msgs::msg::Imu::SharedPtr msg_in) 
+/work/src/point_lio/src/li_initialization.cpp:227:bool sync_packages(MeasureGroup &meas)
+/work/src/point_lio/src/preprocess.cpp:47:  avia_handler(msg);
+/work/src/point_lio/src/preprocess.cpp:328:void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg)
+
+===== 3. FUNCTION BODIES =====
+
+===== /work/src/point_lio/src/laserMapping.cpp:556 sync_packages =====
+      if (sync_packages(Measures)) {
+        if (flg_reset) {
+          printf("reset when rosbag play back\n");
+          p_imu->Reset();
+          feats_undistort.reset(new PointCloudXYZI());
+          if (use_imu_as_input) {
+            state_in = state_input();
+            kf_input.change_P(P_init);
+          } else {
+            state_out = state_output();
+            kf_output.change_P(P_init_output);
+          }
+          flg_first_scan = true;
+          is_first_frame = true;
+          flg_reset = false;
+          init_map = false;
+
+          {
+            ivox_.reset(new IVoxType(ivox_options_));
+          }
+        }
+
+        if (flg_first_scan) {
+          first_lidar_time = Measures.lidar_beg_time;
+          flg_first_scan = false;
+          if (first_imu_time < 1) {
+            first_imu_time = rclcpp::Time(imu_next.header.stamp).seconds();
+            printf("first imu time: %f\n", first_imu_time);
+          }
+          time_current = 0.0;
+          if (imu_en) {
+            kf_input.x_.gravity << VEC_FROM_ARRAY(gravity);
+            kf_output.x_.gravity << VEC_FROM_ARRAY(gravity);
+
+            {
+              while (Measures.lidar_beg_time > rclcpp::Time(imu_next.header.stamp).seconds()) {
+                imu_deque.pop_front();
+                if (imu_deque.empty()) {
+                  break;
+                }
+                imu_last = imu_next;
+                imu_next = *(imu_deque.front());
+              }
+            }
+          } else {
+            kf_input.x_.gravity << VEC_FROM_ARRAY(gravity);
+            kf_output.x_.gravity << VEC_FROM_ARRAY(gravity);
+            kf_output.x_.acc << VEC_FROM_ARRAY(gravity);
+            kf_output.x_.acc *= -1;
+            p_imu->imu_need_init_ = false;
+          }
+          G_m_s2 =
+            std::sqrt(gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2]);
+        }
+
+        double t0, t1, t2, t3, t4, t5, match_start, solve_start;
+        match_time = 0;
+#ifdef ENABLE_PROFILING
+        solve_time = 0;
+        propag_time = 0;
+        update_time = 0;
+#endif
+        t0 = omp_get_wtime();
+
+        /*** downsample the feature points in a scan ***/
+        t1 = omp_get_wtime();
+        p_imu->Process(Measures, feats_undistort);
+        if (space_down_sample) {
+          downSizeFilterSurf.setInputCloud(feats_undistort);
+          downSizeFilterSurf.filter(*feats_down_body);
+          sort(feats_down_body->points.begin(), feats_down_body->points.end(), time_list);
+        } else {
+          feats_down_body = Measures.lidar;
+          sort(feats_down_body->points.begin(), feats_down_body->points.end(), time_list);
+        }
+        {
+          time_seq = time_compressing<int>(feats_down_body);
+          feats_down_size = feats_down_body->points.size();
+        }
+
+        if (!p_imu->after_imu_init_) {
+          if (!p_imu->imu_need_init_) {
+            V3D tmp_gravity;
+            if (imu_en) {
+              tmp_gravity = -p_imu->mean_acc / p_imu->mean_acc.norm() * G_m_s2;
+            } else {
+              tmp_gravity << VEC_FROM_ARRAY(gravity_init);
+              p_imu->after_imu_init_ = true;
+            }
+            M3D rot_init;
+            p_imu->Set_init(tmp_gravity, rot_init);
+            kf_input.x_.rot = rot_init;
+            kf_output.x_.rot = rot_init;
+            kf_output.x_.acc = -rot_init.transpose() * kf_output.x_.gravity;
+          } else {
+            continue;
+          }
+        }
+        /*** initialize the map ***/
+        if (!init_map) {
+          feats_down_world->resize(feats_undistort->size());
+          for (int i = 0; i < (int)feats_undistort->size(); i++) {
+            {
+              pointBodyToWorld(&(feats_undistort->points[i]), &(feats_down_world->points[i]));
+            }
+          }
+          for (size_t i = 0; i < feats_down_world->size(); i++) {
+            init_feats_world->points.emplace_back(feats_down_world->points[i]);
+          }
+          if ((int)init_feats_world->size() < init_map_size) {
+            init_map = false;
+          } else {
+            ivox_->AddPoints(init_feats_world->points);
+            publish_init_map();
+
+            init_feats_world.reset(new PointCloudXYZI());
+            init_map = true;
+          }
+          continue;
+        }
+
+        /*** ICP and Kalman filter update ***/
+        normvec->resize(feats_down_size);
+        feats_down_world->resize(feats_down_size);
+
+        Nearest_Points.resize(feats_down_size);
+
+        t2 = omp_get_wtime();
+
+        /*** iterated state estimation ***/
+        crossmat_list.reserve(feats_down_size);
+        pbody_list.reserve(feats_down_size);
+
+        for (size_t i = 0; i < feats_down_body->size(); i++) {
+          V3D point_this(
+            feats_down_body->points[i].x, feats_down_body->points[i].y,
+            feats_down_body->points[i].z);
+          pbody_list[i] = point_this;
+          if (!extrinsic_est_en) {
+            point_this = Lidar_R_wrt_IMU * point_this + Lidar_T_wrt_IMU;
+            M3D point_crossmat;
+            point_crossmat << SKEW_SYM_MATRX(point_this);
+            crossmat_list[i] = point_crossmat;
+          }
+        }
+        if (!use_imu_as_input) {
+          bool imu_upda_cov = false;
+          effct_feat_num = 0;
+          /**** point by point update ****/
+          if (time_seq.size() > 0) {
+            double pcl_beg_time = Measures.lidar_beg_time;
+            idx = -1;
+            for (k = 0; k < (int)time_seq.size(); k++) {
+              PointType & point_body = feats_down_body->points[idx + time_seq[k]];
+
+              time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+
+              if (is_first_frame) {
+                if (imu_en) {
+                  while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+                    imu_deque.pop_front();
+                    if (imu_deque.empty()) break;
+                    imu_last = imu_next;
+                    imu_next = *(imu_deque.front());
+                  }
+                  angvel_avr << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+                    imu_last.angular_velocity.z;
+                  acc_avr << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+                    imu_last.linear_acceleration.z;
+                }
+                is_first_frame = false;
+                imu_upda_cov = true;
+                time_update_last = time_current;
+                time_predict_last_const = time_current;
+              }
+              if (imu_en && !imu_deque.empty()) {
+                bool last_imu = rclcpp::Time(imu_next.header.stamp).seconds() ==
+                                rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+                while (rclcpp::Time(imu_next.header.stamp).seconds() < time_predict_last_const &&
+                       !imu_deque.empty()) {
+                  if (!last_imu) {
+                    imu_last = imu_next;
+                    imu_next = *(imu_deque.front());
+                    break;
+                  } else {
+                    imu_deque.pop_front();
+                    if (imu_deque.empty()) break;
+                    imu_last = imu_next;
+                    imu_next = *(imu_deque.front());
+                  }
+                }
+                bool imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+                while (imu_comes) {
+                  imu_upda_cov = true;
+                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+                    imu_next.angular_velocity.z;
+                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+                    imu_next.linear_acceleration.z;
+
+                  /*** covariance update ***/
+                  double dt =
+                    rclcpp::Time(imu_next.header.stamp).seconds() - time_predict_last_const;
+                  kf_output.predict(dt, Q_output, input_in, true, false);
+                  time_predict_last_const = rclcpp::Time(imu_next.header.stamp).seconds();
+
+                  {
+                    double dt_cov =
+                      rclcpp::Time(imu_next.header.stamp).seconds() - time_update_last;
+
+                    if (dt_cov > 0.0) {
+                      time_update_last = rclcpp::Time(imu_next.header.stamp).seconds();
+#ifdef ENABLE_PROFILING
+                      double propag_imu_start = omp_get_wtime();
+#endif
+                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+#ifdef ENABLE_PROFILING
+                      propag_time += omp_get_wtime() - propag_imu_start;
+                      double solve_imu_start = omp_get_wtime();
+#endif
+                      kf_output.update_iterated_dyn_share_IMU();
+#ifdef ENABLE_PROFILING
+                      solve_time += omp_get_wtime() - solve_imu_start;
+#endif
+                    }
+                  }
+                  imu_deque.pop_front();
+                  if (imu_deque.empty()) break;
+                  imu_last = imu_next;
+                  imu_next = *(imu_deque.front());
+                  imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+                }
+              }
+              if (flg_reset) {
+                break;
+              }
+
+              double dt = time_current - time_predict_last_const;
+#ifdef ENABLE_PROFILING
+              double propag_state_start = omp_get_wtime();
+#endif
+              if (!prop_at_freq_of_imu) {
+                double dt_cov = time_current - time_update_last;
+                if (dt_cov > 0.0) {
+                  kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                  time_update_last = time_current;
+                }
+              }
+              kf_output.predict(dt, Q_output, input_in, true, false);
+#ifdef ENABLE_PROFILING
+              propag_time += omp_get_wtime() - propag_state_start;
+#endif
+              time_predict_last_const = time_current;
+#ifdef ENABLE_PROFILING
+              double t_update_start = omp_get_wtime();
+#endif
+
+              if (feats_down_size < 1) {
+                printf("No point, skip this scan!\n");
+                idx += time_seq[k];
+                continue;
+              }
+              if (!kf_output.update_iterated_dyn_share_modified()) {
+                idx = idx + time_seq[k];
+                continue;
+              }
+#ifdef ENABLE_PROFILING
+              solve_start = omp_get_wtime();
+#endif
+              if (publish_odometry_without_downsample) {
+                publish_odometry();
+                if (runtime_pos_log) {
+                  euler_cur = SO3ToEuler(kf_output.x_.rot);
+                  fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+                           << euler_cur.transpose() << " " << kf_output.x_.pos.transpose() << " "
+                           << kf_output.x_.vel.transpose() << " " << kf_output.x_.omg.transpose()
+                           << " " << kf_output.x_.acc.transpose() << " "
+                           << kf_output.x_.gravity.transpose() << " " << kf_output.x_.bg.transpose()
+                           << " " << kf_output.x_.ba.transpose() << " "
+                           << feats_undistort->points.size() << endl;
+                }
+              }
+
+              for (int j = 0; j < time_seq[k]; j++) {
+                PointType & point_body_j = feats_down_body->points[idx + j + 1];
+                PointType & point_world_j = feats_down_world->points[idx + j + 1];
+                pointBodyToWorld(&point_body_j, &point_world_j);
+              }
+#ifdef ENABLE_PROFILING
+              solve_time += omp_get_wtime() - solve_start;
+              update_time += omp_get_wtime() - t_update_start;
+#endif
+              idx += time_seq[k];
+            }
+          } else {
+            if (!imu_deque.empty()) {
+              imu_last = imu_next;
+              imu_next = *(imu_deque.front());
+
+              while (rclcpp::Time(imu_next.header.stamp).seconds() > time_current &&
+                     ((rclcpp::Time(imu_next.header.stamp).seconds() <
+                       Measures.lidar_beg_time + lidar_time_inte))) {
+                if (is_first_frame) {
+                  {
+                    {
+                      while (rclcpp::Time(imu_next.header.stamp).seconds() <
+                             Measures.lidar_beg_time + lidar_time_inte) {
+                        imu_deque.pop_front();
+                        if (imu_deque.empty()) break;
+                        imu_last = imu_next;
+                        imu_next = *(imu_deque.front());
+                      }
+                    }
+                  }
+                  angvel_avr << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+                    imu_last.angular_velocity.z;
+
+                  acc_avr << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+                    imu_last.linear_acceleration.z;
+
+                  imu_upda_cov = true;
+                  time_update_last = time_current;
+                  time_predict_last_const = time_current;
+
+                  is_first_frame = false;
+                }
+                time_current = rclcpp::Time(imu_next.header.stamp).seconds();
+
+                if (!is_first_frame) {
+                  double dt = time_current - time_predict_last_const;
+                  {
+                    double dt_cov = time_current - time_update_last;
+                    if (dt_cov > 0.0) {
+                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                      time_update_last = time_current;
+                    }
+                    kf_output.predict(dt, Q_output, input_in, true, false);
+                  }
+
+                  time_predict_last_const = time_current;
+
+                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+                    imu_next.angular_velocity.z;
+                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+                    imu_next.linear_acceleration.z;
+                  kf_output.update_iterated_dyn_share_IMU();
+                  imu_deque.pop_front();
+                  if (imu_deque.empty()) break;
+                  imu_last = imu_next;
+                  imu_next = *(imu_deque.front());
+                } else {
+                  imu_deque.pop_front();
+                  if (imu_deque.empty()) break;
+                  imu_last = imu_next;
+                  imu_next = *(imu_deque.front());
+                }
+              }
+            }
+          }
+        } else {
+          bool imu_prop_cov = false;
+          effct_feat_num = 0;
+          if (time_seq.size() > 0) {
+            double pcl_beg_time = Measures.lidar_beg_time;
+            idx = -1;
+            for (k = 0; k < (int)time_seq.size(); k++) {
+              PointType & point_body = feats_down_body->points[idx + time_seq[k]];
+              time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+              if (is_first_frame) {
+                while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+                  imu_deque.pop_front();
+                  if (imu_deque.empty()) break;
+                  imu_last = imu_next;
+                  imu_next = *(imu_deque.front());
+                }
+                imu_prop_cov = true;
+
+                is_first_frame = false;
+                t_last = time_current;
+                time_update_last = time_current;
+                {
+                  input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+                    imu_last.angular_velocity.z;
+                  input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+                    imu_last.linear_acceleration.z;
+                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+                }
+              }
+
+              while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+                imu_deque.pop_front();
+
+                input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+                  imu_last.angular_velocity.z;
+                input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+                  imu_last.linear_acceleration.z;
+                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+                double dt = rclcpp::Time(imu_last.header.stamp).seconds() - t_last;
+
+                double dt_cov = rclcpp::Time(imu_last.header.stamp).seconds() - time_update_last;
+                if (dt_cov > 0.0) {
+                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+                  time_update_last = rclcpp::Time(imu_last.header.stamp).seconds();
+                }
+                kf_input.predict(dt, Q_input, input_in, true, false);
+                t_last = rclcpp::Time(imu_last.header.stamp).seconds();
+                imu_prop_cov = true;
+
+                if (imu_deque.empty()) break;
+                imu_last = imu_next;
+                imu_next = *(imu_deque.front());
+              }
+              if (flg_reset) {
+                break;
+              }
+              double dt = time_current - t_last;
+              t_last = time_current;
+#ifdef ENABLE_PROFILING
+              double propag_start = omp_get_wtime();
+#endif
+              if (!prop_at_freq_of_imu) {
+                double dt_cov = time_current - time_update_last;
+                if (dt_cov > 0.0) {
+                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+                  time_update_last = time_current;
+                }
+              }
+              kf_input.predict(dt, Q_input, input_in, true, false);
+#ifdef ENABLE_PROFILING
+              propag_time += omp_get_wtime() - propag_start;
+#endif
+#ifdef ENABLE_PROFILING
+              double t_update_start = omp_get_wtime();
+#endif
+
+              if (feats_down_size < 1) {
+                printf("No point, skip this scan!\n");
+
+                idx += time_seq[k];
+                continue;
+              }
+              if (!kf_input.update_iterated_dyn_share_modified()) {
+                idx = idx + time_seq[k];
+                continue;
+              }
+
+#ifdef ENABLE_PROFILING
+              solve_start = omp_get_wtime();
+#endif
+              if (publish_odometry_without_downsample) {
+                publish_odometry();
+                if (runtime_pos_log) {
+                  euler_cur = SO3ToEuler(kf_input.x_.rot);
+                  fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+                           << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " "
+                           << kf_input.x_.vel.transpose() << " " << kf_input.x_.bg.transpose()
+                           << " " << kf_input.x_.ba.transpose() << " "
+                           << kf_input.x_.gravity.transpose() << " "
+                           << feats_undistort->points.size() << endl;
+                }
+              }
+
+              for (int j = 0; j < time_seq[k]; j++) {
+                PointType & point_body_j = feats_down_body->points[idx + j + 1];
+                PointType & point_world_j = feats_down_world->points[idx + j + 1];
+                pointBodyToWorld(&point_body_j, &point_world_j);
+              }
+#ifdef ENABLE_PROFILING
+              solve_time += omp_get_wtime() - solve_start;
+              update_time += omp_get_wtime() - t_update_start;
+#endif
+              idx = idx + time_seq[k];
+            }
+          } else {
+            if (!imu_deque.empty()) {
+              imu_last = imu_next;
+              imu_next = *(imu_deque.front());
+              while (rclcpp::Time(imu_next.header.stamp).seconds() > time_current &&
+                     ((rclcpp::Time(imu_next.header.stamp).seconds() <
+                       Measures.lidar_beg_time + lidar_time_inte))) {
+                if (is_first_frame) {
+                  {
+                    {
+                      while (rclcpp::Time(imu_next.header.stamp).seconds() <
+                             Measures.lidar_beg_time + lidar_time_inte) {
+                        imu_deque.pop_front();
+                        if (imu_deque.empty()) break;
+                        imu_last = imu_next;
+                        imu_next = *(imu_deque.front());
+                      }
+                    }
+                  }
+                  imu_prop_cov = true;
+
+                  t_last = time_current;
+                  time_update_last = time_current;
+                  input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+                    imu_last.angular_velocity.z;
+                  input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+                    imu_last.linear_acceleration.z;
+                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+
+                  is_first_frame = false;
+                }
+                time_current = rclcpp::Time(imu_next.header.stamp).seconds();
+
+                if (!is_first_frame) {
+                  double dt = time_current - t_last;
+
+                  double dt_cov = time_current - time_update_last;
+                  if (dt_cov > 0.0) {
+                    time_update_last = rclcpp::Time(imu_next.header.stamp).seconds();
+                  }
+
+                  t_last = rclcpp::Time(imu_next.header.stamp).seconds();
+
+                  input_in.gyro << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+                    imu_next.angular_velocity.z;
+                  input_in.acc << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+                    imu_next.linear_acceleration.z;
+                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+                  imu_deque.pop_front();
+                  if (imu_deque.empty()) break;
+                  imu_last = imu_next;
+                  imu_next = *(imu_deque.front());
+                } else {
+                  imu_deque.pop_front();
+                  if (imu_deque.empty()) break;
+                  imu_last = imu_next;
+                  imu_next = *(imu_deque.front());
+                }
+              }
+            }
+          }
+        }
+        /******* Publish odometry downsample *******/
+        if (!publish_odometry_without_downsample) {
+          publish_odometry();
+        }
+
+        /*** add the feature points to map ***/
+#ifdef ENABLE_PROFILING
+        t3 = omp_get_wtime();
+#endif
+        if (feats_down_size > 4) {
+          MapIncremental();
+        }
+#ifdef ENABLE_PROFILING
+        t5 = omp_get_wtime();
+        {
+          static double prev_lidar_time = 0.0;
+          static int total_skipped = 0;
+          if (prev_lidar_time > 0.0) {
+            int skipped =
+              (int)round((Measures.lidar_beg_time - prev_lidar_time) / lidar_time_inte) - 1;
+            if (skipped > 0) {
+              total_skipped += skipped;
+              printf(
+                "[PROFILING] lidar skip: +%d frame(s) (gap=%.3fs), total_skipped=%d\n", skipped,
+                Measures.lidar_beg_time - prev_lidar_time, total_skipped);
+            }
+          }
+          prev_lidar_time = Measures.lidar_beg_time;
+        }
+        {
+          double end_wall = omp_get_wtime();
+          if (g_csv_fp) {
+            double queue_wait = t0 - (recv_mono + s_plot11[scan_count]);
+            csv_push(
+              {Measures.lidar_beg_time, recv_wall, recv_mono, t0, t1, t3, t5, end_wall, propag_time,
+               (update_time - solve_time), solve_time, feats_down_size,
+               (int)feats_undistort->size(), raw_pts_size_last, queue_wait, s_plot11[scan_count]});
+          }
+        }
+#endif
+
+        /******* Publish points *******/
+        if (path_en) publish_path();
+        if (scan_pub_en || pcd_save_en) publish_frame_world();
+        if (scan_pub_en && scan_body_pub_en) publish_frame_body();
+
+        /*** Debug variables Logging ***/
+        if (runtime_pos_log) {
+          frame_num++;
+          aver_time_consu = aver_time_consu * (frame_num - 1) / frame_num + (t5 - t0) / frame_num;
+          {
+            aver_time_icp = aver_time_icp * (frame_num - 1) / frame_num + update_time / frame_num;
+          }
+          aver_time_match =
+            aver_time_match * (frame_num - 1) / frame_num + (match_time) / frame_num;
+          aver_time_solve = aver_time_solve * (frame_num - 1) / frame_num + solve_time / frame_num;
+          aver_time_propag =
+            aver_time_propag * (frame_num - 1) / frame_num + propag_time / frame_num;
+          T1[time_log_counter] = Measures.lidar_beg_time;
+          s_plot[time_log_counter] = t5 - t0;
+          s_plot2[time_log_counter] = feats_undistort->points.size();
+          s_plot3[time_log_counter] = aver_time_consu;
+          time_log_counter++;
+          printf(
+            "[ mapping ]: time: IMU + Map + Input Downsample: %0.6f ave match: %0.6f ave solve: "
+            "%0.6f  ave ICP: %0.6f  map incre: %0.6f ave total: %0.6f icp: %0.6f propogate: %0.6f "
+            "\n",
+            t1 - t0, aver_time_match, aver_time_solve, t3 - t1, t5 - t3, aver_time_consu,
+            aver_time_icp, aver_time_propag);
+          if (!publish_odometry_without_downsample) {
+            if (!use_imu_as_input) {
+              euler_cur = SO3ToEuler(kf_output.x_.rot);
+              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+                       << euler_cur.transpose() << " " << kf_output.x_.pos.transpose() << " "
+                       << kf_output.x_.vel.transpose() << " " << kf_output.x_.omg.transpose() << " "
+                       << kf_output.x_.acc.transpose() << " " << kf_output.x_.gravity.transpose()
+                       << " " << kf_output.x_.bg.transpose() << " " << kf_output.x_.ba.transpose()
+                       << " " << feats_undistort->points.size() << endl;
+            } else {
+              euler_cur = SO3ToEuler(kf_input.x_.rot);
+              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+                       << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " "
+                       << kf_input.x_.vel.transpose() << " " << kf_input.x_.bg.transpose() << " "
+                       << kf_input.x_.ba.transpose() << " " << kf_input.x_.gravity.transpose()
+                       << " " << feats_undistort->points.size() << endl;
+            }
+          }
+          dump_lio_state_to_log(fp);
+        }
+      }
+
+===== /work/src/point_lio/src/li_initialization.cpp:126 livox_pcl_cbk =====
+void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg) 
+{
+    double preprocess_start_time = realtime_sec();
+    double preprocess_start_mono = omp_get_wtime();
+    scan_count ++;
+    if (rclcpp::Time(msg->header.stamp).seconds() < last_timestamp_lidar)
+    {
+        fprintf(stderr, "lidar loop back, clear buffer\n");
+        return;
+    }
+
+    last_timestamp_lidar = rclcpp::Time(msg->header.stamp).seconds();    
+
+    if (cut_frame_init) {
+        deque<PointCloudXYZI::Ptr> ptr;
+        deque<double> timestamp_lidar;
+        p_pre->process_cut_frame_livox(msg, ptr, timestamp_lidar, cut_frame_num, scan_count);
+
+        while (!ptr.empty() && !timestamp_lidar.empty()) {
+            lidar_buffer.push_back(ptr.front());
+            ptr.pop_front();
+            time_buffer.push_back(timestamp_lidar.front() / double(1000));
+            timestamp_lidar.pop_front();
+#ifdef ENABLE_PROFILING
+            recv_wall_buffer.push_back(preprocess_start_time);
+            recv_mono_buffer.push_back(preprocess_start_mono);
+            raw_pts_buffer.push_back((int)msg->point_num);
+#endif
+        }
+    }
+    else
+    {
+    int raw_pts = (int)msg->point_num;
+    PointCloudXYZI::Ptr  ptr(new PointCloudXYZI(10000,1));
+    p_pre->process(msg, ptr);
+    if (con_frame)
+    {
+        if (frame_ct == 0)
+        {
+            time_con = last_timestamp_lidar;
+        }
+        if (frame_ct < 10)
+        {
+            for (int i = 0; i < (int)ptr->size(); i++)
+            {
+                ptr->points[i].curvature += (last_timestamp_lidar - time_con) * 1000;
+                ptr_con->push_back(ptr->points[i]);
+            }
+            frame_ct ++;
+        }
+        else
+        {
+            PointCloudXYZI::Ptr  ptr_con_i(new PointCloudXYZI(10000,1));
+            *ptr_con_i = *ptr_con;
+            double time_con_i = time_con;
+            lidar_buffer.push_back(ptr_con_i);
+            time_buffer.push_back(time_con_i);
+#ifdef ENABLE_PROFILING
+            recv_wall_buffer.push_back(preprocess_start_time);
+            recv_mono_buffer.push_back(preprocess_start_mono);
+            raw_pts_buffer.push_back(raw_pts);
+#endif
+            ptr_con->clear();
+            frame_ct = 0;
+        }
+    }
+    else
+    {
+        if (ptr->points.size() > 0)
+        {
+            lidar_buffer.emplace_back(ptr);
+            time_buffer.emplace_back(rclcpp::Time(msg->header.stamp).seconds());
+#ifdef ENABLE_PROFILING
+            recv_wall_buffer.emplace_back(preprocess_start_time);
+            recv_mono_buffer.emplace_back(preprocess_start_mono);
+            raw_pts_buffer.emplace_back(raw_pts);
+#endif
+        }
+    }
+    }
+    s_plot11[scan_count] = omp_get_wtime() - preprocess_start_mono;
+}
+
+===== /work/src/point_lio/src/li_initialization.cpp:209 imu_cbk =====
+void imu_cbk(const sensor_msgs::msg::Imu::SharedPtr msg_in) 
+{
+    auto msg = std::make_shared<sensor_msgs::msg::Imu>(*msg_in);
+
+    double orig_time = rclcpp::Time(msg->header.stamp).seconds() - timediff_imu_wrt_lidar - time_lag_IMU_wtr_lidar;
+    msg->header.stamp = stamp_from_sec(orig_time);
+
+    double timestamp = rclcpp::Time(msg->header.stamp).seconds();
+
+    if (timestamp < last_timestamp_imu)
+    {
+        fprintf(stderr, "imu loop back, clear deque\n");
+        return;
+    }
+    imu_deque.emplace_back(msg);
+    last_timestamp_imu = timestamp;
+}
+
+===== /work/src/point_lio/src/li_initialization.cpp:44 standard_pcl_cbk =====
+void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::SharedPtr msg) 
+{
+    scan_count ++;
+    double preprocess_start_time = realtime_sec();
+    double preprocess_start_mono = omp_get_wtime();
+    if (rclcpp::Time(msg->header.stamp).seconds() < last_timestamp_lidar)
+    {
+        fprintf(stderr, "lidar loop back, clear buffer\n");
+        return;
+    }
+
+    last_timestamp_lidar = rclcpp::Time(msg->header.stamp).seconds();
+
+    if ((lidar_type == VELO16 || lidar_type == OUST64 || lidar_type == HESAIxt32) && cut_frame_init) {
+        deque<PointCloudXYZI::Ptr> ptr;
+        deque<double> timestamp_lidar;
+        p_pre->process_cut_frame_pcl2(msg, ptr, timestamp_lidar, cut_frame_num, scan_count);
+        while (!ptr.empty() && !timestamp_lidar.empty()) {
+            lidar_buffer.push_back(ptr.front());
+            ptr.pop_front();
+            time_buffer.push_back(timestamp_lidar.front() / double(1000));
+            timestamp_lidar.pop_front();
+#ifdef ENABLE_PROFILING
+            recv_wall_buffer.push_back(preprocess_start_time);
+            recv_mono_buffer.push_back(preprocess_start_mono);
+            raw_pts_buffer.push_back((int)msg->width * (int)msg->height);
+#endif
+        }
+    }
+    else
+    {
+    int raw_pts = (int)msg->width * (int)msg->height;
+    PointCloudXYZI::Ptr  ptr(new PointCloudXYZI(20000,1));
+    p_pre->process(msg, ptr);
+    if (con_frame)
+    {
+        if (frame_ct == 0)
+        {
+            time_con = last_timestamp_lidar;
+        }
+        if (frame_ct < 10)
+        {
+            for (int i = 0; i < (int)ptr->size(); i++)
+            {
+                ptr->points[i].curvature += (last_timestamp_lidar - time_con) * 1000;
+                ptr_con->push_back(ptr->points[i]);
+            }
+            frame_ct ++;
+        }
+        else
+        {
+            PointCloudXYZI::Ptr  ptr_con_i(new PointCloudXYZI(10000,1));
+            *ptr_con_i = *ptr_con;
+            lidar_buffer.push_back(ptr_con_i);
+            double time_con_i = time_con;
+            time_buffer.push_back(time_con_i);
+#ifdef ENABLE_PROFILING
+            recv_wall_buffer.push_back(preprocess_start_time);
+            recv_mono_buffer.push_back(preprocess_start_mono);
+            raw_pts_buffer.push_back(raw_pts);
+#endif
+            ptr_con->clear();
+            frame_ct = 0;
+        }
+    }
+    else
+    {
+        if (ptr->points.size() > 0)
+        {
+            lidar_buffer.emplace_back(ptr);
+            time_buffer.emplace_back(rclcpp::Time(msg->header.stamp).seconds());
+#ifdef ENABLE_PROFILING
+            recv_wall_buffer.emplace_back(preprocess_start_time);
+            recv_mono_buffer.emplace_back(preprocess_start_mono);
+            raw_pts_buffer.emplace_back(raw_pts);
+#endif
+        }
+    }
+    }
+    s_plot11[scan_count] = omp_get_wtime() - preprocess_start_mono;
+}
+
+===== /work/src/point_lio/src/li_initialization.cpp:227 sync_packages =====
+bool sync_packages(MeasureGroup &meas)
+{
+    {
+    if (!imu_en)
+    {
+        if (!lidar_buffer.empty())
+        {
+            if (!lidar_pushed)
+            {
+                meas.lidar = lidar_buffer.front();
+                meas.lidar_beg_time = time_buffer.front();
+                lose_lid = false;
+                if(meas.lidar->points.size() < 1) 
+                {
+                    cout << "lose lidar" << std::endl;
+                    lose_lid = true;
+                }
+                else
+                {
+                    double end_time = meas.lidar->points.back().curvature;
+                    for (auto pt: meas.lidar->points)
+                    {
+                        if (pt.curvature > end_time)
+                        {
+                            end_time = pt.curvature;
+                        }
+                    }
+                    lidar_end_time = meas.lidar_beg_time + end_time / double(1000);
+                    meas.lidar_last_time = lidar_end_time;
+                }
+                lidar_pushed = true;
+            }
+            
+#ifdef ENABLE_PROFILING
+            recv_wall = recv_wall_buffer.front();
+            recv_wall_buffer.pop_front();
+            if (!recv_mono_buffer.empty()) { recv_mono = recv_mono_buffer.front(); recv_mono_buffer.pop_front(); }
+            if (!raw_pts_buffer.empty()) { raw_pts_size_last = raw_pts_buffer.front(); raw_pts_buffer.pop_front(); }
+#endif
+            time_buffer.pop_front();
+            lidar_buffer.pop_front();
+            lidar_pushed = false;
+            if (!lose_lid)
+            {
+                return true;
+            }
+            else
+            {
+                return false;
+            }
+        }        
+        return false;
+    }
+
+    if (lidar_buffer.empty() || imu_deque.empty())
+    {
+        return false;
+    }
+    /*** push a lidar scan ***/
+    if(!lidar_pushed)
+    {
+        lose_lid = false;
+        meas.lidar = lidar_buffer.front();
+        meas.lidar_beg_time = time_buffer.front();
+        if(meas.lidar->points.size() < 1) 
+        {
+            cout << "lose lidar" << endl;
+            lose_lid = true;
+        }
+        else
+        {
+            double end_time = meas.lidar->points.back().curvature;
+            for (auto pt: meas.lidar->points)
+            {
+                if (pt.curvature > end_time)
+                {
+                    end_time = pt.curvature;
+                }
+            }
+            lidar_end_time = meas.lidar_beg_time + end_time / double(1000);
+            meas.lidar_last_time = lidar_end_time;
+        }
+        lidar_pushed = true;
+    }
+
+    if (!lose_lid && (last_timestamp_imu < lidar_end_time))
+    {
+        return false;
+    }
+    if (lose_lid && last_timestamp_imu < meas.lidar_beg_time + lidar_time_inte)
+    {
+        return false;
+    }
+
+    if (!lose_lid && !imu_pushed)
+    { 
+        if (p_imu->imu_need_init_)
+        {
+            double imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+            imu_next = *(imu_deque.front());
+            meas.imu.shrink_to_fit();
+            while (imu_time < lidar_end_time)
+            {
+                meas.imu.emplace_back(imu_deque.front());
+                imu_last = imu_next;
+                imu_deque.pop_front();
+                if(imu_deque.empty()) break;
+                imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+                imu_next = *(imu_deque.front());
+            }
+        }
+        imu_pushed = true;
+    }
+
+    if (lose_lid && !imu_pushed)
+    { 
+        if (p_imu->imu_need_init_)
+        {
+            double imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+            meas.imu.shrink_to_fit();
+
+            imu_next = *(imu_deque.front());
+            while (imu_time < meas.lidar_beg_time + lidar_time_inte)
+            {
+                meas.imu.emplace_back(imu_deque.front());
+                imu_last = imu_next;
+                imu_deque.pop_front();
+                if(imu_deque.empty()) break;
+                imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+                imu_next = *(imu_deque.front());
+            }
+        }
+        imu_pushed = true;
+    }
+
+#ifdef ENABLE_PROFILING
+    recv_wall = recv_wall_buffer.front();
+    recv_wall_buffer.pop_front();
+    if (!recv_mono_buffer.empty()) { recv_mono = recv_mono_buffer.front(); recv_mono_buffer.pop_front(); }
+    if (!raw_pts_buffer.empty()) { raw_pts_size_last = raw_pts_buffer.front(); raw_pts_buffer.pop_front(); }
+#endif
+    lidar_buffer.pop_front();
+    time_buffer.pop_front();
+    lidar_pushed = false;
+    imu_pushed = false;
+    return true;
+    }
+}
+
+===== /work/src/point_lio/src/preprocess.cpp:328 avia_handler =====
+void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg)
+{
+  pl_surf.clear();
+  pl_corn.clear();
+  pl_full.clear();
+  double t1 = omp_get_wtime();
+  int plsize = msg->point_num;
+
+  pl_corn.reserve(plsize);
+  pl_surf.reserve(plsize);
+  pl_full.resize(plsize);
+
+  for (int i = 0; i < N_SCANS; i++) {
+    pl_buff[i].clear();
+    pl_buff[i].reserve(plsize);
+  }
+  uint valid_num = 0;
+
+  for (uint i = 1; i < plsize; i++) {
+    if (
+      (msg->points[i].line < N_SCANS) &&
+      ((msg->points[i].tag & 0x30) == 0x10 || (msg->points[i].tag & 0x30) == 0x00)) {
+      valid_num++;
+      if (valid_num % point_filter_num == 0) {
+        pl_full[i].x = msg->points[i].x;
+        pl_full[i].y = msg->points[i].y;
+        pl_full[i].z = msg->points[i].z;
+        pl_full[i].intensity = msg->points[i].reflectivity;  // z; //
+        pl_full[i].curvature =
+          msg->points[i].offset_time /
+          float(1000000);  // use curvature as time of each laser points, curvature unit: ms
+        double dist =
+          pl_full[i].x * pl_full[i].x + pl_full[i].y * pl_full[i].y + pl_full[i].z * pl_full[i].z;
+        if (dist < blind * blind || dist > det_range * det_range) continue;
+        if (((abs(pl_full[i].x - pl_full[i - 1].x) > 1e-7) ||
+             (abs(pl_full[i].y - pl_full[i - 1].y) > 1e-7) ||
+             (abs(pl_full[i].z - pl_full[i - 1].z) > 1e-7))) {
+          pl_surf.push_back(pl_full[i]);
+        }
+      }
+    }
+  }
+}
+
+===== 4. QUEUE AND TIMESTAMP REFERENCES =====
+/work/src/point_lio/src/preprocess.h-120-  float time_unit_scale;
+/work/src/point_lio/src/preprocess.h-121-  int lidar_type, point_filter_num, N_SCANS, SCAN_RATE, time_unit;
+/work/src/point_lio/src/preprocess.h-122-  double blind, det_range;
+/work/src/point_lio/src/preprocess.h:123:  bool given_offset_time;
+/work/src/point_lio/src/preprocess.h-124-
+/work/src/point_lio/src/preprocess.h-125-  private:
+/work/src/point_lio/src/preprocess.h-126-  void avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg);
+--
+/work/src/point_lio/src/li_initialization.h-15-extern condition_variable sig_buffer;
+/work/src/point_lio/src/li_initialization.h-16-extern int scan_count;
+/work/src/point_lio/src/li_initialization.h-17-extern int frame_ct, wait_num;
+/work/src/point_lio/src/li_initialization.h:18:extern std::deque<PointCloudXYZI::Ptr>  lidar_buffer;
+/work/src/point_lio/src/li_initialization.h:19:extern std::deque<double>               time_buffer;
+/work/src/point_lio/src/li_initialization.h-20-#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.h-21-extern std::deque<double>               recv_wall_buffer;
+/work/src/point_lio/src/li_initialization.h-22-extern std::deque<double>               recv_mono_buffer;
+/work/src/point_lio/src/li_initialization.h-23-extern std::deque<int>                  raw_pts_buffer;
+/work/src/point_lio/src/li_initialization.h-24-#endif
+/work/src/point_lio/src/li_initialization.h:25:extern std::deque<sensor_msgs::msg::Imu::SharedPtr> imu_deque;
+/work/src/point_lio/src/li_initialization.h-26-extern std::mutex m_time;
+/work/src/point_lio/src/li_initialization.h-27-extern bool lidar_pushed, imu_pushed;
+/work/src/point_lio/src/li_initialization.h-28-extern double imu_first_time;
+--
+/work/src/point_lio/src/parameters.cpp-1-#include "parameters.h"
+/work/src/point_lio/src/parameters.cpp-2-
+/work/src/point_lio/src/parameters.cpp-3-bool is_first_frame = true;
+/work/src/point_lio/src/parameters.cpp:4:double lidar_end_time = 0.0, first_lidar_time = 0.0, time_con = 0.0;
+/work/src/point_lio/src/parameters.cpp-5-double last_timestamp_lidar = -1.0, last_timestamp_imu = -1.0;
+/work/src/point_lio/src/parameters.cpp-6-int pcd_index = 0;
+/work/src/point_lio/src/parameters.cpp-7-IVoxType::Options ivox_options_;
+--
+/work/src/point_lio/src/parameters.cpp-39-double online_refine_time = 20.0;
+/work/src/point_lio/src/parameters.cpp-40-bool cut_frame_init = false;
+/work/src/point_lio/src/parameters.cpp-41-
+/work/src/point_lio/src/parameters.cpp:42:MeasureGroup Measures;
+/work/src/point_lio/src/parameters.cpp-43-
+/work/src/point_lio/src/parameters.cpp-44-ofstream fout_out, fout_imu_pbp;
+/work/src/point_lio/src/parameters.cpp-45-
+--
+/work/src/point_lio/src/parameters.h-27-#endif
+/work/src/point_lio/src/parameters.h-28-
+/work/src/point_lio/src/parameters.h-29-extern bool is_first_frame;
+/work/src/point_lio/src/parameters.h:30:extern double lidar_end_time, first_lidar_time, time_con;
+/work/src/point_lio/src/parameters.h-31-extern double last_timestamp_lidar, last_timestamp_imu;
+/work/src/point_lio/src/parameters.h-32-extern int pcd_index;
+/work/src/point_lio/src/parameters.h-33-extern IVoxType::Options ivox_options_;
+--
+/work/src/point_lio/src/parameters.h-66-extern bool cut_frame_init;
+/work/src/point_lio/src/parameters.h-67-extern double time_update_last, time_current, time_predict_last_const, t_last;
+/work/src/point_lio/src/parameters.h-68-
+/work/src/point_lio/src/parameters.h:69:extern MeasureGroup Measures;
+/work/src/point_lio/src/parameters.h-70-
+/work/src/point_lio/src/parameters.h-71-extern ofstream fout_out, fout_imu_pbp;
+/work/src/point_lio/src/parameters.h-72-void readParameters(rclcpp::Node::SharedPtr node);
+--
+/work/src/point_lio/src/laserMapping.cpp-207-    rot_ang = SO3ToEuler(kf_input.x_.rot);
+/work/src/point_lio/src/laserMapping.cpp-208-  }
+/work/src/point_lio/src/laserMapping.cpp-209-
+/work/src/point_lio/src/laserMapping.cpp:210:  fprintf(fp, "%lf ", Measures.lidar_beg_time - first_lidar_time);
+/work/src/point_lio/src/laserMapping.cpp-211-  fprintf(fp, "%lf %lf %lf ", rot_ang(0), rot_ang(1), rot_ang(2));
+/work/src/point_lio/src/laserMapping.cpp-212-  if (use_imu_as_input) {
+/work/src/point_lio/src/laserMapping.cpp-213-    fprintf(fp, "%lf %lf %lf ", kf_input.x_.pos(0), kf_input.x_.pos(1), kf_input.x_.pos(2));
+--
+/work/src/point_lio/src/laserMapping.cpp-295-
+/work/src/point_lio/src/laserMapping.cpp-296-  pcl::toROSMsg(*init_feats_world, laserCloudmsg);
+/work/src/point_lio/src/laserMapping.cpp-297-
+/work/src/point_lio/src/laserMapping.cpp:298:  laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
+/work/src/point_lio/src/laserMapping.cpp-299-  laserCloudmsg.header.frame_id = "camera_init";
+/work/src/point_lio/src/laserMapping.cpp-300-  pubLaserCloudMap->publish(laserCloudmsg);
+/work/src/point_lio/src/laserMapping.cpp-301-}
+--
+/work/src/point_lio/src/laserMapping.cpp-319-    sensor_msgs::msg::PointCloud2 laserCloudmsg;
+/work/src/point_lio/src/laserMapping.cpp-320-    pcl::toROSMsg(*laserCloudWorld, laserCloudmsg);
+/work/src/point_lio/src/laserMapping.cpp-321-
+/work/src/point_lio/src/laserMapping.cpp:322:    laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
+/work/src/point_lio/src/laserMapping.cpp-323-    laserCloudmsg.header.frame_id = "camera_init";
+/work/src/point_lio/src/laserMapping.cpp-324-    pubLaserCloudFullRes->publish(laserCloudmsg);
+/work/src/point_lio/src/laserMapping.cpp-325-  }
+--
+/work/src/point_lio/src/laserMapping.cpp-363-
+/work/src/point_lio/src/laserMapping.cpp-364-  sensor_msgs::msg::PointCloud2 laserCloudmsg;
+/work/src/point_lio/src/laserMapping.cpp-365-  pcl::toROSMsg(*laserCloudIMUBody, laserCloudmsg);
+/work/src/point_lio/src/laserMapping.cpp:366:  laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
+/work/src/point_lio/src/laserMapping.cpp-367-  laserCloudmsg.header.frame_id = "body";
+/work/src/point_lio/src/laserMapping.cpp-368-  pubLaserCloudFullRes_body->publish(laserCloudmsg);
+/work/src/point_lio/src/laserMapping.cpp-369-}
+--
+/work/src/point_lio/src/laserMapping.cpp-399-  if (publish_odometry_without_downsample) {
+/work/src/point_lio/src/laserMapping.cpp-400-    odomAftMapped.header.stamp = stamp_from_sec(time_current);
+/work/src/point_lio/src/laserMapping.cpp-401-  } else {
+/work/src/point_lio/src/laserMapping.cpp:402:    odomAftMapped.header.stamp = stamp_from_sec(lidar_end_time);
+/work/src/point_lio/src/laserMapping.cpp-403-  }
+/work/src/point_lio/src/laserMapping.cpp-404-  set_posestamp(odomAftMapped.pose.pose);
+/work/src/point_lio/src/laserMapping.cpp-405-
+--
+/work/src/point_lio/src/laserMapping.cpp-421-void publish_path()
+/work/src/point_lio/src/laserMapping.cpp-422-{
+/work/src/point_lio/src/laserMapping.cpp-423-  set_posestamp(msg_body_pose.pose);
+/work/src/point_lio/src/laserMapping.cpp:424:  msg_body_pose.header.stamp = stamp_from_sec(lidar_end_time);
+/work/src/point_lio/src/laserMapping.cpp-425-  msg_body_pose.header.frame_id = "camera_init";
+/work/src/point_lio/src/laserMapping.cpp-426-  static int jjj = 0;
+/work/src/point_lio/src/laserMapping.cpp-427-  jjj++;
+--
+/work/src/point_lio/src/laserMapping.cpp-446-    cout << "lidar_type: " << lidar_type << endl;
+/work/src/point_lio/src/laserMapping.cpp-447-    ivox_ = std::make_shared<IVoxType>(ivox_options_);
+/work/src/point_lio/src/laserMapping.cpp-448-
+/work/src/point_lio/src/laserMapping.cpp:449:    path.header.stamp = stamp_from_sec(lidar_end_time);
+/work/src/point_lio/src/laserMapping.cpp-450-    path.header.frame_id = "camera_init";
+/work/src/point_lio/src/laserMapping.cpp-451-
+/work/src/point_lio/src/laserMapping.cpp-452-    /*** variables definition for counting ***/
+--
+/work/src/point_lio/src/laserMapping.cpp-553-    while (rclcpp::ok()) {
+/work/src/point_lio/src/laserMapping.cpp-554-      if (flg_exit) break;
+/work/src/point_lio/src/laserMapping.cpp-555-      executor->spin_some();
+/work/src/point_lio/src/laserMapping.cpp:556:      if (sync_packages(Measures)) {
+/work/src/point_lio/src/laserMapping.cpp-557-        if (flg_reset) {
+/work/src/point_lio/src/laserMapping.cpp-558-          printf("reset when rosbag play back\n");
+/work/src/point_lio/src/laserMapping.cpp-559-          p_imu->Reset();
+--
+/work/src/point_lio/src/laserMapping.cpp-576-        }
+/work/src/point_lio/src/laserMapping.cpp-577-
+/work/src/point_lio/src/laserMapping.cpp-578-        if (flg_first_scan) {
+/work/src/point_lio/src/laserMapping.cpp:579:          first_lidar_time = Measures.lidar_beg_time;
+/work/src/point_lio/src/laserMapping.cpp-580-          flg_first_scan = false;
+/work/src/point_lio/src/laserMapping.cpp-581-          if (first_imu_time < 1) {
+/work/src/point_lio/src/laserMapping.cpp-582-            first_imu_time = rclcpp::Time(imu_next.header.stamp).seconds();
+--
+/work/src/point_lio/src/laserMapping.cpp-588-            kf_output.x_.gravity << VEC_FROM_ARRAY(gravity);
+/work/src/point_lio/src/laserMapping.cpp-589-
+/work/src/point_lio/src/laserMapping.cpp-590-            {
+/work/src/point_lio/src/laserMapping.cpp:591:              while (Measures.lidar_beg_time > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/work/src/point_lio/src/laserMapping.cpp:592:                imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp:593:                if (imu_deque.empty()) {
+/work/src/point_lio/src/laserMapping.cpp-594-                  break;
+/work/src/point_lio/src/laserMapping.cpp-595-                }
+/work/src/point_lio/src/laserMapping.cpp-596-                imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:597:                imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-598-              }
+/work/src/point_lio/src/laserMapping.cpp-599-            }
+/work/src/point_lio/src/laserMapping.cpp-600-          } else {
+--
+/work/src/point_lio/src/laserMapping.cpp-619-
+/work/src/point_lio/src/laserMapping.cpp-620-        /*** downsample the feature points in a scan ***/
+/work/src/point_lio/src/laserMapping.cpp-621-        t1 = omp_get_wtime();
+/work/src/point_lio/src/laserMapping.cpp:622:        p_imu->Process(Measures, feats_undistort);
+/work/src/point_lio/src/laserMapping.cpp-623-        if (space_down_sample) {
+/work/src/point_lio/src/laserMapping.cpp-624-          downSizeFilterSurf.setInputCloud(feats_undistort);
+/work/src/point_lio/src/laserMapping.cpp-625-          downSizeFilterSurf.filter(*feats_down_body);
+/work/src/point_lio/src/laserMapping.cpp-626-          sort(feats_down_body->points.begin(), feats_down_body->points.end(), time_list);
+/work/src/point_lio/src/laserMapping.cpp-627-        } else {
+/work/src/point_lio/src/laserMapping.cpp:628:          feats_down_body = Measures.lidar;
+/work/src/point_lio/src/laserMapping.cpp-629-          sort(feats_down_body->points.begin(), feats_down_body->points.end(), time_list);
+/work/src/point_lio/src/laserMapping.cpp-630-        }
+/work/src/point_lio/src/laserMapping.cpp-631-        {
+--
+/work/src/point_lio/src/laserMapping.cpp-703-          effct_feat_num = 0;
+/work/src/point_lio/src/laserMapping.cpp-704-          /**** point by point update ****/
+/work/src/point_lio/src/laserMapping.cpp-705-          if (time_seq.size() > 0) {
+/work/src/point_lio/src/laserMapping.cpp:706:            double pcl_beg_time = Measures.lidar_beg_time;
+/work/src/point_lio/src/laserMapping.cpp-707-            idx = -1;
+/work/src/point_lio/src/laserMapping.cpp-708-            for (k = 0; k < (int)time_seq.size(); k++) {
+/work/src/point_lio/src/laserMapping.cpp-709-              PointType & point_body = feats_down_body->points[idx + time_seq[k]];
+--
+/work/src/point_lio/src/laserMapping.cpp-713-              if (is_first_frame) {
+/work/src/point_lio/src/laserMapping.cpp-714-                if (imu_en) {
+/work/src/point_lio/src/laserMapping.cpp-715-                  while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/work/src/point_lio/src/laserMapping.cpp:716:                    imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp:717:                    if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp-718-                    imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:719:                    imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-720-                  }
+/work/src/point_lio/src/laserMapping.cpp-721-                  angvel_avr << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+/work/src/point_lio/src/laserMapping.cpp-722-                    imu_last.angular_velocity.z;
+--
+/work/src/point_lio/src/laserMapping.cpp-728-                time_update_last = time_current;
+/work/src/point_lio/src/laserMapping.cpp-729-                time_predict_last_const = time_current;
+/work/src/point_lio/src/laserMapping.cpp-730-              }
+/work/src/point_lio/src/laserMapping.cpp:731:              if (imu_en && !imu_deque.empty()) {
+/work/src/point_lio/src/laserMapping.cpp-732-                bool last_imu = rclcpp::Time(imu_next.header.stamp).seconds() ==
+/work/src/point_lio/src/laserMapping.cpp:733:                                rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-734-                while (rclcpp::Time(imu_next.header.stamp).seconds() < time_predict_last_const &&
+/work/src/point_lio/src/laserMapping.cpp:735:                       !imu_deque.empty()) {
+/work/src/point_lio/src/laserMapping.cpp-736-                  if (!last_imu) {
+/work/src/point_lio/src/laserMapping.cpp-737-                    imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:738:                    imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-739-                    break;
+/work/src/point_lio/src/laserMapping.cpp-740-                  } else {
+/work/src/point_lio/src/laserMapping.cpp:741:                    imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp:742:                    if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp-743-                    imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:744:                    imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-745-                  }
+/work/src/point_lio/src/laserMapping.cpp-746-                }
+/work/src/point_lio/src/laserMapping.cpp-747-                bool imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+--
+/work/src/point_lio/src/laserMapping.cpp-778-#endif
+/work/src/point_lio/src/laserMapping.cpp-779-                    }
+/work/src/point_lio/src/laserMapping.cpp-780-                  }
+/work/src/point_lio/src/laserMapping.cpp:781:                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp:782:                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp-783-                  imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:784:                  imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-785-                  imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-786-                }
+/work/src/point_lio/src/laserMapping.cpp-787-              }
+--
+/work/src/point_lio/src/laserMapping.cpp-825-                publish_odometry();
+/work/src/point_lio/src/laserMapping.cpp-826-                if (runtime_pos_log) {
+/work/src/point_lio/src/laserMapping.cpp-827-                  euler_cur = SO3ToEuler(kf_output.x_.rot);
+/work/src/point_lio/src/laserMapping.cpp:828:                  fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+/work/src/point_lio/src/laserMapping.cpp-829-                           << euler_cur.transpose() << " " << kf_output.x_.pos.transpose() << " "
+/work/src/point_lio/src/laserMapping.cpp-830-                           << kf_output.x_.vel.transpose() << " " << kf_output.x_.omg.transpose()
+/work/src/point_lio/src/laserMapping.cpp-831-                           << " " << kf_output.x_.acc.transpose() << " "
+--
+/work/src/point_lio/src/laserMapping.cpp-847-              idx += time_seq[k];
+/work/src/point_lio/src/laserMapping.cpp-848-            }
+/work/src/point_lio/src/laserMapping.cpp-849-          } else {
+/work/src/point_lio/src/laserMapping.cpp:850:            if (!imu_deque.empty()) {
+/work/src/point_lio/src/laserMapping.cpp-851-              imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:852:              imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-853-
+/work/src/point_lio/src/laserMapping.cpp-854-              while (rclcpp::Time(imu_next.header.stamp).seconds() > time_current &&
+/work/src/point_lio/src/laserMapping.cpp-855-                     ((rclcpp::Time(imu_next.header.stamp).seconds() <
+/work/src/point_lio/src/laserMapping.cpp:856:                       Measures.lidar_beg_time + lidar_time_inte))) {
+/work/src/point_lio/src/laserMapping.cpp-857-                if (is_first_frame) {
+/work/src/point_lio/src/laserMapping.cpp-858-                  {
+/work/src/point_lio/src/laserMapping.cpp-859-                    {
+/work/src/point_lio/src/laserMapping.cpp-860-                      while (rclcpp::Time(imu_next.header.stamp).seconds() <
+/work/src/point_lio/src/laserMapping.cpp:861:                             Measures.lidar_beg_time + lidar_time_inte) {
+/work/src/point_lio/src/laserMapping.cpp:862:                        imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp:863:                        if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp-864-                        imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:865:                        imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-866-                      }
+/work/src/point_lio/src/laserMapping.cpp-867-                    }
+/work/src/point_lio/src/laserMapping.cpp-868-                  }
+--
+/work/src/point_lio/src/laserMapping.cpp-898-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp-899-                    imu_next.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp-900-                  kf_output.update_iterated_dyn_share_IMU();
+/work/src/point_lio/src/laserMapping.cpp:901:                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp:902:                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp-903-                  imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:904:                  imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-905-                } else {
+/work/src/point_lio/src/laserMapping.cpp:906:                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp:907:                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp-908-                  imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:909:                  imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-910-                }
+/work/src/point_lio/src/laserMapping.cpp-911-              }
+/work/src/point_lio/src/laserMapping.cpp-912-            }
+--
+/work/src/point_lio/src/laserMapping.cpp-915-          bool imu_prop_cov = false;
+/work/src/point_lio/src/laserMapping.cpp-916-          effct_feat_num = 0;
+/work/src/point_lio/src/laserMapping.cpp-917-          if (time_seq.size() > 0) {
+/work/src/point_lio/src/laserMapping.cpp:918:            double pcl_beg_time = Measures.lidar_beg_time;
+/work/src/point_lio/src/laserMapping.cpp-919-            idx = -1;
+/work/src/point_lio/src/laserMapping.cpp-920-            for (k = 0; k < (int)time_seq.size(); k++) {
+/work/src/point_lio/src/laserMapping.cpp-921-              PointType & point_body = feats_down_body->points[idx + time_seq[k]];
+/work/src/point_lio/src/laserMapping.cpp-922-              time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+/work/src/point_lio/src/laserMapping.cpp-923-              if (is_first_frame) {
+/work/src/point_lio/src/laserMapping.cpp-924-                while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/work/src/point_lio/src/laserMapping.cpp:925:                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp:926:                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp-927-                  imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:928:                  imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-929-                }
+/work/src/point_lio/src/laserMapping.cpp-930-                imu_prop_cov = true;
+/work/src/point_lio/src/laserMapping.cpp-931-
+--
+/work/src/point_lio/src/laserMapping.cpp-942-              }
+/work/src/point_lio/src/laserMapping.cpp-943-
+/work/src/point_lio/src/laserMapping.cpp-944-              while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/work/src/point_lio/src/laserMapping.cpp:945:                imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-946-
+/work/src/point_lio/src/laserMapping.cpp-947-                input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+/work/src/point_lio/src/laserMapping.cpp-948-                  imu_last.angular_velocity.z;
+--
+/work/src/point_lio/src/laserMapping.cpp-960-                t_last = rclcpp::Time(imu_last.header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-961-                imu_prop_cov = true;
+/work/src/point_lio/src/laserMapping.cpp-962-
+/work/src/point_lio/src/laserMapping.cpp:963:                if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp-964-                imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:965:                imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-966-              }
+/work/src/point_lio/src/laserMapping.cpp-967-              if (flg_reset) {
+/work/src/point_lio/src/laserMapping.cpp-968-                break;
+--
+/work/src/point_lio/src/laserMapping.cpp-1005-                publish_odometry();
+/work/src/point_lio/src/laserMapping.cpp-1006-                if (runtime_pos_log) {
+/work/src/point_lio/src/laserMapping.cpp-1007-                  euler_cur = SO3ToEuler(kf_input.x_.rot);
+/work/src/point_lio/src/laserMapping.cpp:1008:                  fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+/work/src/point_lio/src/laserMapping.cpp-1009-                           << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " "
+/work/src/point_lio/src/laserMapping.cpp-1010-                           << kf_input.x_.vel.transpose() << " " << kf_input.x_.bg.transpose()
+/work/src/point_lio/src/laserMapping.cpp-1011-                           << " " << kf_input.x_.ba.transpose() << " "
+--
+/work/src/point_lio/src/laserMapping.cpp-1026-              idx = idx + time_seq[k];
+/work/src/point_lio/src/laserMapping.cpp-1027-            }
+/work/src/point_lio/src/laserMapping.cpp-1028-          } else {
+/work/src/point_lio/src/laserMapping.cpp:1029:            if (!imu_deque.empty()) {
+/work/src/point_lio/src/laserMapping.cpp-1030-              imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:1031:              imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-1032-              while (rclcpp::Time(imu_next.header.stamp).seconds() > time_current &&
+/work/src/point_lio/src/laserMapping.cpp-1033-                     ((rclcpp::Time(imu_next.header.stamp).seconds() <
+/work/src/point_lio/src/laserMapping.cpp:1034:                       Measures.lidar_beg_time + lidar_time_inte))) {
+/work/src/point_lio/src/laserMapping.cpp-1035-                if (is_first_frame) {
+/work/src/point_lio/src/laserMapping.cpp-1036-                  {
+/work/src/point_lio/src/laserMapping.cpp-1037-                    {
+/work/src/point_lio/src/laserMapping.cpp-1038-                      while (rclcpp::Time(imu_next.header.stamp).seconds() <
+/work/src/point_lio/src/laserMapping.cpp:1039:                             Measures.lidar_beg_time + lidar_time_inte) {
+/work/src/point_lio/src/laserMapping.cpp:1040:                        imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp:1041:                        if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp-1042-                        imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:1043:                        imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-1044-                      }
+/work/src/point_lio/src/laserMapping.cpp-1045-                    }
+/work/src/point_lio/src/laserMapping.cpp-1046-                  }
+--
+/work/src/point_lio/src/laserMapping.cpp-1073-                  input_in.acc << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+/work/src/point_lio/src/laserMapping.cpp-1074-                    imu_next.linear_acceleration.z;
+/work/src/point_lio/src/laserMapping.cpp-1075-                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/work/src/point_lio/src/laserMapping.cpp:1076:                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp:1077:                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp-1078-                  imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:1079:                  imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-1080-                } else {
+/work/src/point_lio/src/laserMapping.cpp:1081:                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp:1082:                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp-1083-                  imu_last = imu_next;
+/work/src/point_lio/src/laserMapping.cpp:1084:                  imu_next = *(imu_deque.front());
+/work/src/point_lio/src/laserMapping.cpp-1085-                }
+/work/src/point_lio/src/laserMapping.cpp-1086-              }
+/work/src/point_lio/src/laserMapping.cpp-1087-            }
+--
+/work/src/point_lio/src/laserMapping.cpp-1106-          static int total_skipped = 0;
+/work/src/point_lio/src/laserMapping.cpp-1107-          if (prev_lidar_time > 0.0) {
+/work/src/point_lio/src/laserMapping.cpp-1108-            int skipped =
+/work/src/point_lio/src/laserMapping.cpp:1109:              (int)round((Measures.lidar_beg_time - prev_lidar_time) / lidar_time_inte) - 1;
+/work/src/point_lio/src/laserMapping.cpp-1110-            if (skipped > 0) {
+/work/src/point_lio/src/laserMapping.cpp-1111-              total_skipped += skipped;
+/work/src/point_lio/src/laserMapping.cpp-1112-              printf(
+/work/src/point_lio/src/laserMapping.cpp-1113-                "[PROFILING] lidar skip: +%d frame(s) (gap=%.3fs), total_skipped=%d\n", skipped,
+/work/src/point_lio/src/laserMapping.cpp:1114:                Measures.lidar_beg_time - prev_lidar_time, total_skipped);
+/work/src/point_lio/src/laserMapping.cpp-1115-            }
+/work/src/point_lio/src/laserMapping.cpp-1116-          }
+/work/src/point_lio/src/laserMapping.cpp:1117:          prev_lidar_time = Measures.lidar_beg_time;
+/work/src/point_lio/src/laserMapping.cpp-1118-        }
+/work/src/point_lio/src/laserMapping.cpp-1119-        {
+/work/src/point_lio/src/laserMapping.cpp-1120-          double end_wall = omp_get_wtime();
+/work/src/point_lio/src/laserMapping.cpp-1121-          if (g_csv_fp) {
+/work/src/point_lio/src/laserMapping.cpp-1122-            double queue_wait = t0 - (recv_mono + s_plot11[scan_count]);
+/work/src/point_lio/src/laserMapping.cpp-1123-            csv_push(
+/work/src/point_lio/src/laserMapping.cpp:1124:              {Measures.lidar_beg_time, recv_wall, recv_mono, t0, t1, t3, t5, end_wall, propag_time,
+/work/src/point_lio/src/laserMapping.cpp-1125-               (update_time - solve_time), solve_time, feats_down_size,
+/work/src/point_lio/src/laserMapping.cpp-1126-               (int)feats_undistort->size(), raw_pts_size_last, queue_wait, s_plot11[scan_count]});
+/work/src/point_lio/src/laserMapping.cpp-1127-          }
+--
+/work/src/point_lio/src/laserMapping.cpp-1145-          aver_time_solve = aver_time_solve * (frame_num - 1) / frame_num + solve_time / frame_num;
+/work/src/point_lio/src/laserMapping.cpp-1146-          aver_time_propag =
+/work/src/point_lio/src/laserMapping.cpp-1147-            aver_time_propag * (frame_num - 1) / frame_num + propag_time / frame_num;
+/work/src/point_lio/src/laserMapping.cpp:1148:          T1[time_log_counter] = Measures.lidar_beg_time;
+/work/src/point_lio/src/laserMapping.cpp-1149-          s_plot[time_log_counter] = t5 - t0;
+/work/src/point_lio/src/laserMapping.cpp-1150-          s_plot2[time_log_counter] = feats_undistort->points.size();
+/work/src/point_lio/src/laserMapping.cpp-1151-          s_plot3[time_log_counter] = aver_time_consu;
+--
+/work/src/point_lio/src/laserMapping.cpp-1159-          if (!publish_odometry_without_downsample) {
+/work/src/point_lio/src/laserMapping.cpp-1160-            if (!use_imu_as_input) {
+/work/src/point_lio/src/laserMapping.cpp-1161-              euler_cur = SO3ToEuler(kf_output.x_.rot);
+/work/src/point_lio/src/laserMapping.cpp:1162:              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+/work/src/point_lio/src/laserMapping.cpp-1163-                       << euler_cur.transpose() << " " << kf_output.x_.pos.transpose() << " "
+/work/src/point_lio/src/laserMapping.cpp-1164-                       << kf_output.x_.vel.transpose() << " " << kf_output.x_.omg.transpose() << " "
+/work/src/point_lio/src/laserMapping.cpp-1165-                       << kf_output.x_.acc.transpose() << " " << kf_output.x_.gravity.transpose()
+--
+/work/src/point_lio/src/laserMapping.cpp-1167-                       << " " << feats_undistort->points.size() << endl;
+/work/src/point_lio/src/laserMapping.cpp-1168-            } else {
+/work/src/point_lio/src/laserMapping.cpp-1169-              euler_cur = SO3ToEuler(kf_input.x_.rot);
+/work/src/point_lio/src/laserMapping.cpp:1170:              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+/work/src/point_lio/src/laserMapping.cpp-1171-                       << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " "
+/work/src/point_lio/src/laserMapping.cpp-1172-                       << kf_input.x_.vel.transpose() << " " << kf_input.x_.bg.transpose() << " "
+/work/src/point_lio/src/laserMapping.cpp-1173-                       << kf_input.x_.ba.transpose() << " " << kf_input.x_.gravity.transpose()
+--
+/work/src/point_lio/src/li_initialization.cpp-25-int frame_ct = 0, wait_num = 0;
+/work/src/point_lio/src/li_initialization.cpp-26-std::mutex m_time;
+/work/src/point_lio/src/li_initialization.cpp-27-bool lidar_pushed = false, imu_pushed = false;
+/work/src/point_lio/src/li_initialization.cpp:28:std::deque<PointCloudXYZI::Ptr>  lidar_buffer;
+/work/src/point_lio/src/li_initialization.cpp:29:std::deque<double>               time_buffer;
+/work/src/point_lio/src/li_initialization.cpp-30-#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp-31-std::deque<double>               recv_wall_buffer;
+/work/src/point_lio/src/li_initialization.cpp-32-std::deque<double>               recv_mono_buffer;
+/work/src/point_lio/src/li_initialization.cpp-33-std::deque<int>                  raw_pts_buffer;
+/work/src/point_lio/src/li_initialization.cpp-34-#endif
+/work/src/point_lio/src/li_initialization.cpp:35:std::deque<sensor_msgs::msg::Imu::SharedPtr> imu_deque;
+/work/src/point_lio/src/li_initialization.cpp-36-
+/work/src/point_lio/src/li_initialization.cpp-37-static inline builtin_interfaces::msg::Time stamp_from_sec(double t) {
+/work/src/point_lio/src/li_initialization.cpp-38-    builtin_interfaces::msg::Time s;
+--
+/work/src/point_lio/src/li_initialization.cpp-59-        deque<double> timestamp_lidar;
+/work/src/point_lio/src/li_initialization.cpp-60-        p_pre->process_cut_frame_pcl2(msg, ptr, timestamp_lidar, cut_frame_num, scan_count);
+/work/src/point_lio/src/li_initialization.cpp-61-        while (!ptr.empty() && !timestamp_lidar.empty()) {
+/work/src/point_lio/src/li_initialization.cpp:62:            lidar_buffer.push_back(ptr.front());
+/work/src/point_lio/src/li_initialization.cpp-63-            ptr.pop_front();
+/work/src/point_lio/src/li_initialization.cpp:64:            time_buffer.push_back(timestamp_lidar.front() / double(1000));
+/work/src/point_lio/src/li_initialization.cpp-65-            timestamp_lidar.pop_front();
+/work/src/point_lio/src/li_initialization.cpp-66-#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp-67-            recv_wall_buffer.push_back(preprocess_start_time);
+--
+/work/src/point_lio/src/li_initialization.cpp-94-        {
+/work/src/point_lio/src/li_initialization.cpp-95-            PointCloudXYZI::Ptr  ptr_con_i(new PointCloudXYZI(10000,1));
+/work/src/point_lio/src/li_initialization.cpp-96-            *ptr_con_i = *ptr_con;
+/work/src/point_lio/src/li_initialization.cpp:97:            lidar_buffer.push_back(ptr_con_i);
+/work/src/point_lio/src/li_initialization.cpp-98-            double time_con_i = time_con;
+/work/src/point_lio/src/li_initialization.cpp:99:            time_buffer.push_back(time_con_i);
+/work/src/point_lio/src/li_initialization.cpp-100-#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp-101-            recv_wall_buffer.push_back(preprocess_start_time);
+/work/src/point_lio/src/li_initialization.cpp-102-            recv_mono_buffer.push_back(preprocess_start_mono);
+--
+/work/src/point_lio/src/li_initialization.cpp-110-    {
+/work/src/point_lio/src/li_initialization.cpp-111-        if (ptr->points.size() > 0)
+/work/src/point_lio/src/li_initialization.cpp-112-        {
+/work/src/point_lio/src/li_initialization.cpp:113:            lidar_buffer.emplace_back(ptr);
+/work/src/point_lio/src/li_initialization.cpp:114:            time_buffer.emplace_back(rclcpp::Time(msg->header.stamp).seconds());
+/work/src/point_lio/src/li_initialization.cpp-115-#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp-116-            recv_wall_buffer.emplace_back(preprocess_start_time);
+/work/src/point_lio/src/li_initialization.cpp-117-            recv_mono_buffer.emplace_back(preprocess_start_mono);
+--
+/work/src/point_lio/src/li_initialization.cpp-142-        p_pre->process_cut_frame_livox(msg, ptr, timestamp_lidar, cut_frame_num, scan_count);
+/work/src/point_lio/src/li_initialization.cpp-143-
+/work/src/point_lio/src/li_initialization.cpp-144-        while (!ptr.empty() && !timestamp_lidar.empty()) {
+/work/src/point_lio/src/li_initialization.cpp:145:            lidar_buffer.push_back(ptr.front());
+/work/src/point_lio/src/li_initialization.cpp-146-            ptr.pop_front();
+/work/src/point_lio/src/li_initialization.cpp:147:            time_buffer.push_back(timestamp_lidar.front() / double(1000));
+/work/src/point_lio/src/li_initialization.cpp-148-            timestamp_lidar.pop_front();
+/work/src/point_lio/src/li_initialization.cpp-149-#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp-150-            recv_wall_buffer.push_back(preprocess_start_time);
+--
+/work/src/point_lio/src/li_initialization.cpp-178-            PointCloudXYZI::Ptr  ptr_con_i(new PointCloudXYZI(10000,1));
+/work/src/point_lio/src/li_initialization.cpp-179-            *ptr_con_i = *ptr_con;
+/work/src/point_lio/src/li_initialization.cpp-180-            double time_con_i = time_con;
+/work/src/point_lio/src/li_initialization.cpp:181:            lidar_buffer.push_back(ptr_con_i);
+/work/src/point_lio/src/li_initialization.cpp:182:            time_buffer.push_back(time_con_i);
+/work/src/point_lio/src/li_initialization.cpp-183-#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp-184-            recv_wall_buffer.push_back(preprocess_start_time);
+/work/src/point_lio/src/li_initialization.cpp-185-            recv_mono_buffer.push_back(preprocess_start_mono);
+--
+/work/src/point_lio/src/li_initialization.cpp-193-    {
+/work/src/point_lio/src/li_initialization.cpp-194-        if (ptr->points.size() > 0)
+/work/src/point_lio/src/li_initialization.cpp-195-        {
+/work/src/point_lio/src/li_initialization.cpp:196:            lidar_buffer.emplace_back(ptr);
+/work/src/point_lio/src/li_initialization.cpp:197:            time_buffer.emplace_back(rclcpp::Time(msg->header.stamp).seconds());
+/work/src/point_lio/src/li_initialization.cpp-198-#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp-199-            recv_wall_buffer.emplace_back(preprocess_start_time);
+/work/src/point_lio/src/li_initialization.cpp-200-            recv_mono_buffer.emplace_back(preprocess_start_mono);
+--
+/work/src/point_lio/src/li_initialization.cpp-220-        fprintf(stderr, "imu loop back, clear deque\n");
+/work/src/point_lio/src/li_initialization.cpp-221-        return;
+/work/src/point_lio/src/li_initialization.cpp-222-    }
+/work/src/point_lio/src/li_initialization.cpp:223:    imu_deque.emplace_back(msg);
+/work/src/point_lio/src/li_initialization.cpp-224-    last_timestamp_imu = timestamp;
+/work/src/point_lio/src/li_initialization.cpp-225-}
+/work/src/point_lio/src/li_initialization.cpp-226-
+--
+/work/src/point_lio/src/li_initialization.cpp-229-    {
+/work/src/point_lio/src/li_initialization.cpp-230-    if (!imu_en)
+/work/src/point_lio/src/li_initialization.cpp-231-    {
+/work/src/point_lio/src/li_initialization.cpp:232:        if (!lidar_buffer.empty())
+/work/src/point_lio/src/li_initialization.cpp-233-        {
+/work/src/point_lio/src/li_initialization.cpp-234-            if (!lidar_pushed)
+/work/src/point_lio/src/li_initialization.cpp-235-            {
+/work/src/point_lio/src/li_initialization.cpp:236:                meas.lidar = lidar_buffer.front();
+/work/src/point_lio/src/li_initialization.cpp:237:                meas.lidar_beg_time = time_buffer.front();
+/work/src/point_lio/src/li_initialization.cpp-238-                lose_lid = false;
+/work/src/point_lio/src/li_initialization.cpp-239-                if(meas.lidar->points.size() < 1) 
+/work/src/point_lio/src/li_initialization.cpp-240-                {
+--
+/work/src/point_lio/src/li_initialization.cpp-251-                            end_time = pt.curvature;
+/work/src/point_lio/src/li_initialization.cpp-252-                        }
+/work/src/point_lio/src/li_initialization.cpp-253-                    }
+/work/src/point_lio/src/li_initialization.cpp:254:                    lidar_end_time = meas.lidar_beg_time + end_time / double(1000);
+/work/src/point_lio/src/li_initialization.cpp:255:                    meas.lidar_last_time = lidar_end_time;
+/work/src/point_lio/src/li_initialization.cpp-256-                }
+/work/src/point_lio/src/li_initialization.cpp-257-                lidar_pushed = true;
+/work/src/point_lio/src/li_initialization.cpp-258-            }
+--
+/work/src/point_lio/src/li_initialization.cpp-263-            if (!recv_mono_buffer.empty()) { recv_mono = recv_mono_buffer.front(); recv_mono_buffer.pop_front(); }
+/work/src/point_lio/src/li_initialization.cpp-264-            if (!raw_pts_buffer.empty()) { raw_pts_size_last = raw_pts_buffer.front(); raw_pts_buffer.pop_front(); }
+/work/src/point_lio/src/li_initialization.cpp-265-#endif
+/work/src/point_lio/src/li_initialization.cpp:266:            time_buffer.pop_front();
+/work/src/point_lio/src/li_initialization.cpp:267:            lidar_buffer.pop_front();
+/work/src/point_lio/src/li_initialization.cpp-268-            lidar_pushed = false;
+/work/src/point_lio/src/li_initialization.cpp-269-            if (!lose_lid)
+/work/src/point_lio/src/li_initialization.cpp-270-            {
+--
+/work/src/point_lio/src/li_initialization.cpp-278-        return false;
+/work/src/point_lio/src/li_initialization.cpp-279-    }
+/work/src/point_lio/src/li_initialization.cpp-280-
+/work/src/point_lio/src/li_initialization.cpp:281:    if (lidar_buffer.empty() || imu_deque.empty())
+/work/src/point_lio/src/li_initialization.cpp-282-    {
+/work/src/point_lio/src/li_initialization.cpp-283-        return false;
+/work/src/point_lio/src/li_initialization.cpp-284-    }
+--
+/work/src/point_lio/src/li_initialization.cpp-286-    if(!lidar_pushed)
+/work/src/point_lio/src/li_initialization.cpp-287-    {
+/work/src/point_lio/src/li_initialization.cpp-288-        lose_lid = false;
+/work/src/point_lio/src/li_initialization.cpp:289:        meas.lidar = lidar_buffer.front();
+/work/src/point_lio/src/li_initialization.cpp:290:        meas.lidar_beg_time = time_buffer.front();
+/work/src/point_lio/src/li_initialization.cpp-291-        if(meas.lidar->points.size() < 1) 
+/work/src/point_lio/src/li_initialization.cpp-292-        {
+/work/src/point_lio/src/li_initialization.cpp-293-            cout << "lose lidar" << endl;
+--
+/work/src/point_lio/src/li_initialization.cpp-303-                    end_time = pt.curvature;
+/work/src/point_lio/src/li_initialization.cpp-304-                }
+/work/src/point_lio/src/li_initialization.cpp-305-            }
+/work/src/point_lio/src/li_initialization.cpp:306:            lidar_end_time = meas.lidar_beg_time + end_time / double(1000);
+/work/src/point_lio/src/li_initialization.cpp:307:            meas.lidar_last_time = lidar_end_time;
+/work/src/point_lio/src/li_initialization.cpp-308-        }
+/work/src/point_lio/src/li_initialization.cpp-309-        lidar_pushed = true;
+/work/src/point_lio/src/li_initialization.cpp-310-    }
+/work/src/point_lio/src/li_initialization.cpp-311-
+/work/src/point_lio/src/li_initialization.cpp:312:    if (!lose_lid && (last_timestamp_imu < lidar_end_time))
+/work/src/point_lio/src/li_initialization.cpp-313-    {
+/work/src/point_lio/src/li_initialization.cpp-314-        return false;
+/work/src/point_lio/src/li_initialization.cpp-315-    }
+/work/src/point_lio/src/li_initialization.cpp:316:    if (lose_lid && last_timestamp_imu < meas.lidar_beg_time + lidar_time_inte)
+/work/src/point_lio/src/li_initialization.cpp-317-    {
+/work/src/point_lio/src/li_initialization.cpp-318-        return false;
+/work/src/point_lio/src/li_initialization.cpp-319-    }
+--
+/work/src/point_lio/src/li_initialization.cpp-322-    { 
+/work/src/point_lio/src/li_initialization.cpp-323-        if (p_imu->imu_need_init_)
+/work/src/point_lio/src/li_initialization.cpp-324-        {
+/work/src/point_lio/src/li_initialization.cpp:325:            double imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/work/src/point_lio/src/li_initialization.cpp:326:            imu_next = *(imu_deque.front());
+/work/src/point_lio/src/li_initialization.cpp-327-            meas.imu.shrink_to_fit();
+/work/src/point_lio/src/li_initialization.cpp:328:            while (imu_time < lidar_end_time)
+/work/src/point_lio/src/li_initialization.cpp-329-            {
+/work/src/point_lio/src/li_initialization.cpp:330:                meas.imu.emplace_back(imu_deque.front());
+/work/src/point_lio/src/li_initialization.cpp-331-                imu_last = imu_next;
+/work/src/point_lio/src/li_initialization.cpp:332:                imu_deque.pop_front();
+/work/src/point_lio/src/li_initialization.cpp:333:                if(imu_deque.empty()) break;
+/work/src/point_lio/src/li_initialization.cpp:334:                imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/work/src/point_lio/src/li_initialization.cpp:335:                imu_next = *(imu_deque.front());
+/work/src/point_lio/src/li_initialization.cpp-336-            }
+/work/src/point_lio/src/li_initialization.cpp-337-        }
+/work/src/point_lio/src/li_initialization.cpp-338-        imu_pushed = true;
+--
+/work/src/point_lio/src/li_initialization.cpp-342-    { 
+/work/src/point_lio/src/li_initialization.cpp-343-        if (p_imu->imu_need_init_)
+/work/src/point_lio/src/li_initialization.cpp-344-        {
+/work/src/point_lio/src/li_initialization.cpp:345:            double imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/work/src/point_lio/src/li_initialization.cpp-346-            meas.imu.shrink_to_fit();
+/work/src/point_lio/src/li_initialization.cpp-347-
+/work/src/point_lio/src/li_initialization.cpp:348:            imu_next = *(imu_deque.front());
+/work/src/point_lio/src/li_initialization.cpp:349:            while (imu_time < meas.lidar_beg_time + lidar_time_inte)
+/work/src/point_lio/src/li_initialization.cpp-350-            {
+/work/src/point_lio/src/li_initialization.cpp:351:                meas.imu.emplace_back(imu_deque.front());
+/work/src/point_lio/src/li_initialization.cpp-352-                imu_last = imu_next;
+/work/src/point_lio/src/li_initialization.cpp:353:                imu_deque.pop_front();
+/work/src/point_lio/src/li_initialization.cpp:354:                if(imu_deque.empty()) break;
+/work/src/point_lio/src/li_initialization.cpp:355:                imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/work/src/point_lio/src/li_initialization.cpp:356:                imu_next = *(imu_deque.front());
+/work/src/point_lio/src/li_initialization.cpp-357-            }
+/work/src/point_lio/src/li_initialization.cpp-358-        }
+/work/src/point_lio/src/li_initialization.cpp-359-        imu_pushed = true;
+--
+/work/src/point_lio/src/li_initialization.cpp-365-    if (!recv_mono_buffer.empty()) { recv_mono = recv_mono_buffer.front(); recv_mono_buffer.pop_front(); }
+/work/src/point_lio/src/li_initialization.cpp-366-    if (!raw_pts_buffer.empty()) { raw_pts_size_last = raw_pts_buffer.front(); raw_pts_buffer.pop_front(); }
+/work/src/point_lio/src/li_initialization.cpp-367-#endif
+/work/src/point_lio/src/li_initialization.cpp:368:    lidar_buffer.pop_front();
+/work/src/point_lio/src/li_initialization.cpp:369:    time_buffer.pop_front();
+/work/src/point_lio/src/li_initialization.cpp-370-    lidar_pushed = false;
+/work/src/point_lio/src/li_initialization.cpp-371-    imu_pushed = false;
+/work/src/point_lio/src/li_initialization.cpp-372-    return true;
+--
+/work/src/point_lio/src/preprocess.cpp-24-  edgeb = 0.1;
+/work/src/point_lio/src/preprocess.cpp-25-  smallp_intersect = 172.5;
+/work/src/point_lio/src/preprocess.cpp-26-  smallp_ratio = 1.2;
+/work/src/point_lio/src/preprocess.cpp:27:  given_offset_time = false;
+/work/src/point_lio/src/preprocess.cpp-28-
+/work/src/point_lio/src/preprocess.cpp-29-  jump_up_limit = cos(jump_up_limit / 180 * M_PI);
+/work/src/point_lio/src/preprocess.cpp-30-  jump_down_limit = cos(jump_down_limit / 180 * M_PI);
+--
+/work/src/point_lio/src/preprocess.cpp-111-        pl_full[i].z = msg->points[i].z;
+/work/src/point_lio/src/preprocess.cpp-112-        pl_full[i].intensity = msg->points[i].reflectivity;
+/work/src/point_lio/src/preprocess.cpp-113-        //use curvature as time of each laser points，unit: ms
+/work/src/point_lio/src/preprocess.cpp:114:        pl_full[i].curvature = msg->points[i].offset_time / float(1000000);
+/work/src/point_lio/src/preprocess.cpp-115-
+/work/src/point_lio/src/preprocess.cpp-116-        double dist =
+/work/src/point_lio/src/preprocess.cpp-117-          pl_full[i].x * pl_full[i].x + pl_full[i].y * pl_full[i].y + pl_full[i].z * pl_full[i].z;
+--
+/work/src/point_lio/src/preprocess.cpp-184-    }
+/work/src/point_lio/src/preprocess.cpp-185-
+/work/src/point_lio/src/preprocess.cpp-186-    if (has_time_field && pl_orig.points[plsize - 1].time > 0) {
+/work/src/point_lio/src/preprocess.cpp:187:      given_offset_time = true;
+/work/src/point_lio/src/preprocess.cpp-188-    } else {
+/work/src/point_lio/src/preprocess.cpp-189-      cout << "Compute offset time using constant rotation model." << endl;
+/work/src/point_lio/src/preprocess.cpp:190:      given_offset_time = false;
+/work/src/point_lio/src/preprocess.cpp-191-      memset(is_first, true, sizeof(is_first));
+/work/src/point_lio/src/preprocess.cpp-192-    }
+/work/src/point_lio/src/preprocess.cpp-193-
+--
+/work/src/point_lio/src/preprocess.cpp-208-        isnan(added_pt.y) || isnan(added_pt.z))
+/work/src/point_lio/src/preprocess.cpp-209-        continue;
+/work/src/point_lio/src/preprocess.cpp-210-
+/work/src/point_lio/src/preprocess.cpp:211:      if (!given_offset_time) {
+/work/src/point_lio/src/preprocess.cpp-212-        int layer = pl_orig.points[i].ring;
+/work/src/point_lio/src/preprocess.cpp-213-        double yaw_angle = atan2(added_pt.y, added_pt.x) * 57.2957;
+/work/src/point_lio/src/preprocess.cpp-214-
+--
+/work/src/point_lio/src/preprocess.cpp-354-        pl_full[i].z = msg->points[i].z;
+/work/src/point_lio/src/preprocess.cpp-355-        pl_full[i].intensity = msg->points[i].reflectivity;  // z; //
+/work/src/point_lio/src/preprocess.cpp-356-        pl_full[i].curvature =
+/work/src/point_lio/src/preprocess.cpp:357:          msg->points[i].offset_time /
+/work/src/point_lio/src/preprocess.cpp-358-          float(1000000);  // use curvature as time of each laser points, curvature unit: ms
+/work/src/point_lio/src/preprocess.cpp-359-        double dist =
+/work/src/point_lio/src/preprocess.cpp-360-          pl_full[i].x * pl_full[i].x + pl_full[i].y * pl_full[i].y + pl_full[i].z * pl_full[i].z;
+--
+/work/src/point_lio/src/preprocess.cpp-439-  }
+/work/src/point_lio/src/preprocess.cpp-440-
+/work/src/point_lio/src/preprocess.cpp-441-  if (has_time_field && pl_orig.points[plsize - 1].time > 0) {
+/work/src/point_lio/src/preprocess.cpp:442:    given_offset_time = true;
+/work/src/point_lio/src/preprocess.cpp-443-  } else {
+/work/src/point_lio/src/preprocess.cpp:444:    given_offset_time = false;
+/work/src/point_lio/src/preprocess.cpp-445-  }
+/work/src/point_lio/src/preprocess.cpp-446-
+/work/src/point_lio/src/preprocess.cpp-447-  for (int i = 0; i < plsize; i++) {
+--
+/work/src/point_lio/src/preprocess.cpp-462-      std::isnan(added_pt.z))
+/work/src/point_lio/src/preprocess.cpp-463-      continue;
+/work/src/point_lio/src/preprocess.cpp-464-
+/work/src/point_lio/src/preprocess.cpp:465:    if (!given_offset_time) {
+/work/src/point_lio/src/preprocess.cpp-466-      // int unit_size = plsize / 16;
+/work/src/point_lio/src/preprocess.cpp-467-      // int layer = i / unit_size; // pl_orig.points[i].ring;
+/work/src/point_lio/src/preprocess.cpp-468-      // cout << "check layer:" << unit_size << ";" << i << ";" << layer << endl;
+--
+/work/src/point_lio/src/preprocess.cpp-525-  /*****************************************************************/
+/work/src/point_lio/src/preprocess.cpp-526-
+/work/src/point_lio/src/preprocess.cpp-527-  if (pl_orig.points[plsize - 1].timestamp > 0) {
+/work/src/point_lio/src/preprocess.cpp:528:    given_offset_time = true;
+/work/src/point_lio/src/preprocess.cpp-529-  } else {
+/work/src/point_lio/src/preprocess.cpp:530:    given_offset_time = false;
+/work/src/point_lio/src/preprocess.cpp-531-    double yaw_first = atan2(pl_orig.points[0].y, pl_orig.points[0].x) * 57.29578;
+/work/src/point_lio/src/preprocess.cpp-532-    double yaw_end = yaw_first;
+/work/src/point_lio/src/preprocess.cpp-533-    int layer_first = pl_orig.points[0].ring;
+--
+/work/src/point_lio/src/preprocess.cpp-554-    added_pt.intensity = pl_orig.points[i].intensity;
+/work/src/point_lio/src/preprocess.cpp-555-    added_pt.curvature = (pl_orig.points[i].timestamp - time_head) *
+/work/src/point_lio/src/preprocess.cpp-556-                         time_unit_scale;  // curvature unit: ms // cout<<added_pt.curvature<<endl;
+/work/src/point_lio/src/preprocess.cpp:557:    if (!given_offset_time) {
+/work/src/point_lio/src/preprocess.cpp-558-      int layer = pl_orig.points[i].ring;
+/work/src/point_lio/src/preprocess.cpp-559-      double yaw_angle = atan2(added_pt.y, added_pt.x) * 57.2957;
+/work/src/point_lio/src/preprocess.cpp-560-
+--
+/work/src/point_lio/include/common_lib.h-121-{
+/work/src/point_lio/include/common_lib.h-122-    MeasureGroup()
+/work/src/point_lio/include/common_lib.h-123-    {
+/work/src/point_lio/include/common_lib.h:124:        lidar_beg_time = 0.0;
+/work/src/point_lio/include/common_lib.h-125-        lidar_last_time = 0.0;
+/work/src/point_lio/include/common_lib.h-126-        this->lidar.reset(new PointCloudXYZI());
+/work/src/point_lio/include/common_lib.h-127-    };
+/work/src/point_lio/include/common_lib.h:128:    double lidar_beg_time;
+/work/src/point_lio/include/common_lib.h-129-    double lidar_last_time;
+/work/src/point_lio/include/common_lib.h-130-    PointCloudXYZI::Ptr lidar;
+/work/src/point_lio/include/common_lib.h-131-    deque<sensor_msgs::msg::Imu::SharedPtr> imu;
+
+===== 5. LIVox PREPROCESSING =====
+/work/src/point_lio/src/preprocess.h-13-
+/work/src/point_lio/src/preprocess.h-14-enum LID_TYPE{AVIA = 1, VELO16, OUST64, HESAIxt32}; //{1, 2, 3, 4}
+/work/src/point_lio/src/preprocess.h-15-enum TIME_UNIT{SEC = 0, MS = 1, US = 2, NS = 3};
+/work/src/point_lio/src/preprocess.h-16-enum Feature{Nor, Poss_Plane, Real_Plane, Edge_Jump, Edge_Plane, Wire, ZeroPoint};
+/work/src/point_lio/src/preprocess.h-17-enum Surround{Prev, Next};
+/work/src/point_lio/src/preprocess.h:18:enum E_jump{Nr_nor, Nr_zero, Nr_180, Nr_inf, Nr_blind};
+/work/src/point_lio/src/preprocess.h-19-
+/work/src/point_lio/src/preprocess.h-20-const bool time_list_cut_frame(PointType &x, PointType &y);
+/work/src/point_lio/src/preprocess.h-21-
+/work/src/point_lio/src/preprocess.h-22-struct orgtype
+/work/src/point_lio/src/preprocess.h-23-{
+--
+/work/src/point_lio/src/preprocess.h-104-  public:
+/work/src/point_lio/src/preprocess.h-105-
+/work/src/point_lio/src/preprocess.h-106-  Preprocess();
+/work/src/point_lio/src/preprocess.h-107-  ~Preprocess();
+/work/src/point_lio/src/preprocess.h-108-  
+/work/src/point_lio/src/preprocess.h:109:  void process_cut_frame_livox(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg, deque<PointCloudXYZI::Ptr> &pcl_out, deque<double> &time_lidar, const int required_frame_num, int scan_count);
+/work/src/point_lio/src/preprocess.h-110-  
+/work/src/point_lio/src/preprocess.h-111-  void process_cut_frame_pcl2(const sensor_msgs::msg::PointCloud2::SharedPtr msg, deque<PointCloudXYZI::Ptr> &pcl_out, deque<double> &time_lidar, const int required_frame_num, int scan_count);
+/work/src/point_lio/src/preprocess.h-112- 
+/work/src/point_lio/src/preprocess.h:113:  void process(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg, PointCloudXYZI::Ptr &pcl_out);
+/work/src/point_lio/src/preprocess.h-114-  void process(const sensor_msgs::msg::PointCloud2::SharedPtr msg, PointCloudXYZI::Ptr &pcl_out);
+/work/src/point_lio/src/preprocess.h-115-  void set(bool feat_en, int lid_type, double bld, int pfilt_num);
+/work/src/point_lio/src/preprocess.h-116-
+/work/src/point_lio/src/preprocess.h-117-  PointCloudXYZI pl_full, pl_corn, pl_surf;
+/work/src/point_lio/src/preprocess.h-118-  PointCloudXYZI pl_buff[128]; //maximum 128 line lidar
+/work/src/point_lio/src/preprocess.h-119-  vector<orgtype> typess[128]; //maximum 128 line lidar
+/work/src/point_lio/src/preprocess.h-120-  float time_unit_scale;
+/work/src/point_lio/src/preprocess.h:121:  int lidar_type, point_filter_num, N_SCANS, SCAN_RATE, time_unit;
+/work/src/point_lio/src/preprocess.h:122:  double blind, det_range;
+/work/src/point_lio/src/preprocess.h:123:  bool given_offset_time;
+/work/src/point_lio/src/preprocess.h-124-
+/work/src/point_lio/src/preprocess.h-125-  private:
+/work/src/point_lio/src/preprocess.h:126:  void avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg);
+/work/src/point_lio/src/preprocess.h-127-  void oust64_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+/work/src/point_lio/src/preprocess.h-128-  void velodyne_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+/work/src/point_lio/src/preprocess.h-129-  void hesai_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+/work/src/point_lio/src/preprocess.h-130-  void give_feature(PointCloudXYZI &pl, vector<orgtype> &types);
+/work/src/point_lio/src/preprocess.h-131-  int  plane_judge(const PointCloudXYZI &pl, vector<orgtype> &types, uint i, uint &i_nex, Eigen::Vector3d &curr_direct);
+--
+/work/src/point_lio/src/li_initialization.h-30-extern sensor_msgs::msg::Imu imu_last, imu_next;
+/work/src/point_lio/src/li_initialization.h-31-extern PointCloudXYZI::Ptr  ptr_con;
+/work/src/point_lio/src/li_initialization.h-32-extern double T1[MAXN], s_plot[MAXN], s_plot2[MAXN], s_plot3[MAXN], s_plot11[MAXN];
+/work/src/point_lio/src/li_initialization.h-33-
+/work/src/point_lio/src/li_initialization.h-34-void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::SharedPtr msg); 
+/work/src/point_lio/src/li_initialization.h:35:void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg); 
+/work/src/point_lio/src/li_initialization.h-36-void imu_cbk(const sensor_msgs::msg::Imu::SharedPtr msg_in); 
+/work/src/point_lio/src/li_initialization.h-37-bool sync_packages(MeasureGroup &meas);
+--
+/work/src/point_lio/src/parameters.cpp-73-  node->get_parameter("mapping.acc_norm", acc_norm);
+/work/src/point_lio/src/parameters.cpp-74-
+/work/src/point_lio/src/parameters.cpp-75-  node->declare_parameter<float>("mapping.plane_thr", 0.05f);
+/work/src/point_lio/src/parameters.cpp-76-  node->get_parameter("mapping.plane_thr", plane_thr);
+/work/src/point_lio/src/parameters.cpp-77-
+/work/src/point_lio/src/parameters.cpp:78:  node->declare_parameter<int>("point_filter_num", 2);
+/work/src/point_lio/src/parameters.cpp:79:  node->get_parameter("point_filter_num", p_pre->point_filter_num);
+/work/src/point_lio/src/parameters.cpp-80-
+/work/src/point_lio/src/parameters.cpp-81-  node->declare_parameter<std::string>("common.lid_topic", "/livox/lidar");
+/work/src/point_lio/src/parameters.cpp-82-  node->get_parameter("common.lid_topic", lid_topic);
+/work/src/point_lio/src/parameters.cpp-83-
+/work/src/point_lio/src/parameters.cpp-84-  node->declare_parameter<std::string>("common.imu_topic", "/livox/imu");
+--
+/work/src/point_lio/src/parameters.cpp-148-  node->get_parameter("mapping.imu_meas_acc_cov", imu_meas_acc_cov);
+/work/src/point_lio/src/parameters.cpp-149-
+/work/src/point_lio/src/parameters.cpp-150-  node->declare_parameter<double>("mapping.imu_meas_omg_cov", 0.1);
+/work/src/point_lio/src/parameters.cpp-151-  node->get_parameter("mapping.imu_meas_omg_cov", imu_meas_omg_cov);
+/work/src/point_lio/src/parameters.cpp-152-
+/work/src/point_lio/src/parameters.cpp:153:  node->declare_parameter<double>("preprocess.blind", 1.0);
+/work/src/point_lio/src/parameters.cpp:154:  node->get_parameter("preprocess.blind", p_pre->blind);
+/work/src/point_lio/src/parameters.cpp-155-
+/work/src/point_lio/src/parameters.cpp-156-  node->declare_parameter<int>("preprocess.lidar_type", 1);
+/work/src/point_lio/src/parameters.cpp-157-  node->get_parameter("preprocess.lidar_type", lidar_type);
+/work/src/point_lio/src/parameters.cpp-158-
+/work/src/point_lio/src/parameters.cpp-159-  node->declare_parameter<int>("preprocess.scan_line", 16);
+--
+/work/src/point_lio/src/laserMapping.cpp-528-#endif
+/work/src/point_lio/src/laserMapping.cpp-529-
+/work/src/point_lio/src/laserMapping.cpp-530-    /*** ROS subscribe initialization ***/
+/work/src/point_lio/src/laserMapping.cpp-531-    rclcpp::SubscriptionBase::SharedPtr sub_pcl;
+/work/src/point_lio/src/laserMapping.cpp-532-    if (p_pre->lidar_type == AVIA) {
+/work/src/point_lio/src/laserMapping.cpp:533:      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+/work/src/point_lio/src/laserMapping.cpp-534-        lid_topic, rclcpp::QoS(200000), livox_pcl_cbk);
+/work/src/point_lio/src/laserMapping.cpp-535-    } else {
+/work/src/point_lio/src/laserMapping.cpp-536-      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+/work/src/point_lio/src/laserMapping.cpp-537-        lid_topic, rclcpp::QoS(200000), standard_pcl_cbk);
+/work/src/point_lio/src/laserMapping.cpp-538-    }
+--
+/work/src/point_lio/src/laserMapping.cpp-706-            double pcl_beg_time = Measures.lidar_beg_time;
+/work/src/point_lio/src/laserMapping.cpp-707-            idx = -1;
+/work/src/point_lio/src/laserMapping.cpp-708-            for (k = 0; k < (int)time_seq.size(); k++) {
+/work/src/point_lio/src/laserMapping.cpp-709-              PointType & point_body = feats_down_body->points[idx + time_seq[k]];
+/work/src/point_lio/src/laserMapping.cpp-710-
+/work/src/point_lio/src/laserMapping.cpp:711:              time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+/work/src/point_lio/src/laserMapping.cpp-712-
+/work/src/point_lio/src/laserMapping.cpp-713-              if (is_first_frame) {
+/work/src/point_lio/src/laserMapping.cpp-714-                if (imu_en) {
+/work/src/point_lio/src/laserMapping.cpp-715-                  while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/work/src/point_lio/src/laserMapping.cpp-716-                    imu_deque.pop_front();
+--
+/work/src/point_lio/src/laserMapping.cpp-917-          if (time_seq.size() > 0) {
+/work/src/point_lio/src/laserMapping.cpp-918-            double pcl_beg_time = Measures.lidar_beg_time;
+/work/src/point_lio/src/laserMapping.cpp-919-            idx = -1;
+/work/src/point_lio/src/laserMapping.cpp-920-            for (k = 0; k < (int)time_seq.size(); k++) {
+/work/src/point_lio/src/laserMapping.cpp-921-              PointType & point_body = feats_down_body->points[idx + time_seq[k]];
+/work/src/point_lio/src/laserMapping.cpp:922:              time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+/work/src/point_lio/src/laserMapping.cpp-923-              if (is_first_frame) {
+/work/src/point_lio/src/laserMapping.cpp-924-                while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/work/src/point_lio/src/laserMapping.cpp-925-                  imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-926-                  if (imu_deque.empty()) break;
+/work/src/point_lio/src/laserMapping.cpp-927-                  imu_last = imu_next;
+--
+/work/src/point_lio/src/li_initialization.cpp-83-        }
+/work/src/point_lio/src/li_initialization.cpp-84-        if (frame_ct < 10)
+/work/src/point_lio/src/li_initialization.cpp-85-        {
+/work/src/point_lio/src/li_initialization.cpp-86-            for (int i = 0; i < (int)ptr->size(); i++)
+/work/src/point_lio/src/li_initialization.cpp-87-            {
+/work/src/point_lio/src/li_initialization.cpp:88:                ptr->points[i].curvature += (last_timestamp_lidar - time_con) * 1000;
+/work/src/point_lio/src/li_initialization.cpp-89-                ptr_con->push_back(ptr->points[i]);
+/work/src/point_lio/src/li_initialization.cpp-90-            }
+/work/src/point_lio/src/li_initialization.cpp-91-            frame_ct ++;
+/work/src/point_lio/src/li_initialization.cpp-92-        }
+/work/src/point_lio/src/li_initialization.cpp-93-        else
+--
+/work/src/point_lio/src/li_initialization.cpp-121-    }
+/work/src/point_lio/src/li_initialization.cpp-122-    }
+/work/src/point_lio/src/li_initialization.cpp-123-    s_plot11[scan_count] = omp_get_wtime() - preprocess_start_mono;
+/work/src/point_lio/src/li_initialization.cpp-124-}
+/work/src/point_lio/src/li_initialization.cpp-125-
+/work/src/point_lio/src/li_initialization.cpp:126:void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg) 
+/work/src/point_lio/src/li_initialization.cpp-127-{
+/work/src/point_lio/src/li_initialization.cpp-128-    double preprocess_start_time = realtime_sec();
+/work/src/point_lio/src/li_initialization.cpp-129-    double preprocess_start_mono = omp_get_wtime();
+/work/src/point_lio/src/li_initialization.cpp-130-    scan_count ++;
+/work/src/point_lio/src/li_initialization.cpp-131-    if (rclcpp::Time(msg->header.stamp).seconds() < last_timestamp_lidar)
+--
+/work/src/point_lio/src/li_initialization.cpp-166-        }
+/work/src/point_lio/src/li_initialization.cpp-167-        if (frame_ct < 10)
+/work/src/point_lio/src/li_initialization.cpp-168-        {
+/work/src/point_lio/src/li_initialization.cpp-169-            for (int i = 0; i < (int)ptr->size(); i++)
+/work/src/point_lio/src/li_initialization.cpp-170-            {
+/work/src/point_lio/src/li_initialization.cpp:171:                ptr->points[i].curvature += (last_timestamp_lidar - time_con) * 1000;
+/work/src/point_lio/src/li_initialization.cpp-172-                ptr_con->push_back(ptr->points[i]);
+/work/src/point_lio/src/li_initialization.cpp-173-            }
+/work/src/point_lio/src/li_initialization.cpp-174-            frame_ct ++;
+/work/src/point_lio/src/li_initialization.cpp-175-        }
+/work/src/point_lio/src/li_initialization.cpp-176-        else
+--
+/work/src/point_lio/src/li_initialization.cpp-241-                    cout << "lose lidar" << std::endl;
+/work/src/point_lio/src/li_initialization.cpp-242-                    lose_lid = true;
+/work/src/point_lio/src/li_initialization.cpp-243-                }
+/work/src/point_lio/src/li_initialization.cpp-244-                else
+/work/src/point_lio/src/li_initialization.cpp-245-                {
+/work/src/point_lio/src/li_initialization.cpp:246:                    double end_time = meas.lidar->points.back().curvature;
+/work/src/point_lio/src/li_initialization.cpp-247-                    for (auto pt: meas.lidar->points)
+/work/src/point_lio/src/li_initialization.cpp-248-                    {
+/work/src/point_lio/src/li_initialization.cpp:249:                        if (pt.curvature > end_time)
+/work/src/point_lio/src/li_initialization.cpp-250-                        {
+/work/src/point_lio/src/li_initialization.cpp:251:                            end_time = pt.curvature;
+/work/src/point_lio/src/li_initialization.cpp-252-                        }
+/work/src/point_lio/src/li_initialization.cpp-253-                    }
+/work/src/point_lio/src/li_initialization.cpp-254-                    lidar_end_time = meas.lidar_beg_time + end_time / double(1000);
+/work/src/point_lio/src/li_initialization.cpp-255-                    meas.lidar_last_time = lidar_end_time;
+/work/src/point_lio/src/li_initialization.cpp-256-                }
+--
+/work/src/point_lio/src/li_initialization.cpp-293-            cout << "lose lidar" << endl;
+/work/src/point_lio/src/li_initialization.cpp-294-            lose_lid = true;
+/work/src/point_lio/src/li_initialization.cpp-295-        }
+/work/src/point_lio/src/li_initialization.cpp-296-        else
+/work/src/point_lio/src/li_initialization.cpp-297-        {
+/work/src/point_lio/src/li_initialization.cpp:298:            double end_time = meas.lidar->points.back().curvature;
+/work/src/point_lio/src/li_initialization.cpp-299-            for (auto pt: meas.lidar->points)
+/work/src/point_lio/src/li_initialization.cpp-300-            {
+/work/src/point_lio/src/li_initialization.cpp:301:                if (pt.curvature > end_time)
+/work/src/point_lio/src/li_initialization.cpp-302-                {
+/work/src/point_lio/src/li_initialization.cpp:303:                    end_time = pt.curvature;
+/work/src/point_lio/src/li_initialization.cpp-304-                }
+/work/src/point_lio/src/li_initialization.cpp-305-            }
+/work/src/point_lio/src/li_initialization.cpp-306-            lidar_end_time = meas.lidar_beg_time + end_time / double(1000);
+/work/src/point_lio/src/li_initialization.cpp-307-            meas.lidar_last_time = lidar_end_time;
+/work/src/point_lio/src/li_initialization.cpp-308-        }
+--
+/work/src/point_lio/src/IMU_Processing.cpp-1-#include "IMU_Processing.h"
+/work/src/point_lio/src/IMU_Processing.cpp-2-
+/work/src/point_lio/src/IMU_Processing.cpp:3:const bool time_list(PointType &x, PointType &y) {return (x.curvature < y.curvature);};
+/work/src/point_lio/src/IMU_Processing.cpp-4-
+/work/src/point_lio/src/IMU_Processing.cpp-5-void ImuProcess::set_gyr_cov(const V3D &scaler)
+/work/src/point_lio/src/IMU_Processing.cpp-6-{
+/work/src/point_lio/src/IMU_Processing.cpp-7-  cov_gyr_scale = scaler;
+/work/src/point_lio/src/IMU_Processing.cpp-8-}
+--
+/work/src/point_lio/src/preprocess.cpp-1-#include "preprocess.h"
+/work/src/point_lio/src/preprocess.cpp-2-
+/work/src/point_lio/src/preprocess.cpp-3-#define RETURN0 0x00
+/work/src/point_lio/src/preprocess.cpp-4-#define RETURN0AND1 0x10
+/work/src/point_lio/src/preprocess.cpp-5-
+/work/src/point_lio/src/preprocess.cpp:6:const bool time_list_cut_frame(PointType & x, PointType & y) { return (x.curvature < y.curvature); }
+/work/src/point_lio/src/preprocess.cpp-7-
+/work/src/point_lio/src/preprocess.cpp:8:Preprocess::Preprocess() : lidar_type(AVIA), blind(0.01), point_filter_num(1), det_range(1000)
+/work/src/point_lio/src/preprocess.cpp-9-{
+/work/src/point_lio/src/preprocess.cpp-10-  inf_bound = 10;
+/work/src/point_lio/src/preprocess.cpp-11-  N_SCANS = 6;
+/work/src/point_lio/src/preprocess.cpp-12-  SCAN_RATE = 10;
+/work/src/point_lio/src/preprocess.cpp-13-  group_size = 8;
+--
+/work/src/point_lio/src/preprocess.cpp-22-  cos160 = 160.0;
+/work/src/point_lio/src/preprocess.cpp-23-  edgea = 2;
+/work/src/point_lio/src/preprocess.cpp-24-  edgeb = 0.1;
+/work/src/point_lio/src/preprocess.cpp-25-  smallp_intersect = 172.5;
+/work/src/point_lio/src/preprocess.cpp-26-  smallp_ratio = 1.2;
+/work/src/point_lio/src/preprocess.cpp:27:  given_offset_time = false;
+/work/src/point_lio/src/preprocess.cpp-28-
+/work/src/point_lio/src/preprocess.cpp-29-  jump_up_limit = cos(jump_up_limit / 180 * M_PI);
+/work/src/point_lio/src/preprocess.cpp-30-  jump_down_limit = cos(jump_down_limit / 180 * M_PI);
+/work/src/point_lio/src/preprocess.cpp-31-  cos160 = cos(cos160 / 180 * M_PI);
+/work/src/point_lio/src/preprocess.cpp-32-  smallp_intersect = cos(smallp_intersect / 180 * M_PI);
+--
+/work/src/point_lio/src/preprocess.cpp-35-Preprocess::~Preprocess() {}
+/work/src/point_lio/src/preprocess.cpp-36-
+/work/src/point_lio/src/preprocess.cpp-37-void Preprocess::set(bool feat_en, int lid_type, double bld, int pfilt_num)
+/work/src/point_lio/src/preprocess.cpp-38-{
+/work/src/point_lio/src/preprocess.cpp-39-  lidar_type = lid_type;
+/work/src/point_lio/src/preprocess.cpp:40:  blind = bld;
+/work/src/point_lio/src/preprocess.cpp:41:  point_filter_num = pfilt_num;
+/work/src/point_lio/src/preprocess.cpp-42-}
+/work/src/point_lio/src/preprocess.cpp-43-
+/work/src/point_lio/src/preprocess.cpp-44-void Preprocess::process(
+/work/src/point_lio/src/preprocess.cpp:45:  const livox_ros_driver2::msg::CustomMsg::SharedPtr msg, PointCloudXYZI::Ptr & pcl_out)
+/work/src/point_lio/src/preprocess.cpp-46-{
+/work/src/point_lio/src/preprocess.cpp-47-  avia_handler(msg);
+/work/src/point_lio/src/preprocess.cpp-48-  *pcl_out = pl_surf;
+/work/src/point_lio/src/preprocess.cpp-49-}
+/work/src/point_lio/src/preprocess.cpp-50-
+--
+/work/src/point_lio/src/preprocess.cpp-88-  }
+/work/src/point_lio/src/preprocess.cpp-89-  *pcl_out = pl_surf;
+/work/src/point_lio/src/preprocess.cpp-90-}
+/work/src/point_lio/src/preprocess.cpp-91-
+/work/src/point_lio/src/preprocess.cpp-92-void Preprocess::process_cut_frame_livox(
+/work/src/point_lio/src/preprocess.cpp:93:  const livox_ros_driver2::msg::CustomMsg::SharedPtr msg, deque<PointCloudXYZI::Ptr> & pcl_out,
+/work/src/point_lio/src/preprocess.cpp-94-  deque<double> & time_lidar, const int required_frame_num, int scan_count)
+/work/src/point_lio/src/preprocess.cpp-95-{
+/work/src/point_lio/src/preprocess.cpp-96-  int plsize = msg->point_num;
+/work/src/point_lio/src/preprocess.cpp-97-  pl_surf.clear();
+/work/src/point_lio/src/preprocess.cpp-98-  pl_surf.reserve(plsize);
+--
+/work/src/point_lio/src/preprocess.cpp-103-  for (uint i = 1; i < plsize; i++) {
+/work/src/point_lio/src/preprocess.cpp-104-    if (
+/work/src/point_lio/src/preprocess.cpp-105-      (msg->points[i].line < N_SCANS) &&
+/work/src/point_lio/src/preprocess.cpp-106-      ((msg->points[i].tag & 0x30) == 0x10 || (msg->points[i].tag & 0x30) == 0x00)) {
+/work/src/point_lio/src/preprocess.cpp-107-      valid_point_num++;
+/work/src/point_lio/src/preprocess.cpp:108:      if (valid_point_num % point_filter_num == 0) {
+/work/src/point_lio/src/preprocess.cpp-109-        pl_full[i].x = msg->points[i].x;
+/work/src/point_lio/src/preprocess.cpp-110-        pl_full[i].y = msg->points[i].y;
+/work/src/point_lio/src/preprocess.cpp-111-        pl_full[i].z = msg->points[i].z;
+/work/src/point_lio/src/preprocess.cpp-112-        pl_full[i].intensity = msg->points[i].reflectivity;
+/work/src/point_lio/src/preprocess.cpp:113:        //use curvature as time of each laser points，unit: ms
+/work/src/point_lio/src/preprocess.cpp:114:        pl_full[i].curvature = msg->points[i].offset_time / float(1000000);
+/work/src/point_lio/src/preprocess.cpp-115-
+/work/src/point_lio/src/preprocess.cpp-116-        double dist =
+/work/src/point_lio/src/preprocess.cpp-117-          pl_full[i].x * pl_full[i].x + pl_full[i].y * pl_full[i].y + pl_full[i].z * pl_full[i].z;
+/work/src/point_lio/src/preprocess.cpp:118:        if (dist < blind * blind || dist > det_range * det_range) continue;
+/work/src/point_lio/src/preprocess.cpp-119-
+/work/src/point_lio/src/preprocess.cpp-120-        if (
+/work/src/point_lio/src/preprocess.cpp-121-          (abs(pl_full[i].x - pl_full[i - 1].x) > 1e-7) ||
+/work/src/point_lio/src/preprocess.cpp-122-          (abs(pl_full[i].y - pl_full[i - 1].y) > 1e-7) ||
+/work/src/point_lio/src/preprocess.cpp-123-          (abs(pl_full[i].z - pl_full[i - 1].z) > 1e-7)) {
+--
+/work/src/point_lio/src/preprocess.cpp-138-
+/work/src/point_lio/src/preprocess.cpp-139-  PointCloudXYZI pcl_cut;
+/work/src/point_lio/src/preprocess.cpp-140-  for (uint i = 1; i < valid_pcl_size; i++) {
+/work/src/point_lio/src/preprocess.cpp-141-    valid_num++;
+/work/src/point_lio/src/preprocess.cpp-142-    //Compute new opffset time of each point：ms
+/work/src/point_lio/src/preprocess.cpp:143:    pl_surf[i].curvature += rclcpp::Time(msg->header.stamp).seconds() * 1000 - last_frame_end_time;
+/work/src/point_lio/src/preprocess.cpp-144-    pcl_cut.push_back(pl_surf[i]);
+/work/src/point_lio/src/preprocess.cpp-145-    if (valid_num == (int((cut_num + 1) * valid_pcl_size / required_cut_num) - 1)) {
+/work/src/point_lio/src/preprocess.cpp-146-      cut_num++;
+/work/src/point_lio/src/preprocess.cpp-147-      time_lidar.push_back(last_frame_end_time);
+/work/src/point_lio/src/preprocess.cpp-148-      PointCloudXYZI::Ptr pcl_temp(new PointCloudXYZI());  //Initialize shared_ptr
+/work/src/point_lio/src/preprocess.cpp-149-      *pcl_temp = pcl_cut;
+/work/src/point_lio/src/preprocess.cpp-150-      pcl_out.push_back(pcl_temp);
+/work/src/point_lio/src/preprocess.cpp-151-      //Update frame head
+/work/src/point_lio/src/preprocess.cpp:152:      last_frame_end_time += pl_surf[i].curvature;
+/work/src/point_lio/src/preprocess.cpp-153-      pcl_cut.clear();
+/work/src/point_lio/src/preprocess.cpp-154-      pcl_cut.reserve(valid_pcl_size * 2 / required_frame_num);
+/work/src/point_lio/src/preprocess.cpp-155-    }
+/work/src/point_lio/src/preprocess.cpp-156-  }
+/work/src/point_lio/src/preprocess.cpp-157-}
+--
+/work/src/point_lio/src/preprocess.cpp-182-        break;
+/work/src/point_lio/src/preprocess.cpp-183-      }
+/work/src/point_lio/src/preprocess.cpp-184-    }
+/work/src/point_lio/src/preprocess.cpp-185-
+/work/src/point_lio/src/preprocess.cpp-186-    if (has_time_field && pl_orig.points[plsize - 1].time > 0) {
+/work/src/point_lio/src/preprocess.cpp:187:      given_offset_time = true;
+/work/src/point_lio/src/preprocess.cpp-188-    } else {
+/work/src/point_lio/src/preprocess.cpp-189-      cout << "Compute offset time using constant rotation model." << endl;
+/work/src/point_lio/src/preprocess.cpp:190:      given_offset_time = false;
+/work/src/point_lio/src/preprocess.cpp-191-      memset(is_first, true, sizeof(is_first));
+/work/src/point_lio/src/preprocess.cpp-192-    }
+/work/src/point_lio/src/preprocess.cpp-193-
+/work/src/point_lio/src/preprocess.cpp-194-    for (int i = 0; i < plsize; i++) {
+/work/src/point_lio/src/preprocess.cpp-195-      PointType added_pt;
+--
+/work/src/point_lio/src/preprocess.cpp-198-      added_pt.normal_z = 0;
+/work/src/point_lio/src/preprocess.cpp-199-      added_pt.x = pl_orig.points[i].x;
+/work/src/point_lio/src/preprocess.cpp-200-      added_pt.y = pl_orig.points[i].y;
+/work/src/point_lio/src/preprocess.cpp-201-      added_pt.z = pl_orig.points[i].z;
+/work/src/point_lio/src/preprocess.cpp-202-      added_pt.intensity = pl_orig.points[i].intensity;
+/work/src/point_lio/src/preprocess.cpp:203:      added_pt.curvature = pl_orig.points[i].time * 1000.0;  //ms
+/work/src/point_lio/src/preprocess.cpp-204-
+/work/src/point_lio/src/preprocess.cpp-205-      double dist = added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z;
+/work/src/point_lio/src/preprocess.cpp-206-      if (
+/work/src/point_lio/src/preprocess.cpp:207:        dist < blind * blind || dist > det_range * det_range || isnan(added_pt.x) ||
+/work/src/point_lio/src/preprocess.cpp-208-        isnan(added_pt.y) || isnan(added_pt.z))
+/work/src/point_lio/src/preprocess.cpp-209-        continue;
+/work/src/point_lio/src/preprocess.cpp-210-
+/work/src/point_lio/src/preprocess.cpp:211:      if (!given_offset_time) {
+/work/src/point_lio/src/preprocess.cpp-212-        int layer = pl_orig.points[i].ring;
+/work/src/point_lio/src/preprocess.cpp-213-        double yaw_angle = atan2(added_pt.y, added_pt.x) * 57.2957;
+/work/src/point_lio/src/preprocess.cpp-214-
+/work/src/point_lio/src/preprocess.cpp-215-        if (is_first[layer]) {
+/work/src/point_lio/src/preprocess.cpp-216-          yaw_fp[layer] = yaw_angle;
+/work/src/point_lio/src/preprocess.cpp-217-          is_first[layer] = false;
+/work/src/point_lio/src/preprocess.cpp:218:          added_pt.curvature = 0.0;
+/work/src/point_lio/src/preprocess.cpp-219-          yaw_last[layer] = yaw_angle;
+/work/src/point_lio/src/preprocess.cpp:220:          time_last[layer] = added_pt.curvature;
+/work/src/point_lio/src/preprocess.cpp-221-          continue;
+/work/src/point_lio/src/preprocess.cpp-222-        }
+/work/src/point_lio/src/preprocess.cpp-223-        // compute offset time
+/work/src/point_lio/src/preprocess.cpp-224-        if (yaw_angle <= yaw_fp[layer]) {
+/work/src/point_lio/src/preprocess.cpp:225:          added_pt.curvature = (yaw_fp[layer] - yaw_angle) / omega_l;
+/work/src/point_lio/src/preprocess.cpp-226-        } else {
+/work/src/point_lio/src/preprocess.cpp:227:          added_pt.curvature = (yaw_fp[layer] - yaw_angle + 360.0) / omega_l;
+/work/src/point_lio/src/preprocess.cpp-228-        }
+/work/src/point_lio/src/preprocess.cpp:229:        if (added_pt.curvature < time_last[layer]) added_pt.curvature += 360.0 / omega_l;
+/work/src/point_lio/src/preprocess.cpp-230-
+/work/src/point_lio/src/preprocess.cpp-231-        yaw_last[layer] = yaw_angle;
+/work/src/point_lio/src/preprocess.cpp:232:        time_last[layer] = added_pt.curvature;
+/work/src/point_lio/src/preprocess.cpp-233-      }
+/work/src/point_lio/src/preprocess.cpp-234-
+/work/src/point_lio/src/preprocess.cpp:235:      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+/work/src/point_lio/src/preprocess.cpp-236-        pl_surf.points.push_back(added_pt);
+/work/src/point_lio/src/preprocess.cpp-237-      }
+/work/src/point_lio/src/preprocess.cpp-238-    }
+/work/src/point_lio/src/preprocess.cpp-239-  } else if (lidar_type == OUST64) {
+/work/src/point_lio/src/preprocess.cpp-240-    pcl::PointCloud<ouster_ros::Point> pl_orig;
+--
+/work/src/point_lio/src/preprocess.cpp-248-      added_pt.normal_z = 0;
+/work/src/point_lio/src/preprocess.cpp-249-      added_pt.x = pl_orig.points[i].x;
+/work/src/point_lio/src/preprocess.cpp-250-      added_pt.y = pl_orig.points[i].y;
+/work/src/point_lio/src/preprocess.cpp-251-      added_pt.z = pl_orig.points[i].z;
+/work/src/point_lio/src/preprocess.cpp-252-      added_pt.intensity = pl_orig.points[i].intensity;
+/work/src/point_lio/src/preprocess.cpp:253:      added_pt.curvature = pl_orig.points[i].t / 1e6;  //ns to ms
+/work/src/point_lio/src/preprocess.cpp-254-
+/work/src/point_lio/src/preprocess.cpp-255-      double dist = added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z;
+/work/src/point_lio/src/preprocess.cpp-256-      if (
+/work/src/point_lio/src/preprocess.cpp:257:        dist < blind * blind || dist > det_range * det_range || isnan(added_pt.x) ||
+/work/src/point_lio/src/preprocess.cpp-258-        isnan(added_pt.y) || isnan(added_pt.z))
+/work/src/point_lio/src/preprocess.cpp-259-        continue;
+/work/src/point_lio/src/preprocess.cpp-260-
+/work/src/point_lio/src/preprocess.cpp:261:      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+/work/src/point_lio/src/preprocess.cpp-262-        pl_surf.points.push_back(added_pt);
+/work/src/point_lio/src/preprocess.cpp-263-      }
+/work/src/point_lio/src/preprocess.cpp-264-    }
+/work/src/point_lio/src/preprocess.cpp-265-  } else if (lidar_type == HESAIxt32) {
+/work/src/point_lio/src/preprocess.cpp-266-    pcl::PointCloud<hesai_ros::Point> pl_orig;
+--
+/work/src/point_lio/src/preprocess.cpp-274-      added_pt.normal_z = 0;
+/work/src/point_lio/src/preprocess.cpp-275-      added_pt.x = pl_orig.points[i].x;
+/work/src/point_lio/src/preprocess.cpp-276-      added_pt.y = pl_orig.points[i].y;
+/work/src/point_lio/src/preprocess.cpp-277-      added_pt.z = pl_orig.points[i].z;
+/work/src/point_lio/src/preprocess.cpp-278-      added_pt.intensity = pl_orig.points[i].intensity;
+/work/src/point_lio/src/preprocess.cpp:279:      added_pt.curvature =
+/work/src/point_lio/src/preprocess.cpp-280-        (pl_orig.points[i].timestamp - rclcpp::Time(msg->header.stamp).seconds()) * 1000;  //s to ms
+/work/src/point_lio/src/preprocess.cpp-281-
+/work/src/point_lio/src/preprocess.cpp-282-      double dist = added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z;
+/work/src/point_lio/src/preprocess.cpp-283-      if (
+/work/src/point_lio/src/preprocess.cpp:284:        dist < blind * blind || dist > det_range * det_range || isnan(added_pt.x) ||
+/work/src/point_lio/src/preprocess.cpp-285-        isnan(added_pt.y) || isnan(added_pt.z))
+/work/src/point_lio/src/preprocess.cpp-286-        continue;
+/work/src/point_lio/src/preprocess.cpp-287-
+/work/src/point_lio/src/preprocess.cpp:288:      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+/work/src/point_lio/src/preprocess.cpp-289-        pl_surf.points.push_back(added_pt);
+/work/src/point_lio/src/preprocess.cpp-290-      }
+/work/src/point_lio/src/preprocess.cpp-291-    }
+/work/src/point_lio/src/preprocess.cpp-292-  } else {
+/work/src/point_lio/src/preprocess.cpp-293-    cout << "Wrong LiDAR Type!!!" << endl;
+--
+/work/src/point_lio/src/preprocess.cpp-307-  if (scan_count < 20) required_cut_num = 1;
+/work/src/point_lio/src/preprocess.cpp-308-
+/work/src/point_lio/src/preprocess.cpp-309-  PointCloudXYZI pcl_cut;
+/work/src/point_lio/src/preprocess.cpp-310-  for (uint i = 1; i < valid_pcl_size; i++) {
+/work/src/point_lio/src/preprocess.cpp-311-    valid_num++;
+/work/src/point_lio/src/preprocess.cpp:312:    pl_surf[i].curvature += rclcpp::Time(msg->header.stamp).seconds() * 1000 - last_frame_end_time;
+/work/src/point_lio/src/preprocess.cpp-313-    pcl_cut.push_back(pl_surf[i]);
+/work/src/point_lio/src/preprocess.cpp-314-
+/work/src/point_lio/src/preprocess.cpp-315-    if (valid_num == (int((cut_num + 1) * valid_pcl_size / required_cut_num) - 1)) {
+/work/src/point_lio/src/preprocess.cpp-316-      cut_num++;
+/work/src/point_lio/src/preprocess.cpp-317-      time_lidar.push_back(last_frame_end_time);
+/work/src/point_lio/src/preprocess.cpp-318-      PointCloudXYZI::Ptr pcl_temp(new PointCloudXYZI());
+/work/src/point_lio/src/preprocess.cpp-319-      *pcl_temp = pcl_cut;
+/work/src/point_lio/src/preprocess.cpp-320-      pcl_out.push_back(pcl_temp);
+/work/src/point_lio/src/preprocess.cpp:321:      last_frame_end_time += pl_surf[i].curvature;
+/work/src/point_lio/src/preprocess.cpp-322-      pcl_cut.clear();
+/work/src/point_lio/src/preprocess.cpp-323-      pcl_cut.reserve(valid_pcl_size * 2 / required_frame_num);
+/work/src/point_lio/src/preprocess.cpp-324-    }
+/work/src/point_lio/src/preprocess.cpp-325-  }
+/work/src/point_lio/src/preprocess.cpp-326-}
+/work/src/point_lio/src/preprocess.cpp-327-
+/work/src/point_lio/src/preprocess.cpp:328:void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg)
+/work/src/point_lio/src/preprocess.cpp-329-{
+/work/src/point_lio/src/preprocess.cpp-330-  pl_surf.clear();
+/work/src/point_lio/src/preprocess.cpp-331-  pl_corn.clear();
+/work/src/point_lio/src/preprocess.cpp-332-  pl_full.clear();
+/work/src/point_lio/src/preprocess.cpp-333-  double t1 = omp_get_wtime();
+--
+/work/src/point_lio/src/preprocess.cpp-346-  for (uint i = 1; i < plsize; i++) {
+/work/src/point_lio/src/preprocess.cpp-347-    if (
+/work/src/point_lio/src/preprocess.cpp-348-      (msg->points[i].line < N_SCANS) &&
+/work/src/point_lio/src/preprocess.cpp-349-      ((msg->points[i].tag & 0x30) == 0x10 || (msg->points[i].tag & 0x30) == 0x00)) {
+/work/src/point_lio/src/preprocess.cpp-350-      valid_num++;
+/work/src/point_lio/src/preprocess.cpp:351:      if (valid_num % point_filter_num == 0) {
+/work/src/point_lio/src/preprocess.cpp-352-        pl_full[i].x = msg->points[i].x;
+/work/src/point_lio/src/preprocess.cpp-353-        pl_full[i].y = msg->points[i].y;
+/work/src/point_lio/src/preprocess.cpp-354-        pl_full[i].z = msg->points[i].z;
+/work/src/point_lio/src/preprocess.cpp-355-        pl_full[i].intensity = msg->points[i].reflectivity;  // z; //
+/work/src/point_lio/src/preprocess.cpp:356:        pl_full[i].curvature =
+/work/src/point_lio/src/preprocess.cpp:357:          msg->points[i].offset_time /
+/work/src/point_lio/src/preprocess.cpp:358:          float(1000000);  // use curvature as time of each laser points, curvature unit: ms
+/work/src/point_lio/src/preprocess.cpp-359-        double dist =
+/work/src/point_lio/src/preprocess.cpp-360-          pl_full[i].x * pl_full[i].x + pl_full[i].y * pl_full[i].y + pl_full[i].z * pl_full[i].z;
+/work/src/point_lio/src/preprocess.cpp:361:        if (dist < blind * blind || dist > det_range * det_range) continue;
+/work/src/point_lio/src/preprocess.cpp-362-        if (((abs(pl_full[i].x - pl_full[i - 1].x) > 1e-7) ||
+/work/src/point_lio/src/preprocess.cpp-363-             (abs(pl_full[i].y - pl_full[i - 1].y) > 1e-7) ||
+/work/src/point_lio/src/preprocess.cpp-364-             (abs(pl_full[i].z - pl_full[i - 1].z) > 1e-7))) {
+/work/src/point_lio/src/preprocess.cpp-365-          pl_surf.push_back(pl_full[i]);
+/work/src/point_lio/src/preprocess.cpp-366-        }
+--
+/work/src/point_lio/src/preprocess.cpp-382-
+/work/src/point_lio/src/preprocess.cpp-383-  double time_stamp = rclcpp::Time(msg->header.stamp).seconds();
+/work/src/point_lio/src/preprocess.cpp-384-  // cout << "===================================" << endl;
+/work/src/point_lio/src/preprocess.cpp-385-  // printf("Pt size = %d, N_SCANS = %d\r\n", plsize, N_SCANS);
+/work/src/point_lio/src/preprocess.cpp-386-  for (int i = 0; i < pl_orig.points.size(); i++) {
+/work/src/point_lio/src/preprocess.cpp:387:    if (i % point_filter_num != 0) continue;
+/work/src/point_lio/src/preprocess.cpp-388-
+/work/src/point_lio/src/preprocess.cpp-389-    double range = pl_orig.points[i].x * pl_orig.points[i].x +
+/work/src/point_lio/src/preprocess.cpp-390-                   pl_orig.points[i].y * pl_orig.points[i].y +
+/work/src/point_lio/src/preprocess.cpp-391-                   pl_orig.points[i].z * pl_orig.points[i].z;
+/work/src/point_lio/src/preprocess.cpp-392-
+/work/src/point_lio/src/preprocess.cpp-393-    if (
+/work/src/point_lio/src/preprocess.cpp:394:      range < (blind * blind) || range > det_range * det_range || isnan(pl_orig.points[i].x) ||
+/work/src/point_lio/src/preprocess.cpp-395-      isnan(pl_orig.points[i].y) || isnan(pl_orig.points[i].z))
+/work/src/point_lio/src/preprocess.cpp-396-      continue;
+/work/src/point_lio/src/preprocess.cpp-397-
+/work/src/point_lio/src/preprocess.cpp-398-    Eigen::Vector3d pt_vec;
+/work/src/point_lio/src/preprocess.cpp-399-    PointType added_pt;
+--
+/work/src/point_lio/src/preprocess.cpp-402-    added_pt.z = pl_orig.points[i].z;
+/work/src/point_lio/src/preprocess.cpp-403-    added_pt.intensity = pl_orig.points[i].intensity;
+/work/src/point_lio/src/preprocess.cpp-404-    added_pt.normal_x = 0;
+/work/src/point_lio/src/preprocess.cpp-405-    added_pt.normal_y = 0;
+/work/src/point_lio/src/preprocess.cpp-406-    added_pt.normal_z = 0;
+/work/src/point_lio/src/preprocess.cpp:407:    added_pt.curvature = pl_orig.points[i].t * time_unit_scale;  // curvature unit: ms
+/work/src/point_lio/src/preprocess.cpp-408-
+/work/src/point_lio/src/preprocess.cpp-409-    pl_surf.points.push_back(added_pt);
+/work/src/point_lio/src/preprocess.cpp-410-  }
+/work/src/point_lio/src/preprocess.cpp-411-}
+/work/src/point_lio/src/preprocess.cpp-412-
+--
+/work/src/point_lio/src/preprocess.cpp-437-      break;
+/work/src/point_lio/src/preprocess.cpp-438-    }
+/work/src/point_lio/src/preprocess.cpp-439-  }
+/work/src/point_lio/src/preprocess.cpp-440-
+/work/src/point_lio/src/preprocess.cpp-441-  if (has_time_field && pl_orig.points[plsize - 1].time > 0) {
+/work/src/point_lio/src/preprocess.cpp:442:    given_offset_time = true;
+/work/src/point_lio/src/preprocess.cpp-443-  } else {
+/work/src/point_lio/src/preprocess.cpp:444:    given_offset_time = false;
+/work/src/point_lio/src/preprocess.cpp-445-  }
+/work/src/point_lio/src/preprocess.cpp-446-
+/work/src/point_lio/src/preprocess.cpp-447-  for (int i = 0; i < plsize; i++) {
+/work/src/point_lio/src/preprocess.cpp-448-    PointType added_pt;
+/work/src/point_lio/src/preprocess.cpp-449-    // cout<<"!!!!!!"<<i<<" "<<plsize<<endl;
+--
+/work/src/point_lio/src/preprocess.cpp-453-    added_pt.normal_z = 0;
+/work/src/point_lio/src/preprocess.cpp-454-    added_pt.x = pl_orig.points[i].x;
+/work/src/point_lio/src/preprocess.cpp-455-    added_pt.y = pl_orig.points[i].y;
+/work/src/point_lio/src/preprocess.cpp-456-    added_pt.z = pl_orig.points[i].z;
+/work/src/point_lio/src/preprocess.cpp-457-    added_pt.intensity = pl_orig.points[i].intensity;
+/work/src/point_lio/src/preprocess.cpp:458:    added_pt.curvature = pl_orig.points[i].time *
+/work/src/point_lio/src/preprocess.cpp:459:                         time_unit_scale;  // curvature unit: ms // cout<<added_pt.curvature<<endl;
+/work/src/point_lio/src/preprocess.cpp-460-    if (
+/work/src/point_lio/src/preprocess.cpp:461:      i % point_filter_num != 0 || std::isnan(added_pt.x) || std::isnan(added_pt.y) ||
+/work/src/point_lio/src/preprocess.cpp-462-      std::isnan(added_pt.z))
+/work/src/point_lio/src/preprocess.cpp-463-      continue;
+/work/src/point_lio/src/preprocess.cpp-464-
+/work/src/point_lio/src/preprocess.cpp:465:    if (!given_offset_time) {
+/work/src/point_lio/src/preprocess.cpp-466-      // int unit_size = plsize / 16;
+/work/src/point_lio/src/preprocess.cpp-467-      // int layer = i / unit_size; // pl_orig.points[i].ring;
+/work/src/point_lio/src/preprocess.cpp-468-      // cout << "check layer:" << unit_size << ";" << i << ";" << layer << endl;
+/work/src/point_lio/src/preprocess.cpp-469-      int layer = 0;
+/work/src/point_lio/src/preprocess.cpp-470-      double yaw_angle = atan2(added_pt.y, added_pt.x) * 57.2957;
+/work/src/point_lio/src/preprocess.cpp-471-
+/work/src/point_lio/src/preprocess.cpp-472-      if (is_first[layer]) {
+/work/src/point_lio/src/preprocess.cpp-473-        // printf("layer: %d; is first: %d", layer, is_first[layer]);
+/work/src/point_lio/src/preprocess.cpp-474-        yaw_fp[layer] = yaw_angle;
+/work/src/point_lio/src/preprocess.cpp-475-        is_first[layer] = false;
+/work/src/point_lio/src/preprocess.cpp:476:        added_pt.curvature = 0.0;
+/work/src/point_lio/src/preprocess.cpp-477-        yaw_last[layer] = yaw_angle;
+/work/src/point_lio/src/preprocess.cpp:478:        time_last[layer] = added_pt.curvature;
+/work/src/point_lio/src/preprocess.cpp-479-        continue;
+/work/src/point_lio/src/preprocess.cpp-480-      }
+/work/src/point_lio/src/preprocess.cpp-481-
+/work/src/point_lio/src/preprocess.cpp-482-      // compute offset time
+/work/src/point_lio/src/preprocess.cpp-483-      if (yaw_angle < yaw_fp[layer]) {
+/work/src/point_lio/src/preprocess.cpp:484:        added_pt.curvature = (yaw_fp[layer] - yaw_angle) / omega_l;
+/work/src/point_lio/src/preprocess.cpp:485:        // added_pt.curvature = (yaw_angle + 360.0 - yaw_fp[layer]) / omega_l;
+/work/src/point_lio/src/preprocess.cpp-486-      } else {
+/work/src/point_lio/src/preprocess.cpp:487:        added_pt.curvature = (yaw_fp[layer] - yaw_angle + 360.0) / omega_l;
+/work/src/point_lio/src/preprocess.cpp:488:        // added_pt.curvature = (yaw_angle-yaw_fp[layer]) / omega_l;
+/work/src/point_lio/src/preprocess.cpp-489-      }
+/work/src/point_lio/src/preprocess.cpp-490-
+/work/src/point_lio/src/preprocess.cpp:491:      // if (added_pt.curvature < time_last[layer])  added_pt.curvature+=360.0/omega_l;
+/work/src/point_lio/src/preprocess.cpp-492-
+/work/src/point_lio/src/preprocess.cpp-493-      // yaw_last[layer] = yaw_angle;
+/work/src/point_lio/src/preprocess.cpp:494:      // time_last[layer]=added_pt.curvature;
+/work/src/point_lio/src/preprocess.cpp-495-    }
+/work/src/point_lio/src/preprocess.cpp-496-
+/work/src/point_lio/src/preprocess.cpp:497:    // if (i % point_filter_num == 0 && !std::isnan(added_pt.x) && !std::isnan(added_pt.y) && !std::isnan(added_pt.z))
+/work/src/point_lio/src/preprocess.cpp-498-    double dist = added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z;
+/work/src/point_lio/src/preprocess.cpp-499-    {
+/work/src/point_lio/src/preprocess.cpp:500:      if (dist > (blind * blind) && dist < (det_range * det_range)) {
+/work/src/point_lio/src/preprocess.cpp-501-        pl_surf.points.push_back(added_pt);
+/work/src/point_lio/src/preprocess.cpp-502-      }
+/work/src/point_lio/src/preprocess.cpp-503-    }
+/work/src/point_lio/src/preprocess.cpp-504-  }
+/work/src/point_lio/src/preprocess.cpp-505-}
+--
+/work/src/point_lio/src/preprocess.cpp-523-  std::vector<float> yaw_last(N_SCANS, 0.0);   // yaw of last scan point
+/work/src/point_lio/src/preprocess.cpp-524-  std::vector<float> time_last(N_SCANS, 0.0);  // last offset time
+/work/src/point_lio/src/preprocess.cpp-525-  /*****************************************************************/
+/work/src/point_lio/src/preprocess.cpp-526-
+/work/src/point_lio/src/preprocess.cpp-527-  if (pl_orig.points[plsize - 1].timestamp > 0) {
+/work/src/point_lio/src/preprocess.cpp:528:    given_offset_time = true;
+/work/src/point_lio/src/preprocess.cpp-529-  } else {
+/work/src/point_lio/src/preprocess.cpp:530:    given_offset_time = false;
+/work/src/point_lio/src/preprocess.cpp-531-    double yaw_first = atan2(pl_orig.points[0].y, pl_orig.points[0].x) * 57.29578;
+/work/src/point_lio/src/preprocess.cpp-532-    double yaw_end = yaw_first;
+/work/src/point_lio/src/preprocess.cpp-533-    int layer_first = pl_orig.points[0].ring;
+/work/src/point_lio/src/preprocess.cpp-534-    for (uint i = plsize - 1; i > 0; i--) {
+/work/src/point_lio/src/preprocess.cpp-535-      if (pl_orig.points[i].ring == layer_first) {
+--
+/work/src/point_lio/src/preprocess.cpp-550-    added_pt.normal_z = 0;
+/work/src/point_lio/src/preprocess.cpp-551-    added_pt.x = pl_orig.points[i].x;
+/work/src/point_lio/src/preprocess.cpp-552-    added_pt.y = pl_orig.points[i].y;
+/work/src/point_lio/src/preprocess.cpp-553-    added_pt.z = pl_orig.points[i].z;
+/work/src/point_lio/src/preprocess.cpp-554-    added_pt.intensity = pl_orig.points[i].intensity;
+/work/src/point_lio/src/preprocess.cpp:555:    added_pt.curvature = (pl_orig.points[i].timestamp - time_head) *
+/work/src/point_lio/src/preprocess.cpp:556:                         time_unit_scale;  // curvature unit: ms // cout<<added_pt.curvature<<endl;
+/work/src/point_lio/src/preprocess.cpp:557:    if (!given_offset_time) {
+/work/src/point_lio/src/preprocess.cpp-558-      int layer = pl_orig.points[i].ring;
+/work/src/point_lio/src/preprocess.cpp-559-      double yaw_angle = atan2(added_pt.y, added_pt.x) * 57.2957;
+/work/src/point_lio/src/preprocess.cpp-560-
+/work/src/point_lio/src/preprocess.cpp-561-      if (is_first[layer]) {
+/work/src/point_lio/src/preprocess.cpp-562-        // printf("layer: %d; is first: %d", layer, is_first[layer]);
+/work/src/point_lio/src/preprocess.cpp-563-        yaw_fp[layer] = yaw_angle;
+/work/src/point_lio/src/preprocess.cpp-564-        is_first[layer] = false;
+/work/src/point_lio/src/preprocess.cpp:565:        added_pt.curvature = 0.0;
+/work/src/point_lio/src/preprocess.cpp-566-        yaw_last[layer] = yaw_angle;
+/work/src/point_lio/src/preprocess.cpp:567:        time_last[layer] = added_pt.curvature;
+/work/src/point_lio/src/preprocess.cpp-568-        continue;
+/work/src/point_lio/src/preprocess.cpp-569-      }
+/work/src/point_lio/src/preprocess.cpp-570-
+/work/src/point_lio/src/preprocess.cpp-571-      // compute offset time
+/work/src/point_lio/src/preprocess.cpp-572-      if (yaw_angle <= yaw_fp[layer]) {
+/work/src/point_lio/src/preprocess.cpp:573:        added_pt.curvature = (yaw_fp[layer] - yaw_angle) / omega_l;
+/work/src/point_lio/src/preprocess.cpp-574-      } else {
+/work/src/point_lio/src/preprocess.cpp:575:        added_pt.curvature = (yaw_fp[layer] - yaw_angle + 360.0) / omega_l;
+/work/src/point_lio/src/preprocess.cpp-576-      }
+/work/src/point_lio/src/preprocess.cpp-577-
+/work/src/point_lio/src/preprocess.cpp:578:      if (added_pt.curvature < time_last[layer]) added_pt.curvature += 360.0 / omega_l;
+/work/src/point_lio/src/preprocess.cpp-579-
+/work/src/point_lio/src/preprocess.cpp-580-      yaw_last[layer] = yaw_angle;
+/work/src/point_lio/src/preprocess.cpp:581:      time_last[layer] = added_pt.curvature;
+/work/src/point_lio/src/preprocess.cpp-582-    }
+/work/src/point_lio/src/preprocess.cpp-583-
+/work/src/point_lio/src/preprocess.cpp-584-    if (
+/work/src/point_lio/src/preprocess.cpp:585:      i % point_filter_num == 0 && !std::isnan(added_pt.x) && !std::isnan(added_pt.y) &&
+/work/src/point_lio/src/preprocess.cpp-586-      !std::isnan(added_pt.z)) {
+/work/src/point_lio/src/preprocess.cpp-587-      if (
+/work/src/point_lio/src/preprocess.cpp-588-        added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z >
+/work/src/point_lio/src/preprocess.cpp:589:          (blind * blind) &&
+/work/src/point_lio/src/preprocess.cpp-590-        added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z <
+/work/src/point_lio/src/preprocess.cpp-591-          (det_range * det_range)) {
+/work/src/point_lio/src/preprocess.cpp-592-        pl_surf.points.push_back(added_pt);
+/work/src/point_lio/src/preprocess.cpp-593-      }
+/work/src/point_lio/src/preprocess.cpp-594-    }
+--
+/work/src/point_lio/src/preprocess.cpp-603-    printf("something wrong\n");
+/work/src/point_lio/src/preprocess.cpp-604-    return;
+/work/src/point_lio/src/preprocess.cpp-605-  }
+/work/src/point_lio/src/preprocess.cpp-606-  uint head = 0;
+/work/src/point_lio/src/preprocess.cpp-607-
+/work/src/point_lio/src/preprocess.cpp:608:  while (types[head].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-609-    head++;
+/work/src/point_lio/src/preprocess.cpp-610-  }
+/work/src/point_lio/src/preprocess.cpp-611-
+/work/src/point_lio/src/preprocess.cpp-612-  // Surf
+/work/src/point_lio/src/preprocess.cpp-613-  plsize2 = (plsize > group_size) ? (plsize - group_size) : 0;
+--
+/work/src/point_lio/src/preprocess.cpp-620-  uint last_i_nex = 0;
+/work/src/point_lio/src/preprocess.cpp-621-  int last_state = 0;
+/work/src/point_lio/src/preprocess.cpp-622-  int plane_type;
+/work/src/point_lio/src/preprocess.cpp-623-
+/work/src/point_lio/src/preprocess.cpp-624-  for (uint i = head; i < plsize2; i++) {
+/work/src/point_lio/src/preprocess.cpp:625:    if (types[i].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-626-      continue;
+/work/src/point_lio/src/preprocess.cpp-627-    }
+/work/src/point_lio/src/preprocess.cpp-628-
+/work/src/point_lio/src/preprocess.cpp-629-    i2 = i;
+/work/src/point_lio/src/preprocess.cpp-630-
+--
+/work/src/point_lio/src/preprocess.cpp-662-    last_direct = curr_direct;
+/work/src/point_lio/src/preprocess.cpp-663-  }
+/work/src/point_lio/src/preprocess.cpp-664-
+/work/src/point_lio/src/preprocess.cpp-665-  plsize2 = plsize > 3 ? plsize - 3 : 0;
+/work/src/point_lio/src/preprocess.cpp-666-  for (uint i = head + 3; i < plsize2; i++) {
+/work/src/point_lio/src/preprocess.cpp:667:    if (types[i].range < blind || types[i].ftype >= Real_Plane) {
+/work/src/point_lio/src/preprocess.cpp-668-      continue;
+/work/src/point_lio/src/preprocess.cpp-669-    }
+/work/src/point_lio/src/preprocess.cpp-670-
+/work/src/point_lio/src/preprocess.cpp-671-    if (types[i - 1].dista < 1e-16 || types[i].dista < 1e-16) {
+/work/src/point_lio/src/preprocess.cpp-672-      continue;
+--
+/work/src/point_lio/src/preprocess.cpp-679-      int m = -1;
+/work/src/point_lio/src/preprocess.cpp-680-      if (j == 1) {
+/work/src/point_lio/src/preprocess.cpp-681-        m = 1;
+/work/src/point_lio/src/preprocess.cpp-682-      }
+/work/src/point_lio/src/preprocess.cpp-683-
+/work/src/point_lio/src/preprocess.cpp:684:      if (types[i + m].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-685-        if (types[i].range > inf_bound) {
+/work/src/point_lio/src/preprocess.cpp-686-          types[i].edj[j] = Nr_inf;
+/work/src/point_lio/src/preprocess.cpp-687-        } else {
+/work/src/point_lio/src/preprocess.cpp:688:          types[i].edj[j] = Nr_blind;
+/work/src/point_lio/src/preprocess.cpp-689-        }
+/work/src/point_lio/src/preprocess.cpp-690-        continue;
+/work/src/point_lio/src/preprocess.cpp-691-      }
+/work/src/point_lio/src/preprocess.cpp-692-
+/work/src/point_lio/src/preprocess.cpp-693-      vecs[j] = Eigen::Vector3d(pl[i + m].x, pl[i + m].y, pl[i + m].z);
+--
+/work/src/point_lio/src/preprocess.cpp-735-  }
+/work/src/point_lio/src/preprocess.cpp-736-
+/work/src/point_lio/src/preprocess.cpp-737-  plsize2 = plsize - 1;
+/work/src/point_lio/src/preprocess.cpp-738-  double ratio;
+/work/src/point_lio/src/preprocess.cpp-739-  for (uint i = head + 1; i < plsize2; i++) {
+/work/src/point_lio/src/preprocess.cpp:740:    if (types[i].range < blind || types[i - 1].range < blind || types[i + 1].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-741-      continue;
+/work/src/point_lio/src/preprocess.cpp-742-    }
+/work/src/point_lio/src/preprocess.cpp-743-
+/work/src/point_lio/src/preprocess.cpp-744-    if (types[i - 1].dista < 1e-8 || types[i].dista < 1e-8) {
+/work/src/point_lio/src/preprocess.cpp-745-      continue;
+--
+/work/src/point_lio/src/preprocess.cpp-769-    if (types[j].ftype == Poss_Plane || types[j].ftype == Real_Plane) {
+/work/src/point_lio/src/preprocess.cpp-770-      if (last_surface == -1) {
+/work/src/point_lio/src/preprocess.cpp-771-        last_surface = j;
+/work/src/point_lio/src/preprocess.cpp-772-      }
+/work/src/point_lio/src/preprocess.cpp-773-
+/work/src/point_lio/src/preprocess.cpp:774:      if (j == uint(last_surface + point_filter_num - 1)) {
+/work/src/point_lio/src/preprocess.cpp-775-        PointType ap;
+/work/src/point_lio/src/preprocess.cpp-776-        ap.x = pl[j].x;
+/work/src/point_lio/src/preprocess.cpp-777-        ap.y = pl[j].y;
+/work/src/point_lio/src/preprocess.cpp-778-        ap.z = pl[j].z;
+/work/src/point_lio/src/preprocess.cpp-779-        ap.intensity = pl[j].intensity;
+/work/src/point_lio/src/preprocess.cpp:780:        ap.curvature = pl[j].curvature;
+/work/src/point_lio/src/preprocess.cpp-781-        pl_surf.push_back(ap);
+/work/src/point_lio/src/preprocess.cpp-782-
+/work/src/point_lio/src/preprocess.cpp-783-        last_surface = -1;
+/work/src/point_lio/src/preprocess.cpp-784-      }
+/work/src/point_lio/src/preprocess.cpp-785-    } else {
+--
+/work/src/point_lio/src/preprocess.cpp-791-        for (uint k = last_surface; k < j; k++) {
+/work/src/point_lio/src/preprocess.cpp-792-          ap.x += pl[k].x;
+/work/src/point_lio/src/preprocess.cpp-793-          ap.y += pl[k].y;
+/work/src/point_lio/src/preprocess.cpp-794-          ap.z += pl[k].z;
+/work/src/point_lio/src/preprocess.cpp-795-          ap.intensity += pl[k].intensity;
+/work/src/point_lio/src/preprocess.cpp:796:          ap.curvature += pl[k].curvature;
+/work/src/point_lio/src/preprocess.cpp-797-        }
+/work/src/point_lio/src/preprocess.cpp-798-        ap.x /= (j - last_surface);
+/work/src/point_lio/src/preprocess.cpp-799-        ap.y /= (j - last_surface);
+/work/src/point_lio/src/preprocess.cpp-800-        ap.z /= (j - last_surface);
+/work/src/point_lio/src/preprocess.cpp-801-        ap.intensity /= (j - last_surface);
+/work/src/point_lio/src/preprocess.cpp:802:        ap.curvature /= (j - last_surface);
+/work/src/point_lio/src/preprocess.cpp-803-        pl_surf.push_back(ap);
+/work/src/point_lio/src/preprocess.cpp-804-      }
+/work/src/point_lio/src/preprocess.cpp-805-      last_surface = -1;
+/work/src/point_lio/src/preprocess.cpp-806-    }
+/work/src/point_lio/src/preprocess.cpp-807-  }
+--
+/work/src/point_lio/src/preprocess.cpp-818-  double two_dis;
+/work/src/point_lio/src/preprocess.cpp-819-  vector<double> disarr;
+/work/src/point_lio/src/preprocess.cpp-820-  disarr.reserve(20);
+/work/src/point_lio/src/preprocess.cpp-821-
+/work/src/point_lio/src/preprocess.cpp-822-  for (i_nex = i_cur; i_nex < i_cur + group_size; i_nex++) {
+/work/src/point_lio/src/preprocess.cpp:823:    if (types[i_nex].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-824-      curr_direct.setZero();
+/work/src/point_lio/src/preprocess.cpp-825-      return 2;
+/work/src/point_lio/src/preprocess.cpp-826-    }
+/work/src/point_lio/src/preprocess.cpp-827-    disarr.push_back(types[i_nex].dista);
+/work/src/point_lio/src/preprocess.cpp-828-  }
+/work/src/point_lio/src/preprocess.cpp-829-
+/work/src/point_lio/src/preprocess.cpp-830-  for (;;) {
+/work/src/point_lio/src/preprocess.cpp-831-    if ((i_cur >= pl.size()) || (i_nex >= pl.size())) break;
+/work/src/point_lio/src/preprocess.cpp-832-
+/work/src/point_lio/src/preprocess.cpp:833:    if (types[i_nex].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-834-      curr_direct.setZero();
+/work/src/point_lio/src/preprocess.cpp-835-      return 2;
+/work/src/point_lio/src/preprocess.cpp-836-    }
+/work/src/point_lio/src/preprocess.cpp-837-    vx = pl[i_nex].x - pl[i_cur].x;
+/work/src/point_lio/src/preprocess.cpp-838-    vy = pl[i_nex].y - pl[i_cur].y;
+--
+/work/src/point_lio/src/preprocess.cpp-907-
+/work/src/point_lio/src/preprocess.cpp-908-bool Preprocess::edge_jump_judge(
+/work/src/point_lio/src/preprocess.cpp-909-  const PointCloudXYZI & pl, vector<orgtype> & types, uint i, Surround nor_dir)
+/work/src/point_lio/src/preprocess.cpp-910-{
+/work/src/point_lio/src/preprocess.cpp-911-  if (nor_dir == 0) {
+/work/src/point_lio/src/preprocess.cpp:912:    if (types[i - 1].range < blind || types[i - 2].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-913-      return false;
+/work/src/point_lio/src/preprocess.cpp-914-    }
+/work/src/point_lio/src/preprocess.cpp-915-  } else if (nor_dir == 1) {
+/work/src/point_lio/src/preprocess.cpp:916:    if (types[i + 1].range < blind || types[i + 2].range < blind) {
+/work/src/point_lio/src/preprocess.cpp-917-      return false;
+/work/src/point_lio/src/preprocess.cpp-918-    }
+/work/src/point_lio/src/preprocess.cpp-919-  }
+/work/src/point_lio/src/preprocess.cpp-920-  double d1 = types[i + nor_dir - 1].dista;
+/work/src/point_lio/src/preprocess.cpp-921-  double d2 = types[i + 3 * nor_dir - 2].dista;
+--
+/work/src/point_lio/include/common_lib.h-151-  std::vector<int> time_seq;
+/work/src/point_lio/include/common_lib.h-152-  time_seq.reserve(points_size);
+/work/src/point_lio/include/common_lib.h-153-  for(int i = 0; i < points_size - 1; i++)
+/work/src/point_lio/include/common_lib.h-154-  {
+/work/src/point_lio/include/common_lib.h-155-    j++;
+/work/src/point_lio/include/common_lib.h:156:    if (point_cloud->points[i+1].curvature > point_cloud->points[i].curvature)
+/work/src/point_lio/include/common_lib.h-157-    {
+/work/src/point_lio/include/common_lib.h-158-      time_seq.emplace_back(j);
+/work/src/point_lio/include/common_lib.h-159-      j = 0;
+/work/src/point_lio/include/common_lib.h-160-    }
+/work/src/point_lio/include/common_lib.h-161-  }
+
+===== 6. TIME AND SYNC CONFIGURATION =====
+/work/src/point_lio/config/velodyne_urbanloco.yaml-22-      con_frame_num: 1
+/work/src/point_lio/config/velodyne_urbanloco.yaml-23-      cut_frame: false
+/work/src/point_lio/config/velodyne_urbanloco.yaml-24-      cut_frame_time_interval: 0.1
+/work/src/point_lio/config/velodyne_urbanloco.yaml:25:      time_diff_lidar_to_imu: 0.0
+/work/src/point_lio/config/velodyne_urbanloco.yaml-26-
+/work/src/point_lio/config/velodyne_urbanloco.yaml-27-    preprocess:
+/work/src/point_lio/config/velodyne_urbanloco.yaml:28:      lidar_type: 2
+/work/src/point_lio/config/velodyne_urbanloco.yaml:29:      scan_line: 32
+/work/src/point_lio/config/velodyne_urbanloco.yaml:30:      scan_rate: 10
+/work/src/point_lio/config/velodyne_urbanloco.yaml:31:      timestamp_unit: 2
+/work/src/point_lio/config/velodyne_urbanloco.yaml-32-      blind: 2.0
+/work/src/point_lio/config/velodyne_urbanloco.yaml-33-
+/work/src/point_lio/config/velodyne_urbanloco.yaml-34-    mapping:
+/work/src/point_lio/config/velodyne_urbanloco.yaml:35:      imu_en: true
+/work/src/point_lio/config/velodyne_urbanloco.yaml-36-      extrinsic_est_en: false
+/work/src/point_lio/config/velodyne_urbanloco.yaml-37-      imu_time_inte: 0.01
+/work/src/point_lio/config/velodyne_urbanloco.yaml-38-      lidar_time_inte: 0.1
+--
+/work/src/point_lio/config/avia.yaml-5-    con_frame_num: 1 # the number of frames combined
+/work/src/point_lio/config/avia.yaml-6-    cut_frame: false # true: if you need to cut one LiDAR frame into several subframes
+/work/src/point_lio/config/avia.yaml-7-    cut_frame_time_interval: 0.1 # should be integral fraction of 1 / LiDAR frequency
+/work/src/point_lio/config/avia.yaml:8:    time_diff_lidar_to_imu: 0.0 # Time offset between LiDAR and IMU calibrated by other algorithms, e.g., LI-Init (find in Readme)
+/work/src/point_lio/config/avia.yaml-9-
+/work/src/point_lio/config/avia.yaml-10-preprocess:
+/work/src/point_lio/config/avia.yaml:11:    lidar_type: 1 # 4
+/work/src/point_lio/config/avia.yaml:12:    scan_line: 6 # 32
+/work/src/point_lio/config/avia.yaml:13:    timestamp_unit: 1           # the unit of time/t field in the PointCloud2 rostopic: 0-second, 1-milisecond, 2-microsecond, 3-nanosecond.
+/work/src/point_lio/config/avia.yaml-14-    blind: 0.5 
+/work/src/point_lio/config/avia.yaml-15-
+/work/src/point_lio/config/avia.yaml-16-mapping:
+/work/src/point_lio/config/avia.yaml:17:    imu_en: true
+/work/src/point_lio/config/avia.yaml-18-    extrinsic_est_en: false # for aggressive motion, set this variable false
+/work/src/point_lio/config/avia.yaml-19-    imu_time_inte: 0.005 # = 1 / frequency of IMU
+/work/src/point_lio/config/avia.yaml-20-    lidar_time_inte: 0.1
+--
+/work/src/point_lio/config/mid360_ros2.yaml-18-      con_frame_num: 1
+/work/src/point_lio/config/mid360_ros2.yaml-19-      cut_frame: false
+/work/src/point_lio/config/mid360_ros2.yaml-20-      cut_frame_time_interval: 0.1
+/work/src/point_lio/config/mid360_ros2.yaml:21:      time_diff_lidar_to_imu: 0.0
+/work/src/point_lio/config/mid360_ros2.yaml-22-
+/work/src/point_lio/config/mid360_ros2.yaml-23-    preprocess:
+/work/src/point_lio/config/mid360_ros2.yaml:24:      lidar_type: 1
+/work/src/point_lio/config/mid360_ros2.yaml:25:      scan_line: 4
+/work/src/point_lio/config/mid360_ros2.yaml:26:      scan_rate: 10
+/work/src/point_lio/config/mid360_ros2.yaml:27:      timestamp_unit: 2
+/work/src/point_lio/config/mid360_ros2.yaml-28-      blind: 0.5
+/work/src/point_lio/config/mid360_ros2.yaml-29-
+/work/src/point_lio/config/mid360_ros2.yaml-30-    mapping:
+/work/src/point_lio/config/mid360_ros2.yaml:31:      imu_en: true
+/work/src/point_lio/config/mid360_ros2.yaml-32-      extrinsic_est_en: false
+/work/src/point_lio/config/mid360_ros2.yaml-33-      imu_time_inte: 0.005
+/work/src/point_lio/config/mid360_ros2.yaml-34-      lidar_time_inte: 0.1
+--
+/work/src/point_lio/config/horizon.yaml-5-    con_frame_num: 1 # the number of frames combined
+/work/src/point_lio/config/horizon.yaml-6-    cut_frame: false # true: if you need to cut one LiDAR frame into several subframes
+/work/src/point_lio/config/horizon.yaml-7-    cut_frame_time_interval: 0.1 # should be integral fraction of 1 / LiDAR frequency
+/work/src/point_lio/config/horizon.yaml:8:    time_diff_lidar_to_imu: 0.0 # Time offset between LiDAR and IMU calibrated by other algorithms, e.g., LI-Init (find in Readme)
+/work/src/point_lio/config/horizon.yaml-9-
+/work/src/point_lio/config/horizon.yaml-10-preprocess:
+/work/src/point_lio/config/horizon.yaml:11:    lidar_type: 1 
+/work/src/point_lio/config/horizon.yaml:12:    scan_line: 6 
+/work/src/point_lio/config/horizon.yaml:13:    timestamp_unit: 1   # the unit of time/t field in the PointCloud2 rostopic: 0-second, 1-milisecond, 2-microsecond, 3-nanosecond.
+/work/src/point_lio/config/horizon.yaml-14-    blind: 4.0 
+/work/src/point_lio/config/horizon.yaml-15-
+/work/src/point_lio/config/horizon.yaml-16-mapping:
+/work/src/point_lio/config/horizon.yaml:17:    imu_en: true
+/work/src/point_lio/config/horizon.yaml-18-    extrinsic_est_en: false # for aggressive motion, set this variable false
+/work/src/point_lio/config/horizon.yaml-19-    imu_time_inte: 0.005 # = 1 / frequency of IMU
+/work/src/point_lio/config/horizon.yaml-20-    lidar_time_inte: 0.1
+--
+/work/src/point_lio/config/horizon.yaml-33-    plane_thr: 0.1 # 0.05, the threshold for plane criteria, the smaller, the flatter a plane
+/work/src/point_lio/config/horizon.yaml-34-    match_s: 81
+/work/src/point_lio/config/horizon.yaml-35-    ivox_grid_resolution: 2.0
+/work/src/point_lio/config/horizon.yaml:36:    gravity: [0.0, 0.0, -9.810] # preknown gravity, use when imu_en is false or start from a non-stationary state
+/work/src/point_lio/config/horizon.yaml-37-    gravity_init: [0.0, 0.0, -9.810] # preknown gravity in the initial IMU frame for unstationary start or in the initial LiDAR frame for using without IMU
+/work/src/point_lio/config/horizon.yaml-38-    extrinsic_T: [ 0.05512, 0.02226, -0.0297 ] 
+/work/src/point_lio/config/horizon.yaml-39-    extrinsic_R: [ 1, 0, 0,
+--
+/work/src/point_lio/config/velody16.yaml-5-    con_frame_num: 1 # the number of frames combined
+/work/src/point_lio/config/velody16.yaml-6-    cut_frame: false # true: if you need to cut one LiDAR frame into several subframes
+/work/src/point_lio/config/velody16.yaml-7-    cut_frame_time_interval: 0.1 # should be integral fraction of 1 / LiDAR frequency   
+/work/src/point_lio/config/velody16.yaml:8:    time_diff_lidar_to_imu: 0.0 # Time offset between LiDAR and IMU calibrated by other algorithms, e.g., LI-Init (find in Readme)
+/work/src/point_lio/config/velody16.yaml-9-
+/work/src/point_lio/config/velody16.yaml-10-preprocess:
+/work/src/point_lio/config/velody16.yaml:11:    lidar_type: 2
+/work/src/point_lio/config/velody16.yaml:12:    scan_line: 32
+/work/src/point_lio/config/velody16.yaml:13:    timestamp_unit: 2           # the unit of time/t field in the PointCloud2 rostopic: 0-second, 1-milisecond, 2-microsecond, 3-nanosecond.
+/work/src/point_lio/config/velody16.yaml-14-    blind: 2.0 
+/work/src/point_lio/config/velody16.yaml-15-
+/work/src/point_lio/config/velody16.yaml-16-mapping:
+/work/src/point_lio/config/velody16.yaml:17:    imu_en: true
+/work/src/point_lio/config/velody16.yaml-18-    extrinsic_est_en: false # for aggressive motion, set this variable false
+/work/src/point_lio/config/velody16.yaml-19-    imu_time_inte: 0.01 # = 1 / frequency of IMU
+/work/src/point_lio/config/velody16.yaml-20-    lidar_time_inte: 0.1
+--
+/work/src/point_lio/config/velody16.yaml-33-    plane_thr: 0.1 # 0.05, the threshold for plane criteria, the smaller, the flatter a plane
+/work/src/point_lio/config/velody16.yaml-34-    match_s: 81
+/work/src/point_lio/config/velody16.yaml-35-    ivox_grid_resolution: 2.0
+/work/src/point_lio/config/velody16.yaml:36:    gravity: [0.0, 0.0, -9.810] # [-0.30, 0.880, -9.76] # liosam [0.0, 9.810, 0.0] # # preknown gravity, use when imu_en is false or start from a non-stationary state
+/work/src/point_lio/config/velody16.yaml-37-    gravity_init: [0.0, 0.0, -9.810] # preknown gravity in the initial IMU frame for unstationary start or in the initial LiDAR frame for using without IMU
+/work/src/point_lio/config/velody16.yaml-38-    extrinsic_T: [ 0, 0, 0.28] # ulhk # [-0.5, 1.4, 1.5] # utbm
+/work/src/point_lio/config/velody16.yaml-39-    # extrinsic_R: [ 0, 1, 0,
+--
+/work/src/point_lio/config/avia_ros2.yaml-19-      con_frame_num: 1
+/work/src/point_lio/config/avia_ros2.yaml-20-      cut_frame: false
+/work/src/point_lio/config/avia_ros2.yaml-21-      cut_frame_time_interval: 0.1
+/work/src/point_lio/config/avia_ros2.yaml:22:      time_diff_lidar_to_imu: 0.0
+/work/src/point_lio/config/avia_ros2.yaml-23-
+/work/src/point_lio/config/avia_ros2.yaml-24-    preprocess:
+/work/src/point_lio/config/avia_ros2.yaml:25:      lidar_type: 1
+/work/src/point_lio/config/avia_ros2.yaml:26:      scan_line: 6
+/work/src/point_lio/config/avia_ros2.yaml:27:      scan_rate: 10
+/work/src/point_lio/config/avia_ros2.yaml:28:      timestamp_unit: 1
+/work/src/point_lio/config/avia_ros2.yaml-29-      blind: 4.0
+/work/src/point_lio/config/avia_ros2.yaml-30-
+/work/src/point_lio/config/avia_ros2.yaml-31-    mapping:
+/work/src/point_lio/config/avia_ros2.yaml:32:      imu_en: true
+/work/src/point_lio/config/avia_ros2.yaml-33-      extrinsic_est_en: false
+/work/src/point_lio/config/avia_ros2.yaml-34-      imu_time_inte: 0.005
+/work/src/point_lio/config/avia_ros2.yaml-35-      lidar_time_inte: 0.1
+--
+/work/src/point_lio/config/ouster64.yaml-5-    con_frame_num: 1 # the number of frames combined
+/work/src/point_lio/config/ouster64.yaml-6-    cut_frame: false # true: if you need to cut one LiDAR frame into several subframes
+/work/src/point_lio/config/ouster64.yaml-7-    cut_frame_time_interval: 0.1 # should be integral fraction of 1 / LiDAR frequency 
+/work/src/point_lio/config/ouster64.yaml:8:    time_diff_lidar_to_imu: 0.0 # Time offset between LiDAR and IMU calibrated by other algorithms, e.g., LI-Init (find in Readme)
+/work/src/point_lio/config/ouster64.yaml-9-
+/work/src/point_lio/config/ouster64.yaml-10-preprocess:
+/work/src/point_lio/config/ouster64.yaml:11:    lidar_type: 3 # 2 #velodyne                # 1 Livox Avia LiDAR
+/work/src/point_lio/config/ouster64.yaml:12:    scan_line: 64 # 32 #velodyne 6 avia
+/work/src/point_lio/config/ouster64.yaml:13:    timestamp_unit: 3           # the unit of time/t field in the PointCloud2 rostopic: 0-second, 1-milisecond, 2-microsecond, 3-nanosecond.
+/work/src/point_lio/config/ouster64.yaml-14-    blind: 4.0
+/work/src/point_lio/config/ouster64.yaml-15-
+/work/src/point_lio/config/ouster64.yaml-16-mapping:
+/work/src/point_lio/config/ouster64.yaml:17:    imu_en: true
+/work/src/point_lio/config/ouster64.yaml-18-    extrinsic_est_en: false # for aggressive motion, set this variable false
+/work/src/point_lio/config/ouster64.yaml-19-    imu_time_inte: 0.01 # = 1 / frequency of IMU
+/work/src/point_lio/config/ouster64.yaml-20-    lidar_time_inte: 0.1
+--
+/work/src/point_lio/config/ouster64.yaml-33-    plane_thr: 0.1 # 0.05, the threshold for plane criteria, the smaller, the flatter a plane
+/work/src/point_lio/config/ouster64.yaml-34-    match_s: 81
+/work/src/point_lio/config/ouster64.yaml-35-    ivox_grid_resolution: 2.0
+/work/src/point_lio/config/ouster64.yaml:36:    gravity: [0.0, 0.0, -9.810] # preknown gravity, use when imu_en is false or start from a non-stationary state
+/work/src/point_lio/config/ouster64.yaml-37-    gravity_init: [0.0, 0.0, -9.810] # preknown gravity in the initial IMU frame for unstationary start or in the initial LiDAR frame for using without IMU
+/work/src/point_lio/config/ouster64.yaml-38-    extrinsic_T: [0.0, 0.0, 0.0]
+/work/src/point_lio/config/ouster64.yaml-39-    extrinsic_R: [ 1, 0, 0,
+--
+/work/src/point_lio/src/preprocess.h-118-  PointCloudXYZI pl_buff[128]; //maximum 128 line lidar
+/work/src/point_lio/src/preprocess.h-119-  vector<orgtype> typess[128]; //maximum 128 line lidar
+/work/src/point_lio/src/preprocess.h-120-  float time_unit_scale;
+/work/src/point_lio/src/preprocess.h:121:  int lidar_type, point_filter_num, N_SCANS, SCAN_RATE, time_unit;
+/work/src/point_lio/src/preprocess.h-122-  double blind, det_range;
+/work/src/point_lio/src/preprocess.h-123-  bool given_offset_time;
+/work/src/point_lio/src/preprocess.h-124-
+--
+/work/src/point_lio/src/li_initialization.h-6-
+/work/src/point_lio/src/li_initialization.h-7-extern bool data_accum_finished, data_accum_start, online_calib_finish, refine_print;
+/work/src/point_lio/src/li_initialization.h-8-extern int frame_num_init;
+/work/src/point_lio/src/li_initialization.h:9:extern double time_lag_IMU_wtr_lidar, move_start_time, online_calib_starts_time;
+/work/src/point_lio/src/li_initialization.h-10-
+/work/src/point_lio/src/li_initialization.h:11:extern double timediff_imu_wrt_lidar;
+/work/src/point_lio/src/li_initialization.h-12-extern bool timediff_set_flg;
+/work/src/point_lio/src/li_initialization.h-13-extern V3D gravity_lio;
+/work/src/point_lio/src/li_initialization.h-14-extern mutex mtx_buffer;
+--
+/work/src/point_lio/src/parameters.cpp-19-float  plane_thr = 0.1f;
+/work/src/point_lio/src/parameters.cpp-20-double filter_size_surf_min = 0.5, filter_size_map_min = 0.5, fov_deg = 180;
+/work/src/point_lio/src/parameters.cpp-21-float  DET_RANGE = 450;
+/work/src/point_lio/src/parameters.cpp:22:bool   imu_en = true;
+/work/src/point_lio/src/parameters.cpp-23-double imu_time_inte = 0.005;
+/work/src/point_lio/src/parameters.cpp-24-double laser_point_cov = 0.01, acc_norm;
+/work/src/point_lio/src/parameters.cpp-25-double vel_cov, acc_cov_input, gyr_cov_input;
+/work/src/point_lio/src/parameters.cpp-26-double gyr_cov_output, acc_cov_output, b_gyr_cov, b_acc_cov;
+/work/src/point_lio/src/parameters.cpp-27-double imu_meas_acc_cov, imu_meas_omg_cov; 
+/work/src/point_lio/src/parameters.cpp:28:int    lidar_type, pcd_save_interval;
+/work/src/point_lio/src/parameters.cpp-29-std::vector<double> gravity_init, gravity;
+/work/src/point_lio/src/parameters.cpp-30-bool   runtime_pos_log, pcd_save_en, path_en, extrinsic_est_en = true;
+/work/src/point_lio/src/parameters.cpp-31-bool   scan_pub_en, scan_body_pub_en;
+/work/src/point_lio/src/parameters.cpp-32-shared_ptr<Preprocess> p_pre;
+/work/src/point_lio/src/parameters.cpp-33-shared_ptr<ImuProcess> p_imu;
+/work/src/point_lio/src/parameters.cpp-34-double time_update_last = 0.0, time_current = 0.0, time_predict_last_const = 0.0, t_last = 0.0;
+/work/src/point_lio/src/parameters.cpp:35:double time_diff_lidar_to_imu = 0.0;
+/work/src/point_lio/src/parameters.cpp-36-
+/work/src/point_lio/src/parameters.cpp-37-double lidar_time_inte = 0.1, first_imu_time = 0.0;
+/work/src/point_lio/src/parameters.cpp-38-int cut_frame_num = 1, orig_odom_freq = 10;
+--
+/work/src/point_lio/src/parameters.cpp-96-  node->declare_parameter<double>("common.cut_frame_time_interval", 0.1);
+/work/src/point_lio/src/parameters.cpp-97-  node->get_parameter("common.cut_frame_time_interval", cut_frame_time_interval);
+/work/src/point_lio/src/parameters.cpp-98-
+/work/src/point_lio/src/parameters.cpp:99:  node->declare_parameter<double>("common.time_diff_lidar_to_imu", 0.0);
+/work/src/point_lio/src/parameters.cpp:100:  node->get_parameter("common.time_diff_lidar_to_imu", time_diff_lidar_to_imu);
+/work/src/point_lio/src/parameters.cpp-101-
+/work/src/point_lio/src/parameters.cpp-102-  node->declare_parameter<double>("filter_size_surf", 0.5);
+/work/src/point_lio/src/parameters.cpp-103-  node->get_parameter("filter_size_surf", filter_size_surf_min);
+--
+/work/src/point_lio/src/parameters.cpp-111-  node->declare_parameter<double>("mapping.fov_degree", 180.0);
+/work/src/point_lio/src/parameters.cpp-112-  node->get_parameter("mapping.fov_degree", fov_deg);
+/work/src/point_lio/src/parameters.cpp-113-
+/work/src/point_lio/src/parameters.cpp:114:  node->declare_parameter<bool>("mapping.imu_en", true);
+/work/src/point_lio/src/parameters.cpp:115:  node->get_parameter("mapping.imu_en", imu_en);
+/work/src/point_lio/src/parameters.cpp-116-
+/work/src/point_lio/src/parameters.cpp-117-  node->declare_parameter<bool>("mapping.extrinsic_est_en", true);
+/work/src/point_lio/src/parameters.cpp-118-  node->get_parameter("mapping.extrinsic_est_en", extrinsic_est_en);
+--
+/work/src/point_lio/src/parameters.cpp-153-  node->declare_parameter<double>("preprocess.blind", 1.0);
+/work/src/point_lio/src/parameters.cpp-154-  node->get_parameter("preprocess.blind", p_pre->blind);
+/work/src/point_lio/src/parameters.cpp-155-
+/work/src/point_lio/src/parameters.cpp:156:  node->declare_parameter<int>("preprocess.lidar_type", 1);
+/work/src/point_lio/src/parameters.cpp:157:  node->get_parameter("preprocess.lidar_type", lidar_type);
+/work/src/point_lio/src/parameters.cpp-158-
+/work/src/point_lio/src/parameters.cpp:159:  node->declare_parameter<int>("preprocess.scan_line", 16);
+/work/src/point_lio/src/parameters.cpp:160:  node->get_parameter("preprocess.scan_line", p_pre->N_SCANS);
+/work/src/point_lio/src/parameters.cpp-161-
+/work/src/point_lio/src/parameters.cpp:162:  node->declare_parameter<int>("preprocess.scan_rate", 10);
+/work/src/point_lio/src/parameters.cpp:163:  node->get_parameter("preprocess.scan_rate", p_pre->SCAN_RATE);
+/work/src/point_lio/src/parameters.cpp-164-
+/work/src/point_lio/src/parameters.cpp:165:  node->declare_parameter<int>("preprocess.timestamp_unit", 1);
+/work/src/point_lio/src/parameters.cpp:166:  node->get_parameter("preprocess.timestamp_unit", p_pre->time_unit);
+/work/src/point_lio/src/parameters.cpp-167-
+/work/src/point_lio/src/parameters.cpp-168-  node->declare_parameter<double>("mapping.match_s", 81.0);
+/work/src/point_lio/src/parameters.cpp-169-  node->get_parameter("mapping.match_s", match_s);
+--
+/work/src/point_lio/src/parameters.h-43-extern float  plane_thr;
+/work/src/point_lio/src/parameters.h-44-extern double filter_size_surf_min, filter_size_map_min, fov_deg;
+/work/src/point_lio/src/parameters.h-45-extern float  DET_RANGE;
+/work/src/point_lio/src/parameters.h:46:extern bool   imu_en;
+/work/src/point_lio/src/parameters.h-47-extern double imu_time_inte;
+/work/src/point_lio/src/parameters.h-48-extern double laser_point_cov, acc_norm;
+/work/src/point_lio/src/parameters.h-49-extern double acc_cov_input, gyr_cov_input, vel_cov;
+/work/src/point_lio/src/parameters.h-50-extern double gyr_cov_output, acc_cov_output, b_gyr_cov, b_acc_cov;
+/work/src/point_lio/src/parameters.h-51-extern double imu_meas_acc_cov, imu_meas_omg_cov; 
+/work/src/point_lio/src/parameters.h:52:extern int    lidar_type, pcd_save_interval;
+/work/src/point_lio/src/parameters.h-53-extern std::vector<double> gravity_init, gravity;
+/work/src/point_lio/src/parameters.h-54-extern bool   runtime_pos_log, pcd_save_en, path_en;
+/work/src/point_lio/src/parameters.h-55-extern bool   scan_pub_en, scan_body_pub_en;
+--
+/work/src/point_lio/src/parameters.h-59-
+/work/src/point_lio/src/parameters.h-60-extern std::vector<double> extrinT;
+/work/src/point_lio/src/parameters.h-61-extern std::vector<double> extrinR;
+/work/src/point_lio/src/parameters.h:62:extern double time_diff_lidar_to_imu;
+/work/src/point_lio/src/parameters.h-63-extern double lidar_time_inte, first_imu_time;
+/work/src/point_lio/src/parameters.h-64-extern int cut_frame_num, orig_odom_freq;
+/work/src/point_lio/src/parameters.h-65-extern double online_refine_time;
+--
+/work/src/point_lio/src/IMU_Processing.h-35-  void Set_init(Eigen::Vector3d &tmp_gravity, Eigen::Matrix3d &rot);
+/work/src/point_lio/src/IMU_Processing.h-36-
+/work/src/point_lio/src/IMU_Processing.h-37-  MD(12, 12) state_cov = MD(12, 12)::Identity();
+/work/src/point_lio/src/IMU_Processing.h:38:  int    lidar_type;
+/work/src/point_lio/src/IMU_Processing.h-39-  V3D    gravity_;
+/work/src/point_lio/src/IMU_Processing.h:40:  bool   imu_en;
+/work/src/point_lio/src/IMU_Processing.h-41-  V3D    mean_acc;
+/work/src/point_lio/src/IMU_Processing.h-42-  bool   imu_need_init_ = true;
+/work/src/point_lio/src/IMU_Processing.h-43-  bool   after_imu_init_ = false;
+--
+/work/src/point_lio/src/laserMapping.cpp-443-    executor->add_node(g_node);
+/work/src/point_lio/src/laserMapping.cpp-444-
+/work/src/point_lio/src/laserMapping.cpp-445-    readParameters(g_node);
+/work/src/point_lio/src/laserMapping.cpp:446:    cout << "lidar_type: " << lidar_type << endl;
+/work/src/point_lio/src/laserMapping.cpp-447-    ivox_ = std::make_shared<IVoxType>(ivox_options_);
+/work/src/point_lio/src/laserMapping.cpp-448-
+/work/src/point_lio/src/laserMapping.cpp-449-    path.header.stamp = stamp_from_sec(lidar_end_time);
+--
+/work/src/point_lio/src/laserMapping.cpp-472-      }
+/work/src/point_lio/src/laserMapping.cpp-473-    }
+/work/src/point_lio/src/laserMapping.cpp-474-
+/work/src/point_lio/src/laserMapping.cpp:475:    p_imu->lidar_type = p_pre->lidar_type = lidar_type;
+/work/src/point_lio/src/laserMapping.cpp:476:    p_imu->imu_en = imu_en;
+/work/src/point_lio/src/laserMapping.cpp-477-
+/work/src/point_lio/src/laserMapping.cpp-478-    kf_input.init_dyn_share_modified_2h(get_f_input, df_dx_input, h_model_input);
+/work/src/point_lio/src/laserMapping.cpp-479-    kf_output.init_dyn_share_modified_3h(
+--
+/work/src/point_lio/src/laserMapping.cpp-529-
+/work/src/point_lio/src/laserMapping.cpp-530-    /*** ROS subscribe initialization ***/
+/work/src/point_lio/src/laserMapping.cpp-531-    rclcpp::SubscriptionBase::SharedPtr sub_pcl;
+/work/src/point_lio/src/laserMapping.cpp:532:    if (p_pre->lidar_type == AVIA) {
+/work/src/point_lio/src/laserMapping.cpp-533-      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+/work/src/point_lio/src/laserMapping.cpp-534-        lid_topic, rclcpp::QoS(200000), livox_pcl_cbk);
+/work/src/point_lio/src/laserMapping.cpp-535-    } else {
+--
+/work/src/point_lio/src/laserMapping.cpp-583-            printf("first imu time: %f\n", first_imu_time);
+/work/src/point_lio/src/laserMapping.cpp-584-          }
+/work/src/point_lio/src/laserMapping.cpp-585-          time_current = 0.0;
+/work/src/point_lio/src/laserMapping.cpp:586:          if (imu_en) {
+/work/src/point_lio/src/laserMapping.cpp-587-            kf_input.x_.gravity << VEC_FROM_ARRAY(gravity);
+/work/src/point_lio/src/laserMapping.cpp-588-            kf_output.x_.gravity << VEC_FROM_ARRAY(gravity);
+/work/src/point_lio/src/laserMapping.cpp-589-
+--
+/work/src/point_lio/src/laserMapping.cpp-636-        if (!p_imu->after_imu_init_) {
+/work/src/point_lio/src/laserMapping.cpp-637-          if (!p_imu->imu_need_init_) {
+/work/src/point_lio/src/laserMapping.cpp-638-            V3D tmp_gravity;
+/work/src/point_lio/src/laserMapping.cpp:639:            if (imu_en) {
+/work/src/point_lio/src/laserMapping.cpp-640-              tmp_gravity = -p_imu->mean_acc / p_imu->mean_acc.norm() * G_m_s2;
+/work/src/point_lio/src/laserMapping.cpp-641-            } else {
+/work/src/point_lio/src/laserMapping.cpp-642-              tmp_gravity << VEC_FROM_ARRAY(gravity_init);
+--
+/work/src/point_lio/src/laserMapping.cpp-711-              time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+/work/src/point_lio/src/laserMapping.cpp-712-
+/work/src/point_lio/src/laserMapping.cpp-713-              if (is_first_frame) {
+/work/src/point_lio/src/laserMapping.cpp:714:                if (imu_en) {
+/work/src/point_lio/src/laserMapping.cpp-715-                  while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/work/src/point_lio/src/laserMapping.cpp-716-                    imu_deque.pop_front();
+/work/src/point_lio/src/laserMapping.cpp-717-                    if (imu_deque.empty()) break;
+--
+/work/src/point_lio/src/laserMapping.cpp-728-                time_update_last = time_current;
+/work/src/point_lio/src/laserMapping.cpp-729-                time_predict_last_const = time_current;
+/work/src/point_lio/src/laserMapping.cpp-730-              }
+/work/src/point_lio/src/laserMapping.cpp:731:              if (imu_en && !imu_deque.empty()) {
+/work/src/point_lio/src/laserMapping.cpp-732-                bool last_imu = rclcpp::Time(imu_next.header.stamp).seconds() ==
+/work/src/point_lio/src/laserMapping.cpp-733-                                rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/work/src/point_lio/src/laserMapping.cpp-734-                while (rclcpp::Time(imu_next.header.stamp).seconds() < time_predict_last_const &&
+--
+/work/src/point_lio/src/li_initialization.cpp-9-
+/work/src/point_lio/src/li_initialization.cpp-10-bool data_accum_finished = false, data_accum_start = false, online_calib_finish = false, refine_print = false;
+/work/src/point_lio/src/li_initialization.cpp-11-int frame_num_init = 0;
+/work/src/point_lio/src/li_initialization.cpp:12:double time_lag_IMU_wtr_lidar = 0.0, move_start_time = 0.0, online_calib_starts_time = 0.0;
+/work/src/point_lio/src/li_initialization.cpp-13-double imu_first_time = 0.0;
+/work/src/point_lio/src/li_initialization.cpp-14-bool lose_lid = false;
+/work/src/point_lio/src/li_initialization.cpp:15:double timediff_imu_wrt_lidar = 0.0;
+/work/src/point_lio/src/li_initialization.cpp-16-bool timediff_set_flg = false;
+/work/src/point_lio/src/li_initialization.cpp-17-V3D gravity_lio = V3D::Zero();
+/work/src/point_lio/src/li_initialization.cpp-18-mutex mtx_buffer;
+--
+/work/src/point_lio/src/li_initialization.cpp-54-
+/work/src/point_lio/src/li_initialization.cpp-55-    last_timestamp_lidar = rclcpp::Time(msg->header.stamp).seconds();
+/work/src/point_lio/src/li_initialization.cpp-56-
+/work/src/point_lio/src/li_initialization.cpp:57:    if ((lidar_type == VELO16 || lidar_type == OUST64 || lidar_type == HESAIxt32) && cut_frame_init) {
+/work/src/point_lio/src/li_initialization.cpp-58-        deque<PointCloudXYZI::Ptr> ptr;
+/work/src/point_lio/src/li_initialization.cpp-59-        deque<double> timestamp_lidar;
+/work/src/point_lio/src/li_initialization.cpp-60-        p_pre->process_cut_frame_pcl2(msg, ptr, timestamp_lidar, cut_frame_num, scan_count);
+--
+/work/src/point_lio/src/li_initialization.cpp-210-{
+/work/src/point_lio/src/li_initialization.cpp-211-    auto msg = std::make_shared<sensor_msgs::msg::Imu>(*msg_in);
+/work/src/point_lio/src/li_initialization.cpp-212-
+/work/src/point_lio/src/li_initialization.cpp:213:    double orig_time = rclcpp::Time(msg->header.stamp).seconds() - timediff_imu_wrt_lidar - time_lag_IMU_wtr_lidar;
+/work/src/point_lio/src/li_initialization.cpp-214-    msg->header.stamp = stamp_from_sec(orig_time);
+/work/src/point_lio/src/li_initialization.cpp-215-
+/work/src/point_lio/src/li_initialization.cpp-216-    double timestamp = rclcpp::Time(msg->header.stamp).seconds();
+--
+/work/src/point_lio/src/li_initialization.cpp-227-bool sync_packages(MeasureGroup &meas)
+/work/src/point_lio/src/li_initialization.cpp-228-{
+/work/src/point_lio/src/li_initialization.cpp-229-    {
+/work/src/point_lio/src/li_initialization.cpp:230:    if (!imu_en)
+/work/src/point_lio/src/li_initialization.cpp-231-    {
+/work/src/point_lio/src/li_initialization.cpp-232-        if (!lidar_buffer.empty())
+/work/src/point_lio/src/li_initialization.cpp-233-        {
+--
+/work/src/point_lio/src/IMU_Processing.cpp-15-ImuProcess::ImuProcess()
+/work/src/point_lio/src/IMU_Processing.cpp-16-    : b_first_frame_(true), imu_need_init_(true)
+/work/src/point_lio/src/IMU_Processing.cpp-17-{
+/work/src/point_lio/src/IMU_Processing.cpp:18:  imu_en = true;
+/work/src/point_lio/src/IMU_Processing.cpp-19-  init_iter_num = 1;
+/work/src/point_lio/src/IMU_Processing.cpp-20-  mean_acc      = V3D(0, 0, 0.0);
+/work/src/point_lio/src/IMU_Processing.cpp-21-  mean_gyr      = V3D(0, 0, 0);
+--
+/work/src/point_lio/src/IMU_Processing.cpp-96-
+/work/src/point_lio/src/IMU_Processing.cpp-97-void ImuProcess::Process(const MeasureGroup &meas, PointCloudXYZI::Ptr cur_pcl_un_)
+/work/src/point_lio/src/IMU_Processing.cpp-98-{  
+/work/src/point_lio/src/IMU_Processing.cpp:99:  if (imu_en)
+/work/src/point_lio/src/IMU_Processing.cpp-100-  {
+/work/src/point_lio/src/IMU_Processing.cpp-101-    if(meas.imu.empty())  return;
+/work/src/point_lio/src/IMU_Processing.cpp-102-
+--
+/work/src/point_lio/src/preprocess.cpp-5-
+/work/src/point_lio/src/preprocess.cpp-6-const bool time_list_cut_frame(PointType & x, PointType & y) { return (x.curvature < y.curvature); }
+/work/src/point_lio/src/preprocess.cpp-7-
+/work/src/point_lio/src/preprocess.cpp:8:Preprocess::Preprocess() : lidar_type(AVIA), blind(0.01), point_filter_num(1), det_range(1000)
+/work/src/point_lio/src/preprocess.cpp-9-{
+/work/src/point_lio/src/preprocess.cpp-10-  inf_bound = 10;
+/work/src/point_lio/src/preprocess.cpp-11-  N_SCANS = 6;
+--
+/work/src/point_lio/src/preprocess.cpp-36-
+/work/src/point_lio/src/preprocess.cpp-37-void Preprocess::set(bool feat_en, int lid_type, double bld, int pfilt_num)
+/work/src/point_lio/src/preprocess.cpp-38-{
+/work/src/point_lio/src/preprocess.cpp:39:  lidar_type = lid_type;
+/work/src/point_lio/src/preprocess.cpp-40-  blind = bld;
+/work/src/point_lio/src/preprocess.cpp-41-  point_filter_num = pfilt_num;
+/work/src/point_lio/src/preprocess.cpp-42-}
+--
+/work/src/point_lio/src/preprocess.cpp-69-      break;
+/work/src/point_lio/src/preprocess.cpp-70-  }
+/work/src/point_lio/src/preprocess.cpp-71-
+/work/src/point_lio/src/preprocess.cpp:72:  switch (lidar_type) {
+/work/src/point_lio/src/preprocess.cpp-73-    case OUST64:
+/work/src/point_lio/src/preprocess.cpp-74-      oust64_handler(msg);
+/work/src/point_lio/src/preprocess.cpp-75-      break;
+--
+/work/src/point_lio/src/preprocess.cpp-163-  pl_surf.clear();
+/work/src/point_lio/src/preprocess.cpp-164-  pl_corn.clear();
+/work/src/point_lio/src/preprocess.cpp-165-  pl_full.clear();
+/work/src/point_lio/src/preprocess.cpp:166:  if (lidar_type == VELO16) {
+/work/src/point_lio/src/preprocess.cpp-167-    pcl::PointCloud<velodyne_ros::Point> pl_orig;
+/work/src/point_lio/src/preprocess.cpp-168-    pcl::fromROSMsg(*msg, pl_orig);
+/work/src/point_lio/src/preprocess.cpp-169-    int plsize = pl_orig.points.size();
+--
+/work/src/point_lio/src/preprocess.cpp-236-        pl_surf.points.push_back(added_pt);
+/work/src/point_lio/src/preprocess.cpp-237-      }
+/work/src/point_lio/src/preprocess.cpp-238-    }
+/work/src/point_lio/src/preprocess.cpp:239:  } else if (lidar_type == OUST64) {
+/work/src/point_lio/src/preprocess.cpp-240-    pcl::PointCloud<ouster_ros::Point> pl_orig;
+/work/src/point_lio/src/preprocess.cpp-241-    pcl::fromROSMsg(*msg, pl_orig);
+/work/src/point_lio/src/preprocess.cpp-242-    int plsize = pl_orig.points.size();
+--
+/work/src/point_lio/src/preprocess.cpp-262-        pl_surf.points.push_back(added_pt);
+/work/src/point_lio/src/preprocess.cpp-263-      }
+/work/src/point_lio/src/preprocess.cpp-264-    }
+/work/src/point_lio/src/preprocess.cpp:265:  } else if (lidar_type == HESAIxt32) {
+/work/src/point_lio/src/preprocess.cpp-266-    pcl::PointCloud<hesai_ros::Point> pl_orig;
+/work/src/point_lio/src/preprocess.cpp-267-    pcl::fromROSMsg(*msg, pl_orig);
+/work/src/point_lio/src/preprocess.cpp-268-    int plsize = pl_orig.points.size();
+--
+/work/src/point_lio/src/preprocess.cpp-884-    return 0;
+/work/src/point_lio/src/preprocess.cpp-885-  }
+/work/src/point_lio/src/preprocess.cpp-886-
+/work/src/point_lio/src/preprocess.cpp:887:  if (lidar_type == AVIA) {
+/work/src/point_lio/src/preprocess.cpp-888-    double dismax_mid = disarr[0] / disarr[disarrsize / 2];
+/work/src/point_lio/src/preprocess.cpp-889-    double dismid_min = disarr[disarrsize / 2] / disarr[disarrsize - 2];
+/work/src/point_lio/src/preprocess.cpp-890-
