@@ -1,0 +1,391 @@
+===== 1. COMPLETE IMU_INIT =====
+void ImuProcess::IMU_init(const MeasureGroup &meas, int &N)
+{
+  printf("IMU Initializing: %.1f %%\n", double(N) / MAX_INI_COUNT * 100);
+  V3D cur_acc, cur_gyr;
+  
+  if (b_first_frame_)
+  {
+    Reset();
+    N = 1;
+    b_first_frame_ = false;
+    const auto &imu_acc = meas.imu.front()->linear_acceleration;
+    const auto &gyr_acc = meas.imu.front()->angular_velocity;
+    mean_acc << imu_acc.x, imu_acc.y, imu_acc.z;
+    mean_gyr << gyr_acc.x, gyr_acc.y, gyr_acc.z;
+  }
+
+  for (const auto &imu : meas.imu)
+  {
+    const auto &imu_acc = imu->linear_acceleration;
+    const auto &gyr_acc = imu->angular_velocity;
+    cur_acc << imu_acc.x, imu_acc.y, imu_acc.z;
+    cur_gyr << gyr_acc.x, gyr_acc.y, gyr_acc.z;
+
+    mean_acc      += (cur_acc - mean_acc) / N;
+    mean_gyr      += (cur_gyr - mean_gyr) / N;
+
+    N ++;
+  }
+}
+
+===== 2. COMPLETE PROCESS =====
+void ImuProcess::Process(const MeasureGroup &meas, PointCloudXYZI::Ptr cur_pcl_un_)
+{  
+  if (imu_en)
+  {
+    if(meas.imu.empty())  return;
+
+    if (imu_need_init_)
+    {
+      
+      {
+        /// The very first lidar frame
+        IMU_init(meas, init_iter_num);
+
+        imu_need_init_ = true;
+
+        if (init_iter_num > MAX_INI_COUNT)
+        {
+          printf("IMU Initializing: %.1f %%\n", 100.0);
+          imu_need_init_ = false;
+          *cur_pcl_un_ = *(meas.lidar);
+        }
+      }
+      return;
+    }
+    if (!after_imu_init_) after_imu_init_ = true;
+    *cur_pcl_un_ = *(meas.lidar);
+    return;
+  }
+  else
+  {
+    *cur_pcl_un_ = *(meas.lidar);
+    return;
+  }
+}
+
+===== 3. ALL GRAVITY REFERENCES =====
+/work/src/point_lio/src/li_initialization.h-11-extern double timediff_imu_wrt_lidar;
+/work/src/point_lio/src/li_initialization.h-12-extern bool timediff_set_flg;
+/work/src/point_lio/src/li_initialization.h:13:extern V3D gravity_lio;
+/work/src/point_lio/src/li_initialization.h-14-extern mutex mtx_buffer;
+/work/src/point_lio/src/li_initialization.h-15-extern condition_variable sig_buffer;
+--
+/work/src/point_lio/src/parameters.cpp-27-double imu_meas_acc_cov, imu_meas_omg_cov; 
+/work/src/point_lio/src/parameters.cpp-28-int    lidar_type, pcd_save_interval;
+/work/src/point_lio/src/parameters.cpp:29:std::vector<double> gravity_init, gravity;
+/work/src/point_lio/src/parameters.cpp-30-bool   runtime_pos_log, pcd_save_en, path_en, extrinsic_est_en = true;
+/work/src/point_lio/src/parameters.cpp-31-bool   scan_pub_en, scan_body_pub_en;
+--
+/work/src/point_lio/src/parameters.cpp-172-  node->get_parameter("mapping.gravity", gravity);
+/work/src/point_lio/src/parameters.cpp-173-
+/work/src/point_lio/src/parameters.cpp:174:  node->declare_parameter<std::vector<double>>("mapping.gravity_init", std::vector<double>());
+/work/src/point_lio/src/parameters.cpp:175:  node->get_parameter("mapping.gravity_init", gravity_init);
+/work/src/point_lio/src/parameters.cpp-176-
+/work/src/point_lio/src/parameters.cpp-177-  node->declare_parameter<std::vector<double>>("mapping.extrinsic_T", std::vector<double>());
+--
+/work/src/point_lio/src/parameters.cpp-222-    ivox_options_.nearby_type_ = IVoxType::NearbyType::NEARBY18;
+/work/src/point_lio/src/parameters.cpp-223-  }
+/work/src/point_lio/src/parameters.cpp:224:    p_imu->gravity_ << VEC_FROM_ARRAY(gravity);
+/work/src/point_lio/src/parameters.cpp-225-}
+/work/src/point_lio/src/parameters.cpp-226-
+--
+/work/src/point_lio/src/parameters.h-51-extern double imu_meas_acc_cov, imu_meas_omg_cov; 
+/work/src/point_lio/src/parameters.h-52-extern int    lidar_type, pcd_save_interval;
+/work/src/point_lio/src/parameters.h:53:extern std::vector<double> gravity_init, gravity;
+/work/src/point_lio/src/parameters.h-54-extern bool   runtime_pos_log, pcd_save_en, path_en;
+/work/src/point_lio/src/parameters.h-55-extern bool   scan_pub_en, scan_body_pub_en;
+--
+/work/src/point_lio/src/IMU_Processing.h-37-  MD(12, 12) state_cov = MD(12, 12)::Identity();
+/work/src/point_lio/src/IMU_Processing.h-38-  int    lidar_type;
+/work/src/point_lio/src/IMU_Processing.h:39:  V3D    gravity_;
+/work/src/point_lio/src/IMU_Processing.h-40-  bool   imu_en;
+/work/src/point_lio/src/IMU_Processing.h-41-  V3D    mean_acc;
+--
+/work/src/point_lio/src/laserMapping.cpp-640-              tmp_gravity = -p_imu->mean_acc / p_imu->mean_acc.norm() * G_m_s2;
+/work/src/point_lio/src/laserMapping.cpp-641-            } else {
+/work/src/point_lio/src/laserMapping.cpp:642:              tmp_gravity << VEC_FROM_ARRAY(gravity_init);
+/work/src/point_lio/src/laserMapping.cpp-643-              p_imu->after_imu_init_ = true;
+/work/src/point_lio/src/laserMapping.cpp-644-            }
+--
+/work/src/point_lio/src/li_initialization.cpp-15-double timediff_imu_wrt_lidar = 0.0;
+/work/src/point_lio/src/li_initialization.cpp-16-bool timediff_set_flg = false;
+/work/src/point_lio/src/li_initialization.cpp:17:V3D gravity_lio = V3D::Zero();
+/work/src/point_lio/src/li_initialization.cpp-18-mutex mtx_buffer;
+/work/src/point_lio/src/li_initialization.cpp-19-sensor_msgs::msg::Imu imu_last, imu_next;
+--
+/work/src/point_lio/src/IMU_Processing.cpp-41-{
+/work/src/point_lio/src/IMU_Processing.cpp-42-  M3D hat_grav;
+/work/src/point_lio/src/IMU_Processing.cpp:43:  hat_grav << 0.0, gravity_(2), -gravity_(1),
+/work/src/point_lio/src/IMU_Processing.cpp:44:              -gravity_(2), 0.0, gravity_(0),
+/work/src/point_lio/src/IMU_Processing.cpp:45:              gravity_(1), -gravity_(0), 0.0;
+/work/src/point_lio/src/IMU_Processing.cpp:46:  double align_norm = (hat_grav * tmp_gravity).norm() / gravity_.norm() / tmp_gravity.norm();
+/work/src/point_lio/src/IMU_Processing.cpp:47:  double align_cos = gravity_.transpose() * tmp_gravity;
+/work/src/point_lio/src/IMU_Processing.cpp:48:  align_cos = align_cos / gravity_.norm() / tmp_gravity.norm();
+/work/src/point_lio/src/IMU_Processing.cpp-49-  if (align_norm < 1e-6)
+/work/src/point_lio/src/IMU_Processing.cpp-50-  {
+
+===== 4. IMU MESSAGE CONSTRUCTION =====
+/work/src/livox_ros_driver2/src/lddc.cpp:480:void Lddc::InitImuMsg(const ImuData& imu_data, ImuMsg& imu_msg, uint64_t& timestamp) {
+/work/src/livox_ros_driver2/src/lddc.cpp:490:  imu_msg.angular_velocity.x = imu_data.gyro_x;
+/work/src/livox_ros_driver2/src/lddc.cpp:491:  imu_msg.angular_velocity.y = imu_data.gyro_y;
+/work/src/livox_ros_driver2/src/lddc.cpp:492:  imu_msg.angular_velocity.z = imu_data.gyro_z;
+/work/src/livox_ros_driver2/src/lddc.cpp:493:  imu_msg.linear_acceleration.x = imu_data.acc_x;
+/work/src/livox_ros_driver2/src/lddc.cpp:494:  imu_msg.linear_acceleration.y = imu_data.acc_y;
+/work/src/livox_ros_driver2/src/lddc.cpp:495:  imu_msg.linear_acceleration.z = imu_data.acc_z;
+/work/src/livox_ros_driver2/src/lddc.cpp:507:  InitImuMsg(imu_data, imu_msg, timestamp);
+/work/src/livox_ros_driver2/src/lddc.h:121:  void InitImuMsg(const ImuData& imu_data, ImuMsg& imu_msg, uint64_t& timestamp);
+
+===== 5. DRIVER IMU MESSAGE SOURCE CONTEXT =====
+FILE=/work/src/livox_ros_driver2/src/lddc.cpp
+470-    }
+471-  }
+472-#elif defined BUILDING_ROS2
+473-  std::cout << "warning: pcl::PointCloud is not supported in ROS2, "
+474-            << "please check code logic" 
+475-            << std::endl;
+476-#endif
+477-  return;
+478-}
+479-
+480:void Lddc::InitImuMsg(const ImuData& imu_data, ImuMsg& imu_msg, uint64_t& timestamp) {
+481-  imu_msg.header.frame_id = "livox_frame";
+482-
+483-  timestamp = imu_data.time_stamp;
+484-#ifdef BUILDING_ROS1
+485-  imu_msg.header.stamp = ros::Time(timestamp / 1000000000.0);  // to ros time stamp
+486-#elif defined BUILDING_ROS2
+487-  imu_msg.header.stamp = rclcpp::Time(timestamp);  // to ros time stamp
+488-#endif
+489-
+490-  imu_msg.angular_velocity.x = imu_data.gyro_x;
+491-  imu_msg.angular_velocity.y = imu_data.gyro_y;
+492-  imu_msg.angular_velocity.z = imu_data.gyro_z;
+493-  imu_msg.linear_acceleration.x = imu_data.acc_x;
+494-  imu_msg.linear_acceleration.y = imu_data.acc_y;
+495-  imu_msg.linear_acceleration.z = imu_data.acc_z;
+496-}
+497-
+498-void Lddc::PublishImuData(LidarImuDataQueue& imu_data_queue, const uint8_t index) {
+499-  ImuData imu_data;
+500-  if (!imu_data_queue.Pop(imu_data)) {
+501-    //printf("Publish imu data failed, imu data queue pop failed.\n");
+502-    return;
+503-  }
+504-
+505-  ImuMsg imu_msg;
+506-  uint64_t timestamp;
+507:  InitImuMsg(imu_data, imu_msg, timestamp);
+508-
+509-#ifdef BUILDING_ROS1
+510-  PublisherPtr publisher_ptr = GetCurrentImuPublisher(index);
+511-#elif defined BUILDING_ROS2
+512-  Publisher<ImuMsg>::SharedPtr publisher_ptr = std::dynamic_pointer_cast<Publisher<ImuMsg>>(GetCurrentImuPublisher(index));
+513-#endif
+514-
+515-  if (kOutputToRos == output_type_) {
+516-    publisher_ptr->publish(imu_msg);
+517-  } else {
+518-#ifdef BUILDING_ROS1
+519-    if (bag_ && enable_imu_bag_) {
+520-      bag_->write(publisher_ptr->getTopic(), ros::Time(timestamp / 1000000000.0), imu_msg);
+521-    }
+522-#endif
+523-  }
+524-}
+525-
+526-#ifdef BUILDING_ROS2
+527-std::shared_ptr<rclcpp::PublisherBase> Lddc::CreatePublisher(uint8_t msg_type,
+528-    std::string &topic_name, uint32_t queue_size) {
+529-    if (kPointCloud2Msg == msg_type) {
+530-      DRIVER_INFO(*cur_node_,
+531-          "%s publish use PointCloud2 format", topic_name.c_str());
+532-      return cur_node_->create_publisher<PointCloud2>(topic_name, queue_size);
+533-    } else if (kLivoxCustomMsg == msg_type) {
+534-      DRIVER_INFO(*cur_node_,
+535-          "%s publish use livox custom format", topic_name.c_str());
+536-      return cur_node_->create_publisher<CustomMsg>(topic_name, queue_size);
+537-    }
+538-#if 0
+539-    else if (kPclPxyziMsg == msg_type)  {
+540-      DRIVER_INFO(*cur_node_,
+541-          "%s publish use pcl PointXYZI format", topic_name.c_str());
+542-      return cur_node_->create_publisher<PointCloud>(topic_name, queue_size);
+543-    }
+544-#endif
+545-    else if (kLivoxImuMsg == msg_type)  {
+546-      DRIVER_INFO(*cur_node_,
+547-          "%s publish use imu format", topic_name.c_str());
+548-      return cur_node_->create_publisher<ImuMsg>(topic_name,
+549-          queue_size);
+550-    } else {
+551-      PublisherPtr null_publisher(nullptr);
+552-      return null_publisher;
+553-    }
+554-}
+555-#endif
+556-
+557-#ifdef BUILDING_ROS1
+558-PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {
+559-  ros::Publisher **pub = nullptr;
+560-  uint32_t queue_size = kMinEthPacketQueueSize;
+561-
+562-  if (use_multi_topic_) {
+563-    pub = &private_pub_[index];
+564-    queue_size = queue_size / 8; // queue size is 4 for only one lidar
+565-  } else {
+566-    pub = &global_pub_;
+567-    queue_size = queue_size * 8; // shared queue size is 256, for all lidars
+568-  }
+569-
+570-  if (*pub == nullptr) {
+571-    char name_str[48];
+572-    memset(name_str, 0, sizeof(name_str));
+
+===== 6. POINT-LIO CURRENT PATCH DIFF =====
+ M src/laserMapping.cpp
+diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
+index edc2ce4..db95c57 100755
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -1,4 +1,5 @@
+ #include <rclcpp/rclcpp.hpp>
++#include <csignal>
+ #include <nav_msgs/msg/odometry.hpp>
+ #include <nav_msgs/msg/path.hpp>
+ #include <pcl_conversions/pcl_conversions.h>
+@@ -37,7 +38,8 @@ bool init_map = false, flg_first_scan = true;
+ // Time Log Variables
+ double match_time = 0, solve_time = 0, propag_time = 0, update_time = 0;
+ 
+-bool flg_reset = false, flg_exit = false;
++bool flg_reset = false;
++volatile std::sig_atomic_t flg_exit = 0;
+ 
+ //surf feature in map
+ PointCloudXYZI::Ptr feats_undistort(new PointCloudXYZI());
+@@ -181,6 +183,7 @@ rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes
+ rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
+ rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+ rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
++std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
+ 
+ static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+ {
+@@ -190,11 +193,9 @@ static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+   return s;
+ }
+ 
+-void SigHandle(int sig)
++void SigHandle(int) noexcept
+ {
+-  flg_exit = true;
+-  printf("catch sig %d\n", sig);
+-  sig_buffer.notify_all();
++  flg_exit = 1;
+ }
+ 
+ inline void dump_lio_state_to_log(FILE * fp)
+@@ -404,8 +405,9 @@ void publish_odometry()
+ 
+   pubOdomAftMapped->publish(odomAftMapped);
+ 
+-  static std::unique_ptr<tf2_ros::TransformBroadcaster> br;
+-  if (!br) br = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
++  if (!g_tf_broadcaster) {
++    g_tf_broadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
++  }
+   geometry_msgs::msg::TransformStamped t;
+   t.header = odomAftMapped.header;
+   t.child_frame_id = "body";
+@@ -413,7 +415,7 @@ void publish_odometry()
+   t.transform.translation.y = odomAftMapped.pose.pose.position.y;
+   t.transform.translation.z = odomAftMapped.pose.pose.position.z;
+   t.transform.rotation = odomAftMapped.pose.pose.orientation;
+-  br->sendTransform(t);
++  g_tf_broadcaster->sendTransform(t);
+ }
+ 
+ void publish_path()
+@@ -433,6 +435,9 @@ int main(int argc, char ** argv)
+ {
+   try {
+     rclcpp::init(argc, argv);
++    // Override rclcpp's default signal shutdown: let main own teardown.
++    std::signal(SIGINT, SigHandle);
++    std::signal(SIGTERM, SigHandle);
+     g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
+     auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+     executor->add_node(g_node);
+@@ -544,7 +549,6 @@ int main(int argc, char ** argv)
+     pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+ 
+     //------------------------------------------------------------------------------------------------------
+-    signal(SIGINT, SigHandle);
+     rclcpp::Rate loop_rate(500);
+     while (rclcpp::ok()) {
+       if (flg_exit) break;
+@@ -1192,6 +1196,25 @@ int main(int argc, char ** argv)
+       g_csv_fp = nullptr;
+     }
+ #endif
++    // spin_some() runs on this main thread; after the loop exits, no
++    // executor callback is active. Destroy ROS entities while the
++    // ROS context and Fast DDS participant are still valid.
++    executor->cancel();
++    executor->remove_node(g_node);
++
++    sub_imu.reset();
++    sub_pcl.reset();
++
++    g_tf_broadcaster.reset();
++    pubPath.reset();
++    pubOdomAftMapped.reset();
++    pubLaserCloudMap.reset();
++    pubLaserCloudFullRes_body.reset();
++    pubLaserCloudFullRes.reset();
++
++    executor.reset();
++    g_node.reset();
++
+     rclcpp::shutdown();
+   } catch (const std::exception & e) {
+     RCLCPP_FATAL(
+
+===== 7. INITIALIZATION STATE WRITES =====
+/work/src/point_lio/src/IMU_Processing.h-41-  V3D    mean_acc;
+/work/src/point_lio/src/IMU_Processing.h-42-  bool   imu_need_init_ = true;
+/work/src/point_lio/src/IMU_Processing.h:43:  bool   after_imu_init_ = false;
+/work/src/point_lio/src/IMU_Processing.h-44-  bool   b_first_frame_ = true;
+/work/src/point_lio/src/IMU_Processing.h-45-  double time_last_scan = 0.0;
+--
+/work/src/point_lio/src/laserMapping.cpp-634-        }
+/work/src/point_lio/src/laserMapping.cpp-635-
+/work/src/point_lio/src/laserMapping.cpp:636:        if (!p_imu->after_imu_init_) {
+/work/src/point_lio/src/laserMapping.cpp-637-          if (!p_imu->imu_need_init_) {
+/work/src/point_lio/src/laserMapping.cpp-638-            V3D tmp_gravity;
+--
+/work/src/point_lio/src/laserMapping.cpp-641-            } else {
+/work/src/point_lio/src/laserMapping.cpp-642-              tmp_gravity << VEC_FROM_ARRAY(gravity_init);
+/work/src/point_lio/src/laserMapping.cpp:643:              p_imu->after_imu_init_ = true;
+/work/src/point_lio/src/laserMapping.cpp-644-            }
+/work/src/point_lio/src/laserMapping.cpp-645-            M3D rot_init;
+--
+/work/src/point_lio/src/IMU_Processing.cpp-20-  mean_acc      = V3D(0, 0, 0.0);
+/work/src/point_lio/src/IMU_Processing.cpp-21-  mean_gyr      = V3D(0, 0, 0);
+/work/src/point_lio/src/IMU_Processing.cpp:22:  after_imu_init_ = false;
+/work/src/point_lio/src/IMU_Processing.cpp-23-  state_cov.setIdentity();
+/work/src/point_lio/src/IMU_Processing.cpp-24-}
+--
+/work/src/point_lio/src/IMU_Processing.cpp-33-  imu_need_init_    = true;
+/work/src/point_lio/src/IMU_Processing.cpp-34-  init_iter_num     = 1;
+/work/src/point_lio/src/IMU_Processing.cpp:35:  after_imu_init_   = false;
+/work/src/point_lio/src/IMU_Processing.cpp-36-  
+/work/src/point_lio/src/IMU_Processing.cpp-37-  time_last_scan = 0.0;
+--
+/work/src/point_lio/src/IMU_Processing.cpp-119-      return;
+/work/src/point_lio/src/IMU_Processing.cpp-120-    }
+/work/src/point_lio/src/IMU_Processing.cpp:121:    if (!after_imu_init_) after_imu_init_ = true;
+/work/src/point_lio/src/IMU_Processing.cpp-122-    *cur_pcl_un_ = *(meas.lidar);
+/work/src/point_lio/src/IMU_Processing.cpp-123-    return;
