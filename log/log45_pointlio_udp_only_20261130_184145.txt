@@ -1,0 +1,54 @@
+===== 1. CREATE ISOLATED FAST DDS UDP PROFILE =====
+--- profile ---
+<?xml version="1.0" encoding="UTF-8" ?>
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor>
+      <transport_id>udp_only_transport</transport_id>
+      <type>UDPv4</type>
+    </transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="udp_only_participant" is_default_profile="true">
+    <rtps>
+      <userTransports>
+        <transport_id>udp_only_transport</transport_id>
+      </userTransports>
+      <useBuiltinTransports>false</useBuiltinTransports>
+    </rtps>
+  </participant>
+</profiles>
+
+===== 2. START POINT-LIO WITH UDP-ONLY PROFILE =====
+POINTLIO_PID=11852
+ROS_DOMAIN_ID=42
+FASTDDS_PROFILE=/tmp/pointlio_udp_only_profile.xml
+STARTUP_RESULT=PROCESS_ALIVE
+    PID    PPID STAT COMMAND         COMMAND
+  11852   11823 Sl   pointlio_mappin /work/install/point_lio/lib/point_lio/pointlio_mapping --ros-args --params-file /work/install/point_lio/share/point_lio/config/mid360_ros2.yaml
+--- controlled TERM ---
+bash: line 35: 11852 Segmentation fault      (core dumped) "$BIN" --ros-args --params-file "$CFG" > "$LOG" 2>&1
+POINTLIO_EXIT_CODE=139
+--- startup/runtime log ---
+lidar_type: 1
+~~~~/work/src/point_lio/ file opened
+[INFO] [1796035312.192487245] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+Failed to delete datawriter, at ./src/publisher.cpp:45 during '__function__'
+[ERROR] [1796035312.297548348] [pointlio_mapping.rclcpp]: Error in destruction of rcl publisher handle: cannot publish data, at ./src/rmw_publish.cpp:66, at ./src/rcl/publisher.c:201
+Failed to delete datawriter, at ./src/publisher.cpp:45 during '__function__'
+[ERROR] [1796035312.297564644] [pointlio_mapping.rclcpp]: Error in destruction of rcl publisher handle: cannot publish data, at ./src/rmw_publish.cpp:66, at ./src/rcl/publisher.c:201
+Failed to delete datawriter, at ./src/publisher.cpp:45 during '__function__'
+[ERROR] [1796035312.297570879] [pointlio_mapping.rclcpp]: Error in destruction of rcl publisher handle: cannot publish data, at ./src/rmw_publish.cpp:66, at ./src/rcl/publisher.c:201
+Failed to delete datawriter, at ./src/publisher.cpp:45 during '__function__'
+[ERROR] [1796035312.297576427] [pointlio_mapping.rclcpp]: Error in destruction of rcl publisher handle: cannot publish data, at ./src/rmw_publish.cpp:66, at ./src/rcl/publisher.c:201
+Failed to delete datawriter, at ./src/publisher.cpp:45 during '__function__'
+[ERROR] [1796035312.297583354] [pointlio_mapping.rclcpp]: Error in destruction of rcl publisher handle: cannot publish data, at ./src/rmw_publish.cpp:66, at ./src/rcl/publisher.c:201
+cannot publish data, at ./src/rmw_publish.cpp:66 during '__function__'
+[ERROR] [1796035312.297606179] [pointlio_mapping.rclcpp]: Error in destruction of rcl subscription handle: Failed to delete datareader, at ./src/subscription.cpp:52, at ./src/rcl/subscription.c:200
+cannot publish data, at ./src/rmw_publish.cpp:66 during '__function__'
+Fail in delete datareader, at ./src/rmw_service.cpp:89 during '__function__'
+--- remaining Point-LIO process ---
+  11823       0 Ss   bash -lc      source /opt/ros/jazzy/setup.bash     source /work/install/setup.bash      export ROS_DOMAIN_ID=42     export RMW_IMPLEMENTATION=rmw_fastrtps_cpp     export FASTDDS_DEFAULT_PROFILES_FILE=/tmp/pointlio_udp_only_profile.xml     export FASTRTPS_DEFAULT_PROFILES_FILE=/tmp/pointlio_udp_only_profile.xml      ulimit -c 0      BIN=/work/install/point_lio/lib/point_lio/pointlio_mapping     CFG=/work/install/point_lio/share/point_lio/config/mid360_ros2.yaml     LOG=/tmp/pointlio_udp_only_smoke.log      if ps -eo args | grep -v grep | grep -q "[/]work/install/point_lio/lib/point_lio/pointlio_mapping"; then       echo "拒绝启动：检测到已有 Point-LIO 进程"       exit 3     fi      "$BIN" --ros-args --params-file "$CFG" >"$LOG" 2>&1 &     PID=$!     echo "POINTLIO_PID=$PID"     echo "ROS_DOMAIN_ID=$ROS_DOMAIN_ID"     echo "FASTDDS_PROFILE=$FASTDDS_DEFAULT_PROFILES_FILE"      sleep 6      if kill -0 "$PID" 2>/dev/null; then       echo "STARTUP_RESULT=PROCESS_ALIVE"       ps -p "$PID" -o pid,ppid,stat,comm,args       echo "--- controlled TERM ---"       kill -TERM "$PID"        for i in $(seq 1 20); do         kill -0 "$PID" 2>/dev/null || break         sleep 0.25       done        if kill -0 "$PID" 2>/dev/null; then         echo "TERM_TIMEOUT"         kill -KILL "$PID"       fi     else       echo "STARTUP_RESULT=PROCESS_EXITED"     fi      wait "$PID"     RC=$?     echo "POINTLIO_EXIT_CODE=$RC"      echo "--- startup/runtime log ---"     cat "$LOG"      echo "--- remaining Point-LIO process ---"     ps -eo pid,ppid,stat,args |       grep "[/]work/install/point_lio/lib/point_lio/pointlio_mapping" || true   
+
+===== 3. EXISTING ROS DAEMON PRESERVATION =====
+UID          PID    PPID  C STIME TTY          TIME CMD
+root       11126       1  0 10:13 ?        00:00:01 /usr/bin/python3 -c from ros2cli.daemon.daemonize import main; main() --name ros2-daemon --ros-domain-id 0 --rmw-implementation rmw_fastrtps_cpp
