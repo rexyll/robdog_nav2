@@ -1,0 +1,172 @@
+===== 1. TF BROADCASTER FUNCTION =====
+    out.position.z = kf_input.x_.pos(2);
+    Eigen::Quaterniond q(kf_input.x_.rot);
+    out.orientation.x = q.coeffs()[0];
+    out.orientation.y = q.coeffs()[1];
+    out.orientation.z = q.coeffs()[2];
+    out.orientation.w = q.coeffs()[3];
+  }
+}
+
+void publish_odometry()
+{
+  odomAftMapped.header.frame_id = "camera_init";
+  odomAftMapped.child_frame_id = "body";
+  if (publish_odometry_without_downsample) {
+    odomAftMapped.header.stamp = stamp_from_sec(time_current);
+  } else {
+    odomAftMapped.header.stamp = stamp_from_sec(lidar_end_time);
+  }
+  set_posestamp(odomAftMapped.pose.pose);
+
+  pubOdomAftMapped->publish(odomAftMapped);
+
+  static std::unique_ptr<tf2_ros::TransformBroadcaster> br;
+  if (!br) br = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
+  geometry_msgs::msg::TransformStamped t;
+  t.header = odomAftMapped.header;
+  t.child_frame_id = "body";
+  t.transform.translation.x = odomAftMapped.pose.pose.position.x;
+  t.transform.translation.y = odomAftMapped.pose.pose.position.y;
+  t.transform.translation.z = odomAftMapped.pose.pose.position.z;
+  t.transform.rotation = odomAftMapped.pose.pose.orientation;
+  br->sendTransform(t);
+}
+
+void publish_path()
+{
+  set_posestamp(msg_body_pose.pose);
+  msg_body_pose.header.stamp = stamp_from_sec(lidar_end_time);
+  msg_body_pose.header.frame_id = "camera_init";
+  static int jjj = 0;
+  jjj++;
+
+===== 2. ALL GLOBAL ROS RESOURCE REFERENCES =====
+178:rclcpp::Node::SharedPtr g_node;
+179:rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes;
+180:rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes_body;
+181:rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
+182:rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+183:rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
+299:  pubLaserCloudMap->publish(laserCloudmsg);
+323:    pubLaserCloudFullRes->publish(laserCloudmsg);
+367:  pubLaserCloudFullRes_body->publish(laserCloudmsg);
+405:  pubOdomAftMapped->publish(odomAftMapped);
+407:  static std::unique_ptr<tf2_ros::TransformBroadcaster> br;
+408:  if (!br) br = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
+416:  br->sendTransform(t);
+428:    pubPath->publish(path);
+436:    g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
+438:    executor->add_node(g_node);
+440:    readParameters(g_node);
+526:    rclcpp::SubscriptionBase::SharedPtr sub_pcl;
+528:      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+531:      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+534:    auto sub_imu =
+535:      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+537:    pubLaserCloudFullRes =
+538:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+539:    pubLaserCloudFullRes_body =
+540:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+541:    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+542:    pubOdomAftMapped =
+543:      g_node->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
+544:    pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+
+===== 3. INCLUDES / GLOBAL DECLARATIONS =====
+#include <rclcpp/rclcpp.hpp>
+#include <nav_msgs/msg/odometry.hpp>
+#include <nav_msgs/msg/path.hpp>
+#include <pcl_conversions/pcl_conversions.h>
+#include <pcl/point_cloud.h>
+#include <pcl/point_types.h>
+#include <pcl/filters/voxel_grid.h>
+#include <pcl/io/pcd_io.h>
+#include <tf2_ros/transform_broadcaster.h>
+#include <geometry_msgs/msg/transform_stamped.hpp>
+#include <builtin_interfaces/msg/time.hpp>
+#include "li_initialization.h"
+#include <malloc.h>
+#include <sys/stat.h>
+#include <cerrno>
+#include <cstring>
+#include <sched.h>
+#include <pthread.h>
+#include <unistd.h>
+#ifdef ENABLE_PROFILING
+#include <atomic>
+#include <thread>
+#endif
+
+using namespace std;
+
+#define PUBFRAME_PERIOD (20)
+
+const float MOV_THRESHOLD = 1.5f;
+
+string root_dir = ROOT_DIR;
+
+int time_log_counter = 0;
+
+bool init_map = false, flg_first_scan = true;
+
+// Time Log Variables
+double match_time = 0, solve_time = 0, propag_time = 0, update_time = 0;
+
+bool flg_reset = false, flg_exit = false;
+
+//surf feature in map
+PointCloudXYZI::Ptr feats_undistort(new PointCloudXYZI());
+PointCloudXYZI::Ptr feats_down_body_space(new PointCloudXYZI());
+PointCloudXYZI::Ptr init_feats_world(new PointCloudXYZI());
+std::deque<PointCloudXYZI::Ptr> depth_feats_world;
+pcl::VoxelGrid<PointType> downSizeFilterSurf;
+pcl::VoxelGrid<PointType> downSizeFilterMap;
+
+V3D euler_cur;
+
+nav_msgs::msg::Path path;
+nav_msgs::msg::Odometry odomAftMapped;
+geometry_msgs::msg::PoseStamped msg_body_pose;
+
+#ifdef ENABLE_PROFILING
+double recv_wall = 0.0;  // CLOCK_REALTIME — only for S0 = recv_wall − timestamp
+double recv_mono = 0.0;  // omp_get_wtime() (CLOCK_MONOTONIC) — anchor for TOTAL and T2
+int raw_pts_size_last = 0;
+
+struct CsvRow
+{
+  double timestamp, recv_wall, recv_mono, t0, t1, t3, t5, end_wall;
+  double propag_time, kf_solve_time, coord_xform_time;
+  int feats_down_size;
+{
+  uint32_t h = g_csv_ring.head.load(std::memory_order_relaxed);
+  uint32_t t = g_csv_ring.tail.load(std::memory_order_acquire);
+  if (h - t >= CSV_RING_SIZE) {
+    g_csv_drop_count.fetch_add(1, std::memory_order_relaxed);
+    return;
+  }
+  g_csv_ring.buf[h & (CSV_RING_SIZE - 1)] = row;
+  g_csv_ring.head.store(h + 1, std::memory_order_release);
+}
+#endif
+
+// Global node and publishers
+rclcpp::Node::SharedPtr g_node;
+rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes;
+rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes_body;
+rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
+rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
+
+static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+{
+  builtin_interfaces::msg::Time s;
+  s.sec = static_cast<int32_t>(t);
+  s.nanosec = static_cast<uint32_t>((t - s.sec) * 1e9);
+  return s;
+
+===== 4. BUILD TARGET =====
+83:add_executable(pointlio_mapping
+91:ament_target_dependencies(pointlio_mapping ${dependencies})
+92:target_link_libraries(pointlio_mapping ${PCL_LIBRARIES})
