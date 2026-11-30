@@ -1,0 +1,133 @@
+===== 1. ODOMETRY PUBLISH IMPLEMENTATION =====
+  for (int i = 0; i < size; i++) {
+    pointBodyLidarToIMU(&feats_undistort->points[i], &laserCloudIMUBody->points[i]);
+  }
+
+  sensor_msgs::msg::PointCloud2 laserCloudmsg;
+  pcl::toROSMsg(*laserCloudIMUBody, laserCloudmsg);
+  laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
+  laserCloudmsg.header.frame_id = "body";
+  pubLaserCloudFullRes_body->publish(laserCloudmsg);
+}
+
+template <typename T>
+void set_posestamp(T & out)
+{
+  if (!use_imu_as_input) {
+    out.position.x = kf_output.x_.pos(0);
+    out.position.y = kf_output.x_.pos(1);
+    out.position.z = kf_output.x_.pos(2);
+    Eigen::Quaterniond q(kf_output.x_.rot);
+    out.orientation.x = q.coeffs()[0];
+    out.orientation.y = q.coeffs()[1];
+    out.orientation.z = q.coeffs()[2];
+    out.orientation.w = q.coeffs()[3];
+  } else {
+    out.position.x = kf_input.x_.pos(0);
+    out.position.y = kf_input.x_.pos(1);
+    out.position.z = kf_input.x_.pos(2);
+    Eigen::Quaterniond q(kf_input.x_.rot);
+    out.orientation.x = q.coeffs()[0];
+    out.orientation.y = q.coeffs()[1];
+    out.orientation.z = q.coeffs()[2];
+    out.orientation.w = q.coeffs()[3];
+  }
+}
+
+void publish_odometry()
+{
+  odomAftMapped.header.frame_id = "camera_init";
+  odomAftMapped.child_frame_id = "body";
+  if (publish_odometry_without_downsample) {
+    odomAftMapped.header.stamp = stamp_from_sec(time_current);
+  } else {
+    odomAftMapped.header.stamp = stamp_from_sec(lidar_end_time);
+  }
+  set_posestamp(odomAftMapped.pose.pose);
+
+  pubOdomAftMapped->publish(odomAftMapped);
+
+  if (!g_tf_broadcaster) {
+    g_tf_broadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
+  }
+  geometry_msgs::msg::TransformStamped t;
+  t.header = odomAftMapped.header;
+  t.child_frame_id = "body";
+  t.transform.translation.x = odomAftMapped.pose.pose.position.x;
+  t.transform.translation.y = odomAftMapped.pose.pose.position.y;
+  t.transform.translation.z = odomAftMapped.pose.pose.position.z;
+  t.transform.rotation = odomAftMapped.pose.pose.orientation;
+  g_tf_broadcaster->sendTransform(t);
+}
+
+void publish_path()
+{
+  set_posestamp(msg_body_pose.pose);
+  msg_body_pose.header.stamp = stamp_from_sec(lidar_end_time);
+  msg_body_pose.header.frame_id = "camera_init";
+  static int jjj = 0;
+  jjj++;
+  {
+    path.poses.emplace_back(msg_body_pose);
+    pubPath->publish(path);
+  }
+}
+
+int main(int argc, char ** argv)
+{
+
+===== 2. ODOMETRY MESSAGE FIELD ASSIGNMENTS =====
+184:rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+397:  odomAftMapped.header.frame_id = "camera_init";
+400:    odomAftMapped.header.stamp = stamp_from_sec(time_current);
+402:    odomAftMapped.header.stamp = stamp_from_sec(lidar_end_time);
+404:  set_posestamp(odomAftMapped.pose.pose);
+406:  pubOdomAftMapped->publish(odomAftMapped);
+412:  t.header = odomAftMapped.header;
+414:  t.transform.translation.x = odomAftMapped.pose.pose.position.x;
+415:  t.transform.translation.y = odomAftMapped.pose.pose.position.y;
+416:  t.transform.translation.z = odomAftMapped.pose.pose.position.z;
+417:  t.transform.rotation = odomAftMapped.pose.pose.orientation;
+547:    pubOdomAftMapped =
+1210:    pubOdomAftMapped.reset();
+
+===== 3. PATH HEADER AND STORAGE LIFETIME =====
+54:nav_msgs::msg::Path path;
+185:rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
+421:void publish_path()
+429:    path.poses.emplace_back(msg_body_pose);
+449:    path.header.stamp = stamp_from_sec(lidar_end_time);
+450:    path.header.frame_id = "camera_init";
+549:    pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+1132:        if (path_en) publish_path();
+
+===== 4. ALL PATH HEADER WRITES =====
+446-    cout << "lidar_type: " << lidar_type << endl;
+447-    ivox_ = std::make_shared<IVoxType>(ivox_options_);
+448-
+449:    path.header.stamp = stamp_from_sec(lidar_end_time);
+450:    path.header.frame_id = "camera_init";
+451-
+452-    /*** variables definition for counting ***/
+453-    int frame_num = 0;
+
+===== 5. ODOMETRY MESSAGE TYPE AND COVARIANCE INITIALIZATION =====
+src/laserMapping.cpp:55:nav_msgs::msg::Odometry odomAftMapped;
+src/laserMapping.cpp:397:  odomAftMapped.header.frame_id = "camera_init";
+src/laserMapping.cpp:398:  odomAftMapped.child_frame_id = "body";
+src/laserMapping.cpp:400:    odomAftMapped.header.stamp = stamp_from_sec(time_current);
+src/laserMapping.cpp:402:    odomAftMapped.header.stamp = stamp_from_sec(lidar_end_time);
+src/laserMapping.cpp:404:  set_posestamp(odomAftMapped.pose.pose);
+src/laserMapping.cpp:406:  pubOdomAftMapped->publish(odomAftMapped);
+src/laserMapping.cpp:412:  t.header = odomAftMapped.header;
+src/laserMapping.cpp:414:  t.transform.translation.x = odomAftMapped.pose.pose.position.x;
+src/laserMapping.cpp:415:  t.transform.translation.y = odomAftMapped.pose.pose.position.y;
+src/laserMapping.cpp:416:  t.transform.translation.z = odomAftMapped.pose.pose.position.z;
+src/laserMapping.cpp:417:  t.transform.rotation = odomAftMapped.pose.pose.orientation;
+
+===== 6. PATH PUBLISH CONFIGURATION =====
+11:    runtime_pos_log_enable: false
+64:      path_en: true
+
+===== AUDIT COMPLETE =====
+DOCKER_AUDIT_EXIT_CODE=0
