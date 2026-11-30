@@ -1,0 +1,331 @@
+===== 1. POINT-LIO SOURCE LIFECYCLE AUDIT =====
+--- init / shutdown / node / executor ---
+178:rclcpp::Node::SharedPtr g_node;
+193:void SigHandle(int sig)
+408:  if (!br) br = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
+435:    rclcpp::init(argc, argv);
+436:    g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
+437:    auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+438:    executor->add_node(g_node);
+440:    readParameters(g_node);
+528:      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+531:      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+535:      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+538:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+540:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+541:    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+543:      g_node->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
+544:    pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+547:    signal(SIGINT, SigHandle);
+551:      executor->spin_some();
+1195:    rclcpp::shutdown();
+
+--- global node and executor declarations ---
+/work/src/point_lio/src/li_initialization.h:15:extern condition_variable sig_buffer;
+/work/src/point_lio/src/laserMapping.cpp:40:bool flg_reset = false, flg_exit = false;
+/work/src/point_lio/src/laserMapping.cpp:178:rclcpp::Node::SharedPtr g_node;
+/work/src/point_lio/src/laserMapping.cpp:195:  flg_exit = true;
+/work/src/point_lio/src/laserMapping.cpp:197:  sig_buffer.notify_all();
+/work/src/point_lio/src/laserMapping.cpp:408:  if (!br) br = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
+/work/src/point_lio/src/laserMapping.cpp:436:    g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
+/work/src/point_lio/src/laserMapping.cpp:437:    auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+/work/src/point_lio/src/laserMapping.cpp:438:    executor->add_node(g_node);
+/work/src/point_lio/src/laserMapping.cpp:440:    readParameters(g_node);
+/work/src/point_lio/src/laserMapping.cpp:528:      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+/work/src/point_lio/src/laserMapping.cpp:531:      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+/work/src/point_lio/src/laserMapping.cpp:535:      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+/work/src/point_lio/src/laserMapping.cpp:538:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+/work/src/point_lio/src/laserMapping.cpp:540:      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+/work/src/point_lio/src/laserMapping.cpp:541:    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+/work/src/point_lio/src/laserMapping.cpp:543:      g_node->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
+/work/src/point_lio/src/laserMapping.cpp:544:    pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+/work/src/point_lio/src/laserMapping.cpp:550:      if (flg_exit) break;
+/work/src/point_lio/src/li_initialization.cpp:23:condition_variable sig_buffer;
+
+--- main initialization and finalization ---
+    reset_cov_output(P_init_output);
+    kf_output.change_P(P_init_output);
+    Eigen::Matrix<double, 24, 24> Q_input = process_noise_cov_input();
+    Eigen::Matrix<double, 30, 30> Q_output = process_noise_cov_output();
+    /*** debug record ***/
+    FILE * fp;
+    {
+      string log_dir = root_dir + "/Log";
+      if (mkdir(log_dir.c_str(), 0755) != 0 && errno != EEXIST) {
+        std::cerr << "Failed to create log directory " << log_dir << ": " << strerror(errno)
+                  << std::endl;
+      }
+    }
+    string pos_log_dir = root_dir + "/Log/pos_log.txt";
+    fp = fopen(pos_log_dir.c_str(), "w");
+    open_file();
+
+#ifdef ENABLE_PROFILING
+    {
+      string log_dir = root_dir + "/Log";
+      if (mkdir(log_dir.c_str(), 0755) != 0 && errno != EEXIST) {
+        std::cerr << "Failed to create log directory " << log_dir << ": " << strerror(errno)
+                  << std::endl;
+      }
+      string csv_dir = log_dir + "/point_lio_profiling.csv";
+      g_csv_fp = fopen(csv_dir.c_str(), "w");
+      if (g_csv_fp) {
+        fprintf(
+          g_csv_fp,
+          "timestamp,recv_wall,recv_mono,t0,t1,t3,t5,end_wall,propag_time,kf_solve_time,coord_"
+          "xform_time,feats_down_size,feats_undistort_size,raw_pts_size,queue_wait,s_plot11\n");
+        fflush(g_csv_fp);
+        g_csv_stop.store(false);
+        g_csv_thread = std::thread(csv_writer_thread);
+        // Pin CSV writer outside the algorithm cpuset so it doesn't compete with P-cores.
+        if (!pin_csv_thread(g_csv_thread.native_handle()))
+          fprintf(
+            stderr, "[PROFILING] WARNING: could not pin CSV thread (PROFILING_CSV_CPU=%d)\n",
+            PROFILING_CSV_CPU);
+      } else {
+        fprintf(stderr, "[PROFILING] failed to open %s: %s\n", csv_dir.c_str(), strerror(errno));
+      }
+    }
+#endif
+
+    /*** ROS subscribe initialization ***/
+    rclcpp::SubscriptionBase::SharedPtr sub_pcl;
+    if (p_pre->lidar_type == AVIA) {
+      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+        lid_topic, rclcpp::QoS(200000), livox_pcl_cbk);
+    } else {
+      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+        lid_topic, rclcpp::QoS(200000), standard_pcl_cbk);
+    }
+    auto sub_imu =
+      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+
+    pubLaserCloudFullRes =
+      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+    pubLaserCloudFullRes_body =
+      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+    pubOdomAftMapped =
+      g_node->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
+    pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+
+    //------------------------------------------------------------------------------------------------------
+    signal(SIGINT, SigHandle);
+    rclcpp::Rate loop_rate(500);
+    while (rclcpp::ok()) {
+      if (flg_exit) break;
+      executor->spin_some();
+      if (sync_packages(Measures)) {
+        if (flg_reset) {
+          printf("reset when rosbag play back\n");
+          p_imu->Reset();
+          feats_undistort.reset(new PointCloudXYZI());
+          if (use_imu_as_input) {
+            state_in = state_input();
+            kf_input.change_P(P_init);
+          } else {
+            state_out = state_output();
+            kf_output.change_P(P_init_output);
+          }
+          flg_first_scan = true;
+          is_first_frame = true;
+          flg_reset = false;
+          init_map = false;
+
+          {
+            ivox_.reset(new IVoxType(ivox_options_));
+          }
+        }
+
+        if (flg_first_scan) {
+          first_lidar_time = Measures.lidar_beg_time;
+          flg_first_scan = false;
+          if (first_imu_time < 1) {
+            first_imu_time = rclcpp::Time(imu_next.header.stamp).seconds();
+            printf("first imu time: %f\n", first_imu_time);
+          }
+          time_current = 0.0;
+          if (imu_en) {
+            kf_input.x_.gravity << VEC_FROM_ARRAY(gravity);
+            kf_output.x_.gravity << VEC_FROM_ARRAY(gravity);
+
+            {
+              while (Measures.lidar_beg_time > rclcpp::Time(imu_next.header.stamp).seconds()) {
+                imu_deque.pop_front();
+                if (imu_deque.empty()) {
+                  break;
+                       << kf_output.x_.vel.transpose() << " " << kf_output.x_.omg.transpose() << " "
+                       << kf_output.x_.acc.transpose() << " " << kf_output.x_.gravity.transpose()
+                       << " " << kf_output.x_.bg.transpose() << " " << kf_output.x_.ba.transpose()
+                       << " " << feats_undistort->points.size() << endl;
+            } else {
+              euler_cur = SO3ToEuler(kf_input.x_.rot);
+              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+                       << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " "
+                       << kf_input.x_.vel.transpose() << " " << kf_input.x_.bg.transpose() << " "
+                       << kf_input.x_.ba.transpose() << " " << kf_input.x_.gravity.transpose()
+                       << " " << feats_undistort->points.size() << endl;
+            }
+          }
+          dump_lio_state_to_log(fp);
+        }
+      }
+      loop_rate.sleep();
+    }
+    //--------------------------save map-----------------------------------
+    if (pcl_wait_save->size() > 0 && pcd_save_en) {
+      string file_name = string("scans.pcd");
+      string all_points_dir(string(string(ROOT_DIR) + "PCD/") + file_name);
+      pcl::PCDWriter pcd_writer;
+      pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
+    }
+    fout_out.close();
+    fout_imu_pbp.close();
+#ifdef ENABLE_PROFILING
+    if (g_csv_fp) {
+      g_csv_stop.store(true, std::memory_order_release);
+      if (g_csv_thread.joinable()) g_csv_thread.join();
+      fclose(g_csv_fp);
+      g_csv_fp = nullptr;
+    }
+#endif
+    rclcpp::shutdown();
+  } catch (const std::exception & e) {
+    RCLCPP_FATAL(
+      rclcpp::get_logger("pointlio_mapping"), "Unhandled exception in main: %s", e.what());
+    return 1;
+  }
+  return 0;
+}
+
+===== 2. GDB SIGTERM / SIGSEGV CAPTURE =====
+GDB_PID=11922
+--- GDB child process ---
+    PID    PPID STAT COMMAND         COMMAND
+  11929   11922 Sl   pointlio_mappin /work/install/point_lio/lib/point_lio/pointlio_mapping --ros-args --params-file /work/install/point_lio/share/point_lio/config/mid360_ros2.yaml
+INFERIOR_PID=11929
+INFERIOR_EXE=/work/install/point_lio/lib/point_lio/pointlio_mapping
+--- send SIGTERM to verified inferior ---
+GDB_EXIT=0
+--- GDB log ---
+
+This GDB supports auto-downloading debuginfo from the following URLs:
+  <https://debuginfod.ubuntu.com>
+Enable debuginfod for this session? (y or [n]) [answered N; input not from terminal]
+Debuginfod has been disabled.
+To make this setting permanent, add 'set debuginfod enabled off' to .gdbinit.
+warning: Error disabling address space randomization: Operation not permitted
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+[New Thread 0x7f68049bb6c0 (LWP 11932)]
+[New Thread 0x7f68041ba6c0 (LWP 11933)]
+[New Thread 0x7f6800cde6c0 (LWP 11934)]
+[New Thread 0x7f68004dd6c0 (LWP 11935)]
+[New Thread 0x7f67ffcdc6c0 (LWP 11936)]
+[New Thread 0x7f67ff4db6c0 (LWP 11937)]
+[New Thread 0x7f67fecda6c0 (LWP 11938)]
+[New Thread 0x7f67fe4d96c0 (LWP 11939)]
+[New Thread 0x7f67fdc386c0 (LWP 11940)]
+[New Thread 0x7f67fd4376c0 (LWP 11941)]
+[New Thread 0x7f67fcc366c0 (LWP 11942)]
+lidar_type: 1
+~~~~/work/src/point_lio/ file opened
+[INFO] [1796035453.586145801] [rclcpp]: signal_handler(SIGINT/SIGTERM)
+[Thread 0x7f68004dd6c0 (LWP 11935) exited]
+[Thread 0x7f67ffcdc6c0 (LWP 11936) exited]
+[Thread 0x7f67ff4db6c0 (LWP 11937) exited]
+[Thread 0x7f67fecda6c0 (LWP 11938) exited]
+[Thread 0x7f67fe4d96c0 (LWP 11939) exited]
+[Thread 0x7f67fd4376c0 (LWP 11941) exited]
+[Thread 0x7f67fdc386c0 (LWP 11940) exited]
+[Thread 0x7f6800cde6c0 (LWP 11934) exited]
+Failed to delete datawriter, at ./src/publisher.cpp:45 during '__function__'
+[ERROR] [1796035453.689181042] [pointlio_mapping.rclcpp]: Error in destruction of rcl publisher handle: cannot publish data, at ./src/rmw_publish.cpp:66, at ./src/rcl/publisher.c:201
+Failed to delete datawriter, at ./src/publisher.cpp:45 during '__function__'
+[ERROR] [1796035453.689193872] [pointlio_mapping.rclcpp]: Error in destruction of rcl publisher handle: cannot publish data, at ./src/rmw_publish.cpp:66, at ./src/rcl/publisher.c:201
+Failed to delete datawriter, at ./src/publisher.cpp:45 during '__function__'
+[ERROR] [1796035453.689200012] [pointlio_mapping.rclcpp]: Error in destruction of rcl publisher handle: cannot publish data, at ./src/rmw_publish.cpp:66, at ./src/rcl/publisher.c:201
+Failed to delete datawriter, at ./src/publisher.cpp:45 during '__function__'
+[ERROR] [1796035453.689205481] [pointlio_mapping.rclcpp]: Error in destruction of rcl publisher handle: cannot publish data, at ./src/rmw_publish.cpp:66, at ./src/rcl/publisher.c:201
+Failed to delete datawriter, at ./src/publisher.cpp:45 during '__function__'
+[ERROR] [1796035453.689211897] [pointlio_mapping.rclcpp]: Error in destruction of rcl publisher handle: cannot publish data, at ./src/rmw_publish.cpp:66, at ./src/rcl/publisher.c:201
+cannot publish data, at ./src/rmw_publish.cpp:66 during '__function__'
+[ERROR] [1796035453.689233958] [pointlio_mapping.rclcpp]: Error in destruction of rcl subscription handle: Failed to delete datareader, at ./src/subscription.cpp:52, at ./src/rcl/subscription.c:200
+cannot publish data, at ./src/rmw_publish.cpp:66 during '__function__'
+Fail in delete datareader, at ./src/rmw_service.cpp:89 during '__function__'
+
+Thread 1 "pointlio_mappin" received signal SIGSEGV, Segmentation fault.
+0x00007f68095c90b4 in pthread_mutex_lock () from /lib/x86_64-linux-gnu/libc.so.6
+===== GDB BACKTRACE =====
+#0  0x00007f68095c90b4 in pthread_mutex_lock () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007f68032f5982 in eprosima::fastdds::dds::DomainParticipantImpl::find_type(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&) const () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#2  0x00007f68032f7b58 in eprosima::fastdds::dds::DomainParticipantImpl::unregister_type(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#3  0x00007f680393e133 in rmw_fastrtps_shared_cpp::__rmw_destroy_service(char const*, rmw_node_s*, rmw_service_s*) () from /opt/ros/jazzy/lib/librmw_fastrtps_shared_cpp.so
+#4  0x00007f680a4f5123 in rcl_service_fini () from /opt/ros/jazzy/lib/librcl.so
+#5  0x00007f680a770058 in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#6  0x00007f680a7764a5 in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#7  0x00007f680a6c035a in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#8  0x00007f680a776bfa in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#9  0x00007f680a6c0296 in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#10 0x00007f680a730e5e in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#11 0x00007f680a6c035a in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#12 0x00007f680a727afb in rclcpp::node_interfaces::NodeParameters::~NodeParameters() () from /opt/ros/jazzy/lib/librclcpp.so
+#13 0x00007f680a716fe1 in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#14 0x00007f680a6c035a in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#15 0x00007f680a716c42 in rclcpp::Node::~Node() () from /opt/ros/jazzy/lib/librclcpp.so
+#16 0x0000581aba67899e in std::_Sp_counted_base<(__gnu_cxx::_Lock_policy)2>::_M_release_last_use_cold() ()
+#17 0x00007f6809570a76 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#18 0x00007f6809570bbe in exit () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007f68095531d1 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#20 0x00007f680955328b in __libc_start_main () from /lib/x86_64-linux-gnu/libc.so.6
+#21 0x0000581aba648ca5 in _start ()
+===== ALL THREAD BACKTRACES =====
+
+Thread 12 (Thread 0x7f67fcc366c0 (LWP 11942) "pointlio_mappin"):
+#0  0x00007f68095c1e31 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007f68095c48ad in pthread_cond_wait () from /lib/x86_64-linux-gnu/libc.so.6
+#2  0x00007f680340319a in eprosima::fastdds::dds::detail::WaitSetImpl::wait(std::vector<eprosima::fastdds::dds::Condition*, std::allocator<eprosima::fastdds::dds::Condition*> >&, eprosima::fastrtps::Time_t const&) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#3  0x00007f680340324c in eprosima::fastdds::dds::WaitSet::wait(std::vector<eprosima::fastdds::dds::Condition*, std::allocator<eprosima::fastdds::dds::Condition*> >&, eprosima::fastrtps::Time_t) const () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#4  0x00007f680393fb1e in rmw_fastrtps_shared_cpp::__rmw_wait(char const*, rmw_subscriptions_s*, rmw_guard_conditions_s*, rmw_services_s*, rmw_clients_s*, rmw_events_s*, rmw_wait_set_s*, rmw_time_s const*) () from /opt/ros/jazzy/lib/librmw_fastrtps_shared_cpp.so
+#5  0x00007f680392731b in ?? () from /opt/ros/jazzy/lib/librmw_fastrtps_shared_cpp.so
+#6  0x00007f680993fdb4 in ?? () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#7  0x00007f68095c5b64 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#8  0x00007f6809652c84 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 3 (Thread 0x7f68041ba6c0 (LWP 11933) "pointlio_ma-ust"):
+#0  0x00007f68096504ed in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007f68092d12fe in ?? () from /lib/x86_64-linux-gnu/liblttng-ust.so.1
+#2  0x00007f68095c5b64 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#3  0x00007f6809652c84 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 2 (Thread 0x7f68049bb6c0 (LWP 11932) "pointlio_ma-ust"):
+#0  0x00007f68096504ed in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007f68092d12fe in ?? () from /lib/x86_64-linux-gnu/liblttng-ust.so.1
+#2  0x00007f68095c5b64 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#3  0x00007f6809652c84 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 1 (Thread 0x7f68049c2a80 (LWP 11929) "pointlio_mappin"):
+#0  0x00007f68095c90b4 in pthread_mutex_lock () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007f68032f5982 in eprosima::fastdds::dds::DomainParticipantImpl::find_type(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&) const () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#2  0x00007f68032f7b58 in eprosima::fastdds::dds::DomainParticipantImpl::unregister_type(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#3  0x00007f680393e133 in rmw_fastrtps_shared_cpp::__rmw_destroy_service(char const*, rmw_node_s*, rmw_service_s*) () from /opt/ros/jazzy/lib/librmw_fastrtps_shared_cpp.so
+#4  0x00007f680a4f5123 in rcl_service_fini () from /opt/ros/jazzy/lib/librcl.so
+#5  0x00007f680a770058 in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#6  0x00007f680a7764a5 in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#7  0x00007f680a6c035a in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#8  0x00007f680a776bfa in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#9  0x00007f680a6c0296 in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#10 0x00007f680a730e5e in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#11 0x00007f680a6c035a in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#12 0x00007f680a727afb in rclcpp::node_interfaces::NodeParameters::~NodeParameters() () from /opt/ros/jazzy/lib/librclcpp.so
+#13 0x00007f680a716fe1 in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#14 0x00007f680a6c035a in ?? () from /opt/ros/jazzy/lib/librclcpp.so
+#15 0x00007f680a716c42 in rclcpp::Node::~Node() () from /opt/ros/jazzy/lib/librclcpp.so
+#16 0x0000581aba67899e in std::_Sp_counted_base<(__gnu_cxx::_Lock_policy)2>::_M_release_last_use_cold() ()
+#17 0x00007f6809570a76 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#18 0x00007f6809570bbe in exit () from /lib/x86_64-linux-gnu/libc.so.6
+#19 0x00007f68095531d1 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#20 0x00007f680955328b in __libc_start_main () from /lib/x86_64-linux-gnu/libc.so.6
+#21 0x0000581aba648ca5 in _start ()
+--- remaining Point-LIO process ---
+  11893       0 Ss   bash -lc      source /opt/ros/jazzy/setup.bash     source /work/install/setup.bash      export ROS_DOMAIN_ID=42     export RMW_IMPLEMENTATION=rmw_fastrtps_cpp     export FASTDDS_DEFAULT_PROFILES_FILE=/tmp/pointlio_udp_only_profile.xml     export FASTRTPS_DEFAULT_PROFILES_FILE=/tmp/pointlio_udp_only_profile.xml      BIN=/work/install/point_lio/lib/point_lio/pointlio_mapping     CFG=/work/install/point_lio/share/point_lio/config/mid360_ros2.yaml     LOG=/tmp/pointlio_sigterm_gdb.log      if ps -eo args | grep -v grep |        grep -q "[/]work/install/point_lio/lib/point_lio/pointlio_mapping"; then       echo "拒绝测试：已有 Point-LIO 进程"       exit 3     fi      ulimit -c 0      gdb --quiet --batch \       -ex "set pagination off" \       -ex "set debuginfod enabled off" \       -ex "handle SIGTERM nostop noprint pass" \       -ex "run" \       -ex "echo ===== GDB BACKTRACE =====\n" \       -ex "bt" \       -ex "echo ===== ALL THREAD BACKTRACES =====\n" \       -ex "thread apply all bt" \       --args "$BIN" --ros-args --params-file "$CFG" \       >"$LOG" 2>&1 &     GPID=$!      echo "GDB_PID=$GPID"      sleep 5      echo "--- GDB child process ---"     ps --ppid "$GPID" -o pid,ppid,stat,comm,args      IPID=$(ps --ppid "$GPID" -o pid= | head -1 | tr -d " ")      if [ -z "$IPID" ] || [ ! -e "/proc/$IPID/exe" ]; then       echo "INFERIOR_NOT_FOUND"       wait "$GPID"       cat "$LOG"       exit 4     fi      EXE=$(readlink -f "/proc/$IPID/exe")     echo "INFERIOR_PID=$IPID"     echo "INFERIOR_EXE=$EXE"      if [ "$EXE" != "$BIN" ]; then       echo "拒绝发送信号：inferior executable 不匹配"       kill -TERM "$GPID" 2>/dev/null || true       wait "$GPID" || true       cat "$LOG"       exit 5     fi      echo "--- send SIGTERM to verified inferior ---"     kill -TERM "$IPID"      wait "$GPID"     GDB_RC=$?      echo "GDB_EXIT=$GDB_RC"     echo "--- GDB log ---"     cat "$LOG"      echo "--- remaining Point-LIO process ---"     ps -eo pid,ppid,stat,args |       grep "[/]work/install/point_lio/lib/point_lio/pointlio_mapping" || true   
