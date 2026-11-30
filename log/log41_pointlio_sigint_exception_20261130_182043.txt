@@ -1,0 +1,224 @@
+===== 1. GDB VERSION =====
+GNU gdb (Ubuntu 15.1-1ubuntu1~24.04.1) 15.1
+
+===== 2. SOURCE SIGNAL HANDLER =====
+static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+{
+  builtin_interfaces::msg::Time s;
+  s.sec = static_cast<int32_t>(t);
+  s.nanosec = static_cast<uint32_t>((t - s.sec) * 1e9);
+  return s;
+}
+
+void SigHandle(int sig)
+{
+  flg_exit = true;
+  printf("catch sig %d\n", sig);
+  sig_buffer.notify_all();
+}
+
+inline void dump_lio_state_to_log(FILE * fp)
+{
+  V3D rot_ang;
+  if (!use_imu_as_input) {
+    rot_ang = SO3ToEuler(kf_output.x_.rot);
+  } else {
+
+===== 3. SOURCE MAIN LOOP AND EXIT =====
+      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+
+    pubLaserCloudFullRes =
+      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+    pubLaserCloudFullRes_body =
+      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+    pubOdomAftMapped =
+      g_node->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
+    pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+
+    //------------------------------------------------------------------------------------------------------
+    signal(SIGINT, SigHandle);
+    rclcpp::Rate loop_rate(500);
+    while (rclcpp::ok()) {
+      if (flg_exit) break;
+      executor->spin_some();
+      if (sync_packages(Measures)) {
+        if (flg_reset) {
+          printf("reset when rosbag play back\n");
+          p_imu->Reset();
+          feats_undistort.reset(new PointCloudXYZI());
+          if (use_imu_as_input) {
+            state_in = state_input();
+            kf_input.change_P(P_init);
+          } else {
+            state_out = state_output();
+            kf_output.change_P(P_init_output);
+          }
+          flg_first_scan = true;
+          is_first_frame = true;
+                       << " " << feats_undistort->points.size() << endl;
+            }
+          }
+          dump_lio_state_to_log(fp);
+        }
+      }
+      loop_rate.sleep();
+    }
+    //--------------------------save map-----------------------------------
+    if (pcl_wait_save->size() > 0 && pcd_save_en) {
+      string file_name = string("scans.pcd");
+      string all_points_dir(string(string(ROOT_DIR) + "PCD/") + file_name);
+      pcl::PCDWriter pcd_writer;
+      pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
+    }
+    fout_out.close();
+    fout_imu_pbp.close();
+#ifdef ENABLE_PROFILING
+    if (g_csv_fp) {
+      g_csv_stop.store(true, std::memory_order_release);
+      if (g_csv_thread.joinable()) g_csv_thread.join();
+      fclose(g_csv_fp);
+      g_csv_fp = nullptr;
+    }
+#endif
+    rclcpp::shutdown();
+  } catch (const std::exception & e) {
+    RCLCPP_FATAL(
+      rclcpp::get_logger("pointlio_mapping"), "Unhandled exception in main: %s", e.what());
+    return 1;
+  }
+  return 0;
+}
+
+===== 4. START GDB =====
+GDB_PID=11593
+POINTLIO_INFERIOR_NOT_FOUND
+GDB_EXIT=0
+
+===== 5. GDB CAPTURE =====
+Catchpoint 1 (throw)
+warning: Error disabling address space randomization: Operation not permitted
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+
+===== C++ EXCEPTION CAUGHT =====
+#0  0x000073613874235a in __cxa_throw () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#1  0x00007361303343db in ?? () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#2  0x000073613089c81a in ?? () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#3  0x00007361306f6c00 in ?? () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#4  0x00007361307076f6 in eprosima::fastdds::rtps::SharedMemTransport::CreateInputChannelResource(eprosima::fastrtps::rtps::Locator_t const&, unsigned int, eprosima::fastdds::rtps::TransportReceiverInterface*) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#5  0x0000736130700b76 in eprosima::fastdds::rtps::SharedMemTransport::OpenInputChannel(eprosima::fastrtps::rtps::Locator_t const&, eprosima::fastdds::rtps::TransportReceiverInterface*, unsigned int) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#6  0x000073613043fef7 in eprosima::fastrtps::rtps::ReceiverResource::ReceiverResource(eprosima::fastdds::rtps::TransportInterface&, eprosima::fastrtps::rtps::Locator_t const&, unsigned int) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#7  0x0000736130440105 in eprosima::fastrtps::rtps::NetworkFactory::BuildReceiverResources(eprosima::fastrtps::rtps::Locator_t&, std::vector<std::shared_ptr<eprosima::fastrtps::rtps::ReceiverResource>, std::allocator<std::shared_ptr<eprosima::fastrtps::rtps::ReceiverResource> > >&, unsigned int) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#8  0x000073613045a00a in eprosima::fastrtps::rtps::RTPSParticipantImpl::createReceiverResources(eprosima::fastdds::rtps::LocatorList&, bool, bool, bool) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#9  0x000073613044bb71 in eprosima::fastrtps::rtps::RTPSParticipantImpl::setup_user_traffic() () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#10 0x000073613044e51e in eprosima::fastrtps::rtps::RTPSParticipantImpl::RTPSParticipantImpl(unsigned int, eprosima::fastrtps::rtps::RTPSParticipantAttributes const&, eprosima::fastrtps::rtps::GuidPrefix_t const&, eprosima::fastrtps::rtps::GuidPrefix_t const&, eprosima::fastrtps::rtps::RTPSParticipant*, eprosima::fastrtps::rtps::RTPSParticipantListener*) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#11 0x000073613044f54d in eprosima::fastrtps::rtps::RTPSParticipantImpl::RTPSParticipantImpl(unsigned int, eprosima::fastrtps::rtps::RTPSParticipantAttributes const&, eprosima::fastrtps::rtps::GuidPrefix_t const&, eprosima::fastrtps::rtps::RTPSParticipant*, eprosima::fastrtps::rtps::RTPSParticipantListener*) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#12 0x0000736130466168 in eprosima::fastrtps::rtps::RTPSDomainImpl::createParticipant(unsigned int, bool, eprosima::fastrtps::rtps::RTPSParticipantAttributes const&, eprosima::fastrtps::rtps::RTPSParticipantListener*) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#13 0x00007361304c0b06 in eprosima::fastdds::dds::DomainParticipantImpl::enable() () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#14 0x00007361306c830f in eprosima::fastdds::statistics::dds::DomainParticipantImpl::enable() () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#15 0x00007361304c31f1 in eprosima::fastdds::dds::DomainParticipantFactory::create_participant(unsigned int, eprosima::fastdds::dds::DomainParticipantQos const&, eprosima::fastdds::dds::DomainParticipantListener*, eprosima::fastdds::dds::StatusMask const&) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#16 0x0000736130afb18b in ?? () from /opt/ros/jazzy/lib/librmw_fastrtps_shared_cpp.so
+#17 0x0000736130afe0ea in rmw_fastrtps_shared_cpp::create_participant(char const*, unsigned long, rmw_security_options_s const*, rmw_discovery_options_s const*, char const*, rmw_dds_common::Context*) () from /opt/ros/jazzy/lib/librmw_fastrtps_shared_cpp.so
+#18 0x0000736130b63d0b in ?? () from /opt/ros/jazzy/lib/librmw_fastrtps_cpp.so
+#19 0x0000736130b67dc8 in rmw_create_node () from /opt/ros/jazzy/lib/librmw_fastrtps_cpp.so
+#20 0x0000736139325c30 in rcl_node_init () from /opt/ros/jazzy/lib/librcl.so
+#21 0x000073613954ffdf in rclcpp::node_interfaces::NodeBase::NodeBase(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::shared_ptr<rclcpp::Context>, rcl_node_options_s const&, bool, bool, std::shared_ptr<rclcpp::CallbackGroup>) () from /opt/ros/jazzy/lib/librclcpp.so
+#22 0x0000736139550bd0 in rclcpp::Node::Node(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, rclcpp::NodeOptions const&) () from /opt/ros/jazzy/lib/librclcpp.so
+#23 0x00007361395497ec in rclcpp::Node::Node(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, rclcpp::NodeOptions const&) () from /opt/ros/jazzy/lib/librclcpp.so
+#24 0x000057dc94232cf4 in main ()
+
+===== ALL THREAD BACKTRACES =====
+
+Thread 9 (Thread 0x73612d2866c0 (LWP 11610) "dds.udp.7400"):
+#0  0x0000736138488f24 in recvfrom () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x0000736130512836 in eprosima::fastdds::rtps::UDPChannelResource::Receive(unsigned char*, unsigned int, unsigned int&, eprosima::fastrtps::rtps::Locator_t&) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#2  0x0000736130512c2e in eprosima::fastdds::rtps::UDPChannelResource::perform_listen_operation(eprosima::fastrtps::rtps::Locator_t) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#3  0x000073613051484d in ?? () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#4  0x00007361383f9b64 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#5  0x0000736138486c84 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 8 (Thread 0x73612da876c0 (LWP 11609) "dds.udp.7410"):
+#0  0x0000736138488f24 in recvfrom () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x0000736130512836 in eprosima::fastdds::rtps::UDPChannelResource::Receive(unsigned char*, unsigned int, unsigned int&, eprosima::fastrtps::rtps::Locator_t&) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#2  0x0000736130512c2e in eprosima::fastdds::rtps::UDPChannelResource::perform_listen_operation(eprosima::fastrtps::rtps::Locator_t) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#3  0x000073613051484d in ?? () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#4  0x00007361383f9b64 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#5  0x0000736138486c84 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 7 (Thread 0x73612e2886c0 (LWP 11608) "dds.ev.0"):
+#0  0x00007361383f5e31 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007361383f91d6 in pthread_cond_clockwait () from /lib/x86_64-linux-gnu/libc.so.6
+#2  0x00007361303dd9dc in ?? () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#3  0x00007361303dea7b in eprosima::fastrtps::rtps::ResourceEvent::event_service() () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#4  0x00007361303e13a8 in ?? () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#5  0x00007361383f9b64 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#6  0x0000736138486c84 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 6 (Thread 0x73612eb106c0 (LWP 11607) "dds.shm.wdog"):
+#0  0x00007361383f5e31 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007361383f91d6 in pthread_cond_clockwait () from /lib/x86_64-linux-gnu/libc.so.6
+#2  0x00007361306fee1d in void* eprosima::thread::ThreadProxy<eprosima::create_thread<eprosima::fastdds::rtps::SharedMemWatchdog::SharedMemWatchdog()::{lambda()#1}>(eprosima::fastdds::rtps::SharedMemWatchdog::SharedMemWatchdog()::{lambda()#1}, eprosima::fastdds::rtps::ThreadSettings const&, char const*)::{lambda()#1}>(void*) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#3  0x00007361383f9b64 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#4  0x0000736138486c84 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 5 (Thread 0x73612f3116c0 (LWP 11606) "pointlio_mappin"):
+#0  0x00007361383f5e31 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x0000736138402078 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#2  0x00007361395bbf5a in rclcpp::SignalHandler::wait_for_signal() () from /opt/ros/jazzy/lib/librclcpp.so
+#3  0x00007361395bcd5a in rclcpp::SignalHandler::deferred_signal_handler() () from /opt/ros/jazzy/lib/librclcpp.so
+#4  0x0000736138773db4 in ?? () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#5  0x00007361383f9b64 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#6  0x0000736138486c84 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 4 (Thread 0x73612fb126c0 (LWP 11605) "pointlio_mappin"):
+#0  0x00007361383f5e31 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007361383f91d6 in pthread_cond_clockwait () from /lib/x86_64-linux-gnu/libc.so.6
+#2  0x00007361381be575 in ?? () from /opt/ros/jazzy/lib/librcl_logging_spdlog.so
+#3  0x0000736138773db4 in ?? () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#4  0x00007361383f9b64 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#5  0x0000736138486c84 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 3 (Thread 0x736132fee6c0 (LWP 11604) "pointlio_ma-ust"):
+#0  0x00007361384844ed in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007361381052fe in ?? () from /lib/x86_64-linux-gnu/liblttng-ust.so.1
+#2  0x00007361383f9b64 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#3  0x0000736138486c84 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 2 (Thread 0x7361337ef6c0 (LWP 11603) "pointlio_ma-ust"):
+#0  0x00007361384844ed in syscall () from /lib/x86_64-linux-gnu/libc.so.6
+#1  0x00007361381052fe in ?? () from /lib/x86_64-linux-gnu/liblttng-ust.so.1
+#2  0x00007361383f9b64 in ?? () from /lib/x86_64-linux-gnu/libc.so.6
+#3  0x0000736138486c84 in clone () from /lib/x86_64-linux-gnu/libc.so.6
+
+Thread 1 (Thread 0x7361337f6a80 (LWP 11600) "pointlio_mappin"):
+#0  0x000073613874235a in __cxa_throw () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#1  0x00007361303343db in ?? () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#2  0x000073613089c81a in ?? () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#3  0x00007361306f6c00 in ?? () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#4  0x00007361307076f6 in eprosima::fastdds::rtps::SharedMemTransport::CreateInputChannelResource(eprosima::fastrtps::rtps::Locator_t const&, unsigned int, eprosima::fastdds::rtps::TransportReceiverInterface*) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#5  0x0000736130700b76 in eprosima::fastdds::rtps::SharedMemTransport::OpenInputChannel(eprosima::fastrtps::rtps::Locator_t const&, eprosima::fastdds::rtps::TransportReceiverInterface*, unsigned int) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#6  0x000073613043fef7 in eprosima::fastrtps::rtps::ReceiverResource::ReceiverResource(eprosima::fastdds::rtps::TransportInterface&, eprosima::fastrtps::rtps::Locator_t const&, unsigned int) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#7  0x0000736130440105 in eprosima::fastrtps::rtps::NetworkFactory::BuildReceiverResources(eprosima::fastrtps::rtps::Locator_t&, std::vector<std::shared_ptr<eprosima::fastrtps::rtps::ReceiverResource>, std::allocator<std::shared_ptr<eprosima::fastrtps::rtps::ReceiverResource> > >&, unsigned int) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#8  0x000073613045a00a in eprosima::fastrtps::rtps::RTPSParticipantImpl::createReceiverResources(eprosima::fastdds::rtps::LocatorList&, bool, bool, bool) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#9  0x000073613044bb71 in eprosima::fastrtps::rtps::RTPSParticipantImpl::setup_user_traffic() () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#10 0x000073613044e51e in eprosima::fastrtps::rtps::RTPSParticipantImpl::RTPSParticipantImpl(unsigned int, eprosima::fastrtps::rtps::RTPSParticipantAttributes const&, eprosima::fastrtps::rtps::GuidPrefix_t const&, eprosima::fastrtps::rtps::GuidPrefix_t const&, eprosima::fastrtps::rtps::RTPSParticipant*, eprosima::fastrtps::rtps::RTPSParticipantListener*) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#11 0x000073613044f54d in eprosima::fastrtps::rtps::RTPSParticipantImpl::RTPSParticipantImpl(unsigned int, eprosima::fastrtps::rtps::RTPSParticipantAttributes const&, eprosima::fastrtps::rtps::GuidPrefix_t const&, eprosima::fastrtps::rtps::RTPSParticipant*, eprosima::fastrtps::rtps::RTPSParticipantListener*) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#12 0x0000736130466168 in eprosima::fastrtps::rtps::RTPSDomainImpl::createParticipant(unsigned int, bool, eprosima::fastrtps::rtps::RTPSParticipantAttributes const&, eprosima::fastrtps::rtps::RTPSParticipantListener*) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#13 0x00007361304c0b06 in eprosima::fastdds::dds::DomainParticipantImpl::enable() () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#14 0x00007361306c830f in eprosima::fastdds::statistics::dds::DomainParticipantImpl::enable() () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#15 0x00007361304c31f1 in eprosima::fastdds::dds::DomainParticipantFactory::create_participant(unsigned int, eprosima::fastdds::dds::DomainParticipantQos const&, eprosima::fastdds::dds::DomainParticipantListener*, eprosima::fastdds::dds::StatusMask const&) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#16 0x0000736130afb18b in ?? () from /opt/ros/jazzy/lib/librmw_fastrtps_shared_cpp.so
+#17 0x0000736130afe0ea in rmw_fastrtps_shared_cpp::create_participant(char const*, unsigned long, rmw_security_options_s const*, rmw_discovery_options_s const*, char const*, rmw_dds_common::Context*) () from /opt/ros/jazzy/lib/librmw_fastrtps_shared_cpp.so
+#18 0x0000736130b63d0b in ?? () from /opt/ros/jazzy/lib/librmw_fastrtps_cpp.so
+#19 0x0000736130b67dc8 in rmw_create_node () from /opt/ros/jazzy/lib/librmw_fastrtps_cpp.so
+#20 0x0000736139325c30 in rcl_node_init () from /opt/ros/jazzy/lib/librcl.so
+#21 0x000073613954ffdf in rclcpp::node_interfaces::NodeBase::NodeBase(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::shared_ptr<rclcpp::Context>, rcl_node_options_s const&, bool, bool, std::shared_ptr<rclcpp::CallbackGroup>) () from /opt/ros/jazzy/lib/librclcpp.so
+#22 0x0000736139550bd0 in rclcpp::Node::Node(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, rclcpp::NodeOptions const&) () from /opt/ros/jazzy/lib/librclcpp.so
+#23 0x00007361395497ec in rclcpp::Node::Node(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, rclcpp::NodeOptions const&) () from /opt/ros/jazzy/lib/librclcpp.so
+#24 0x000057dc94232cf4 in main ()
+
+===== 6. REMAINING PROCESS CHECK =====
+
+GDB_DIAGNOSTIC=COMPLETE
+DOCKER_EXEC_EXIT=0
