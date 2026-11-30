@@ -1,0 +1,160 @@
+===== SOURCE HEAD =====
+17c0aa47913b791a285d84dd4a421d35c8ef9705
+ M src/laserMapping.cpp
+?? src/laserMapping.cpp.pre_path_fix_20261130_120803
+
+===== EXPECTED BASE CHECK =====
+PINNED_PATCHED_BASE=PASS
+
+===== CHANGED TRACKED FILES =====
+src/laserMapping.cpp
+
+===== DIFF CHECK =====
+
+===== DIFF STAT =====
+ src/laserMapping.cpp | 58 +++++++++++++++++++++++++++++++++++++++-------------
+ 1 file changed, 44 insertions(+), 14 deletions(-)
+
+===== EXPORT PATCH =====
+
+===== PATCH SHA256 =====
+a8a343ce7d55efd2e001a9a90719b4d0c9355bfb22f6bca49df644275c8cdb37  /host_logs/pointlio_lifecycle_path_patch_20261130.patch
+
+===== PATCH CONTENT =====
+diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
+index edc2ce4..f53eec0 100755
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -1,4 +1,5 @@
+ #include <rclcpp/rclcpp.hpp>
++#include <csignal>
+ #include <nav_msgs/msg/odometry.hpp>
+ #include <nav_msgs/msg/path.hpp>
+ #include <pcl_conversions/pcl_conversions.h>
+@@ -37,7 +38,8 @@ bool init_map = false, flg_first_scan = true;
+ // Time Log Variables
+ double match_time = 0, solve_time = 0, propag_time = 0, update_time = 0;
+ 
+-bool flg_reset = false, flg_exit = false;
++bool flg_reset = false;
++volatile std::sig_atomic_t flg_exit = 0;
+ 
+ //surf feature in map
+ PointCloudXYZI::Ptr feats_undistort(new PointCloudXYZI());
+@@ -181,6 +183,7 @@ rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes
+ rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
+ rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+ rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
++std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
+ 
+ static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+ {
+@@ -190,11 +193,9 @@ static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+   return s;
+ }
+ 
+-void SigHandle(int sig)
++void SigHandle(int) noexcept
+ {
+-  flg_exit = true;
+-  printf("catch sig %d\n", sig);
+-  sig_buffer.notify_all();
++  flg_exit = 1;
+ }
+ 
+ inline void dump_lio_state_to_log(FILE * fp)
+@@ -404,8 +405,9 @@ void publish_odometry()
+ 
+   pubOdomAftMapped->publish(odomAftMapped);
+ 
+-  static std::unique_ptr<tf2_ros::TransformBroadcaster> br;
+-  if (!br) br = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
++  if (!g_tf_broadcaster) {
++    g_tf_broadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
++  }
+   geometry_msgs::msg::TransformStamped t;
+   t.header = odomAftMapped.header;
+   t.child_frame_id = "body";
+@@ -413,7 +415,7 @@ void publish_odometry()
+   t.transform.translation.y = odomAftMapped.pose.pose.position.y;
+   t.transform.translation.z = odomAftMapped.pose.pose.position.z;
+   t.transform.rotation = odomAftMapped.pose.pose.orientation;
+-  br->sendTransform(t);
++  g_tf_broadcaster->sendTransform(t);
+ }
+ 
+ void publish_path()
+@@ -421,18 +423,28 @@ void publish_path()
+   set_posestamp(msg_body_pose.pose);
+   msg_body_pose.header.stamp = stamp_from_sec(lidar_end_time);
+   msg_body_pose.header.frame_id = "camera_init";
+-  static int jjj = 0;
+-  jjj++;
+-  {
+-    path.poses.emplace_back(msg_body_pose);
+-    pubPath->publish(path);
++
++  // Keep the Path header synchronized with its newest pose.
++  path.header.stamp = msg_body_pose.header.stamp;
++  path.header.frame_id = msg_body_pose.header.frame_id;
++
++  // Bound visualization history to avoid unbounded memory and message growth.
++  constexpr size_t max_path_poses = 2000;
++  path.poses.emplace_back(msg_body_pose);
++  while (path.poses.size() > max_path_poses) {
++    path.poses.erase(path.poses.begin());
+   }
++
++  pubPath->publish(path);
+ }
+ 
+ int main(int argc, char ** argv)
+ {
+   try {
+     rclcpp::init(argc, argv);
++    // Override rclcpp's default signal shutdown: let main own teardown.
++    std::signal(SIGINT, SigHandle);
++    std::signal(SIGTERM, SigHandle);
+     g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
+     auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+     executor->add_node(g_node);
+@@ -544,7 +556,6 @@ int main(int argc, char ** argv)
+     pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+ 
+     //------------------------------------------------------------------------------------------------------
+-    signal(SIGINT, SigHandle);
+     rclcpp::Rate loop_rate(500);
+     while (rclcpp::ok()) {
+       if (flg_exit) break;
+@@ -1192,6 +1203,25 @@ int main(int argc, char ** argv)
+       g_csv_fp = nullptr;
+     }
+ #endif
++    // spin_some() runs on this main thread; after the loop exits, no
++    // executor callback is active. Destroy ROS entities while the
++    // ROS context and Fast DDS participant are still valid.
++    executor->cancel();
++    executor->remove_node(g_node);
++
++    sub_imu.reset();
++    sub_pcl.reset();
++
++    g_tf_broadcaster.reset();
++    pubPath.reset();
++    pubOdomAftMapped.reset();
++    pubLaserCloudMap.reset();
++    pubLaserCloudFullRes_body.reset();
++    pubLaserCloudFullRes.reset();
++
++    executor.reset();
++    g_node.reset();
++
+     rclcpp::shutdown();
+   } catch (const std::exception & e) {
+     RCLCPP_FATAL(
+
+===== UNTRACKED FILES (NOT INCLUDED) =====
+src/laserMapping.cpp.pre_path_fix_20261130_120803
+
+PATCH_EXPORT=PASS
+DOCKER_EXIT_CODE=0
