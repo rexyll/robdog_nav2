@@ -1,0 +1,423 @@
+===== 1. IMU PROCESS CONSTRUCTOR AND RESET =====
+#include "IMU_Processing.h"
+
+const bool time_list(PointType &x, PointType &y) {return (x.curvature < y.curvature);};
+
+void ImuProcess::set_gyr_cov(const V3D &scaler)
+{
+  cov_gyr_scale = scaler;
+}
+
+void ImuProcess::set_acc_cov(const V3D &scaler)
+{
+  cov_vel_scale = scaler;
+}
+
+ImuProcess::ImuProcess()
+    : b_first_frame_(true), imu_need_init_(true)
+{
+  imu_en = true;
+  init_iter_num = 1;
+  mean_acc      = V3D(0, 0, 0.0);
+  mean_gyr      = V3D(0, 0, 0);
+  after_imu_init_ = false;
+  state_cov.setIdentity();
+}
+
+ImuProcess::~ImuProcess() {}
+
+void ImuProcess::Reset() 
+{
+  printf("Reset ImuProcess\n");
+  mean_acc      = V3D(0, 0, 0.0);
+  mean_gyr      = V3D(0, 0, 0);
+  imu_need_init_    = true;
+  init_iter_num     = 1;
+  after_imu_init_   = false;
+  
+  time_last_scan = 0.0;
+}
+
+void ImuProcess::Set_init(Eigen::Vector3d &tmp_gravity, Eigen::Matrix3d &rot)
+{
+  M3D hat_grav;
+  hat_grav << 0.0, gravity_(2), -gravity_(1),
+              -gravity_(2), 0.0, gravity_(0),
+              gravity_(1), -gravity_(0), 0.0;
+  double align_norm = (hat_grav * tmp_gravity).norm() / gravity_.norm() / tmp_gravity.norm();
+  double align_cos = gravity_.transpose() * tmp_gravity;
+  align_cos = align_cos / gravity_.norm() / tmp_gravity.norm();
+  if (align_norm < 1e-6)
+  {
+    if (align_cos > 1e-6)
+    {
+      rot = Eye3d;
+    }
+    else
+    {
+      rot = -Eye3d;
+    }
+  }
+  else
+  {
+    V3D align_angle = hat_grav * tmp_gravity / (hat_grav * tmp_gravity).norm() * acos(align_cos); 
+    rot = Exp(align_angle(0), align_angle(1), align_angle(2));
+  }
+}
+
+void ImuProcess::IMU_init(const MeasureGroup &meas, int &N)
+{
+  printf("IMU Initializing: %.1f %%\n", double(N) / MAX_INI_COUNT * 100);
+  V3D cur_acc, cur_gyr;
+  
+  if (b_first_frame_)
+  {
+    Reset();
+    N = 1;
+
+===== 2. GRAVITY MEMBER DECLARATION AND ALL ASSIGNMENTS =====
+
+===== 3. GRAVITY MEMBER REFERENCES =====
+/work/src/point_lio/src/IMU_Processing.cpp-40-void ImuProcess::Set_init(Eigen::Vector3d &tmp_gravity, Eigen::Matrix3d &rot)
+/work/src/point_lio/src/IMU_Processing.cpp-41-{
+/work/src/point_lio/src/IMU_Processing.cpp-42-  M3D hat_grav;
+/work/src/point_lio/src/IMU_Processing.cpp:43:  hat_grav << 0.0, gravity_(2), -gravity_(1),
+/work/src/point_lio/src/IMU_Processing.cpp:44:              -gravity_(2), 0.0, gravity_(0),
+/work/src/point_lio/src/IMU_Processing.cpp:45:              gravity_(1), -gravity_(0), 0.0;
+/work/src/point_lio/src/IMU_Processing.cpp:46:  double align_norm = (hat_grav * tmp_gravity).norm() / gravity_.norm() / tmp_gravity.norm();
+/work/src/point_lio/src/IMU_Processing.cpp:47:  double align_cos = gravity_.transpose() * tmp_gravity;
+/work/src/point_lio/src/IMU_Processing.cpp:48:  align_cos = align_cos / gravity_.norm() / tmp_gravity.norm();
+/work/src/point_lio/src/IMU_Processing.cpp-49-  if (align_norm < 1e-6)
+/work/src/point_lio/src/IMU_Processing.cpp-50-  {
+/work/src/point_lio/src/IMU_Processing.cpp-51-    if (align_cos > 1e-6)
+--
+/work/src/point_lio/src/IMU_Processing.h-36-
+/work/src/point_lio/src/IMU_Processing.h-37-  MD(12, 12) state_cov = MD(12, 12)::Identity();
+/work/src/point_lio/src/IMU_Processing.h-38-  int    lidar_type;
+/work/src/point_lio/src/IMU_Processing.h:39:  V3D    gravity_;
+/work/src/point_lio/src/IMU_Processing.h-40-  bool   imu_en;
+/work/src/point_lio/src/IMU_Processing.h-41-  V3D    mean_acc;
+/work/src/point_lio/src/IMU_Processing.h-42-  bool   imu_need_init_ = true;
+
+===== 4. COMPLETE MAIN IMU INITIALIZATION TRANSITION =====
+        }
+        {
+          time_seq = time_compressing<int>(feats_down_body);
+          feats_down_size = feats_down_body->points.size();
+        }
+
+        if (!p_imu->after_imu_init_) {
+          if (!p_imu->imu_need_init_) {
+            V3D tmp_gravity;
+            if (imu_en) {
+              tmp_gravity = -p_imu->mean_acc / p_imu->mean_acc.norm() * G_m_s2;
+            } else {
+              tmp_gravity << VEC_FROM_ARRAY(gravity_init);
+              p_imu->after_imu_init_ = true;
+            }
+            M3D rot_init;
+            p_imu->Set_init(tmp_gravity, rot_init);
+            kf_input.x_.rot = rot_init;
+            kf_output.x_.rot = rot_init;
+            kf_output.x_.acc = -rot_init.transpose() * kf_output.x_.gravity;
+          } else {
+            continue;
+          }
+        }
+        /*** initialize the map ***/
+        if (!init_map) {
+          feats_down_world->resize(feats_undistort->size());
+          for (int i = 0; i < (int)feats_undistort->size(); i++) {
+            {
+              pointBodyToWorld(&(feats_undistort->points[i]), &(feats_down_world->points[i]));
+            }
+
+===== 5. AFTER IMU INIT ASSIGNMENTS =====
+/work/src/point_lio/src/laserMapping.cpp-632-          time_seq = time_compressing<int>(feats_down_body);
+/work/src/point_lio/src/laserMapping.cpp-633-          feats_down_size = feats_down_body->points.size();
+/work/src/point_lio/src/laserMapping.cpp-634-        }
+/work/src/point_lio/src/laserMapping.cpp-635-
+/work/src/point_lio/src/laserMapping.cpp:636:        if (!p_imu->after_imu_init_) {
+/work/src/point_lio/src/laserMapping.cpp-637-          if (!p_imu->imu_need_init_) {
+/work/src/point_lio/src/laserMapping.cpp-638-            V3D tmp_gravity;
+/work/src/point_lio/src/laserMapping.cpp-639-            if (imu_en) {
+/work/src/point_lio/src/laserMapping.cpp-640-              tmp_gravity = -p_imu->mean_acc / p_imu->mean_acc.norm() * G_m_s2;
+/work/src/point_lio/src/laserMapping.cpp-641-            } else {
+/work/src/point_lio/src/laserMapping.cpp-642-              tmp_gravity << VEC_FROM_ARRAY(gravity_init);
+/work/src/point_lio/src/laserMapping.cpp:643:              p_imu->after_imu_init_ = true;
+/work/src/point_lio/src/laserMapping.cpp-644-            }
+/work/src/point_lio/src/laserMapping.cpp-645-            M3D rot_init;
+/work/src/point_lio/src/laserMapping.cpp-646-            p_imu->Set_init(tmp_gravity, rot_init);
+/work/src/point_lio/src/laserMapping.cpp-647-            kf_input.x_.rot = rot_init;
+--
+/work/src/point_lio/src/IMU_Processing.cpp-18-  imu_en = true;
+/work/src/point_lio/src/IMU_Processing.cpp-19-  init_iter_num = 1;
+/work/src/point_lio/src/IMU_Processing.cpp-20-  mean_acc      = V3D(0, 0, 0.0);
+/work/src/point_lio/src/IMU_Processing.cpp-21-  mean_gyr      = V3D(0, 0, 0);
+/work/src/point_lio/src/IMU_Processing.cpp:22:  after_imu_init_ = false;
+/work/src/point_lio/src/IMU_Processing.cpp-23-  state_cov.setIdentity();
+/work/src/point_lio/src/IMU_Processing.cpp-24-}
+/work/src/point_lio/src/IMU_Processing.cpp-25-
+/work/src/point_lio/src/IMU_Processing.cpp-26-ImuProcess::~ImuProcess() {}
+--
+/work/src/point_lio/src/IMU_Processing.cpp-31-  mean_acc      = V3D(0, 0, 0.0);
+/work/src/point_lio/src/IMU_Processing.cpp-32-  mean_gyr      = V3D(0, 0, 0);
+/work/src/point_lio/src/IMU_Processing.cpp-33-  imu_need_init_    = true;
+/work/src/point_lio/src/IMU_Processing.cpp-34-  init_iter_num     = 1;
+/work/src/point_lio/src/IMU_Processing.cpp:35:  after_imu_init_   = false;
+/work/src/point_lio/src/IMU_Processing.cpp-36-  
+/work/src/point_lio/src/IMU_Processing.cpp-37-  time_last_scan = 0.0;
+/work/src/point_lio/src/IMU_Processing.cpp-38-}
+/work/src/point_lio/src/IMU_Processing.cpp-39-
+--
+/work/src/point_lio/src/IMU_Processing.cpp-117-        }
+/work/src/point_lio/src/IMU_Processing.cpp-118-      }
+/work/src/point_lio/src/IMU_Processing.cpp-119-      return;
+/work/src/point_lio/src/IMU_Processing.cpp-120-    }
+/work/src/point_lio/src/IMU_Processing.cpp:121:    if (!after_imu_init_) after_imu_init_ = true;
+/work/src/point_lio/src/IMU_Processing.cpp-122-    *cur_pcl_un_ = *(meas.lidar);
+/work/src/point_lio/src/IMU_Processing.cpp-123-    return;
+/work/src/point_lio/src/IMU_Processing.cpp-124-  }
+/work/src/point_lio/src/IMU_Processing.cpp-125-  else
+
+===== 6. IMU UNIT HANDLING IN LIVox DRIVER =====
+/work/src/livox_ros_driver2/README.md-213-      "cmd_data_port": 56000,  # command port
+/work/src/livox_ros_driver2/README.md-214-      "push_msg_port": 0,
+/work/src/livox_ros_driver2/README.md-215-      "point_data_port": 57000,
+/work/src/livox_ros_driver2/README.md:216:      "imu_data_port": 58000,
+/work/src/livox_ros_driver2/README.md-217-      "log_data_port": 59000
+/work/src/livox_ros_driver2/README.md-218-    },
+/work/src/livox_ros_driver2/README.md-219-    "host_net_info" : {
+--
+/work/src/livox_ros_driver2/README.md-223-      "push_msg_port": 0,
+/work/src/livox_ros_driver2/README.md-224-      "point_data_ip": "192.168.1.5",  # host ip
+/work/src/livox_ros_driver2/README.md-225-      "point_data_port": 57000,
+/work/src/livox_ros_driver2/README.md:226:      "imu_data_ip" : "192.168.1.5",  # host ip
+/work/src/livox_ros_driver2/README.md:227:      "imu_data_port": 58000,
+/work/src/livox_ros_driver2/README.md-228-      "log_data_ip" : "",
+/work/src/livox_ros_driver2/README.md-229-      "log_data_port": 59000
+/work/src/livox_ros_driver2/README.md-230-    }
+--
+/work/src/livox_ros_driver2/README.md-274-      "cmd_data_port": 56000,  # HAP command port
+/work/src/livox_ros_driver2/README.md-275-      "push_msg_port": 0,
+/work/src/livox_ros_driver2/README.md-276-      "point_data_port": 57000,
+/work/src/livox_ros_driver2/README.md:277:      "imu_data_port": 58000,
+/work/src/livox_ros_driver2/README.md-278-      "log_data_port": 59000
+/work/src/livox_ros_driver2/README.md-279-    },
+/work/src/livox_ros_driver2/README.md-280-    "host_net_info" : {
+--
+/work/src/livox_ros_driver2/README.md-284-      "push_msg_port": 0,
+/work/src/livox_ros_driver2/README.md-285-      "point_data_ip": "192.168.1.5",  # host ip
+/work/src/livox_ros_driver2/README.md-286-      "point_data_port": 57000,
+/work/src/livox_ros_driver2/README.md:287:      "imu_data_ip" : "192.168.1.5",  # host ip
+/work/src/livox_ros_driver2/README.md:288:      "imu_data_port": 58000,
+/work/src/livox_ros_driver2/README.md-289-      "log_data_ip" : "",
+/work/src/livox_ros_driver2/README.md-290-      "log_data_port": 59000
+/work/src/livox_ros_driver2/README.md-291-    }
+--
+/work/src/livox_ros_driver2/README.md-295-      "cmd_data_port": 56100,  # Mid360 command port
+/work/src/livox_ros_driver2/README.md-296-      "push_msg_port": 56200,
+/work/src/livox_ros_driver2/README.md-297-      "point_data_port": 56300,
+/work/src/livox_ros_driver2/README.md:298:      "imu_data_port": 56400,
+/work/src/livox_ros_driver2/README.md-299-      "log_data_port": 56500
+/work/src/livox_ros_driver2/README.md-300-    },
+/work/src/livox_ros_driver2/README.md-301-    "host_net_info" : {
+--
+/work/src/livox_ros_driver2/README.md-305-      "push_msg_port": 56201,
+/work/src/livox_ros_driver2/README.md-306-      "point_data_ip": "192.168.1.5",  # host ip
+/work/src/livox_ros_driver2/README.md-307-      "point_data_port": 56301,
+/work/src/livox_ros_driver2/README.md:308:      "imu_data_ip" : "192.168.1.5",  # host ip
+/work/src/livox_ros_driver2/README.md:309:      "imu_data_port": 56401,
+/work/src/livox_ros_driver2/README.md-310-      "log_data_ip" : "",
+/work/src/livox_ros_driver2/README.md-311-      "log_data_port": 56501
+/work/src/livox_ros_driver2/README.md-312-    }
+--
+/work/src/livox_ros_driver2/README.md-355-            "cmd_data_port": 56100, # command port
+/work/src/livox_ros_driver2/README.md-356-            "push_msg_port": 56200, 
+/work/src/livox_ros_driver2/README.md-357-            "point_data_port": 56300,
+/work/src/livox_ros_driver2/README.md:358:            "imu_data_port": 56400,
+/work/src/livox_ros_driver2/README.md-359-            "log_data_port": 56500
+/work/src/livox_ros_driver2/README.md-360-        },
+/work/src/livox_ros_driver2/README.md-361-        "host_net_info": [
+--
+/work/src/livox_ros_driver2/README.md-365-                "cmd_data_port": 56101,
+/work/src/livox_ros_driver2/README.md-366-                "push_msg_port": 56201,
+/work/src/livox_ros_driver2/README.md-367-                "point_data_port": 56301,
+/work/src/livox_ros_driver2/README.md:368:                "imu_data_port": 56401,
+/work/src/livox_ros_driver2/README.md-369-                "log_data_port": 56501
+/work/src/livox_ros_driver2/README.md-370-            }
+/work/src/livox_ros_driver2/README.md-371-        ]
+--
+/work/src/livox_ros_driver2/README.md-398-            "cmd_data_port": 56100, # command port
+/work/src/livox_ros_driver2/README.md-399-            "push_msg_port": 56200, 
+/work/src/livox_ros_driver2/README.md-400-            "point_data_port": 56300,
+/work/src/livox_ros_driver2/README.md:401:            "imu_data_port": 56400,
+/work/src/livox_ros_driver2/README.md-402-            "log_data_port": 56500
+/work/src/livox_ros_driver2/README.md-403-        },
+/work/src/livox_ros_driver2/README.md-404-        "host_net_info": [
+--
+/work/src/livox_ros_driver2/README.md-408-                "cmd_data_port": 56101,
+/work/src/livox_ros_driver2/README.md-409-                "push_msg_port": 56201,
+/work/src/livox_ros_driver2/README.md-410-                "point_data_port": 56301,
+/work/src/livox_ros_driver2/README.md:411:                "imu_data_port": 56401,
+/work/src/livox_ros_driver2/README.md-412-                "log_data_port": 56501
+/work/src/livox_ros_driver2/README.md-413-            }
+/work/src/livox_ros_driver2/README.md-414-        ]
+--
+/work/src/livox_ros_driver2/config/MID360s_config.json-7-      "cmd_data_port"  : 56100,
+/work/src/livox_ros_driver2/config/MID360s_config.json-8-      "push_msg_port"  : 56200,
+/work/src/livox_ros_driver2/config/MID360s_config.json-9-      "point_data_port": 56300,
+/work/src/livox_ros_driver2/config/MID360s_config.json:10:      "imu_data_port"  : 56400,
+/work/src/livox_ros_driver2/config/MID360s_config.json-11-      "log_data_port"  : 56500
+/work/src/livox_ros_driver2/config/MID360s_config.json-12-    },
+/work/src/livox_ros_driver2/config/MID360s_config.json-13-    "host_net_info" : [
+--
+/work/src/livox_ros_driver2/config/MID360s_config.json-16-        "cmd_data_port"  : 56101,
+/work/src/livox_ros_driver2/config/MID360s_config.json-17-        "push_msg_port"  : 56201,
+/work/src/livox_ros_driver2/config/MID360s_config.json-18-        "point_data_port": 56301,
+/work/src/livox_ros_driver2/config/MID360s_config.json:19:        "imu_data_port"  : 56401,
+/work/src/livox_ros_driver2/config/MID360s_config.json-20-        "log_data_port"  : 56501
+/work/src/livox_ros_driver2/config/MID360s_config.json-21-      }
+/work/src/livox_ros_driver2/config/MID360s_config.json-22-    ]
+--
+/work/src/livox_ros_driver2/config/MID360_config.json-7-      "cmd_data_port": 56100,
+/work/src/livox_ros_driver2/config/MID360_config.json-8-      "push_msg_port": 56200,
+/work/src/livox_ros_driver2/config/MID360_config.json-9-      "point_data_port": 56300,
+/work/src/livox_ros_driver2/config/MID360_config.json:10:      "imu_data_port": 56400,
+/work/src/livox_ros_driver2/config/MID360_config.json-11-      "log_data_port": 56500
+/work/src/livox_ros_driver2/config/MID360_config.json-12-    },
+/work/src/livox_ros_driver2/config/MID360_config.json-13-    "host_net_info" : {
+--
+/work/src/livox_ros_driver2/config/MID360_config.json-17-      "push_msg_port": 56201,
+/work/src/livox_ros_driver2/config/MID360_config.json-18-      "point_data_ip": "192.168.1.5",
+/work/src/livox_ros_driver2/config/MID360_config.json-19-      "point_data_port": 56301,
+/work/src/livox_ros_driver2/config/MID360_config.json:20:      "imu_data_ip" : "192.168.1.5",
+/work/src/livox_ros_driver2/config/MID360_config.json:21:      "imu_data_port": 56401,
+/work/src/livox_ros_driver2/config/MID360_config.json-22-      "log_data_ip" : "",
+/work/src/livox_ros_driver2/config/MID360_config.json-23-      "log_data_port": 56501
+/work/src/livox_ros_driver2/config/MID360_config.json-24-    }
+--
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-7-      "cmd_data_port": 56000,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-8-      "push_msg_port": 0,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-9-      "point_data_port": 57000,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:10:      "imu_data_port": 58000,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-11-      "log_data_port": 59000
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-12-    },
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-13-    "host_net_info" : {
+--
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-17-      "push_msg_port": 0,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-18-      "point_data_ip": "192.168.1.5",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-19-      "point_data_port": 57000,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:20:      "imu_data_ip" : "192.168.1.5",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:21:      "imu_data_port": 58000,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-22-      "log_data_ip" : "",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-23-      "log_data_port": 59000
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-24-    }
+--
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-28-      "cmd_data_port": 56100,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-29-      "push_msg_port": 56200,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-30-      "point_data_port": 56300,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:31:      "imu_data_port": 56400,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-32-      "log_data_port": 56500
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-33-    },
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-34-    "host_net_info" : {
+--
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-38-      "push_msg_port": 56201,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-39-      "point_data_ip": "192.168.1.5",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-40-      "point_data_port": 56301,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:41:      "imu_data_ip" : "192.168.1.5",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:42:      "imu_data_port": 56401,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-43-      "log_data_ip" : "",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-44-      "log_data_port": 56501
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json-45-    }
+--
+/work/src/livox_ros_driver2/config/HAP_config.json-7-      "cmd_data_port": 56000,
+/work/src/livox_ros_driver2/config/HAP_config.json-8-      "push_msg_port": 0,
+/work/src/livox_ros_driver2/config/HAP_config.json-9-      "point_data_port": 57000,
+/work/src/livox_ros_driver2/config/HAP_config.json:10:      "imu_data_port": 58000,
+/work/src/livox_ros_driver2/config/HAP_config.json-11-      "log_data_port": 59000
+/work/src/livox_ros_driver2/config/HAP_config.json-12-    },
+/work/src/livox_ros_driver2/config/HAP_config.json-13-    "host_net_info" : {
+--
+/work/src/livox_ros_driver2/config/HAP_config.json-17-      "push_msg_port": 0,
+/work/src/livox_ros_driver2/config/HAP_config.json-18-      "point_data_ip": "192.168.1.5",
+/work/src/livox_ros_driver2/config/HAP_config.json-19-      "point_data_port": 57000,
+/work/src/livox_ros_driver2/config/HAP_config.json:20:      "imu_data_ip" : "192.168.1.5",
+/work/src/livox_ros_driver2/config/HAP_config.json:21:      "imu_data_port": 58000,
+/work/src/livox_ros_driver2/config/HAP_config.json-22-      "log_data_ip" : "",
+/work/src/livox_ros_driver2/config/HAP_config.json-23-      "log_data_port": 59000
+/work/src/livox_ros_driver2/config/HAP_config.json-24-    }
+--
+/work/src/livox_ros_driver2/CMakeLists.txt-130-    src/comm/comm.cpp
+/work/src/livox_ros_driver2/CMakeLists.txt-131-    src/comm/ldq.cpp
+/work/src/livox_ros_driver2/CMakeLists.txt-132-    src/comm/semaphore.cpp
+/work/src/livox_ros_driver2/CMakeLists.txt:133:    src/comm/lidar_imu_data_queue.cpp
+/work/src/livox_ros_driver2/CMakeLists.txt-134-    src/comm/cache_index.cpp
+/work/src/livox_ros_driver2/CMakeLists.txt-135-    src/comm/pub_handler.cpp
+/work/src/livox_ros_driver2/CMakeLists.txt-136-
+--
+/work/src/livox_ros_driver2/CMakeLists.txt-268-    src/comm/comm.cpp
+/work/src/livox_ros_driver2/CMakeLists.txt-269-    src/comm/ldq.cpp
+/work/src/livox_ros_driver2/CMakeLists.txt-270-    src/comm/semaphore.cpp
+/work/src/livox_ros_driver2/CMakeLists.txt:271:    src/comm/lidar_imu_data_queue.cpp
+/work/src/livox_ros_driver2/CMakeLists.txt-272-    src/comm/cache_index.cpp
+/work/src/livox_ros_driver2/CMakeLists.txt-273-    src/comm/pub_handler.cpp
+/work/src/livox_ros_driver2/CMakeLists.txt-274-
+--
+/work/src/livox_ros_driver2/LICENSE.txt-44-    │   ├── comm.h
+/work/src/livox_ros_driver2/LICENSE.txt-45-    │   ├── ldq.cpp
+/work/src/livox_ros_driver2/LICENSE.txt-46-    │   ├── ldq.h
+/work/src/livox_ros_driver2/LICENSE.txt:47:    │   ├── lidar_imu_data_queue.cpp
+/work/src/livox_ros_driver2/LICENSE.txt:48:    │   ├── lidar_imu_data_queue.h
+/work/src/livox_ros_driver2/LICENSE.txt-49-    │   ├── pub_handler.cpp
+/work/src/livox_ros_driver2/LICENSE.txt-50-    │   ├── pub_handler.h
+/work/src/livox_ros_driver2/LICENSE.txt-51-    │   ├── semaphore.cpp
+--
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h-61-
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h-62-class LidarImuDataQueue {
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h-63- public:
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h:64:  void Push(ImuData* imu_data);
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h:65:  bool Pop(ImuData& imu_data);
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h-66-  bool Empty();
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h-67-  void Clear();
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h-68-
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h-69- private:
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h-70-  std::mutex mutex_;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h:71:  std::list<ImuData> imu_data_queue_;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h-72-};
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h-73-
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.h-74-} // namespace
+--
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-22-// SOFTWARE.
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-23-//
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-24-
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:25:#include "lidar_imu_data_queue.h"
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-26-
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-27-namespace livox_ros {
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-28-
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:29:void LidarImuDataQueue::Push(ImuData* imu_data) {
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-30-  ImuData data;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:31:  data.lidar_type = imu_data->lidar_type;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:32:  data.handle = imu_data->handle;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:33:  data.time_stamp = imu_data->time_stamp;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-34-
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:35:  data.gyro_x = imu_data->gyro_x;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:36:  data.gyro_y = imu_data->gyro_y;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:37:  data.gyro_z = imu_data->gyro_z;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-38-
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:39:  data.acc_x = imu_data->acc_x;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:40:  data.acc_y = imu_data->acc_y;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:41:  data.acc_z = imu_data->acc_z;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-42-
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-43-  std::lock_guard<std::mutex> lock(mutex_);
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:44:  imu_data_queue_.push_back(std::move(data));
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-45-}
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-46-
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:47:bool LidarImuDataQueue::Pop(ImuData& imu_data) {
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-48-  std::lock_guard<std::mutex> lock(mutex_);
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:49:  if (imu_data_queue_.empty()) {
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-50-    return false;
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-51-  }
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:52:  imu_data = imu_data_queue_.front();
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp:53:  imu_data_queue_.pop_front();
+/work/src/livox_ros_driver2/src/comm/lidar_imu_data_queue.cpp-54-  return true;
