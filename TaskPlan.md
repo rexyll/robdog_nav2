@@ -1,7 +1,7 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.371
-- 更新日期：2026-11-29
+- 文档版本：v0.3.372
+- 更新日期：2026-11-30
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
 - 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
@@ -11,6 +11,18 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Point-LIO Jazzy Docker 合成输入 Runtime POC 通过；转入同进程 Facade 工程化（2026-11-30 / v0.3.372）
+
+- 用户在隔离 Docker `robodog-pointlio-jazzy-build-20261130`（`ros:jazzy-ros-base`、x86_64）中完成固定来源 Point-LIO + Livox Driver2 的 Jazzy 构建与安装；colcon 仅构建 `livox_ros_driver2`、`point_lio` 两个目标包，两个 package prefix 与 `pointlio_mapping` executable 检查通过。Livox SDK2 在 GCC 13 环境以 O1 单独 build/install 成功；O3 曾触发 GCC ICE，不是 OOM。日志：`log28`、`log29`。
+- MID-360 静态接口与时钟链审计确认 CustomMsg header/timebase 与 per-point offset_time 的 ns 语义、Point-LIO 转换到内部 ms；Driver2 IMU 原始单位源码注释为 gyro rad/s、acc g；Point-LIO MID360 config 必须显式指定，launch 默认 Avia。固定 Point-LIO 中 YAML `time_diff_lidar_to_imu` 未接入实际补偿变量，实际 offset 仍为零；示例 MID-360 IP 不在 VM 网段，未对示例地址启动驱动，也未更改 VM 网络。日志：`log30`–`log36`。
+- Point-LIO no-sensor 启动/ROS graph smoke 通过；确认订阅 `/livox/lidar` CustomMsg 与 `/livox/imu`，发布 Odometry/Cloud/Path endpoints。合成约 200 Hz IMU + 10 Hz Livox CustomMsg 驱动后，Odometry、非空 Cloud、Path 均约 10 Hz；静止合成位姿接近零。消息 pose/twist covariance 为未赋值默认零，不能解释为零不确定度。日志：`log37`–`log65`。
+- 隔离容器中对 `laserMapping.cpp` 做了两组**尚未导出/提交**的局部修改：安全信号退出与显式 ROS entity teardown；Path 外层 header stamp/frame 更新与长度上限 2000。补丁构建通过；SIGINT/SIGTERM 6/6 no-sensor 回归 exit 0；合成运行中直接终止 node PID 也 exit 0。Path 运行检查 104 条消息、header/pose stamp/frame 一致、无时间倒退、约 10 Hz。注意一次 kill launch parent 的测试返回 143 并留下孤儿，不计为 graceful shutdown pass。日志：`log49`、`log50b`、`log66`–`log68`。
+- 遗留 PID 13165 已收到 SIGTERM，`log71` 确认无活跃 Point-LIO 进程；仅剩 PPID 1 的 Z 僵尸记录，容器 PID 1 为 `sleep infinity`。僵尸已不执行代码，不为清除它而重建容器。
+- 完整证据边界、补丁内容概述与后续 Gate 记录在 [Point-LIO Jazzy Runtime POC 实测记录](docs/implementation/point_lio_runtime_poc_20261130.md)。目前补丁只存在隔离容器工作区，尚未导出、固化到仓库 patch chain 或通过 nav 分支提交；同进程 Runtime Facade、双模式完整 x/P/context reset/readback、old-message fencing 和真实初始化质量证据仍未实现。
+- **架构决定不变：最终 Runtime Facade 必须与 Point-LIO estimator 同进程。** 独立进程监督器不能完成 ESEKF x/P、IMU/scan queues、time cursors、map/context 的完整 reset/readback，不作为最终 ResetBackend。下一步先导出并审阅 lifecycle/Path diff，确认补丁范围和 SHA256，再加入仓库受控 patch chain；随后拆分 Point-LIO process entry / estimator loop / ROS ingress / output，显式采用 SingleThreadedExecutor，并用 callback-processing ordering tests 锁定线程所有权。之后才实现同进程 facade 与 reset barrier。
+- 合成输入 POC 只验证接口、消息处理路径、输出节奏与软件生命周期；不证明真实 MID-360、PTP、LiDAR-IMU 标定、算法精度/收敛、生产 covariance 或真机安全。生产 output gate 继续关闭，不发布可信 Odometry covariance、TF 或 Nav2 定位输入。
+- 仅 `nav` 分支；不创建分支、不合并 `main`；不修改固定 Point-LIO upstream pin；保留用户 VM 未提交文件、kernel audit 资产和既有构建目录。
 
 ## 固定 Intel ROS 2 patch 的 executor/thread ownership 审计（2026-11-29 / v0.3.371）
 
