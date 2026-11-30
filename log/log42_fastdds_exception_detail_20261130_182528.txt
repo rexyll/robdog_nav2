@@ -1,0 +1,100 @@
+===== 1. HOST FAST DDS / ROS PROCESS INVENTORY =====
+ 190190  104807 Sl   python3         /usr/bin/python3 -c from ros2cli.daemon.daemonize import main; main() --name ros2-daemon --ros-domain-id 0 --rmw-implementation rmw_fastrtps_cpp
+ 194180  181498 S+   tee             tee log/log42_fastdds_exception_detail_20261130_182528.txt
+
+===== 2. SHARED MEMORY INVENTORY (READ ONLY) =====
+total 4.0K
+drwxrwxrwt  2 root root   80 Nov 30 13:06 .
+drwxr-xr-x 20 root root 4.4K Nov 30 07:47 ..
+-rw-rw-r--  1 root root 4.0K Nov 30 07:47 lttng-ust-wait-8
+-rw-r-----  1 earl earl 4.0K Nov 30 11:06 lttng-ust-wait-8-1000
+
+
+------ Shared Memory Segments --------
+key        shmid      owner      perms      bytes      nattch     status      
+0x00000000 2          earl       600        524288     2          dest         
+0x00000000 32771      earl       600        524288     2          dest         
+0x00000000 6          earl       606        4843410    2          dest         
+0x00000000 7          earl       606        4843410    2          dest         
+0x00000000 11         earl       600        524288     2          dest         
+0x00000000 16         earl       600        524288     2          dest         
+
+
+===== 3. HOST ROS ENVIRONMENT =====
+
+===== 4. CONTAINER SHARED MEMORY / PROCESS INVENTORY =====
+--- /dev/shm ---
+total 1.2M
+drwxrwxrwt 2 root root  300 Nov 30 10:21 .
+drwxr-xr-x 5 root root  340 Nov 30 05:29 ..
+-rw-r--r-- 1 root root 537K Nov 30 10:13 fastrtps_01a6076f5fa2eef1
+-rw-r--r-- 1 root root    0 Nov 30 10:13 fastrtps_01a6076f5fa2eef1_el
+-rw-r--r-- 1 root root 537K Nov 30 10:21 fastrtps_14c50f8784b5a853
+-rw-r--r-- 1 root root    0 Nov 30 10:21 fastrtps_14c50f8784b5a853_el
+-rw-r--r-- 1 root root  52K Nov 30 10:13 fastrtps_port7002
+-rw-r--r-- 1 root root    0 Nov 30 10:13 fastrtps_port7002_el
+-rw-r--r-- 1 root root  52K Nov 30 10:13 fastrtps_port7415
+-rw-r--r-- 1 root root    0 Nov 30 10:13 fastrtps_port7415_el
+-rw-rw-rw- 1 root root 4.0K Nov 30 09:49 lttng-ust-wait-8
+-rw-r----- 1 root root 4.0K Nov 30 09:49 lttng-ust-wait-8-0
+-rw-r--r-- 1 root root   32 Nov 30 10:13 sem.fastrtps_port7002_mutex
+-rw-r--r-- 1 root root   32 Nov 30 10:21 sem.fastrtps_port7411_mutex
+-rw-r--r-- 1 root root   32 Nov 30 10:13 sem.fastrtps_port7415_mutex
+--- processes ---
+  11126       1 Sl   python3         /usr/bin/python3 -c from ros2cli.daemon.daemonize import main; main() --name ros2-daemon --ros-domain-id 0 --rmw-implementation rmw_fastrtps_cpp
+--- ROS/DDS environment ---
+
+===== 5. GDB CAPTURE OF FAST DDS EXCEPTION =====
+--- binary/config ---
+-rwxr-xr-x 1 root root 2695928 Nov 30 09:45 /work/install/point_lio/lib/point_lio/pointlio_mapping
+-rw-r--r-- 1 root root    1634 Nov 30 03:19 /work/install/point_lio/share/point_lio/config/mid360_ros2.yaml
+--- catch C++ exception ---
+
+This GDB supports auto-downloading debuginfo from the following URLs:
+  <https://debuginfod.ubuntu.com>
+Enable debuginfod for this session? (y or [n]) [answered N; input not from terminal]
+Debuginfod has been disabled.
+To make this setting permanent, add 'set debuginfod enabled off' to .gdbinit.
+Catchpoint 1 (throw)
+warning: Error disabling address space randomization: Operation not permitted
+[Thread debugging using libthread_db enabled]
+Using host libthread_db library "/lib/x86_64-linux-gnu/libthread_db.so.1".
+[New Thread 0x7e39e733b6c0 (LWP 11670)]
+[New Thread 0x7e39e6b3a6c0 (LWP 11671)]
+[New Thread 0x7e39e365e6c0 (LWP 11672)]
+[New Thread 0x7e39e2e5d6c0 (LWP 11673)]
+[New Thread 0x7e39e265c6c0 (LWP 11674)]
+[New Thread 0x7e39e1dd46c0 (LWP 11675)]
+[New Thread 0x7e39e15d36c0 (LWP 11676)]
+[New Thread 0x7e39e0dd26c0 (LWP 11677)]
+
+Thread 1 "pointlio_mappin" hit Catchpoint 1 (exception thrown), 0x00007e39ec28e35a in __cxa_throw () from /lib/x86_64-linux-gnu/libstdc++.so.6
+===== EXCEPTION WHAT =====
+No symbol table is loaded.  Use the "file" command.
+===== BACKTRACE =====
+#0  0x00007e39ec28e35a in __cxa_throw () from /lib/x86_64-linux-gnu/libstdc++.so.6
+#1  0x00007e39e3e803db in ?? () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#2  0x00007e39e43e881a in ?? () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#3  0x00007e39e4242c00 in ?? () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#4  0x00007e39e42536f6 in eprosima::fastdds::rtps::SharedMemTransport::CreateInputChannelResource(eprosima::fastrtps::rtps::Locator_t const&, unsigned int, eprosima::fastdds::rtps::TransportReceiverInterface*) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#5  0x00007e39e424cb76 in eprosima::fastdds::rtps::SharedMemTransport::OpenInputChannel(eprosima::fastrtps::rtps::Locator_t const&, eprosima::fastdds::rtps::TransportReceiverInterface*, unsigned int) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#6  0x00007e39e3f8bef7 in eprosima::fastrtps::rtps::ReceiverResource::ReceiverResource(eprosima::fastdds::rtps::TransportInterface&, eprosima::fastrtps::rtps::Locator_t const&, unsigned int) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#7  0x00007e39e3f8c105 in eprosima::fastrtps::rtps::NetworkFactory::BuildReceiverResources(eprosima::fastrtps::rtps::Locator_t&, std::vector<std::shared_ptr<eprosima::fastrtps::rtps::ReceiverResource>, std::allocator<std::shared_ptr<eprosima::fastrtps::rtps::ReceiverResource> > >&, unsigned int) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#8  0x00007e39e3fa600a in eprosima::fastrtps::rtps::RTPSParticipantImpl::createReceiverResources(eprosima::fastdds::rtps::LocatorList&, bool, bool, bool) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#9  0x00007e39e3f97b71 in eprosima::fastrtps::rtps::RTPSParticipantImpl::setup_user_traffic() () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#10 0x00007e39e3f9a51e in eprosima::fastrtps::rtps::RTPSParticipantImpl::RTPSParticipantImpl(unsigned int, eprosima::fastrtps::rtps::RTPSParticipantAttributes const&, eprosima::fastrtps::rtps::GuidPrefix_t const&, eprosima::fastrtps::rtps::GuidPrefix_t const&, eprosima::fastrtps::rtps::RTPSParticipant*, eprosima::fastrtps::rtps::RTPSParticipantListener*) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#11 0x00007e39e3f9b54d in eprosima::fastrtps::rtps::RTPSParticipantImpl::RTPSParticipantImpl(unsigned int, eprosima::fastrtps::rtps::RTPSParticipantAttributes const&, eprosima::fastrtps::rtps::GuidPrefix_t const&, eprosima::fastrtps::rtps::RTPSParticipant*, eprosima::fastrtps::rtps::RTPSParticipantListener*) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#12 0x00007e39e3fb2168 in eprosima::fastrtps::rtps::RTPSDomainImpl::createParticipant(unsigned int, bool, eprosima::fastrtps::rtps::RTPSParticipantAttributes const&, eprosima::fastrtps::rtps::RTPSParticipantListener*) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#13 0x00007e39e400cb06 in eprosima::fastdds::dds::DomainParticipantImpl::enable() () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#14 0x00007e39e421430f in eprosima::fastdds::statistics::dds::DomainParticipantImpl::enable() () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#15 0x00007e39e400f1f1 in eprosima::fastdds::dds::DomainParticipantFactory::create_participant(unsigned int, eprosima::fastdds::dds::DomainParticipantQos const&, eprosima::fastdds::dds::DomainParticipantListener*, eprosima::fastdds::dds::StatusMask const&) () from /opt/ros/jazzy/lib/libfastrtps.so.2.14
+#16 0x00007e39e464718b in ?? () from /opt/ros/jazzy/lib/librmw_fastrtps_shared_cpp.so
+#17 0x00007e39e464a0ea in rmw_fastrtps_shared_cpp::create_participant(char const*, unsigned long, rmw_security_options_s const*, rmw_discovery_options_s const*, char const*, rmw_dds_common::Context*) () from /opt/ros/jazzy/lib/librmw_fastrtps_shared_cpp.so
+#18 0x00007e39e46afd0b in ?? () from /opt/ros/jazzy/lib/librmw_fastrtps_cpp.so
+#19 0x00007e39e46b3dc8 in rmw_create_node () from /opt/ros/jazzy/lib/librmw_fastrtps_cpp.so
+#20 0x00007e39ece71c30 in rcl_node_init () from /opt/ros/jazzy/lib/librcl.so
+#21 0x00007e39ed09bfdf in rclcpp::node_interfaces::NodeBase::NodeBase(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::shared_ptr<rclcpp::Context>, rcl_node_options_s const&, bool, bool, std::shared_ptr<rclcpp::CallbackGroup>) () from /opt/ros/jazzy/lib/librclcpp.so
+#22 0x00007e39ed09cbd0 in rclcpp::Node::Node(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, rclcpp::NodeOptions const&) () from /opt/ros/jazzy/lib/librclcpp.so
+#23 0x00007e39ed0957ec in rclcpp::Node::Node(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&, rclcpp::NodeOptions const&) () from /opt/ros/jazzy/lib/librclcpp.so
+#24 0x0000609b6949acf4 in main ()
+GDB_EXIT=0
