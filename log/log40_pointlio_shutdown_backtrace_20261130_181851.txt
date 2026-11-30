@@ -1,0 +1,82 @@
+===== 1. DEBUGGER AVAILABILITY =====
+
+===== 2. SOURCE SHUTDOWN AND THREAD REFERENCES =====
+/work/src/point_lio/src/li_initialization.h:15:extern condition_variable sig_buffer;
+/work/src/point_lio/src/li_initialization.h:20:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:20:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:56:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:81:FILE * g_csv_fp = nullptr;
+/work/src/point_lio/src/laserMapping.cpp:82:std::thread g_csv_thread;
+/work/src/point_lio/src/laserMapping.cpp:83:std::atomic<bool> g_csv_stop{false};
+/work/src/point_lio/src/laserMapping.cpp:130:      if (g_csv_stop.load(std::memory_order_acquire)) break;
+/work/src/point_lio/src/laserMapping.cpp:153:    for (int i = 0; i < n; ++i) fputs(line_buf[i], g_csv_fp);
+/work/src/point_lio/src/laserMapping.cpp:155:  fflush(g_csv_fp);
+/work/src/point_lio/src/laserMapping.cpp:158:    fprintf(g_csv_fp, "# WARNING: %u row(s) dropped due to ring buffer overflow\n", total_drops);
+/work/src/point_lio/src/laserMapping.cpp:160:    fflush(g_csv_fp);
+/work/src/point_lio/src/laserMapping.cpp:193:void SigHandle(int sig)
+/work/src/point_lio/src/laserMapping.cpp:197:  sig_buffer.notify_all();
+/work/src/point_lio/src/laserMapping.cpp:437:    auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+/work/src/point_lio/src/laserMapping.cpp:497:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:505:      g_csv_fp = fopen(csv_dir.c_str(), "w");
+/work/src/point_lio/src/laserMapping.cpp:506:      if (g_csv_fp) {
+/work/src/point_lio/src/laserMapping.cpp:508:          g_csv_fp,
+/work/src/point_lio/src/laserMapping.cpp:511:        fflush(g_csv_fp);
+/work/src/point_lio/src/laserMapping.cpp:512:        g_csv_stop.store(false);
+/work/src/point_lio/src/laserMapping.cpp:513:        g_csv_thread = std::thread(csv_writer_thread);
+/work/src/point_lio/src/laserMapping.cpp:515:        if (!pin_csv_thread(g_csv_thread.native_handle()))
+/work/src/point_lio/src/laserMapping.cpp:547:    signal(SIGINT, SigHandle);
+/work/src/point_lio/src/laserMapping.cpp:609:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:763:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:767:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:772:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:789:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:800:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:804:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:817:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:839:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:968:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:979:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:982:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:997:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:1018:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:1092:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:1098:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:1117:          if (g_csv_fp) {
+/work/src/point_lio/src/laserMapping.cpp:1187:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/laserMapping.cpp:1188:    if (g_csv_fp) {
+/work/src/point_lio/src/laserMapping.cpp:1189:      g_csv_stop.store(true, std::memory_order_release);
+/work/src/point_lio/src/laserMapping.cpp:1190:      if (g_csv_thread.joinable()) g_csv_thread.join();
+/work/src/point_lio/src/laserMapping.cpp:1191:      fclose(g_csv_fp);
+/work/src/point_lio/src/laserMapping.cpp:1192:      g_csv_fp = nullptr;
+/work/src/point_lio/src/laserMapping.cpp:1195:    rclcpp::shutdown();
+/work/src/point_lio/src/li_initialization.cpp:4:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp:23:condition_variable sig_buffer;
+/work/src/point_lio/src/li_initialization.cpp:30:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp:66:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp:100:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp:115:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp:149:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp:183:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp:198:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp:260:#ifdef ENABLE_PROFILING
+/work/src/point_lio/src/li_initialization.cpp:362:#ifdef ENABLE_PROFILING
+/work/src/point_lio/CMakeLists.txt:103:option(ENABLE_PROFILING "Enable end-to-end latency profiling CSV" OFF)
+/work/src/point_lio/CMakeLists.txt:105:if(ENABLE_PROFILING)
+/work/src/point_lio/CMakeLists.txt:106:  add_compile_definitions(ENABLE_PROFILING)
+
+===== 3. BUILD DEFINITIONS =====
+/work/build/point_lio/CMakeCache.txt:259:ENABLE_PROFILING:BOOL=OFF
+/work/build/point_lio/CMakeCache.txt:682:PROFILING_CSV_CPU:STRING=-1
+/work/src/point_lio/CMakeLists.txt:103:option(ENABLE_PROFILING "Enable end-to-end latency profiling CSV" OFF)
+/work/src/point_lio/CMakeLists.txt:104:set(PROFILING_CSV_CPU "-1" CACHE STRING "CPU to pin the CSV writer thread to (-1 = auto-detect outside algo cpuset)")
+/work/src/point_lio/CMakeLists.txt:105:if(ENABLE_PROFILING)
+/work/src/point_lio/CMakeLists.txt:106:  add_compile_definitions(ENABLE_PROFILING)
+/work/src/point_lio/CMakeLists.txt:107:  add_compile_definitions(PROFILING_CSV_CPU=${PROFILING_CSV_CPU})
+
+===== 4. BINARY =====
+/work/install/point_lio/lib/point_lio/pointlio_mapping: ELF 64-bit LSB pie executable, x86-64, version 1 (GNU/Linux), dynamically linked, interpreter /lib64/ld-linux-x86-64.so.2, BuildID[sha1]=ab250a1faba12f67c8a78a44c1064a18eefaf730, for GNU/Linux 3.2.0, not stripped
+	librclcpp.so => /opt/ros/jazzy/lib/librclcpp.so (0x000075bc05576000)
+	libstdc++.so.6 => /lib/x86_64-linux-gnu/libstdc++.so.6 (0x000075bc04927000)
+	librclcpp_action.so => /opt/ros/jazzy/lib/librclcpp_action.so (0x000075bc04493000)
+GDB_NOT_INSTALLED
+DOCKER_EXEC_EXIT=0
