@@ -1,0 +1,280 @@
+
+===== 1. SDK SOURCE DIRECTORIES =====
+/work/src/livox_ros_driver2
+/usr/local/include/livox_lidar_def.h
+/usr/local/include/livox_lidar_cfg.h
+/usr/local/include/livox_lidar_api.h
+
+===== 2. DRIVER2 TIMESTAMP CLOCK IMPLEMENTATION =====
+109-  }
+110-
+111-  if (data->data_type == kLivoxLidarImuData) {
+112-    if (self->imu_callback_) {
+113-      RawImuPoint* imu = (RawImuPoint*) data->data;
+114-      ImuData imu_data;
+115-      imu_data.lidar_type = static_cast<uint8_t>(LidarProtoType::kLivoxLidarType);
+116-      imu_data.handle = handle;
+117:      imu_data.time_stamp = GetEthPacketTimestamp(data->time_type,
+118-                                                  data->timestamp, sizeof(data->timestamp));
+119-      imu_data.gyro_x = imu->gyro_x;
+120-      imu_data.gyro_y = imu->gyro_y;
+121-      imu_data.gyro_z = imu->gyro_z;
+122-      imu_data.acc_x = imu->acc_x;
+123-      imu_data.acc_y = imu->acc_y;
+124-      imu_data.acc_z = imu->acc_z;
+125-      self->imu_callback_(&imu_data, self->imu_client_data_);
+126-    }
+127-    return;
+128-  }
+129-  RawPacket packet = {};
+130-  packet.handle = handle;
+131-  packet.lidar_type = LidarProtoType::kLivoxLidarType;
+132-  packet.extrinsic_enable = false; 
+133-  if (dev_type == LivoxLidarDeviceType::kLivoxLidarTypeIndustrialHAP) {
+134-    packet.line_num = kLineNumberHAP;
+135-  } else if (dev_type == LivoxLidarDeviceType::kLivoxLidarTypeMid360||dev_type==LivoxLidarDeviceType::kLivoxLidarTypeMid360s) {
+136-    packet.line_num = kLineNumberMid360;
+137-  } else {
+138-    packet.line_num = kLineNumberDefault;
+139-  }
+140-  packet.data_type = data->data_type;
+141-  packet.point_num = data->dot_num;
+142-  packet.point_interval = data->time_interval * 100 / data->dot_num;  //ns
+143:  packet.time_stamp = GetEthPacketTimestamp(data->time_type,
+144-                                            data->timestamp, sizeof(data->timestamp));
+145-  uint32_t length = data->length - sizeof(LivoxLidarEthernetPacket) + 1;
+146-  packet.raw_data.insert(packet.raw_data.end(), data->data, data->data + length);
+147-  {
+148-    std::unique_lock<std::mutex> lock(self->packet_mutex_);
+149-    self->raw_packet_queue_.push_back(packet);
+150-  }
+151-    self->packet_condition_.notify_one();
+152-
+153-  return;
+154-}
+155-
+156-void PubHandler::PublishPointCloud() {
+157-  //publish point
+158-  if (points_callback_) {
+159-    points_callback_(&frame_, pub_client_data_);
+160-  }
+161-  return;
+--
+257-bool PubHandler::GetLidarId(LidarProtoType lidar_type, uint32_t handle, uint32_t& id) {
+258-  if (lidar_type == kLivoxLidarType) {
+259-    id = handle;
+260-    return true;
+261-  }
+262-  return false;
+263-}
+264-
+265:uint64_t PubHandler::GetEthPacketTimestamp(uint8_t timestamp_type, uint8_t* time_stamp, uint8_t size) {
+266-  LdsStamp time;
+267-  memcpy(time.stamp_bytes, time_stamp, size);
+268-
+269-  if (timestamp_type == kTimestampTypeGptpOrPtp ||
+270-      timestamp_type == kTimestampTypeGps) {
+271-    return time.stamp;
+272-  }
+273-
+274-  return std::chrono::high_resolution_clock::now().time_since_epoch().count();
+275-}
+276-
+277-/*******************************/
+278-/*  LidarPubHandler Definitions*/
+279-LidarPubHandler::LidarPubHandler() : is_set_extrinsic_params_(false) {}
+280-
+281-uint64_t LidarPubHandler::GetLidarBaseTime() {
+282-  if (points_clouds_.empty()) {
+283-    return 0;
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:196:    auto now_time = std::chrono::high_resolution_clock::now();
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:274:  return std::chrono::high_resolution_clock::now().time_since_epoch().count();
+/work/src/livox_ros_driver2/src/comm/pub_handler.h:78:  using TimePoint = std::chrono::high_resolution_clock::time_point;
+
+===== 3. COMPILER CLOCK TYPE AND PERIOD =====
+is_steady=0
+period_num=1
+period_den=1000000000
+same_as_system_clock=1
+same_as_steady_clock=0
+epoch_count=1796033267809424286
+nanoseconds=1796033267809424506
+
+===== 4. POINT-LIO TIME OFFSET DOCUMENTATION =====
+/work/src/point_lio/config/velodyne_urbanloco.yaml-21-      con_frame: false
+/work/src/point_lio/config/velodyne_urbanloco.yaml-22-      con_frame_num: 1
+/work/src/point_lio/config/velodyne_urbanloco.yaml-23-      cut_frame: false
+/work/src/point_lio/config/velodyne_urbanloco.yaml-24-      cut_frame_time_interval: 0.1
+/work/src/point_lio/config/velodyne_urbanloco.yaml:25:      time_diff_lidar_to_imu: 0.0
+/work/src/point_lio/config/velodyne_urbanloco.yaml-26-
+/work/src/point_lio/config/velodyne_urbanloco.yaml-27-    preprocess:
+/work/src/point_lio/config/velodyne_urbanloco.yaml-28-      lidar_type: 2
+/work/src/point_lio/config/velodyne_urbanloco.yaml-29-      scan_line: 32
+--
+/work/src/point_lio/config/avia.yaml-4-    con_frame: false # true: if you need to combine several LiDAR frames into one
+/work/src/point_lio/config/avia.yaml-5-    con_frame_num: 1 # the number of frames combined
+/work/src/point_lio/config/avia.yaml-6-    cut_frame: false # true: if you need to cut one LiDAR frame into several subframes
+/work/src/point_lio/config/avia.yaml-7-    cut_frame_time_interval: 0.1 # should be integral fraction of 1 / LiDAR frequency
+/work/src/point_lio/config/avia.yaml:8:    time_diff_lidar_to_imu: 0.0 # Time offset between LiDAR and IMU calibrated by other algorithms, e.g., LI-Init (find in Readme)
+/work/src/point_lio/config/avia.yaml-9-
+/work/src/point_lio/config/avia.yaml-10-preprocess:
+/work/src/point_lio/config/avia.yaml-11-    lidar_type: 1 # 4
+/work/src/point_lio/config/avia.yaml-12-    scan_line: 6 # 32
+--
+/work/src/point_lio/config/mid360_ros2.yaml-17-      con_frame: false
+/work/src/point_lio/config/mid360_ros2.yaml-18-      con_frame_num: 1
+/work/src/point_lio/config/mid360_ros2.yaml-19-      cut_frame: false
+/work/src/point_lio/config/mid360_ros2.yaml-20-      cut_frame_time_interval: 0.1
+/work/src/point_lio/config/mid360_ros2.yaml:21:      time_diff_lidar_to_imu: 0.0
+/work/src/point_lio/config/mid360_ros2.yaml-22-
+/work/src/point_lio/config/mid360_ros2.yaml-23-    preprocess:
+/work/src/point_lio/config/mid360_ros2.yaml-24-      lidar_type: 1
+/work/src/point_lio/config/mid360_ros2.yaml-25-      scan_line: 4
+--
+/work/src/point_lio/config/horizon.yaml-4-    con_frame: false # true: if you need to combine several LiDAR frames into one
+/work/src/point_lio/config/horizon.yaml-5-    con_frame_num: 1 # the number of frames combined
+/work/src/point_lio/config/horizon.yaml-6-    cut_frame: false # true: if you need to cut one LiDAR frame into several subframes
+/work/src/point_lio/config/horizon.yaml-7-    cut_frame_time_interval: 0.1 # should be integral fraction of 1 / LiDAR frequency
+/work/src/point_lio/config/horizon.yaml:8:    time_diff_lidar_to_imu: 0.0 # Time offset between LiDAR and IMU calibrated by other algorithms, e.g., LI-Init (find in Readme)
+/work/src/point_lio/config/horizon.yaml-9-
+/work/src/point_lio/config/horizon.yaml-10-preprocess:
+/work/src/point_lio/config/horizon.yaml-11-    lidar_type: 1 
+/work/src/point_lio/config/horizon.yaml-12-    scan_line: 6 
+--
+/work/src/point_lio/config/velody16.yaml-4-    con_frame: false # true: if you need to combine several LiDAR frames into one
+/work/src/point_lio/config/velody16.yaml-5-    con_frame_num: 1 # the number of frames combined
+/work/src/point_lio/config/velody16.yaml-6-    cut_frame: false # true: if you need to cut one LiDAR frame into several subframes
+/work/src/point_lio/config/velody16.yaml-7-    cut_frame_time_interval: 0.1 # should be integral fraction of 1 / LiDAR frequency   
+/work/src/point_lio/config/velody16.yaml:8:    time_diff_lidar_to_imu: 0.0 # Time offset between LiDAR and IMU calibrated by other algorithms, e.g., LI-Init (find in Readme)
+/work/src/point_lio/config/velody16.yaml-9-
+/work/src/point_lio/config/velody16.yaml-10-preprocess:
+/work/src/point_lio/config/velody16.yaml-11-    lidar_type: 2
+/work/src/point_lio/config/velody16.yaml-12-    scan_line: 32
+--
+/work/src/point_lio/config/avia_ros2.yaml-18-      con_frame: false
+/work/src/point_lio/config/avia_ros2.yaml-19-      con_frame_num: 1
+/work/src/point_lio/config/avia_ros2.yaml-20-      cut_frame: false
+/work/src/point_lio/config/avia_ros2.yaml-21-      cut_frame_time_interval: 0.1
+/work/src/point_lio/config/avia_ros2.yaml:22:      time_diff_lidar_to_imu: 0.0
+/work/src/point_lio/config/avia_ros2.yaml-23-
+/work/src/point_lio/config/avia_ros2.yaml-24-    preprocess:
+/work/src/point_lio/config/avia_ros2.yaml-25-      lidar_type: 1
+/work/src/point_lio/config/avia_ros2.yaml-26-      scan_line: 6
+--
+/work/src/point_lio/config/ouster64.yaml-4-    con_frame: false # true: if you need to combine several LiDAR frames into one
+/work/src/point_lio/config/ouster64.yaml-5-    con_frame_num: 1 # the number of frames combined
+/work/src/point_lio/config/ouster64.yaml-6-    cut_frame: false # true: if you need to cut one LiDAR frame into several subframes
+/work/src/point_lio/config/ouster64.yaml-7-    cut_frame_time_interval: 0.1 # should be integral fraction of 1 / LiDAR frequency 
+/work/src/point_lio/config/ouster64.yaml:8:    time_diff_lidar_to_imu: 0.0 # Time offset between LiDAR and IMU calibrated by other algorithms, e.g., LI-Init (find in Readme)
+/work/src/point_lio/config/ouster64.yaml-9-
+/work/src/point_lio/config/ouster64.yaml-10-preprocess:
+/work/src/point_lio/config/ouster64.yaml-11-    lidar_type: 3 # 2 #velodyne                # 1 Livox Avia LiDAR
+/work/src/point_lio/config/ouster64.yaml-12-    scan_line: 64 # 32 #velodyne 6 avia
+
+===== 5. POINT-LIO TIME OFFSET ACTUAL USAGE =====
+/work/src/point_lio/src/li_initialization.h:9:extern double time_lag_IMU_wtr_lidar, move_start_time, online_calib_starts_time;
+/work/src/point_lio/src/li_initialization.h:11:extern double timediff_imu_wrt_lidar;
+/work/src/point_lio/src/parameters.cpp:35:double time_diff_lidar_to_imu = 0.0;
+/work/src/point_lio/src/parameters.cpp:99:  node->declare_parameter<double>("common.time_diff_lidar_to_imu", 0.0);
+/work/src/point_lio/src/parameters.cpp:100:  node->get_parameter("common.time_diff_lidar_to_imu", time_diff_lidar_to_imu);
+/work/src/point_lio/src/parameters.h:62:extern double time_diff_lidar_to_imu;
+/work/src/point_lio/src/li_initialization.cpp:12:double time_lag_IMU_wtr_lidar = 0.0, move_start_time = 0.0, online_calib_starts_time = 0.0;
+/work/src/point_lio/src/li_initialization.cpp:15:double timediff_imu_wrt_lidar = 0.0;
+/work/src/point_lio/src/li_initialization.cpp:213:    double orig_time = rclcpp::Time(msg->header.stamp).seconds() - timediff_imu_wrt_lidar - time_lag_IMU_wtr_lidar;
+
+===== 6. LIVox SDK TIME SYNC API AND DEFINITIONS =====
+/work/src/point_lio/include/common_lib.h:19:/*** Profiling: wall-clock using CLOCK_REALTIME (same domain as PTP-synced header.stamp) ***/
+/work/src/livox_ros_driver2/src/comm/comm.h:96:  kTimestampTypeNoSync = 0, /**< No sync signal mode. */
+/work/src/livox_ros_driver2/src/comm/comm.h:97:  kTimestampTypeGptpOrPtp = 1,    /**< gPTP or PTP sync mode */
+/work/src/livox_ros_driver2/src/comm/comm.h:98:  kTimestampTypeGps = 2   /**< GPS sync mode. */
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:105:  if (data->time_type != kTimestampTypeNoSync) {
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:265:uint64_t PubHandler::GetEthPacketTimestamp(uint8_t timestamp_type, uint8_t* time_stamp, uint8_t size) {
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:269:  if (timestamp_type == kTimestampTypeGptpOrPtp ||
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:270:      timestamp_type == kTimestampTypeGps) {
+/work/src/livox_ros_driver2/src/comm/pub_handler.h:108:  static uint64_t GetEthPacketTimestamp(uint8_t timestamp_type, uint8_t* time_stamp, uint8_t size);
+
+===== 7. DRIVER2 DEVICE CONFIGURATION FILES =====
+/work/src/livox_ros_driver2/config/MID360s_config.json
+/work/src/livox_ros_driver2/config/MID360_config.json
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json
+/work/src/livox_ros_driver2/config/HAP_config.json
+/work/src/livox_ros_driver2/config/MID360s_config.json:6:    "lidar_net_info" : {
+/work/src/livox_ros_driver2/config/MID360s_config.json:7:      "cmd_data_port"  : 56100,
+/work/src/livox_ros_driver2/config/MID360s_config.json:8:      "push_msg_port"  : 56200,
+/work/src/livox_ros_driver2/config/MID360s_config.json:9:      "point_data_port": 56300,
+/work/src/livox_ros_driver2/config/MID360s_config.json:10:      "imu_data_port"  : 56400,
+/work/src/livox_ros_driver2/config/MID360s_config.json:13:    "host_net_info" : [
+/work/src/livox_ros_driver2/config/MID360s_config.json:15:        "host_ip"        : "192.168.1.5",
+/work/src/livox_ros_driver2/config/MID360s_config.json:16:        "cmd_data_port"  : 56101,
+/work/src/livox_ros_driver2/config/MID360s_config.json:17:        "push_msg_port"  : 56201,
+/work/src/livox_ros_driver2/config/MID360s_config.json:18:        "point_data_port": 56301,
+/work/src/livox_ros_driver2/config/MID360s_config.json:19:        "imu_data_port"  : 56401,
+/work/src/livox_ros_driver2/config/MID360s_config.json:26:      "ip" : "192.168.1.12",
+/work/src/livox_ros_driver2/config/MID360_config.json:6:    "lidar_net_info" : {
+/work/src/livox_ros_driver2/config/MID360_config.json:7:      "cmd_data_port": 56100,
+/work/src/livox_ros_driver2/config/MID360_config.json:8:      "push_msg_port": 56200,
+/work/src/livox_ros_driver2/config/MID360_config.json:9:      "point_data_port": 56300,
+/work/src/livox_ros_driver2/config/MID360_config.json:10:      "imu_data_port": 56400,
+/work/src/livox_ros_driver2/config/MID360_config.json:13:    "host_net_info" : {
+/work/src/livox_ros_driver2/config/MID360_config.json:14:      "cmd_data_ip" : "192.168.1.5",
+/work/src/livox_ros_driver2/config/MID360_config.json:15:      "cmd_data_port": 56101,
+/work/src/livox_ros_driver2/config/MID360_config.json:16:      "push_msg_ip": "192.168.1.5",
+/work/src/livox_ros_driver2/config/MID360_config.json:17:      "push_msg_port": 56201,
+/work/src/livox_ros_driver2/config/MID360_config.json:18:      "point_data_ip": "192.168.1.5",
+/work/src/livox_ros_driver2/config/MID360_config.json:19:      "point_data_port": 56301,
+/work/src/livox_ros_driver2/config/MID360_config.json:20:      "imu_data_ip" : "192.168.1.5",
+/work/src/livox_ros_driver2/config/MID360_config.json:21:      "imu_data_port": 56401,
+/work/src/livox_ros_driver2/config/MID360_config.json:28:      "ip" : "192.168.1.12",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:6:    "lidar_net_info" : {
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:7:      "cmd_data_port": 56000,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:8:      "push_msg_port": 0,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:9:      "point_data_port": 57000,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:10:      "imu_data_port": 58000,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:13:    "host_net_info" : {
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:14:      "cmd_data_ip" : "192.168.1.5",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:15:      "cmd_data_port": 56000,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:17:      "push_msg_port": 0,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:18:      "point_data_ip": "192.168.1.5",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:19:      "point_data_port": 57000,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:20:      "imu_data_ip" : "192.168.1.5",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:21:      "imu_data_port": 58000,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:27:    "lidar_net_info" : {
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:28:      "cmd_data_port": 56100,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:29:      "push_msg_port": 56200,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:30:      "point_data_port": 56300,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:31:      "imu_data_port": 56400,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:34:    "host_net_info" : {
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:35:      "cmd_data_ip" : "192.168.1.5",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:36:      "cmd_data_port": 56101,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:37:      "push_msg_ip": "192.168.1.5",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:38:      "push_msg_port": 56201,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:39:      "point_data_ip": "192.168.1.5",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:40:      "point_data_port": 56301,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:41:      "imu_data_ip" : "192.168.1.5",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:42:      "imu_data_port": 56401,
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:49:      "ip" : "192.168.1.100",
+/work/src/livox_ros_driver2/config/mixed_HAP_MID360_config.json:62:      "ip" : "192.168.1.12",
+/work/src/livox_ros_driver2/config/HAP_config.json:6:    "lidar_net_info" : {
+/work/src/livox_ros_driver2/config/HAP_config.json:7:      "cmd_data_port": 56000,
+/work/src/livox_ros_driver2/config/HAP_config.json:8:      "push_msg_port": 0,
+/work/src/livox_ros_driver2/config/HAP_config.json:9:      "point_data_port": 57000,
+/work/src/livox_ros_driver2/config/HAP_config.json:10:      "imu_data_port": 58000,
+/work/src/livox_ros_driver2/config/HAP_config.json:13:    "host_net_info" : {
+/work/src/livox_ros_driver2/config/HAP_config.json:14:      "cmd_data_ip" : "192.168.1.5",
+/work/src/livox_ros_driver2/config/HAP_config.json:15:      "cmd_data_port": 56000,
+/work/src/livox_ros_driver2/config/HAP_config.json:17:      "push_msg_port": 0,
+/work/src/livox_ros_driver2/config/HAP_config.json:18:      "point_data_ip": "192.168.1.5",
+/work/src/livox_ros_driver2/config/HAP_config.json:19:      "point_data_port": 57000,
+/work/src/livox_ros_driver2/config/HAP_config.json:20:      "imu_data_ip" : "192.168.1.5",
+/work/src/livox_ros_driver2/config/HAP_config.json:21:      "imu_data_port": 58000,
+/work/src/livox_ros_driver2/config/HAP_config.json:28:      "ip" : "192.168.1.100",
+
+===== 8. DRIVER2 DEVICE TIMESTAMP SYNC STATUS =====
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:34:std::atomic<bool> PubHandler::is_timestamp_sync_;
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:106:    is_timestamp_sync_.store(true);
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:108:    is_timestamp_sync_.store(false);
+/work/src/livox_ros_driver2/src/comm/pub_handler.cpp:166:  if (PubHandler::is_timestamp_sync_.load()) { // Enable time synchronization
+/work/src/livox_ros_driver2/src/comm/pub_handler.h:129:  static std::atomic<bool> is_timestamp_sync_;
+
+CLOCK_FOLLOWUP_AUDIT=COMPLETE
+DOCKER_EXEC_EXIT=0
