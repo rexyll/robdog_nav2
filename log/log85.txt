@@ -1,0 +1,2903 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ WS="$HOME/workspace/robodog_pointlio_workspace"
+SRC="$WS/pointlio_bias_audit_20261202/src/point_lio"
+
+echo "===== 1. LIDAR MEASUREMENT MODEL ====="
+sed -n '218,323p' "$SRC/src/Estimator.cpp"
+
+echo
+echo "===== 2. OUTPUT STATE DEFINITION ====="
+rg -n -C 8 \
+  "state_output|vect_state|SO3_state|S2_state|bg|ba" \
+  "$SRC/include" "$SRC/src" \
+  --glob '*.{h,hpp,cpp,cc,cxx}'
+
+echo
+echo "===== 3. UPDATE ITERATION AND NOISE SETTINGS ====="
+rg -n -C 3 \
+  "maximum_iter|gyr_cov_output|b_gyr_cov|imu_meas_omg_cov|laser_point_cov|M_Noise|satu_check|effct_feat_num" \
+  "$SRC"
+===== 1. LIDAR MEASUREMENT MODEL =====
+void h_model_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data)
+{
+	bool match_in_map = false;
+	VF(4) pabcd;
+	pabcd.setZero();
+	normvec->resize(time_seq[k]);
+	int effect_num_k = 0;
+	for (int j = 0; j < time_seq[k]; j++)
+	{
+		PointType &point_body_j  = feats_down_body->points[idx+j+1];
+		PointType &point_world_j = feats_down_world->points[idx+j+1];
+		pointBodyToWorld(&point_body_j, &point_world_j); 
+		V3D p_body = pbody_list[idx+j+1];
+		double p_norm = p_body.norm();
+		V3D p_world;
+		p_world << point_world_j.x, point_world_j.y, point_world_j.z;
+		{
+			auto &points_near = Nearest_Points[idx+j+1];
+			
+            ivox_->GetClosestPoint(point_world_j, points_near, NUM_MATCH_POINTS); // 
+			
+			if ((points_near.size() < NUM_MATCH_POINTS)) // || pointSearchSqDis[NUM_MATCH_POINTS - 1] > 5)
+			{
+				point_selected_surf[idx+j+1] = false;
+			}
+			else
+			{
+				point_selected_surf[idx+j+1] = false;
+				if (esti_plane(pabcd, points_near, plane_thr)) //(planeValid)
+				{
+					float pd2 = fabs(pabcd(0) * point_world_j.x + pabcd(1) * point_world_j.y + pabcd(2) * point_world_j.z + pabcd(3));
+					// V3D norm_vec;
+					// M3D Rpf, pf;
+					// pf = crossmat_list[idx+j+1];
+					// // pf << SKEW_SYM_MATRX(p_body);
+					// Rpf = s.rot * pf;
+					// norm_vec << pabcd(0), pabcd(1), pabcd(2);
+					// double noise_state = norm_vec.transpose() * (cov_p+Rpf*cov_R*Rpf.transpose())  * norm_vec + sqrt(p_norm) * 0.001;
+					// // if (p_norm > match_s * pd2 * pd2)
+					// double epsilon = pd2 / sqrt(noise_state);
+					// double weight = 1.0; // epsilon / sqrt(epsilon * epsilon+1);
+					// if (epsilon > 1.0) 
+					// {
+					// 	weight = sqrt(2 * epsilon - 1) / epsilon;
+					// 	pabcd(0) = weight * pabcd(0);
+					// 	pabcd(1) = weight * pabcd(1);
+					// 	pabcd(2) = weight * pabcd(2);
+					// 	pabcd(3) = weight * pabcd(3);
+					// }
+					if (p_norm > match_s * pd2 * pd2)
+					{
+						// point_selected_surf[i] = true;
+						point_selected_surf[idx+j+1] = true;
+						normvec->points[j].x = pabcd(0);
+						normvec->points[j].y = pabcd(1);
+						normvec->points[j].z = pabcd(2);
+						normvec->points[j].intensity = pabcd(3);
+						effect_num_k ++;
+					}
+				}  
+			}
+		}
+	}
+	if (effect_num_k == 0) 
+	{
+		ekfom_data.valid = false;
+		return;
+	}
+	ekfom_data.M_Noise = laser_point_cov;
+	ekfom_data.h_x.resize(effect_num_k, 12);
+	ekfom_data.h_x = Eigen::MatrixXd::Zero(effect_num_k, 12);
+	ekfom_data.z.resize(effect_num_k);
+	int m = 0;
+	for (int j = 0; j < time_seq[k]; j++)
+	{
+		// ekfom_data.converge = false;
+		if(point_selected_surf[idx+j+1])
+		{
+			V3D norm_vec(normvec->points[j].x, normvec->points[j].y, normvec->points[j].z);
+			if (extrinsic_est_en)
+			{
+				V3D p_body = pbody_list[idx+j+1];
+				M3D p_crossmat, p_imu_crossmat;
+				p_crossmat << SKEW_SYM_MATRX(p_body);
+				V3D point_imu = s.offset_R_L_I * p_body + s.offset_T_L_I;
+				p_imu_crossmat << SKEW_SYM_MATRX(point_imu);
+				V3D C(s.rot.transpose() * norm_vec);
+				V3D A(p_imu_crossmat * C);
+				V3D B(p_crossmat * s.offset_R_L_I.transpose() * C);
+				ekfom_data.h_x.block<1, 12>(m, 0) << norm_vec(0), norm_vec(1), norm_vec(2), VEC_FROM_ARRAY(A), VEC_FROM_ARRAY(B), VEC_FROM_ARRAY(C);
+			}
+			else
+			{   
+				M3D point_crossmat = crossmat_list[idx+j+1];
+				V3D C(s.rot.transpose() * norm_vec); // conjugate().normalized()
+				V3D A(point_crossmat * C);
+				ekfom_data.h_x.block<1, 12>(m, 0) << norm_vec(0), norm_vec(1), norm_vec(2), VEC_FROM_ARRAY(A), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0;
+			}
+			ekfom_data.z(m) = -norm_vec(0) * feats_down_world->points[idx+j+1].x -norm_vec(1) * feats_down_world->points[idx+j+1].y -norm_vec(2) * feats_down_world->points[idx+j+1].z-normvec->points[j].intensity;
+			
+			m++;
+		}
+	}
+	effct_feat_num += effect_num_k;
+}
+
+
+===== 2. OUTPUT STATE DEFINITION =====
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/preprocess.cpp
+116-        double dist =
+117-          pl_full[i].x * pl_full[i].x + pl_full[i].y * pl_full[i].y + pl_full[i].z * pl_full[i].z;
+118-        if (dist < blind * blind || dist > det_range * det_range) continue;
+119-
+120-        if (
+121-          (abs(pl_full[i].x - pl_full[i - 1].x) > 1e-7) ||
+122-          (abs(pl_full[i].y - pl_full[i - 1].y) > 1e-7) ||
+123-          (abs(pl_full[i].z - pl_full[i - 1].z) > 1e-7)) {
+124:          pl_surf.push_back(pl_full[i]);
+125-        }
+126-      }
+127-    }
+128-  }
+129-  sort(pl_surf.points.begin(), pl_surf.points.end(), time_list_cut_frame);
+130-  //end time of last frame，单位ms
+131-  double last_frame_end_time = rclcpp::Time(msg->header.stamp).seconds() * 1000;
+132-  uint valid_num = 0;
+--
+136-  int required_cut_num = required_frame_num;
+137-  if (scan_count < 5) required_cut_num = 1;
+138-
+139-  PointCloudXYZI pcl_cut;
+140-  for (uint i = 1; i < valid_pcl_size; i++) {
+141-    valid_num++;
+142-    //Compute new opffset time of each point：ms
+143-    pl_surf[i].curvature += rclcpp::Time(msg->header.stamp).seconds() * 1000 - last_frame_end_time;
+144:    pcl_cut.push_back(pl_surf[i]);
+145-    if (valid_num == (int((cut_num + 1) * valid_pcl_size / required_cut_num) - 1)) {
+146-      cut_num++;
+147:      time_lidar.push_back(last_frame_end_time);
+148-      PointCloudXYZI::Ptr pcl_temp(new PointCloudXYZI());  //Initialize shared_ptr
+149-      *pcl_temp = pcl_cut;
+150:      pcl_out.push_back(pcl_temp);
+151-      //Update frame head
+152-      last_frame_end_time += pl_surf[i].curvature;
+153-      pcl_cut.clear();
+154-      pcl_cut.reserve(valid_pcl_size * 2 / required_frame_num);
+155-    }
+156-  }
+157-}
+158-#define MAX_LINE_NUM 128
+--
+228-        }
+229-        if (added_pt.curvature < time_last[layer]) added_pt.curvature += 360.0 / omega_l;
+230-
+231-        yaw_last[layer] = yaw_angle;
+232-        time_last[layer] = added_pt.curvature;
+233-      }
+234-
+235-      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+236:        pl_surf.points.push_back(added_pt);
+237-      }
+238-    }
+239-  } else if (lidar_type == OUST64) {
+240-    pcl::PointCloud<ouster_ros::Point> pl_orig;
+241-    pcl::fromROSMsg(*msg, pl_orig);
+242-    int plsize = pl_orig.points.size();
+243-    pl_surf.reserve(plsize);
+244-    for (int i = 0; i < plsize; i++) {
+--
+254-
+255-      double dist = added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z;
+256-      if (
+257-        dist < blind * blind || dist > det_range * det_range || isnan(added_pt.x) ||
+258-        isnan(added_pt.y) || isnan(added_pt.z))
+259-        continue;
+260-
+261-      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+262:        pl_surf.points.push_back(added_pt);
+263-      }
+264-    }
+265-  } else if (lidar_type == HESAIxt32) {
+266-    pcl::PointCloud<hesai_ros::Point> pl_orig;
+267-    pcl::fromROSMsg(*msg, pl_orig);
+268-    int plsize = pl_orig.points.size();
+269-    pl_surf.reserve(plsize);
+270-    for (int i = 0; i < plsize; i++) {
+--
+281-
+282-      double dist = added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z;
+283-      if (
+284-        dist < blind * blind || dist > det_range * det_range || isnan(added_pt.x) ||
+285-        isnan(added_pt.y) || isnan(added_pt.z))
+286-        continue;
+287-
+288-      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+289:        pl_surf.points.push_back(added_pt);
+290-      }
+291-    }
+292-  } else {
+293-    cout << "Wrong LiDAR Type!!!" << endl;
+294-    return;
+295-  }
+296-
+297-  sort(pl_surf.points.begin(), pl_surf.points.end(), time_list_cut_frame);
+--
+305-  int required_cut_num = required_frame_num;
+306-
+307-  if (scan_count < 20) required_cut_num = 1;
+308-
+309-  PointCloudXYZI pcl_cut;
+310-  for (uint i = 1; i < valid_pcl_size; i++) {
+311-    valid_num++;
+312-    pl_surf[i].curvature += rclcpp::Time(msg->header.stamp).seconds() * 1000 - last_frame_end_time;
+313:    pcl_cut.push_back(pl_surf[i]);
+314-
+315-    if (valid_num == (int((cut_num + 1) * valid_pcl_size / required_cut_num) - 1)) {
+316-      cut_num++;
+317:      time_lidar.push_back(last_frame_end_time);
+318-      PointCloudXYZI::Ptr pcl_temp(new PointCloudXYZI());
+319-      *pcl_temp = pcl_cut;
+320:      pcl_out.push_back(pcl_temp);
+321-      last_frame_end_time += pl_surf[i].curvature;
+322-      pcl_cut.clear();
+323-      pcl_cut.reserve(valid_pcl_size * 2 / required_frame_num);
+324-    }
+325-  }
+326-}
+327-
+328-void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg)
+--
+357-          msg->points[i].offset_time /
+358-          float(1000000);  // use curvature as time of each laser points, curvature unit: ms
+359-        double dist =
+360-          pl_full[i].x * pl_full[i].x + pl_full[i].y * pl_full[i].y + pl_full[i].z * pl_full[i].z;
+361-        if (dist < blind * blind || dist > det_range * det_range) continue;
+362-        if (((abs(pl_full[i].x - pl_full[i - 1].x) > 1e-7) ||
+363-             (abs(pl_full[i].y - pl_full[i - 1].y) > 1e-7) ||
+364-             (abs(pl_full[i].z - pl_full[i - 1].z) > 1e-7))) {
+365:          pl_surf.push_back(pl_full[i]);
+366-        }
+367-      }
+368-    }
+369-  }
+370-}
+371-
+372-void Preprocess::oust64_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+373-{
+--
+401-    added_pt.y = pl_orig.points[i].y;
+402-    added_pt.z = pl_orig.points[i].z;
+403-    added_pt.intensity = pl_orig.points[i].intensity;
+404-    added_pt.normal_x = 0;
+405-    added_pt.normal_y = 0;
+406-    added_pt.normal_z = 0;
+407-    added_pt.curvature = pl_orig.points[i].t * time_unit_scale;  // curvature unit: ms
+408-
+409:    pl_surf.points.push_back(added_pt);
+410-  }
+411-}
+412-
+413-void Preprocess::velodyne_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+414-{
+415-  pl_surf.clear();
+416-  pl_corn.clear();
+417-  pl_full.clear();
+--
+493-      // yaw_last[layer] = yaw_angle;
+494-      // time_last[layer]=added_pt.curvature;
+495-    }
+496-
+497-    // if (i % point_filter_num == 0 && !std::isnan(added_pt.x) && !std::isnan(added_pt.y) && !std::isnan(added_pt.z))
+498-    double dist = added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z;
+499-    {
+500-      if (dist > (blind * blind) && dist < (det_range * det_range)) {
+501:        pl_surf.points.push_back(added_pt);
+502-      }
+503-    }
+504-  }
+505-}
+506-
+507-void Preprocess::hesai_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg)
+508-{
+509-  pl_surf.clear();
+--
+584-    if (
+585-      i % point_filter_num == 0 && !std::isnan(added_pt.x) && !std::isnan(added_pt.y) &&
+586-      !std::isnan(added_pt.z)) {
+587-      if (
+588-        added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z >
+589-          (blind * blind) &&
+590-        added_pt.x * added_pt.x + added_pt.y * added_pt.y + added_pt.z * added_pt.z <
+591-          (det_range * det_range)) {
+592:        pl_surf.points.push_back(added_pt);
+593-      }
+594-    }
+595-  }
+596-}
+597-
+598-void Preprocess::give_feature(pcl::PointCloud<PointType> & pl, vector<orgtype> & types)
+599-{
+600-  int plsize = pl.size();
+--
+773-
+774-      if (j == uint(last_surface + point_filter_num - 1)) {
+775-        PointType ap;
+776-        ap.x = pl[j].x;
+777-        ap.y = pl[j].y;
+778-        ap.z = pl[j].z;
+779-        ap.intensity = pl[j].intensity;
+780-        ap.curvature = pl[j].curvature;
+781:        pl_surf.push_back(ap);
+782-
+783-        last_surface = -1;
+784-      }
+785-    } else {
+786-      if (types[j].ftype == Edge_Jump || types[j].ftype == Edge_Plane) {
+787:        pl_corn.push_back(pl[j]);
+788-      }
+789-      if (last_surface != -1) {
+790-        PointType ap;
+791-        for (uint k = last_surface; k < j; k++) {
+792-          ap.x += pl[k].x;
+793-          ap.y += pl[k].y;
+794-          ap.z += pl[k].z;
+795-          ap.intensity += pl[k].intensity;
+796-          ap.curvature += pl[k].curvature;
+797-        }
+798-        ap.x /= (j - last_surface);
+799-        ap.y /= (j - last_surface);
+800-        ap.z /= (j - last_surface);
+801-        ap.intensity /= (j - last_surface);
+802-        ap.curvature /= (j - last_surface);
+803:        pl_surf.push_back(ap);
+804-      }
+805-      last_surface = -1;
+806-    }
+807-  }
+808-}
+809-
+810-int Preprocess::plane_judge(
+811-  const PointCloudXYZI & pl, vector<orgtype> & types, uint i_cur, uint & i_nex,
+--
+819-  vector<double> disarr;
+820-  disarr.reserve(20);
+821-
+822-  for (i_nex = i_cur; i_nex < i_cur + group_size; i_nex++) {
+823-    if (types[i_nex].range < blind) {
+824-      curr_direct.setZero();
+825-      return 2;
+826-    }
+827:    disarr.push_back(types[i_nex].dista);
+828-  }
+829-
+830-  for (;;) {
+831-    if ((i_cur >= pl.size()) || (i_nex >= pl.size())) break;
+832-
+833-    if (types[i_nex].range < blind) {
+834-      curr_direct.setZero();
+835-      return 2;
+836-    }
+837-    vx = pl[i_nex].x - pl[i_cur].x;
+838-    vy = pl[i_nex].y - pl[i_cur].y;
+839-    vz = pl[i_nex].z - pl[i_cur].z;
+840-    two_dis = vx * vx + vy * vy + vz * vz;
+841-    if (two_dis >= group_dis) {
+842-      break;
+843-    }
+844:    disarr.push_back(types[i_nex].dista);
+845-    i_nex++;
+846-  }
+847-
+848-  double leng_wid = 0;
+849-  double v1[3], v2[3];
+850-  for (uint j = i_cur + 1; j < i_nex; j++) {
+851-    if ((j >= pl.size()) || (i_cur >= pl.size())) break;
+852-    v1[0] = pl[j].x - pl[i_cur].x;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp
+107-	void init_dyn_share_modified_2h(processModel f_in, processMatrix1 f_x_in, measurementModel_dyn_share_modified_cov h_dyn_share_in1)
+108-	{
+109-		f = f_in;
+110-		f_x = f_x_in;
+111-		// f_w = f_w_in;
+112-		h_dyn_share_modified_1 = h_dyn_share_in1;
+113-		// h_dyn_share_modified_3 = h_dyn_share_in3;
+114-		maximum_iter = 1;
+115:		x_.build_S2_state();
+116:		x_.build_SO3_state();
+117:		x_.build_vect_state();
+118-		x_.build_SEN_state();
+119-	}
+120-	
+121-	void init_dyn_share_modified_3h(processModel f_in, processMatrix1 f_x_in, measurementModel_dyn_share_modified_cov h_dyn_share_in1, measurementModel_dyn_share_modified h_dyn_share_in2)
+122-	{
+123-		f = f_in;
+124-		f_x = f_x_in;
+125-		// f_w = f_w_in;
+126-		h_dyn_share_modified_1 = h_dyn_share_in1;
+127-		h_dyn_share_modified_2 = h_dyn_share_in2;
+128-		// h_dyn_share_modified_3 = h_dyn_share_in3;
+129-		maximum_iter = 1;
+130:		x_.build_S2_state();
+131:		x_.build_SO3_state();
+132:		x_.build_vect_state();
+133-		x_.build_SEN_state();
+134-	}
+135-
+136-	// iterated error state EKF propogation
+137-	void predict(double &dt, processnoisecovariance &Q, const input &i_in, bool predict_state, bool prop_cov){
+138-		if (predict_state)
+139-		{
+140-			flatted_state f_ = f(x_, i_in);
+--
+144-		if (prop_cov)
+145-		{
+146-			flatted_state f_ = f(x_, i_in);
+147-			// state x_before = x_;
+148-
+149-			cov_ f_x_ = f_x(x_, i_in);
+150-			cov f_x_final;
+151-			F_x1 = cov::Identity();
+152:			for (std::vector<std::pair<std::pair<int, int>, int> >::iterator it = x_.vect_state.begin(); it != x_.vect_state.end(); it++) {
+153-				int idx = (*it).first.first;
+154-				int dim = (*it).first.second;
+155-				int dof = (*it).second;
+156-				for(int i = 0; i < n; i++){
+157-					for(int j=0; j<dof; j++)
+158-					{f_x_final(idx+j, i) = f_x_(dim+j, i);}	
+159-				}
+160-			}
+161-
+162-			Matrix<scalar_type, 3, 3> res_temp_SO3;
+163-			MTK::vect<3, scalar_type> seg_SO3;
+164:			for (std::vector<std::pair<int, int> >::iterator it = x_.SO3_state.begin(); it != x_.SO3_state.end(); it++) {
+165-				int idx = (*it).first;
+166-				int dim = (*it).second;
+167-				for(int i = 0; i < 3; i++){
+168-					seg_SO3(i) = -1 * f_(dim + i) * dt;
+169-				}
+170-				// MTK::SO3<scalar_type> res;
+171-				// res.w() = MTK::exp<scalar_type, 3>(res.vec(), seg_SO3, scalar_type(1/2));
+172-				F_x1.template block<3, 3>(idx, idx) = MTK::SO3<scalar_type>::exp(seg_SO3); // res.normalized().toRotationMatrix();	 	
+--
+280-		}
+281-		return;
+282-	}
+283-	
+284-	void change_x(state &input_state)
+285-	{
+286-		x_ = input_state;
+287-
+288:		if((!x_.vect_state.size())&&(!x_.SO3_state.size())&&(!x_.S2_state.size())&&(!x_.SEN_state.size()))
+289-		{
+290:			x_.build_S2_state();
+291:			x_.build_SO3_state();
+292:			x_.build_vect_state();
+293-			x_.build_SEN_state();
+294-		}
+295-	}
+296-
+297-	void change_P(cov &input_cov)
+298-	{
+299-		P_ = input_cov;
+300-	}
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp
+104-#define MTK_HAT(              type, id) if(id.IDX == idx){id.hat(vec, res);}
+105-#define MTK_JACOB_RIGHT_INV(     type, id) if(id.IDX == idx){id.Jacob_right_inv(vec, res);}
+106-#define MTK_JACOB_RIGHT(         type, id) if(id.IDX == idx){id.Jacob_right(vec, res);}
+107-#define MTK_S2_hat(          type, id) if(id.IDX == idx){id.S2_hat(res);}
+108-#define MTK_S2_Nx_yy(            type, id) if(id.IDX == idx){id.S2_Nx_yy(res);}
+109-#define MTK_S2_Mx(          type, id) if(id.IDX == idx){id.S2_Mx(res, dx);}
+110-#define MTK_OSTREAM(          type, id) << __var.id << " "
+111-#define MTK_ISTREAM(          type, id) >> __var.id
+112:#define MTK_S2_state(         type, id) if(id.TYP == 1){S2_state.push_back(std::make_pair(id.IDX, id.DIM));}
+113:#define MTK_SO3_state(        type, id) if(id.TYP == 2){(SO3_state).push_back(std::make_pair(id.IDX, id.DIM));}
+114:#define MTK_vect_state(        type, id) if(id.TYP == 0){(vect_state).push_back(std::make_pair(std::make_pair(id.IDX, id.DIM), type::DOF));}
+115:#define MTK_SEN_state(        type, id) if(id.TYP == 4){(SEN_state).push_back(std::make_pair(std::make_pair(id.IDX, id.DIM), type::DOF));}
+116-
+117-#define MTK_SUBVARLIST(seq, S2state, SO3state, SENstate) \
+118-BOOST_PP_FOR_1( \
+119-		( \
+120-				BOOST_PP_SEQ_SIZE(seq), \
+121-				BOOST_PP_SEQ_HEAD(seq), \
+122-				BOOST_PP_SEQ_TAIL(seq) (~), \
+123-				0,\
+--
+181- * accessed by names given in @a entries.
+182- * 
+183- * @note Variable types are not allowed to have commas, thus types like
+184- *       @c vect<double, 3> need to be typedef'ed ahead.
+185- */
+186-#define MTK_BUILD_MANIFOLD(name, entries) \
+187-struct name { \
+188-	typedef name self; \
+189:	std::vector<std::pair<int, int> > S2_state;\
+190:	std::vector<std::pair<int, int> > SO3_state;\
+191:	std::vector<std::pair<std::pair<int, int>, int> > vect_state;\
+192-	std::vector<std::pair<std::pair<int, int>, int> > SEN_state;\
+193:	MTK_SUBVARLIST(entries, S2_state, SO3_state, SEN_state) \
+194-	name ( \
+195-		MTK_TRANSFORM_COMMA(MTK_CONSTRUCTOR_ARG, entries) \
+196-		) : \
+197-		MTK_TRANSFORM_COMMA(MTK_CONSTRUCTOR_COPY, entries) {}\
+198-	int getDOF() const { return DOF; } \
+199-	void boxplus(const MTK::vectview<const scalar, DOF> & __vec, scalar __scale = 1 ) { \
+200-		MTK_TRANSFORM(MTK_BOXPLUS, entries)\
+201-	} \
+--
+203-		MTK_TRANSFORM(MTK_OPLUS, entries)\
+204-	} \
+205-	void boxminus(MTK::vectview<scalar,DOF> __res, const name& __oth) const { \
+206-		MTK_TRANSFORM(MTK_BOXMINUS, entries)\
+207-	} \
+208-	friend std::ostream& operator<<(std::ostream& __os, const name& __var){ \
+209-		return __os MTK_TRANSFORM(MTK_OSTREAM, entries); \
+210-	} \
+211:	void build_S2_state(){\
+212:		MTK_TRANSFORM(MTK_S2_state, entries)\
+213-	}\
+214:	void build_vect_state(){\
+215:		MTK_TRANSFORM(MTK_vect_state, entries)\
+216-	}\
+217:	void build_SO3_state(){\
+218:		MTK_TRANSFORM(MTK_SO3_state, entries)\
+219-	}\
+220-	void build_SEN_state(){\
+221-		MTK_TRANSFORM(MTK_SEN_state, entries)\
+222-	}\
+223-	void Lie_hat(Eigen::VectorXd &vec, Eigen::MatrixXd &res, int idx) {\
+224-		MTK_TRANSFORM(MTK_HAT, entries)\
+225-	}\
+226-	void Lie_Jacob_Right_Inv(Eigen::VectorXd &vec, Eigen::MatrixXd &res, int idx) {\
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/li_initialization.cpp
+43-
+44-void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::SharedPtr msg) 
+45-{
+46-    scan_count ++;
+47-    double preprocess_start_time = realtime_sec();
+48-    double preprocess_start_mono = omp_get_wtime();
+49-    if (rclcpp::Time(msg->header.stamp).seconds() < last_timestamp_lidar)
+50-    {
+51:        fprintf(stderr, "lidar loop back, clear buffer\n");
+52-        return;
+53-    }
+54-
+55-    last_timestamp_lidar = rclcpp::Time(msg->header.stamp).seconds();
+56-
+57-    if ((lidar_type == VELO16 || lidar_type == OUST64 || lidar_type == HESAIxt32) && cut_frame_init) {
+58-        deque<PointCloudXYZI::Ptr> ptr;
+59-        deque<double> timestamp_lidar;
+60-        p_pre->process_cut_frame_pcl2(msg, ptr, timestamp_lidar, cut_frame_num, scan_count);
+61-        while (!ptr.empty() && !timestamp_lidar.empty()) {
+62:            lidar_buffer.push_back(ptr.front());
+63-            ptr.pop_front();
+64:            time_buffer.push_back(timestamp_lidar.front() / double(1000));
+65-            timestamp_lidar.pop_front();
+66-#ifdef ENABLE_PROFILING
+67:            recv_wall_buffer.push_back(preprocess_start_time);
+68:            recv_mono_buffer.push_back(preprocess_start_mono);
+69:            raw_pts_buffer.push_back((int)msg->width * (int)msg->height);
+70-#endif
+71-        }
+72-    }
+73-    else
+74-    {
+75-    int raw_pts = (int)msg->width * (int)msg->height;
+76-    PointCloudXYZI::Ptr  ptr(new PointCloudXYZI(20000,1));
+77-    p_pre->process(msg, ptr);
+--
+81-        {
+82-            time_con = last_timestamp_lidar;
+83-        }
+84-        if (frame_ct < 10)
+85-        {
+86-            for (int i = 0; i < (int)ptr->size(); i++)
+87-            {
+88-                ptr->points[i].curvature += (last_timestamp_lidar - time_con) * 1000;
+89:                ptr_con->push_back(ptr->points[i]);
+90-            }
+91-            frame_ct ++;
+92-        }
+93-        else
+94-        {
+95-            PointCloudXYZI::Ptr  ptr_con_i(new PointCloudXYZI(10000,1));
+96-            *ptr_con_i = *ptr_con;
+97:            lidar_buffer.push_back(ptr_con_i);
+98-            double time_con_i = time_con;
+99:            time_buffer.push_back(time_con_i);
+100-#ifdef ENABLE_PROFILING
+101:            recv_wall_buffer.push_back(preprocess_start_time);
+102:            recv_mono_buffer.push_back(preprocess_start_mono);
+103:            raw_pts_buffer.push_back(raw_pts);
+104-#endif
+105-            ptr_con->clear();
+106-            frame_ct = 0;
+107-        }
+108-    }
+109-    else
+110-    {
+111-        if (ptr->points.size() > 0)
+112-        {
+113:            lidar_buffer.emplace_back(ptr);
+114:            time_buffer.emplace_back(rclcpp::Time(msg->header.stamp).seconds());
+115-#ifdef ENABLE_PROFILING
+116:            recv_wall_buffer.emplace_back(preprocess_start_time);
+117:            recv_mono_buffer.emplace_back(preprocess_start_mono);
+118:            raw_pts_buffer.emplace_back(raw_pts);
+119-#endif
+120-        }
+121-    }
+122-    }
+123-    s_plot11[scan_count] = omp_get_wtime() - preprocess_start_mono;
+124-}
+125-
+126-void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg) 
+127-{
+128-    double preprocess_start_time = realtime_sec();
+129-    double preprocess_start_mono = omp_get_wtime();
+130-    scan_count ++;
+131-    if (rclcpp::Time(msg->header.stamp).seconds() < last_timestamp_lidar)
+132-    {
+133:        fprintf(stderr, "lidar loop back, clear buffer\n");
+134-        return;
+135-    }
+136-
+137-    last_timestamp_lidar = rclcpp::Time(msg->header.stamp).seconds();    
+138-
+139-    if (cut_frame_init) {
+140-        deque<PointCloudXYZI::Ptr> ptr;
+141-        deque<double> timestamp_lidar;
+142-        p_pre->process_cut_frame_livox(msg, ptr, timestamp_lidar, cut_frame_num, scan_count);
+143-
+144-        while (!ptr.empty() && !timestamp_lidar.empty()) {
+145:            lidar_buffer.push_back(ptr.front());
+146-            ptr.pop_front();
+147:            time_buffer.push_back(timestamp_lidar.front() / double(1000));
+148-            timestamp_lidar.pop_front();
+149-#ifdef ENABLE_PROFILING
+150:            recv_wall_buffer.push_back(preprocess_start_time);
+151:            recv_mono_buffer.push_back(preprocess_start_mono);
+152:            raw_pts_buffer.push_back((int)msg->point_num);
+153-#endif
+154-        }
+155-    }
+156-    else
+157-    {
+158-    int raw_pts = (int)msg->point_num;
+159-    PointCloudXYZI::Ptr  ptr(new PointCloudXYZI(10000,1));
+160-    p_pre->process(msg, ptr);
+--
+164-        {
+165-            time_con = last_timestamp_lidar;
+166-        }
+167-        if (frame_ct < 10)
+168-        {
+169-            for (int i = 0; i < (int)ptr->size(); i++)
+170-            {
+171-                ptr->points[i].curvature += (last_timestamp_lidar - time_con) * 1000;
+172:                ptr_con->push_back(ptr->points[i]);
+173-            }
+174-            frame_ct ++;
+175-        }
+176-        else
+177-        {
+178-            PointCloudXYZI::Ptr  ptr_con_i(new PointCloudXYZI(10000,1));
+179-            *ptr_con_i = *ptr_con;
+180-            double time_con_i = time_con;
+181:            lidar_buffer.push_back(ptr_con_i);
+182:            time_buffer.push_back(time_con_i);
+183-#ifdef ENABLE_PROFILING
+184:            recv_wall_buffer.push_back(preprocess_start_time);
+185:            recv_mono_buffer.push_back(preprocess_start_mono);
+186:            raw_pts_buffer.push_back(raw_pts);
+187-#endif
+188-            ptr_con->clear();
+189-            frame_ct = 0;
+190-        }
+191-    }
+192-    else
+193-    {
+194-        if (ptr->points.size() > 0)
+195-        {
+196:            lidar_buffer.emplace_back(ptr);
+197:            time_buffer.emplace_back(rclcpp::Time(msg->header.stamp).seconds());
+198-#ifdef ENABLE_PROFILING
+199:            recv_wall_buffer.emplace_back(preprocess_start_time);
+200:            recv_mono_buffer.emplace_back(preprocess_start_mono);
+201:            raw_pts_buffer.emplace_back(raw_pts);
+202-#endif
+203-        }
+204-    }
+205-    }
+206-    s_plot11[scan_count] = omp_get_wtime() - preprocess_start_mono;
+207-}
+208-
+209-void imu_cbk(const sensor_msgs::msg::Imu::SharedPtr msg_in) 
+--
+212-
+213-    double orig_time = rclcpp::Time(msg->header.stamp).seconds() - timediff_imu_wrt_lidar - time_lag_IMU_wtr_lidar;
+214-    msg->header.stamp = stamp_from_sec(orig_time);
+215-
+216-    double timestamp = rclcpp::Time(msg->header.stamp).seconds();
+217-
+218-    if (timestamp < last_timestamp_imu)
+219-    {
+220:        fprintf(stderr, "imu loop back, clear deque\n");
+221-        return;
+222-    }
+223:    imu_deque.emplace_back(msg);
+224-    last_timestamp_imu = timestamp;
+225-}
+226-
+227-bool sync_packages(MeasureGroup &meas)
+228-{
+229-    {
+230-    if (!imu_en)
+231-    {
+--
+238-                lose_lid = false;
+239-                if(meas.lidar->points.size() < 1) 
+240-                {
+241-                    cout << "lose lidar" << std::endl;
+242-                    lose_lid = true;
+243-                }
+244-                else
+245-                {
+246:                    double end_time = meas.lidar->points.back().curvature;
+247-                    for (auto pt: meas.lidar->points)
+248-                    {
+249-                        if (pt.curvature > end_time)
+250-                        {
+251-                            end_time = pt.curvature;
+252-                        }
+253-                    }
+254-                    lidar_end_time = meas.lidar_beg_time + end_time / double(1000);
+--
+290-        meas.lidar_beg_time = time_buffer.front();
+291-        if(meas.lidar->points.size() < 1) 
+292-        {
+293-            cout << "lose lidar" << endl;
+294-            lose_lid = true;
+295-        }
+296-        else
+297-        {
+298:            double end_time = meas.lidar->points.back().curvature;
+299-            for (auto pt: meas.lidar->points)
+300-            {
+301-                if (pt.curvature > end_time)
+302-                {
+303-                    end_time = pt.curvature;
+304-                }
+305-            }
+306-            lidar_end_time = meas.lidar_beg_time + end_time / double(1000);
+--
+322-    { 
+323-        if (p_imu->imu_need_init_)
+324-        {
+325-            double imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+326-            imu_next = *(imu_deque.front());
+327-            meas.imu.shrink_to_fit();
+328-            while (imu_time < lidar_end_time)
+329-            {
+330:                meas.imu.emplace_back(imu_deque.front());
+331-                imu_last = imu_next;
+332-                imu_deque.pop_front();
+333-                if(imu_deque.empty()) break;
+334-                imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+335-                imu_next = *(imu_deque.front());
+336-            }
+337-        }
+338-        imu_pushed = true;
+--
+343-        if (p_imu->imu_need_init_)
+344-        {
+345-            double imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+346-            meas.imu.shrink_to_fit();
+347-
+348-            imu_next = *(imu_deque.front());
+349-            while (imu_time < meas.lidar_beg_time + lidar_time_inte)
+350-            {
+351:                meas.imu.emplace_back(imu_deque.front());
+352-                imu_last = imu_next;
+353-                imu_deque.pop_front();
+354-                if(imu_deque.empty()) break;
+355-                imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+356-                imu_next = *(imu_deque.front());
+357-            }
+358-        }
+359-        imu_pushed = true;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp
+88-
+89-namespace MTK {
+90-
+91-static const Eigen::IOFormat IO_no_spaces(Eigen::StreamPrecision, Eigen::DontAlignCols, ",", ",", "", "", "[", "]"); 
+92-
+93-
+94-/**
+95- * A simple vector class.
+96: * Implementation is basically a wrapper around Eigen::Matrix with manifold 
+97- * requirements added.
+98- */
+99-template<int D = 3, class _scalar = double, int _Options=Eigen::AutoAlign>
+100-struct vect : public Eigen::Matrix<_scalar, D, 1, _Options> {
+101:	typedef Eigen::Matrix<_scalar, D, 1, _Options> base;
+102-	enum {DOF = D, DIM = D, TYP = 0};
+103-	typedef _scalar scalar;
+104-	
+105:	//using base::operator=;
+106-	
+107-	/** Standard constructor. Sets all values to zero. */
+108:	vect(const base &src = base::Zero()) : base(src) {}
+109-
+110-	/** Constructor copying the value of the expression \a other */
+111-	template<typename OtherDerived>
+112:	EIGEN_STRONG_INLINE vect(const Eigen::DenseBase<OtherDerived>& other) : base(other) {}
+113-	
+114-	/** Construct from memory. */
+115:	vect(const scalar* src, int size = DOF) : base(base::Map(src, size)) { }
+116-
+117-	void boxplus(MTK::vectview<const scalar, D> vec, scalar scale=1) {
+118-		*this += scale * vec;
+119-	}
+120-	void boxminus(MTK::vectview<scalar, D> res, const vect<D, scalar>& other) const {
+121-		res = *this - other;
+122-	}
+123-
+--
+170-		default: break;
+171-		}
+172-		if(D==Eigen::Dynamic) { 
+173-			assert(term !=0 && "Dynamic vectors must be embraced");
+174-			std::vector<scalar> temp;
+175-			while(is.good() && is.peek() != term) {
+176-				scalar x;
+177-				is >> x;
+178:				temp.push_back(x);
+179-				if(is.peek()==',') is.ignore(1);
+180-			}
+181-			v = vect::Map(temp.data(), temp.size());
+182-		} else
+183-			for(int i=0; i<v.size(); ++i){
+184-				is >> v[i];
+185-				if(is.peek()==',') { // ignore commas between values
+186-					is.ignore(1);
+187-				}
+188-			}
+189-		if(term!=0) {
+190-			char x;
+191-			is >> x;
+192-			if(x!=term) {
+193:				is.setstate(is.badbit);
+194-//				assert(x==term && "start and end bracket do not match!");
+195-			}
+196-		}
+197-		return is;
+198-	}
+199-	
+200-	template<int dim>
+201-	vectview<scalar, dim> tail(){
+202-		BOOST_STATIC_ASSERT(0< dim && dim <= DOF);
+203:		return base::template tail<dim>();
+204-	}
+205-	template<int dim>
+206-	vectview<const scalar, dim> tail() const{
+207-		BOOST_STATIC_ASSERT(0< dim && dim <= DOF);
+208:		return base::template tail<dim>();
+209-	}
+210-	template<int dim>
+211-	vectview<scalar, dim> head(){
+212-		BOOST_STATIC_ASSERT(0< dim && dim <= DOF);
+213:		return base::template head<dim>();
+214-	}
+215-	template<int dim>
+216-	vectview<const scalar, dim> head() const{
+217-		BOOST_STATIC_ASSERT(0< dim && dim <= DOF);
+218:		return base::template head<dim>();
+219-	}
+220-};
+221-
+222-
+223-/**
+224- * A simple matrix class.
+225: * Implementation is basically a wrapper around Eigen::Matrix with manifold 
+226- * requirements added, i.e., matrix is viewed as a plain vector for that.
+227- */
+228-template<int M, int N, class _scalar = double, int _Options = Eigen::Matrix<_scalar, M, N>::Options>
+229-struct matrix : public Eigen::Matrix<_scalar, M, N, _Options> {
+230:	typedef Eigen::Matrix<_scalar, M, N, _Options> base; 
+231-	enum {DOF = M * N, TYP = 4, DIM=0};
+232-	typedef _scalar scalar;
+233-	
+234:	using base::operator=; 
+235-	
+236-	/** Standard constructor. Sets all values to zero. */
+237-	matrix() {
+238:		base::setZero();
+239-	}
+240-	
+241-	/** Constructor copying the value of the expression \a other */
+242-	template<typename OtherDerived>
+243:	EIGEN_STRONG_INLINE matrix(const Eigen::MatrixBase<OtherDerived>& other) : base(other) {}
+244-	
+245-	/** Construct from memory. */
+246:	matrix(const scalar* src) : base(src) { } 
+247-	
+248-	void boxplus(MTK::vectview<const scalar, DOF> vec, scalar scale = 1) {
+249:		*this += scale * base::Map(vec.data());
+250-	}
+251-	void boxminus(MTK::vectview<scalar, DOF> res, const matrix& other) const {
+252:		base::Map(res.data()) = *this - other;
+253-	}
+254-
+255-	void hat(Eigen::VectorXd& v, Eigen::MatrixXd &res) {
+256-		std::cout << "wrong idx" << std::endl;
+257-	}
+258-	void Jacob_right_inv(Eigen::VectorXd& v, Eigen::MatrixXd &res) {
+259-		std::cout << "wrong idx" << std::endl;
+260-	}
+--
+263-	}
+264-
+265-	void S2_hat(Eigen::Matrix<scalar, 3, 3> &res)
+266-	{
+267-		res = Eigen::Matrix<scalar, 3, 3>::Zero();
+268-	}
+269-
+270-	void oplus(MTK::vectview<const scalar, DOF> vec, scalar scale = 1) {
+271:		*this += scale * base::Map(vec.data());
+272-	}
+273-
+274-	void S2_Nx_yy(Eigen::Matrix<scalar, 2, 3> &res)
+275-	{
+276-		std::cerr << "wrong idx for S2" << std::endl;
+277-		std::exit(100);	
+278-    	res = Eigen::Matrix<scalar, 2, 3>::Zero();
+279-	}
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/ivox/ivox3d.h
+116-    auto key = Pos2Grid(ToEigen<float, dim>(pt));
+117-    std::for_each(nearby_grids_.begin(), nearby_grids_.end(), [&key, &candidates, &pt, this](const KeyType& delta) {
+118-        auto dkey = key + delta;
+119-        auto iter = grids_map_.find(dkey);
+120-        if (iter != grids_map_.end()) {
+121-            DistPoint dist_point;
+122-            bool found = iter->second->second.NNPoint(pt, dist_point);
+123-            if (found) {
+124:                candidates.emplace_back(dist_point);
+125-            }
+126-        }
+127-    });
+128-
+129-    if (candidates.empty()) {
+130-        return false;
+131-    }
+132-
+--
+158-        if (iter != grids_map_.end()) {
+159-#ifdef INNER_TIMER
+160-            auto t1 = std::chrono::high_resolution_clock::now();
+161-#endif
+162-            auto tmp = iter->second->second.KNNPointByCondition(candidates, pt, max_num, max_range);
+163-#ifdef INNER_TIMER
+164-            auto t2 = std::chrono::high_resolution_clock::now();
+165-            auto knn = std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count();
+166:            stats["knn"].emplace_back(knn);
+167-#endif
+168-        }
+169-    }
+170-
+171-    if (candidates.empty()) {
+172-        return false;
+173-    }
+174-
+--
+181-        std::nth_element(candidates.begin(), candidates.begin() + max_num - 1, candidates.end());
+182-        candidates.resize(max_num);
+183-    }
+184-    std::nth_element(candidates.begin(), candidates.begin(), candidates.end());
+185-
+186-#ifdef INNER_TIMER
+187-    auto t2 = std::chrono::high_resolution_clock::now();
+188-    auto nth = std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count();
+189:    stats["nth"].emplace_back(nth);
+190-
+191-    constexpr int STAT_PERIOD = 100000;
+192-    if (!stats["nth"].empty() && stats["nth"].size() % STAT_PERIOD == 0) {
+193-        for (auto& it : stats) {
+194-            const std::string& key = it.first;
+195-            std::vector<int64_t>& stat = it.second;
+196-            int64_t sum_ = std::accumulate(stat.begin(), stat.end(), 0);
+197-            int64_t num_ = stat.size();
+--
+199-            std::cout << "inner_" << key << "(ns): sum=" << sum_ << " num=" << num_ << " ave=" << 1.0 * sum_ / num_
+200-                      << " ave*n=" << 1.0 * sum_ / STAT_PERIOD << std::endl;
+201-        }
+202-    }
+203-#endif
+204-
+205-    closest_pt.clear();
+206-    for (auto& it : candidates) {
+207:        closest_pt.emplace_back(it.Get());
+208-    }
+209-    return closest_pt.empty() == false;
+210-}
+211-
+212-template <int dim, IVoxNodeType node_type, typename PointType>
+213-size_t IVox<dim, node_type, PointType>::NumValidGrids() const {
+214-    return grids_map_.size();
+215-}
+216-
+217-template <int dim, IVoxNodeType node_type, typename PointType>
+218-void IVox<dim, node_type, PointType>::GenerateNearbyGrids() {
+219-    if (options_.nearby_type_ == NearbyType::CENTER) {
+220:        nearby_grids_.emplace_back(KeyType::Zero());
+221-    } else if (options_.nearby_type_ == NearbyType::NEARBY6) {
+222-        nearby_grids_ = {KeyType(0, 0, 0),  KeyType(-1, 0, 0), KeyType(1, 0, 0), KeyType(0, 1, 0),
+223-                         KeyType(0, -1, 0), KeyType(0, 0, -1), KeyType(0, 0, 1)};
+224-    } else if (options_.nearby_type_ == NearbyType::NEARBY18) {
+225-        nearby_grids_ = {KeyType(0, 0, 0),  KeyType(-1, 0, 0), KeyType(1, 0, 0),   KeyType(0, 1, 0),
+226-                         KeyType(0, -1, 0), KeyType(0, 0, -1), KeyType(0, 0, 1),   KeyType(1, 1, 0),
+227-                         KeyType(-1, 1, 0), KeyType(1, -1, 0), KeyType(-1, -1, 0), KeyType(1, 0, 1),
+228-                         KeyType(-1, 0, 1), KeyType(1, 0, -1), KeyType(-1, 0, -1), KeyType(0, 1, 1),
+--
+267-            center.getVector3fMap() = key.template cast<float>() * options_.resolution_;
+268-
+269-            grids_cache_.push_front({key, NodeType(center, options_.resolution_)});
+270-            grids_map_.insert({key, grids_cache_.begin()});
+271-
+272-            grids_cache_.front().second.InsertPoint(points_to_add[i]);
+273-
+274-            if (grids_map_.size() >= options_.capacity_) {
+275:                grids_map_.erase(grids_cache_.back().first);
+276:                grids_cache_.pop_back();
+277-            }
+278-        } else {
+279-            iter->second->second.InsertPoint(points_to_add[i]);
+280-            grids_cache_.splice(grids_cache_.begin(), grids_cache_, iter->second);
+281-            grids_map_[key] = grids_cache_.begin();
+282-        }
+283-    }
+284-}
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/laserMapping.cpp
+179-    g_csv_drop_count.fetch_add(1, std::memory_order_relaxed);
+180-    return;
+181-  }
+182-  g_csv_ring.buf[h & (CSV_RING_SIZE - 1)] = row;
+183-  g_csv_ring.head.store(h + 1, std::memory_order_release);
+184-}
+185-#endif
+186-
+187:// Global node and publishers
+188-rclcpp::Node::SharedPtr g_node;
+189-rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes;
+190-rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes_body;
+191-rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
+192-rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+193-rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
+194-std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
+195-
+--
+218-
+219-  fprintf(fp, "%lf ", Measures.lidar_beg_time - first_lidar_time);
+220-  fprintf(fp, "%lf %lf %lf ", rot_ang(0), rot_ang(1), rot_ang(2));
+221-  if (use_imu_as_input) {
+222-    fprintf(fp, "%lf %lf %lf ", kf_input.x_.pos(0), kf_input.x_.pos(1), kf_input.x_.pos(2));
+223-    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+224-    fprintf(fp, "%lf %lf %lf ", kf_input.x_.vel(0), kf_input.x_.vel(1), kf_input.x_.vel(2));
+225-    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+226:    fprintf(fp, "%lf %lf %lf ", kf_input.x_.bg(0), kf_input.x_.bg(1), kf_input.x_.bg(2));
+227:    fprintf(fp, "%lf %lf %lf ", kf_input.x_.ba(0), kf_input.x_.ba(1), kf_input.x_.ba(2));
+228-    fprintf(
+229-      fp, "%lf %lf %lf ", kf_input.x_.gravity(0), kf_input.x_.gravity(1), kf_input.x_.gravity(2));
+230-  } else {
+231-    fprintf(fp, "%lf %lf %lf ", kf_output.x_.pos(0), kf_output.x_.pos(1), kf_output.x_.pos(2));
+232-    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+233-    fprintf(fp, "%lf %lf %lf ", kf_output.x_.vel(0), kf_output.x_.vel(1), kf_output.x_.vel(2));
+234-    fprintf(fp, "%lf %lf %lf ", 0.0, 0.0, 0.0);
+235:    fprintf(fp, "%lf %lf %lf ", kf_output.x_.bg(0), kf_output.x_.bg(1), kf_output.x_.bg(2));
+236:    fprintf(fp, "%lf %lf %lf ", kf_output.x_.ba(0), kf_output.x_.ba(1), kf_output.x_.ba(2));
+237-    fprintf(
+238-      fp, "%lf %lf %lf ", kf_output.x_.gravity(0), kf_output.x_.gravity(1),
+239-      kf_output.x_.gravity(2));
+240-  }
+241-  fprintf(fp, "\r\n");
+242-  fflush(fp);
+243-}
+244-
+245-void log_bias_update_trace(
+246-  const char * event, double event_time, double scan_time,
+247-  std::uint64_t imu_seq, const V3D & gyro, const V3D & acc)
+248-{
+249-  if (g_bias_trace_fp == nullptr) return;
+250-
+251-  const auto & P = kf_output.get_P();
+252:  const auto & bg = kf_output.x_.bg;
+253-  const auto & omg = kf_output.x_.omg;
+254-
+255-  fprintf(
+256-    g_bias_trace_fp,
+257-    "%s,%.9f,%.9f,%llu,"
+258-    "%.12g,%.12g,%.12g,"
+259-    "%.12g,%.12g,%.12g,"
+260-    "%.12g,%.12g,%.12g,"
+261-    "%.12g,%.12g,%.12g,"
+262-    "%.12g,%.12g,%.12g,"
+263-    "%.12g,%.12g,%.12g,"
+264-    "%.12g,%.12g,%.12g\n",
+265-    event, event_time, scan_time,
+266-    static_cast<unsigned long long>(imu_seq),
+267:    bg(0), bg(1), bg(2),
+268-    omg(0), omg(1), omg(2),
+269-    gyro(0), gyro(1), gyro(2),
+270-    acc(0), acc(1), acc(2),
+271-    P(24,24), P(24,25), P(24,26),
+272-    P(25,24), P(25,25), P(25,26),
+273-    P(26,24), P(26,25), P(26,26));
+274-  fflush(g_bias_trace_fp);
+275-}
+--
+314-          fabs(dis_2_center.x()) < 0.5 * filter_size_map_min &&
+315-          fabs(dis_2_center.y()) < 0.5 * filter_size_map_min &&
+316-          fabs(dis_2_center.z()) < 0.5 * filter_size_map_min) {
+317-          need_add = false;
+318-          break;
+319-        }
+320-      }
+321-      if (need_add) {
+322:        points_to_add.emplace_back(point_world);
+323-      }
+324-    } else {
+325:      points_to_add.emplace_back(point_world);
+326-    }
+327-  }
+328-  ivox_->AddPoints(points_to_add);
+329-}
+330-
+331-void publish_init_map()
+332-{
+333-  int size_init_map = init_feats_world->size();
+--
+466-  msg_body_pose.header.frame_id = "camera_init";
+467-
+468-  // Keep the Path header synchronized with its newest pose.
+469-  path.header.stamp = msg_body_pose.header.stamp;
+470-  path.header.frame_id = msg_body_pose.header.frame_id;
+471-
+472-  // Bound visualization history to avoid unbounded memory and message growth.
+473-  constexpr size_t max_path_poses = 2000;
+474:  path.poses.emplace_back(msg_body_pose);
+475-  while (path.poses.size() > max_path_poses) {
+476-    path.poses.erase(path.poses.begin());
+477-  }
+478-
+479-  pubPath->publish(path);
+480-}
+481-
+482-
+--
+655-                << strerror(errno) << std::endl;
+656-    }
+657-    string bias_trace_path = root_dir + "/Log/bias_update_trace.csv";
+658-    g_bias_trace_fp = fopen(bias_trace_path.c_str(), "w");
+659-    if (g_bias_trace_fp) {
+660-      fprintf(
+661-        g_bias_trace_fp,
+662-        "event,event_time,scan_time,imu_seq,"
+663:        "bg_x,bg_y,bg_z,omg_x,omg_y,omg_z,"
+664-        "gyro_x,gyro_y,gyro_z,acc_x,acc_y,acc_z,"
+665:        "Pbg_00,Pbg_01,Pbg_02,Pbg_10,Pbg_11,Pbg_12,Pbg_20,Pbg_21,Pbg_22\n");
+666-      fflush(g_bias_trace_fp);
+667-    } else {
+668-      std::cerr << "[BIAS_TRACE] failed to open " << bias_trace_path
+669-                << ": " << strerror(errno) << std::endl;
+670-    }
+671-
+672-    open_file();
+673-
+--
+721-
+722-    //------------------------------------------------------------------------------------------------------
+723-    rclcpp::Rate loop_rate(500);
+724-    while (rclcpp::ok()) {
+725-      if (flg_exit) break;
+726-      executor->spin_some();
+727-      if (sync_packages(Measures)) {
+728-        if (flg_reset) {
+729:          printf("reset when rosbag play back\n");
+730-          p_imu->Reset();
+731-          feats_undistort.reset(new PointCloudXYZI());
+732-          if (use_imu_as_input) {
+733-            state_in = state_input();
+734-            kf_input.change_P(P_init);
+735-          } else {
+736:            state_out = state_output();
+737-            kf_output.change_P(P_init_output);
+738-          }
+739-          flg_first_scan = true;
+740-          is_first_frame = true;
+741-          flg_reset = false;
+742-          init_map = false;
+743-
+744-          {
+--
+826-        if (!init_map) {
+827-          feats_down_world->resize(feats_undistort->size());
+828-          for (int i = 0; i < (int)feats_undistort->size(); i++) {
+829-            {
+830-              pointBodyToWorld(&(feats_undistort->points[i]), &(feats_down_world->points[i]));
+831-            }
+832-          }
+833-          for (size_t i = 0; i < feats_down_world->size(); i++) {
+834:            init_feats_world->points.emplace_back(feats_down_world->points[i]);
+835-          }
+836-          if ((int)init_feats_world->size() < init_map_size) {
+837-            init_map = false;
+838-          } else {
+839-            ivox_->AddPoints(init_feats_world->points);
+840-            publish_init_map();
+841-
+842-            init_feats_world.reset(new PointCloudXYZI());
+--
+1017-              if (publish_odometry_without_downsample) {
+1018-                publish_odometry();
+1019-                if (runtime_pos_log) {
+1020-                  euler_cur = SO3ToEuler(kf_output.x_.rot);
+1021-                  fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+1022-                           << euler_cur.transpose() << " " << kf_output.x_.pos.transpose() << " "
+1023-                           << kf_output.x_.vel.transpose() << " " << kf_output.x_.omg.transpose()
+1024-                           << " " << kf_output.x_.acc.transpose() << " "
+1025:                           << kf_output.x_.gravity.transpose() << " " << kf_output.x_.bg.transpose()
+1026:                           << " " << kf_output.x_.ba.transpose() << " "
+1027-                           << feats_undistort->points.size() << endl;
+1028-                }
+1029-              }
+1030-
+1031-              for (int j = 0; j < time_seq[k]; j++) {
+1032-                PointType & point_body_j = feats_down_body->points[idx + j + 1];
+1033-                PointType & point_world_j = feats_down_world->points[idx + j + 1];
+1034-                pointBodyToWorld(&point_body_j, &point_world_j);
+--
+1202-              solve_start = omp_get_wtime();
+1203-#endif
+1204-              if (publish_odometry_without_downsample) {
+1205-                publish_odometry();
+1206-                if (runtime_pos_log) {
+1207-                  euler_cur = SO3ToEuler(kf_input.x_.rot);
+1208-                  fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+1209-                           << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " "
+1210:                           << kf_input.x_.vel.transpose() << " " << kf_input.x_.bg.transpose()
+1211:                           << " " << kf_input.x_.ba.transpose() << " "
+1212-                           << kf_input.x_.gravity.transpose() << " "
+1213-                           << feats_undistort->points.size() << endl;
+1214-                }
+1215-              }
+1216-
+1217-              for (int j = 0; j < time_seq[k]; j++) {
+1218-                PointType & point_body_j = feats_down_body->points[idx + j + 1];
+1219-                PointType & point_world_j = feats_down_world->points[idx + j + 1];
+--
+1358-            aver_time_icp, aver_time_propag);
+1359-          if (!publish_odometry_without_downsample) {
+1360-            if (!use_imu_as_input) {
+1361-              euler_cur = SO3ToEuler(kf_output.x_.rot);
+1362-              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+1363-                       << euler_cur.transpose() << " " << kf_output.x_.pos.transpose() << " "
+1364-                       << kf_output.x_.vel.transpose() << " " << kf_output.x_.omg.transpose() << " "
+1365-                       << kf_output.x_.acc.transpose() << " " << kf_output.x_.gravity.transpose()
+1366:                       << " " << kf_output.x_.bg.transpose() << " " << kf_output.x_.ba.transpose()
+1367-                       << " " << feats_undistort->points.size() << endl;
+1368-            } else {
+1369-              euler_cur = SO3ToEuler(kf_input.x_.rot);
+1370-              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+1371-                       << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " "
+1372:                       << kf_input.x_.vel.transpose() << " " << kf_input.x_.bg.transpose() << " "
+1373:                       << kf_input.x_.ba.transpose() << " " << kf_input.x_.gravity.transpose()
+1374-                       << " " << feats_undistort->points.size() << endl;
+1375-            }
+1376-          }
+1377-          log_bias_update_trace(
+1378-            "scan_end", Measures.lidar_beg_time, Measures.lidar_beg_time,
+1379-            g_bias_imu_update_seq, angvel_avr, acc_avr);
+1380-          if (pos_log_fp) dump_lio_state_to_log(pos_log_fp);
+1381-        }
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/matplotlibcpp.h
+38-#  define PyInt_FromLong PyLong_FromLong
+39-#  define PyString_FromString PyUnicode_FromString
+40-#endif
+41-
+42-
+43-namespace matplotlibcpp {
+44-namespace detail {
+45-
+46:static std::string s_backend;
+47-
+48-struct _interpreter {
+49-    PyObject* s_python_function_arrow;
+50-    PyObject *s_python_function_show;
+51-    PyObject *s_python_function_close;
+52-    PyObject *s_python_function_draw;
+53-    PyObject *s_python_function_pause;
+54-    PyObject *s_python_function_save;
+--
+82-    PyObject *s_python_function_gca;
+83-    PyObject *s_python_function_xticks;
+84-    PyObject *s_python_function_yticks;
+85-    PyObject* s_python_function_margins;
+86-    PyObject *s_python_function_tick_params;
+87-    PyObject *s_python_function_grid;
+88-    PyObject* s_python_function_cla;
+89-    PyObject *s_python_function_clf;
+90:    PyObject *s_python_function_errorbar;
+91-    PyObject *s_python_function_annotate;
+92-    PyObject *s_python_function_tight_layout;
+93-    PyObject *s_python_colormap;
+94-    PyObject *s_python_empty_tuple;
+95-    PyObject *s_python_function_stem;
+96-    PyObject *s_python_function_xkcd;
+97-    PyObject *s_python_function_text;
+98-    PyObject *s_python_function_suptitle;
+99:    PyObject *s_python_function_bar;
+100:    PyObject *s_python_function_colorbar;
+101-    PyObject *s_python_function_subplots_adjust;
+102-
+103-
+104-    /* For now, _interpreter is implemented as a singleton since its currently not possible to have
+105-       multiple independent embedded python interpreters without patching the python source code
+106-       or starting a separate process for each.
+107-        http://bytes.com/topic/python/answers/793370-multiple-independent-python-interpreters-c-c-program
+108-       */
+--
+169-        PyObject* matplotlib = PyImport_Import(matplotlibname);
+170-        Py_DECREF(matplotlibname);
+171-        if (!matplotlib) {
+172-            PyErr_Print();
+173-            throw std::runtime_error("Error loading module matplotlib!");
+174-        }
+175-
+176-        // matplotlib.use() must be called *before* pylab, matplotlib.pyplot,
+177:        // or matplotlib.backends is imported for the first time
+178:        if (!s_backend.empty()) {
+179:            PyObject_CallMethod(matplotlib, const_cast<char*>("use"), const_cast<char*>("s"), s_backend.c_str());
+180-        }
+181-
+182-        PyObject* pymod = PyImport_Import(pyplotname);
+183-        Py_DECREF(pyplotname);
+184-        if (!pymod) { throw std::runtime_error("Error loading module matplotlib.pyplot!"); }
+185-
+186-        s_python_colormap = PyImport_Import(cmname);
+187-        Py_DECREF(cmname);
+--
+227-        s_python_function_grid = safe_import(pymod, "grid");
+228-        s_python_function_xlim = safe_import(pymod, "xlim");
+229-        s_python_function_ion = safe_import(pymod, "ion");
+230-        s_python_function_ginput = safe_import(pymod, "ginput");
+231-        s_python_function_save = safe_import(pylabmod, "savefig");
+232-        s_python_function_annotate = safe_import(pymod,"annotate");
+233-        s_python_function_cla = safe_import(pymod, "cla");
+234-        s_python_function_clf = safe_import(pymod, "clf");
+235:        s_python_function_errorbar = safe_import(pymod, "errorbar");
+236-        s_python_function_tight_layout = safe_import(pymod, "tight_layout");
+237-        s_python_function_stem = safe_import(pymod, "stem");
+238-        s_python_function_xkcd = safe_import(pymod, "xkcd");
+239-        s_python_function_text = safe_import(pymod, "text");
+240-        s_python_function_suptitle = safe_import(pymod, "suptitle");
+241:        s_python_function_bar = safe_import(pymod,"bar");
+242:        s_python_function_colorbar = PyObject_GetAttrString(pymod, "colorbar");
+243-        s_python_function_subplots_adjust = safe_import(pymod,"subplots_adjust");
+244-#ifndef WITHOUT_NUMPY
+245-        s_python_function_imshow = safe_import(pymod, "imshow");
+246-#endif
+247-        s_python_empty_tuple = PyTuple_New(0);
+248-    }
+249-
+250-    ~_interpreter() {
+251-        Py_Finalize();
+252-    }
+253-};
+254-
+255-} // end namespace detail
+256-
+257:/// Select the backend
+258-///
+259-/// **NOTE:** This must be called before the first plot command to have
+260-/// any effect.
+261-///
+262:/// Mainly useful to select the non-interactive 'Agg' backend when running
+263-/// matplotlibcpp in headless mode, for example on a machine with no display.
+264-///
+265-/// See also: https://matplotlib.org/2.0.2/api/matplotlib_configuration_api.html#matplotlib.use
+266:inline void backend(const std::string& name)
+267-{
+268:    detail::s_backend = name;
+269-}
+270-
+271-inline bool annotate(std::string annotation, double x, double y)
+272-{
+273-    detail::_interpreter::get();
+274-
+275-    PyObject * xy = PyTuple_New(2);
+276-    PyObject * str = PyString_FromString(annotation.c_str());
+--
+357-        throw std::runtime_error("Missmatched array size");
+358-      std::copy(v_row.begin(), v_row.end(), vd_begin);
+359-      vd_begin += vsize[1];
+360-    }
+361-
+362-    return reinterpret_cast<PyObject *>(varray);
+363-}
+364-
+365:#else // fallback if we don't have numpy: copy every element of the given vector
+366-
+367-template<typename Numeric>
+368-PyObject* get_array(const std::vector<Numeric>& v)
+369-{
+370-    PyObject* list = PyList_New(v.size());
+371-    for(size_t i = 0; i < v.size(); ++i) {
+372-        PyList_SetItem(list, i, PyFloat_FromDouble(v.at(i)));
+373-    }
+--
+944-    Py_DECREF(kwargs);
+945-
+946-    if(res) Py_DECREF(res);
+947-
+948-    return res;
+949-}
+950-
+951-template <typename Numeric>
+952:bool bar(const std::vector<Numeric> &               x,
+953-         const std::vector<Numeric> &               y,
+954-         std::string                                ec       = "black",
+955-         std::string                                ls       = "-",
+956-         double                                     lw       = 1.0,
+957-         const std::map<std::string, std::string> & keywords = {})
+958-{
+959-  detail::_interpreter::get();
+960-
+--
+975-      kwargs, it->first.c_str(), PyUnicode_FromString(it->second.c_str()));
+976-  }
+977-
+978-  PyObject * plot_args = PyTuple_New(2);
+979-  PyTuple_SetItem(plot_args, 0, xarray);
+980-  PyTuple_SetItem(plot_args, 1, yarray);
+981-
+982-  PyObject * res = PyObject_Call(
+983:    detail::_interpreter::get().s_python_function_bar, plot_args, kwargs);
+984-
+985-  Py_DECREF(plot_args);
+986-  Py_DECREF(kwargs);
+987-  if (res) Py_DECREF(res);
+988-
+989-  return res;
+990-}
+991-
+992-template <typename Numeric>
+993:bool bar(const std::vector<Numeric> &               y,
+994-         std::string                                ec       = "black",
+995-         std::string                                ls       = "-",
+996-         double                                     lw       = 1.0,
+997-         const std::map<std::string, std::string> & keywords = {})
+998-{
+999-  using T = typename std::remove_reference<decltype(y)>::type::value_type;
+1000-
+1001-  detail::_interpreter::get();
+1002-
+1003-  std::vector<T> x;
+1004:  for (std::size_t i = 0; i < y.size(); i++) { x.push_back(i); }
+1005-
+1006:  return bar(x, y, ec, ls, lw, keywords);
+1007-}
+1008-
+1009-inline bool subplots_adjust(const std::map<std::string, double>& keywords = {})
+1010-{
+1011-    detail::_interpreter::get();
+1012-
+1013-    PyObject* kwargs = PyDict_New();
+1014-    for (std::map<std::string, double>::const_iterator it =
+--
+1247-
+1248-    Py_DECREF(plot_args);
+1249-    if(res) Py_DECREF(res);
+1250-
+1251-    return res;
+1252-}
+1253-
+1254-template<typename NumericX, typename NumericY>
+1255:bool errorbar(const std::vector<NumericX> &x, const std::vector<NumericY> &y, const std::vector<NumericX> &yerr, const std::map<std::string, std::string> &keywords = {})
+1256-{
+1257-    assert(x.size() == y.size());
+1258-
+1259-    detail::_interpreter::get();
+1260-
+1261-    PyObject* xarray = detail::get_array(x);
+1262-    PyObject* yarray = detail::get_array(y);
+1263-    PyObject* yerrarray = detail::get_array(yerr);
+--
+1270-    }
+1271-
+1272-    PyDict_SetItemString(kwargs, "yerr", yerrarray);
+1273-
+1274-    PyObject *plot_args = PyTuple_New(2);
+1275-    PyTuple_SetItem(plot_args, 0, xarray);
+1276-    PyTuple_SetItem(plot_args, 1, yarray);
+1277-
+1278:    PyObject *res = PyObject_Call(detail::_interpreter::get().s_python_function_errorbar, plot_args, kwargs);
+1279-
+1280-    Py_DECREF(kwargs);
+1281-    Py_DECREF(plot_args);
+1282-
+1283-    if (res)
+1284-        Py_DECREF(res);
+1285-    else
+1286:        throw std::runtime_error("Call to errorbar() failed.");
+1287-
+1288-    return res;
+1289-}
+1290-
+1291-template<typename Numeric>
+1292-bool named_plot(const std::string& name, const std::vector<Numeric>& y, const std::string& format = "")
+1293-{
+1294-    detail::_interpreter::get();
+--
+1457-
+1458-    PyObject* res = PyObject_CallObject(detail::_interpreter::get().s_python_function_text, args);
+1459-    if(!res) throw std::runtime_error("Call to text() failed.");
+1460-
+1461-    Py_DECREF(args);
+1462-    Py_DECREF(res);
+1463-}
+1464-
+1465:inline void colorbar(PyObject* mappable = NULL, const std::map<std::string, float>& keywords = {})
+1466-{
+1467-    if (mappable == NULL)
+1468:        throw std::runtime_error("Must call colorbar with PyObject* returned from an image, contour, surface, etc.");
+1469-
+1470-    detail::_interpreter::get();
+1471-
+1472-    PyObject* args = PyTuple_New(1);
+1473-    PyTuple_SetItem(args, 0, mappable);
+1474-
+1475-    PyObject* kwargs = PyDict_New();
+1476-    for(std::map<std::string, float>::const_iterator it = keywords.begin(); it != keywords.end(); ++it)
+1477-    {
+1478-        PyDict_SetItemString(kwargs, it->first.c_str(), PyFloat_FromDouble(it->second));
+1479-    }
+1480-
+1481:    PyObject* res = PyObject_Call(detail::_interpreter::get().s_python_function_colorbar, args, kwargs);
+1482:    if(!res) throw std::runtime_error("Call to colorbar() failed.");
+1483-
+1484-    Py_DECREF(args);
+1485-    Py_DECREF(kwargs);
+1486-    Py_DECREF(res);
+1487-}
+1488-
+1489-
+1490-inline long figure(long number = -1)
+--
+2241-    const size_t len = PyList_Size(res);
+2242-    std::vector<std::array<double, 2>> out;
+2243-    out.reserve(len);
+2244-    for (size_t i = 0; i < len; i++) {
+2245-        PyObject *current = PyList_GetItem(res, i);
+2246-        std::array<double, 2> position;
+2247-        position[0] = PyFloat_AsDouble(PyTuple_GetItem(current, 0));
+2248-        position[1] = PyFloat_AsDouble(PyTuple_GetItem(current, 1));
+2249:        out.push_back(position);
+2250-    }
+2251-    Py_DECREF(res);
+2252-
+2253-    return out;
+2254-}
+2255-
+2256-// Actually, is there any reason not to call this automatically for every plot?
+2257-inline void tight_layout() {
+--
+2280-struct is_callable_impl<false, T>
+2281-{
+2282-    typedef is_function<T> type;
+2283-}; // a non-object is callable iff it is a function
+2284-
+2285-template<typename T>
+2286-struct is_callable_impl<true, T>
+2287-{
+2288:    struct Fallback { void operator()(); };
+2289:    struct Derived : T, Fallback { };
+2290-
+2291-    template<typename U, U> struct Check;
+2292-
+2293-    template<typename U>
+2294-    static std::true_type test( ... ); // use a variadic function to make sure (1) it accepts everything and (2) its always the worst match
+2295-
+2296-    template<typename U>
+2297:    static std::false_type test( Check<void(Fallback::*)(), &U::operator()>* );
+2298-
+2299-public:
+2300-    typedef decltype(test<Derived>(nullptr)) type;
+2301:    typedef decltype(&Fallback::operator()) dtype;
+2302-    static constexpr bool value = type::value;
+2303-}; // an object is callable iff it defines operator()
+2304-
+2305-template<typename T>
+2306-struct is_callable
+2307-{
+2308-    // dispatch to is_callable_impl<true, T> or is_callable_impl<false, T> depending on whether T is of class type or not
+2309-    typedef typename is_callable_impl<std::is_class<T>::value, T>::type type;
+--
+2357-    template<typename Iterable, typename Callable>
+2358-    bool operator()(const Iterable& ticks, const Callable& f, const std::string& format)
+2359-    {
+2360-        if(begin(ticks) == end(ticks)) return true;
+2361-
+2362-        // We could use additional meta-programming to deduce the correct element type of y,
+2363-        // but all values have to be convertible to double anyways
+2364-        std::vector<double> y;
+2365:        for(auto x : ticks) y.push_back(f(x));
+2366-        return plot_impl<std::false_type>()(ticks,y,format);
+2367-    }
+2368-};
+2369-
+2370-} // end namespace detail
+2371-
+2372-// recursion stop for the above
+2373-template<typename... Args>
+--
+2435-                set_data_fct = PyObject_GetAttrString(line,"set_data");
+2436-            else
+2437-                Py_DECREF(line);
+2438-            Py_DECREF(res);
+2439-        }
+2440-    }
+2441-
+2442-    // shorter initialization with name or format only
+2443:    // basically calls line, = plot([], [])
+2444-    Plot(const std::string& name = "", const std::string& format = "")
+2445-        : Plot(name, std::vector<double>(), std::vector<double>(), format) {}
+2446-
+2447-    template<typename Numeric>
+2448-    bool update(const std::vector<Numeric>& x, const std::vector<Numeric>& y) {
+2449-        assert(x.size() == y.size());
+2450-        if(set_data_fct)
+2451-        {
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/ivox/ivox3d_node.hpp
+116-
+117-    inline bool operator()(const DistPoint& p1, const DistPoint& p2) { return p1.dist < p2.dist; }
+118-
+119-    inline bool operator<(const DistPoint& rhs) { return dist < rhs.dist; }
+120-};
+121-
+122-template <typename PointT, int dim>
+123-void IVoxNode<PointT, dim>::InsertPoint(const PointT& pt) {
+124:    points_.template emplace_back(pt);
+125-}
+126-
+127-template <typename PointT, int dim>
+128-bool IVoxNode<PointT, dim>::Empty() const {
+129-    return points_.empty();
+130-}
+131-
+132-template <typename PointT, int dim>
+--
+157-#ifdef INNER_TIMER
+158-        auto t0 = std::chrono::high_resolution_clock::now();
+159-#endif
+160-        double d = distance2(pt, point);
+161-#ifdef INNER_TIMER
+162-        auto t1 = std::chrono::high_resolution_clock::now();
+163-#endif
+164-        if (d < max_range * max_range) {
+165:            dis_points.template emplace_back(DistPoint(d, this, &pt - points_.data()));
+166-        }
+167-#ifdef INNER_TIMER
+168-        auto t2 = std::chrono::high_resolution_clock::now();
+169-
+170-        auto dis = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
+171:        stats["dis"].emplace_back(dis);
+172-        auto put = std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count();
+173:        stats["put"].emplace_back(put);
+174-#endif
+175-    }
+176-
+177-#ifdef INNER_TIMER
+178-    auto t1 = std::chrono::high_resolution_clock::now();
+179-#endif
+180-    // sort by distance
+181-    if (old_size + K >= dis_points.size()) {
+182-    } else {
+183-        std::nth_element(dis_points.begin() + old_size, dis_points.begin() + old_size + K - 1, dis_points.end());
+184-        dis_points.resize(old_size + K);
+185-    }
+186-
+187-#ifdef INNER_TIMER
+188-    auto t2 = std::chrono::high_resolution_clock::now();
+189-    auto nth = std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count();
+190:    stats["nth"].emplace_back(nth);
+191-
+192-    constexpr int STAT_PERIOD = 100000;
+193-    if (!stats["nth"].empty() && stats["nth"].size() % STAT_PERIOD == 0) {
+194-        for (auto& it : stats) {
+195-            const std::string& key = it.first;
+196-            std::vector<int64_t>& stat = it.second;
+197-            int64_t sum_ = std::accumulate(stat.begin(), stat.end(), 0);
+198-            int64_t num_ = stat.size();
+--
+252-void IVoxNodePhc<PointT, dim>::InsertPoint(const PointT& pt) {
+253-    uint32_t idx = CalculatePhcIndex(pt);
+254-
+255-    PhcCube cube{idx, pt};
+256-    auto it = std::lower_bound(phc_cubes_.begin(), phc_cubes_.end(), cube,
+257-                               [](const PhcCube& a, const PhcCube& b) { return a.idx < b.idx; });
+258-
+259-    if (it == phc_cubes_.end()) {
+260:        phc_cubes_.emplace_back(cube);
+261-    } else {
+262-        if (it->idx == idx) {
+263-            it->AddPoint(pt);
+264-        } else {
+265-            phc_cubes_.insert(it, cube);
+266-        }
+267-    }
+268-}
+--
+340-        8 * max_search_cube_side_length * max_search_cube_side_length * max_search_cube_side_length;
+341-
+342-    auto create_dist_point = [&cur_pt, this](typename std::vector<PhcCube>::const_iterator forward_it) {
+343-        double d = distance2(forward_it->GetPoint(), cur_pt);
+344-        return DistPoint(d, this, forward_it - phc_cubes_.begin());
+345-    };
+346-
+347-    typename std::vector<PhcCube>::const_iterator forward_it(it);
+348:    typename std::vector<PhcCube>::const_reverse_iterator backward_it(it);
+349-    if (it != phc_cubes_.end()) {
+350:        dis_points.emplace_back(create_dist_point(it));
+351-        forward_it++;
+352-    }
+353:    if (backward_it != phc_cubes_.rend()) {
+354:        backward_it++;
+355-    }
+356-
+357-    auto forward_reach_boundary = [&]() {
+358-        return forward_it == phc_cubes_.end() || forward_it->idx - cur_idx > max_search_idx_th;
+359-    };
+360:    auto backward_reach_boundary = [&]() {
+361:        return backward_it == phc_cubes_.rend() || cur_idx - backward_it->idx > max_search_idx_th;
+362-    };
+363-
+364:    while (!forward_reach_boundary() && !backward_reach_boundary()) {
+365:        if (forward_it->idx - cur_idx > cur_idx - backward_it->idx) {
+366:            dis_points.emplace_back(create_dist_point(forward_it));
+367-            forward_it++;
+368-        } else {
+369:            dis_points.emplace_back(create_dist_point(backward_it.base()));
+370:            backward_it++;
+371-        }
+372-        if (dis_points.size() > K) {
+373-            break;
+374-        }
+375-    }
+376-
+377-    if (forward_reach_boundary()) {
+378:        while (!backward_reach_boundary() && dis_points.size() < K) {
+379:            dis_points.emplace_back(create_dist_point(backward_it.base()));
+380:            backward_it++;
+381-        }
+382-    }
+383-
+384:    if (backward_reach_boundary()) {
+385-        while (!forward_reach_boundary() && dis_points.size() < K) {
+386:            dis_points.emplace_back(create_dist_point(forward_it));
+387-            forward_it++;
+388-        }
+389-    }
+390-
+391-    return dis_points.size();
+392-}
+393-
+394-template <typename PointT, int dim>
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/ivox/hilbert.hpp
+28-#include <array>
+29-#include <cstdint>
+30-#include <limits>
+31-#include <type_traits>
+32-
+33-// Version 1.1 - 29 August 2019
+34-
+35-//
+36:// N dimensional hilbert curve encoding & decoding based on the paper
+37-// "Programming the Hilbert Curve" by John Skilling.
+38-//
+39-// The interface assumes an std::array of some unsigned integer type.  This
+40-// contains an index in lexographic order, or a set of coordinates on the
+41-// hilbert curve.
+42-//
+43-// Two implementations are included.
+44-//
+--
+304-    // Optimised performance should be superior to v1 provided all code remains
+305-    // in cache etc.
+306-    //
+307-    // At some value of N v1 should overtake v2.
+308-    namespace v2
+309-    {
+310-        namespace internal
+311-        {
+312:            // Metaprogramming guts.  Unrolled loops, abandon all hope etc.
+313-            namespace tmp
+314-            {
+315-                template<typename T, size_t N, size_t D>
+316-                T
+317-                TransposeBits2(
+318-                        std::array<T, N> const &,
+319-                        std::integral_constant<size_t, D>,
+320-                        std::integral_constant<size_t, 0>)
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/common_lib.h
+31-typedef MTK::vect<2, double> vect2;
+32-
+33-MTK_BUILD_MANIFOLD(state_input,
+34-((vect3, pos))
+35-((SO3, rot))
+36-((SO3, offset_R_L_I))
+37-((vect3, offset_T_L_I))
+38-((vect3, vel))
+39:((vect3, bg))
+40:((vect3, ba))
+41-((vect3, gravity))
+42-);
+43-
+44:MTK_BUILD_MANIFOLD(state_output,
+45-((vect3, pos))
+46-((SO3, rot))
+47-((SO3, offset_R_L_I))
+48-((vect3, offset_T_L_I))
+49-((vect3, vel))
+50-((vect3, omg))
+51-((vect3, acc))
+52-((vect3, gravity))
+53:((vect3, bg))
+54:((vect3, ba))
+55-);
+56-
+57-MTK_BUILD_MANIFOLD(input_ikfom,
+58-((vect3, acc))
+59-((vect3, gyro))
+60-);
+61-
+62-MTK_BUILD_MANIFOLD(process_noise_input,
+63-((vect3, ng))
+64-((vect3, na))
+65:((vect3, nbg))
+66:((vect3, nba))
+67-);
+68-
+69-MTK_BUILD_MANIFOLD(process_noise_output,
+70-((vect3, vel))
+71-((vect3, ng))
+72-((vect3, na))
+73:((vect3, nbg))
+74:((vect3, nba))
+75-);
+76-
+77-extern esekfom::esekf<state_input, 24, input_ikfom> kf_input;
+78:extern esekfom::esekf<state_output, 30, input_ikfom> kf_output;
+79-
+80-#define PBWIDTH 30
+81-#define PBSTR "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+82-
+83-#define PI_M (3.14159265358)
+84-#define DIM_STATE (24)
+85-#define DIM_PROC_N (12)
+86-#define CUBE_LEN  (6.0)
+--
+150-  int j = 0;
+151-  std::vector<int> time_seq;
+152-  time_seq.reserve(points_size);
+153-  for(int i = 0; i < points_size - 1; i++)
+154-  {
+155-    j++;
+156-    if (point_cloud->points[i+1].curvature > point_cloud->points[i].curvature)
+157-    {
+158:      time_seq.emplace_back(j);
+159-      j = 0;
+160-    }
+161-  }
+162-  {
+163:    time_seq.emplace_back(j+1);
+164-  }
+165-  return time_seq;
+166-}
+167-
+168-template<typename T>
+169-bool esti_normvector(Matrix<T, 3, 1> &normvec, const PointVector &point, const T &threshold, const int &point_num)
+170-{
+171-    MatrixXf A(point_num, 3);
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/parameters.h
+28-
+29-extern bool is_first_frame;
+30-extern double lidar_end_time, first_lidar_time, time_con;
+31-extern double last_timestamp_lidar, last_timestamp_imu;
+32-extern int pcd_index;
+33-extern IVoxType::Options ivox_options_;
+34-extern int ivox_nearby_type;
+35-extern state_input state_in;
+36:extern state_output state_out;
+37-extern std::string lid_topic, imu_topic;
+38-extern bool prop_at_freq_of_imu, check_satu, con_frame, cut_frame;
+39-extern bool use_imu_as_input, space_down_sample;
+40-extern bool extrinsic_est_en, publish_odometry_without_downsample;
+41-extern int  init_map_size, con_frame_num;
+42-extern double match_s, satu_acc, satu_gyro, cut_frame_time_interval;
+43-extern float  plane_thr;
+44-extern double filter_size_surf_min, filter_size_map_min, fov_deg;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/wrapped_cv_mat.hpp
+58-};
+59-
+60-/**
+61- * cv_mat wraps a CvMat around an Eigen Matrix
+62- */
+63-template<int rows, int cols, class f_type = double>
+64-class cv_mat : public matrix<rows, cols, f_type, cols==1 ? Eigen::ColMajor : Eigen::RowMajor>
+65-{
+66:	typedef matrix<rows, cols, f_type, cols==1 ? Eigen::ColMajor : Eigen::RowMajor> base_type;
+67-	enum {type_ = cv_f_type<f_type>::value};
+68-	CvMat cv_mat_;
+69-
+70-public:
+71-	cv_mat()
+72-	{
+73:		cv_mat_ = cvMat(rows, cols, type_, base_type::data());
+74-	}
+75-
+76:	cv_mat(const cv_mat& oth) : base_type(oth)
+77-	{
+78:		cv_mat_ = cvMat(rows, cols, type_, base_type::data());
+79-	}
+80-
+81-	template<class Derived>
+82:	cv_mat(const Eigen::MatrixBase<Derived> &value) : base_type(value)
+83-	{
+84:		cv_mat_ = cvMat(rows, cols, type_, base_type::data());
+85-	}
+86-
+87-	template<class Derived>
+88-	cv_mat& operator=(const Eigen::MatrixBase<Derived> &value)
+89-	{
+90:		base_type::operator=(value);
+91-		return *this;
+92-	}
+93-
+94-	cv_mat& operator=(const cv_mat& value)
+95-	{
+96:		base_type::operator=(value);
+97-		return *this;
+98-	}
+99-	
+100-	// FIXME: Maybe overloading operator& is not a good idea ...
+101-	CvMat* operator&()
+102-	{
+103-		return &cv_mat_;
+104-	}
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/parameters.cpp
+5-double last_timestamp_lidar = -1.0, last_timestamp_imu = -1.0;
+6-int pcd_index = 0;
+7-IVoxType::Options ivox_options_;
+8-int ivox_nearby_type = 6;
+9-
+10-std::vector<double> extrinT(3, 0.0);
+11-std::vector<double> extrinR(9, 0.0);
+12-state_input state_in;
+13:state_output state_out;
+14-std::string lid_topic, imu_topic;
+15-bool prop_at_freq_of_imu = true, check_satu = true, con_frame = false, cut_frame = false;
+16-bool use_imu_as_input = false, space_down_sample = true, publish_odometry_without_downsample = false;
+17-int  init_map_size = 10, con_frame_num = 1;
+18-double match_s = 81, satu_acc, satu_gyro, cut_frame_time_interval = 0.1;
+19-float  plane_thr = 0.1f;
+20-double filter_size_surf_min = 0.5, filter_size_map_min = 0.5, fov_deg = 180;
+21-float  DET_RANGE = 450;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/SEn.hpp
+91- * Three-dimensional orientations represented as Quaternion.
+92- * It is assumed that the internal Quaternion always stays normalized,
+93- * should this not be the case, call inherited member function @c normalize().
+94- */
+95-template<class _scalar = double, int num_of_vec_plus1 = 6, int dim_of_mat = 4, int Options = Eigen::AutoAlign>
+96-struct SEN {
+97-	enum {DOF = num_of_vec_plus1, DIM = num_of_vec_plus1, TYP = 4}; 
+98-	typedef _scalar scalar;
+99:	typedef Eigen::Matrix<scalar, dim_of_mat, dim_of_mat> base;
+100-	typedef SO3<scalar> SO3_type;
+101:	// typedef Eigen::Quaternion<scalar, Options> base;
+102-	// typedef Eigen::Quaternion<scalar> Quaternion;
+103-	typedef vect<DIM, scalar, Options> vect_type;
+104-	SO3_type SO3_data;
+105:	base mat;
+106-		
+107-	/**
+108-	 * Construct from real part and three imaginary parts.
+109-	 * Quaternion is normalized after construction.
+110-	 */
+111:	// SEN(const base& src) : mat(src) {
+112:	// 	// base::normalize();
+113-	// }
+114-	
+115-	/**
+116-	 * Construct from Eigen::Quaternion.
+117-	 * @note Non-normalized input may result result in spurious behavior.
+118-	 */
+119:	SEN(const base& src = base::Identity()) : mat(src) {}
+120-	
+121-	/**
+122-	 * Construct from rotation matrix.
+123-	 * @note Invalid rotation matrices may lead to spurious behavior.
+124-	 */
+125-	// template<class Derived>
+126:	// SO3(const Eigen::MatrixBase<Derived>& matrix) : base(matrix) {}
+127-	
+128-	/**
+129-	 * Construct from arbitrary rotation type.
+130-	 * @note Invalid rotation matrices may lead to spurious behavior.
+131-	 */
+132-	// template<class Derived>
+133:	// SO3(const Eigen::RotationBase<Derived, 3>& rotation) : base(rotation.derived()) {}
+134-	
+135-	//! @name Manifold requirements
+136-	
+137-	void boxplus(MTK::vectview<const scalar, DOF> vec, scalar scale=1) {
+138-		SEN delta = exp(vec, scale); // ?
+139-		mat = mat * delta.mat;
+140-	}
+141-	void boxminus(MTK::vectview<scalar, DOF> res, const SEN<scalar,num_of_vec_plus1,dim_of_mat, Options>& other) const {
+142:		base error_mat = other.mat.inverse() * mat;
+143-		res = log(error_mat);
+144-	}
+145-	//}
+146-
+147-	void oplus(MTK::vectview<const scalar, DOF> vec, scalar scale=1) {
+148-		SEN delta = exp(vec, scale);
+149-		mat = mat * delta.mat;
+150-	}
+--
+302-			res.mat.template block<3, 1>(0, i) = jac * dvec.template block<3,1>(i + (i-3)*3,0);
+303-		}
+304-		return res;
+305-	}
+306-	/**
+307-	 * Calculate the inverse of @c exp.
+308-	 * Only guarantees that <code>exp(log(x)) == x </code>
+309-	 */
+310:	static Eigen::Matrix<scalar, DOF, 1> log(base &orient){
+311-		Eigen::Matrix<scalar, DOF, 1> res;
+312-		Eigen::Matrix<scalar, 3, 1> psi;
+313-		Eigen::VectorXd minus_psi;
+314-		Eigen::Matrix<scalar, 3, 3> mat_psi;
+315-		Eigen::MatrixXd jac;
+316-		mat_psi = orient.template block<3, 3>(0, 0);
+317-		SO3_type SO3_temp;
+318-		SO3_type exp_psi(mat_psi);
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/SOn.hpp
+91- * There is no guarantee that the representing scalar is within any interval,
+92- * but the result of boxminus will always have magnitude @f$\le\pi @f$.
+93- */
+94-template<class _scalar = double, int Options = Eigen::AutoAlign>
+95-struct SO2 : public Eigen::Rotation2D<_scalar> {
+96-	enum {DOF = 1, DIM = 2, TYP = 3};
+97-	
+98-	typedef _scalar scalar;
+99:	typedef Eigen::Rotation2D<scalar> base;
+100-	typedef vect<DIM, scalar, Options> vect_type;
+101-	
+102-	//! Construct from angle
+103:	SO2(const scalar& angle = 0) : base(angle) {	}
+104-	
+105-	//! Construct from Eigen::Rotation2D
+106:	SO2(const base& src) : base(src) {}
+107-	
+108-	/**
+109-	 * Construct from 2D vector.
+110-	 * Resulting orientation will rotate the first unit vector to point to vec.
+111-	 */
+112:	SO2(const vect_type &vec) : base(atan2(vec[1], vec[0])) {};
+113-	
+114-	
+115-	//! Calculate @c this->inverse() * @c r
+116:	SO2 operator%(const base &r) const {
+117:		return base::inverse() * r;
+118-	}
+119-
+120-	//! Calculate @c this->inverse() * @c r
+121-	template<class Derived>
+122-	vect_type operator%(const Eigen::MatrixBase<Derived> &vec) const {
+123:		return base::inverse() * vec;
+124-	}
+125-	
+126-	//! Calculate @c *this * @c r.inverse()
+127-	SO2 operator/(const SO2 &r) const {
+128-		return *this * r.inverse();
+129-	}
+130-	
+131-	//! Gets the angle as scalar.
+132-	operator scalar() const {
+133:		return base::angle(); 
+134-	}
+135-	void S2_hat(Eigen::Matrix<scalar, 3, 3> &res)
+136-	{
+137-		res = Eigen::Matrix<scalar, 3, 3>::Zero();
+138-	}
+139-	//! @name Manifold requirements
+140-	void S2_Nx_yy(Eigen::Matrix<scalar, 2, 3> &res)
+141-	{
+--
+147-	void S2_Mx(Eigen::Matrix<scalar, 3, 2> &res, MTK::vectview<const scalar, 2> delta)
+148-	{
+149-		std::cerr << "wrong idx for S2" << std::endl;
+150-		std::exit(100);	
+151-    	res = Eigen::Matrix<scalar, 3, 2>::Zero();
+152-	}
+153-
+154-	void oplus(MTK::vectview<const scalar, DOF> vec, scalar scale = 1) {
+155:		base::angle() += scale * vec[0];
+156-	}
+157-	
+158-	void boxplus(MTK::vectview<const scalar, DOF> vec, scalar scale = 1) {
+159:		base::angle() += scale * vec[0];
+160-	}
+161-	void boxminus(MTK::vectview<scalar, DOF> res, const SO2<scalar>& other) const {
+162:		res[0] = MTK::normalize(base::angle() - other.angle(), scalar(MTK::pi));
+163-	}
+164-	
+165-	friend std::istream& operator>>(std::istream &is, SO2<scalar>& ang){
+166-		return is >> ang.angle();
+167-	}
+168-	void hat(Eigen::VectorXd& v, Eigen::MatrixXd &res) {
+169-		std::cout << "wrong idx" << std::endl;
+170-	}
+--
+181- * Three-dimensional orientations represented as Quaternion.
+182- * It is assumed that the internal Quaternion always stays normalized,
+183- * should this not be the case, call inherited member function @c normalize().
+184- */
+185-template<class _scalar = double> //, int Options = Eigen::AutoAlign>
+186-struct SO3 : public Eigen::Matrix<_scalar, 3, 3> {
+187-	enum {DOF = 3, DIM = 3, TYP = 2}; 
+188-	typedef _scalar scalar;
+189:	typedef Eigen::Matrix<scalar, 3, 3> base;
+190-	typedef Eigen::Matrix<scalar, 3, 3> Matrix;
+191-	typedef vect<DIM, scalar> vect_type;
+192-	
+193-	/**
+194-	 * Construct from Eigen::Quaternion.
+195-	 * @note Non-normalized input may result result in spurious behavior.
+196-	 */
+197:	SO3(const base& src = base::Identity()) : base(src) {}
+198-	
+199-	/**
+200-	 * Construct from rotation matrix.
+201-	 * @note Invalid rotation matrices may lead to spurious behavior.
+202-	 */
+203-	template<class Derived>
+204:	SO3(const Eigen::MatrixBase<Derived>& matrix) : base(matrix) {}
+205-	
+206-	/**
+207-	 * Construct from arbitrary rotation type.
+208-	 * @note Invalid rotation matrices may lead to spurious behavior.
+209-	 */
+210-	// template<class Derived>
+211:	// SO3(const Eigen::RotationBase<Derived, 3>& rotation) : base(rotation.derived()) {}
+212-	
+213-	//! @name Manifold requirements
+214-	
+215:	// SO3 operator=(const base &r) const {
+216-	// 	return r;
+217-	// }
+218-
+219-	// //! Calculate @c *this * @c r.inverse()
+220-	// SO3 operator*(const SO3 &r) const {
+221-	// 	return *this * r;
+222-	// }
+223-
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/S2.hpp
+95- * @todo add conversions from/to polar angles?
+96- */
+97-template<class _scalar = double, int den = 1, int num = 1, int S2_typ = 3>
+98-struct S2 {
+99-	
+100-	typedef _scalar scalar;
+101-	typedef vect<3, scalar> vect_type; 
+102-	typedef SO3<scalar> SO3_type;
+103:	typedef typename vect_type::base vec3; 
+104-	scalar length = scalar(den)/scalar(num);
+105-	enum {DOF=2, TYP = 1, DIM = 3};
+106-	
+107-//private:
+108-	/**
+109-	 * Unit vector on the sphere, or vector pointing in a direction
+110-	 */
+111-	vect_type vec; 
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/Estimator.h
+35-Eigen::Matrix<double, 24, 24> process_noise_cov_input();
+36-
+37-Eigen::Matrix<double, 30, 30> process_noise_cov_output();
+38-
+39-//double L_offset_to_I[3] = {0.04165, 0.02326, -0.0284}; // Avia 
+40-//vect3 Lidar_offset_to_IMU(L_offset_to_I, 3);
+41-Eigen::Matrix<double, 24, 1> get_f_input(state_input &s, const input_ikfom &in);
+42-
+43:Eigen::Matrix<double, 30, 1> get_f_output(state_output &s, const input_ikfom &in);
+44-
+45-Eigen::Matrix<double, 24, 24> df_dx_input(state_input &s, const input_ikfom &in);
+46-
+47-// Eigen::Matrix<double, 24, 12> df_dw_input(state_input &s, const input_ikfom &in);
+48-
+49:Eigen::Matrix<double, 30, 30> df_dx_output(state_output &s, const input_ikfom &in);
+50-
+51:// Eigen::Matrix<double, 30, 15> df_dw_output(state_output &s);
+52-
+53-void h_model_input(state_input &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data);
+54-
+55:void h_model_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data);
+56-
+57:void h_model_IMU_output(state_output &s, esekfom::dyn_share_modified<double> &ekfom_data);
+58-
+59-void pointBodyToWorld(PointType const * const pi, PointType * const po);
+60-
+61-#endif
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/startIdx.hpp
+86-
+87-
+88-/** 
+89- * \defgroup SubManifolds Accessing Submanifolds
+90- * For compound manifolds constructed using MTK_BUILD_MANIFOLD, member pointers
+91- * can be used to get sub-vectors or matrix-blocks of a corresponding big matrix.
+92- * E.g. for a type @a pose consisting of @a orient and @a trans the member pointers
+93- * @c &pose::orient and @c &pose::trans give all required information and are still
+94: * valid if the base type gets extended or the actual types of @a orient and @a trans
+95- * change (e.g. from 2D to 3D).
+96- * 
+97- * @todo Maybe require manifolds to typedef MatrixType and VectorType, etc.
+98- */
+99-//@{
+100-
+101-/**
+102- * Determine the index of a sub-variable within a compound variable.
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/Estimator.cpp
+10-std::shared_ptr<IVoxType> ivox_ = nullptr;                    // localmap in ivox
+11-std::vector<float> pointSearchSqDis(NUM_MATCH_POINTS);
+12-bool   point_selected_surf[100000] = {0};
+13-std::vector<M3D> crossmat_list;
+14-int effct_feat_num = 0;
+15-int k = 0;
+16-int idx = -1;
+17-esekfom::esekf<state_input, 24, input_ikfom> kf_input;
+18:esekfom::esekf<state_output, 30, input_ikfom> kf_output;
+19-input_ikfom input_in;
+20-V3D angvel_avr, acc_avr, acc_avr_norm;
+21-int feats_down_size = 0;  
+22-V3D Lidar_T_wrt_IMU(Zero3d);
+23-M3D Lidar_R_wrt_IMU(Eye3d);
+24-double G_m_s2 = 9.81;
+25-
+26-Eigen::Matrix<double, 24, 24> process_noise_cov_input()
+--
+29-	cov.setZero();
+30-	cov.block<3, 3>(3, 3).diagonal() << gyr_cov_input, gyr_cov_input, gyr_cov_input;
+31-	cov.block<3, 3>(12, 12).diagonal() << acc_cov_input, acc_cov_input, acc_cov_input;
+32-	cov.block<3, 3>(15, 15).diagonal() << b_gyr_cov, b_gyr_cov, b_gyr_cov;
+33-	cov.block<3, 3>(18, 18).diagonal() << b_acc_cov, b_acc_cov, b_acc_cov;
+34-	// MTK::get_cov<process_noise_input>::type cov = MTK::get_cov<process_noise_input>::type::Zero();
+35-	// MTK::setDiagonal<process_noise_input, vect3, 0>(cov, &process_noise_input::ng, gyr_cov_input);// 0.03
+36-	// MTK::setDiagonal<process_noise_input, vect3, 3>(cov, &process_noise_input::na, acc_cov_input); // *dt 0.01 0.01 * dt * dt 0.05
+37:	// MTK::setDiagonal<process_noise_input, vect3, 6>(cov, &process_noise_input::nbg, b_gyr_cov); // *dt 0.00001 0.00001 * dt *dt 0.3 //0.001 0.0001 0.01
+38:	// MTK::setDiagonal<process_noise_input, vect3, 9>(cov, &process_noise_input::nba, b_acc_cov);   //0.001 0.05 0.0001/out 0.01
+39-	return cov;
+40-}
+41-
+42-Eigen::Matrix<double, 30, 30> process_noise_cov_output()
+43-{
+44-	Eigen::Matrix<double, 30, 30> cov;
+45-	cov.setZero();
+46-	cov.block<3, 3>(12, 12).diagonal() << vel_cov, vel_cov, vel_cov;
+--
+50-	cov.block<3, 3>(27, 27).diagonal() << b_acc_cov, b_acc_cov, b_acc_cov;
+51-	return cov;
+52-}
+53-
+54-Eigen::Matrix<double, 24, 1> get_f_input(state_input &s, const input_ikfom &in)
+55-{
+56-	Eigen::Matrix<double, 24, 1> res = Eigen::Matrix<double, 24, 1>::Zero();
+57-	vect3 omega;
+58:	in.gyro.boxminus(omega, s.bg);
+59:	vect3 a_inertial = s.rot * (in.acc-s.ba); // .normalized()
+60-	for(int i = 0; i < 3; i++ ){
+61-		res(i) = s.vel[i];
+62-		res(i + 3) = omega[i]; 
+63-		res(i + 12) = a_inertial[i] + s.gravity[i]; 
+64-	}
+65-	return res;
+66-}
+67-
+68:Eigen::Matrix<double, 30, 1> get_f_output(state_output &s, const input_ikfom &in)
+69-{
+70-	Eigen::Matrix<double, 30, 1> res = Eigen::Matrix<double, 30, 1>::Zero();
+71-	vect3 a_inertial = s.rot * s.acc; // .normalized()
+72-	for(int i = 0; i < 3; i++ ){
+73-		res(i) = s.vel[i];
+74-		res(i + 3) = s.omg[i]; 
+75-		res(i + 12) = a_inertial[i] + s.gravity[i]; 
+76-	}
+77-	return res;
+78-}
+79-
+80-Eigen::Matrix<double, 24, 24> df_dx_input(state_input &s, const input_ikfom &in)
+81-{
+82-	Eigen::Matrix<double, 24, 24> cov = Eigen::Matrix<double, 24, 24>::Zero();
+83-	cov.template block<3, 3>(0, 12) = Eigen::Matrix3d::Identity();
+84-	vect3 acc_;
+85:	in.acc.boxminus(acc_, s.ba);
+86-	vect3 omega;
+87:	in.gyro.boxminus(omega, s.bg);
+88-	cov.template block<3, 3>(12, 3) = -s.rot*MTK::hat(acc_); // .normalized().toRotationMatrix()
+89-	cov.template block<3, 3>(12, 18) = -s.rot; //.normalized().toRotationMatrix();
+90-	// Eigen::Matrix<state_ikfom::scalar, 2, 1> vec = Eigen::Matrix<state_ikfom::scalar, 2, 1>::Zero();
+91-	// Eigen::Matrix<state_ikfom::scalar, 3, 2> grav_matrix;
+92-	// s.S2_Mx(grav_matrix, vec, 21);
+93-	cov.template block<3, 3>(12, 21) = Eigen::Matrix3d::Identity(); // grav_matrix; 
+94-	cov.template block<3, 3>(3, 15) = -Eigen::Matrix3d::Identity(); 
+95-	return cov;
+96-}
+97-
+98:Eigen::Matrix<double, 30, 30> df_dx_output(state_output &s, const input_ikfom &in)
+99-{
+100-	Eigen::Matrix<double, 30, 30> cov = Eigen::Matrix<double, 30, 30>::Zero();
+101-	cov.template block<3, 3>(0, 12) = Eigen::Matrix3d::Identity();
+102-	cov.template block<3, 3>(12, 3) = -s.rot*MTK::hat(s.acc); // .normalized().toRotationMatrix()
+103-	cov.template block<3, 3>(12, 18) = s.rot; //.normalized().toRotationMatrix();
+104-	// Eigen::Matrix<state_ikfom::scalar, 2, 1> vec = Eigen::Matrix<state_ikfom::scalar, 2, 1>::Zero();
+105-	// Eigen::Matrix<state_ikfom::scalar, 3, 2> grav_matrix;
+106-	// s.S2_Mx(grav_matrix, vec, 21);
+--
+210-			ekfom_data.z(m) = -norm_vec(0) * feats_down_world->points[idx+j+1].x -norm_vec(1) * feats_down_world->points[idx+j+1].y -norm_vec(2) * feats_down_world->points[idx+j+1].z-normvec->points[j].intensity;
+211-			
+212-			m++;
+213-		}
+214-	}
+215-	effct_feat_num += effect_num_k;
+216-}
+217-
+218:void h_model_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data)
+219-{
+220-	bool match_in_map = false;
+221-	VF(4) pabcd;
+222-	pabcd.setZero();
+223-	normvec->resize(time_seq[k]);
+224-	int effect_num_k = 0;
+225-	for (int j = 0; j < time_seq[k]; j++)
+226-	{
+--
+316-			ekfom_data.z(m) = -norm_vec(0) * feats_down_world->points[idx+j+1].x -norm_vec(1) * feats_down_world->points[idx+j+1].y -norm_vec(2) * feats_down_world->points[idx+j+1].z-normvec->points[j].intensity;
+317-			
+318-			m++;
+319-		}
+320-	}
+321-	effct_feat_num += effect_num_k;
+322-}
+323-
+324:void h_model_IMU_output(state_output &s, esekfom::dyn_share_modified<double> &ekfom_data)
+325-{
+326-    std::memset(ekfom_data.satu_check, false, 6);
+327:	ekfom_data.z_IMU.block<3,1>(0, 0) = angvel_avr - s.omg - s.bg;
+328:	ekfom_data.z_IMU.block<3,1>(3, 0) = acc_avr * G_m_s2 / acc_norm - s.acc - s.ba;
+329-    ekfom_data.R_IMU << imu_meas_omg_cov, imu_meas_omg_cov, imu_meas_omg_cov, imu_meas_acc_cov, imu_meas_acc_cov, imu_meas_acc_cov;
+330-	if(check_satu)
+331-	{
+332-		if(fabs(angvel_avr(0)) >= 0.99 * satu_gyro)
+333-		{
+334-			ekfom_data.satu_check[0] = true; 
+335-			ekfom_data.z_IMU(0) = 0.0;
+336-		}
+--
+366-		}
+367-	}
+368-}
+369-
+370-void pointBodyToWorld(PointType const * const pi, PointType * const po)
+371-{    
+372-    V3D p_body(pi->x, pi->y, pi->z);
+373-    
+374:    V3D p_global;
+375-	if (extrinsic_est_en)
+376-	{	
+377-		if (!use_imu_as_input)
+378-		{
+379:			p_global = kf_output.x_.rot * (kf_output.x_.offset_R_L_I * p_body + kf_output.x_.offset_T_L_I) + kf_output.x_.pos;
+380-		}
+381-		else
+382-		{
+383:			p_global = kf_input.x_.rot * (kf_input.x_.offset_R_L_I * p_body + kf_input.x_.offset_T_L_I) + kf_input.x_.pos;
+384-		}
+385-	}
+386-	else
+387-	{
+388-		if (!use_imu_as_input)
+389-		{
+390:			p_global = kf_output.x_.rot * (Lidar_R_wrt_IMU * p_body + Lidar_T_wrt_IMU) + kf_output.x_.pos; // .normalized()
+391-		}
+392-		else
+393-		{
+394:			p_global = kf_input.x_.rot * (Lidar_R_wrt_IMU * p_body + Lidar_T_wrt_IMU) + kf_input.x_.pos; // .normalized()
+395-		}
+396-	}
+397-
+398:    po->x = p_global(0);
+399:    po->y = p_global(1);
+400:    po->z = p_global(2);
+401-    po->intensity = pi->intensity;
+402-}
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/src/vectview.hpp
+94-}
+95-
+96-template<class scalar, int dim>
+97-class vectview : public internal::VectviewBase<scalar, dim>::Type {
+98-	typedef internal::VectviewBase<scalar, dim> VectviewBase;
+99-public:
+100-	//! plain matrix type
+101-	typedef typename VectviewBase::matrix_type matrix_type;
+102:	//! base type
+103:	typedef typename VectviewBase::Type base;
+104-	//! construct from pointer
+105-	explicit
+106:	vectview(scalar* data, int dim_=dim) : base(data, dim_) {}
+107-	//! construct from plain matrix
+108:	vectview(matrix_type& m) : base(m.data(), m.size()) {}
+109-	//! construct from another @c vectview
+110:	vectview(const vectview &v) : base(v) {}
+111-	//! construct from Eigen::Block:
+112-	template<class Base>
+113:	vectview(Eigen::VectorBlock<Base, dim> block) : base(&block.coeffRef(0), block.size()) {}
+114-	template<class Base, bool PacketAccess>
+115:	vectview(Eigen::Block<Base, dim, 1, PacketAccess> block) : base(&block.coeffRef(0), block.size()) {}
+116-
+117-	//! inherit assignment operator
+118:	using base::operator=;
+119-	//! data pointer
+120:	scalar* data() {return const_cast<scalar*>(base::data());}
+121-};
+122-
+123-/**
+124- * @c const version of @c vectview.
+125- * Compared to @c Eigen::Map this implementation is const correct, i.e.,
+126- * data will not be modifiable using this view.
+127- * 
+128- * @tparam scalar Scalar type of the vector.
+--
+131- * @sa vectview
+132- */
+133-template<class scalar, int dim>
+134-class vectview<const scalar, dim> : public internal::VectviewBase<scalar, dim>::ConstType {
+135-	typedef internal::VectviewBase<scalar, dim> VectviewBase;
+136-public:
+137-	//! plain matrix type
+138-	typedef typename VectviewBase::matrix_type matrix_type;
+139:	//! base type
+140:	typedef typename VectviewBase::ConstType base;
+141-	//! construct from const pointer
+142-	explicit
+143:	vectview(const scalar* data, int dim_ = dim) : base(data, dim_) {}
+144-	//! construct from column vector
+145-	template<int options>
+146:	vectview(const Eigen::Matrix<scalar, dim, 1, options>& m) : base(m.data()) {}
+147-	//! construct from row vector
+148-	template<int options, int phony>
+149:	vectview(const Eigen::Matrix<scalar, 1, dim, options, phony>& m) : base(m.data()) {}
+150-	//! construct from another @c vectview
+151:	vectview(vectview<scalar, dim> x) : base(x.data()) {}
+152:	//! construct from base
+153:	vectview(const base &x) : base(x) {}
+154-	/**
+155-	 * Construct from Block
+156-	 * @todo adapt this, when Block gets const-correct
+157-	 */
+158-	template<class Base>
+159:	vectview(Eigen::VectorBlock<Base, dim> block) : base(&block.coeffRef(0)) {}
+160-	template<class Base, bool PacketAccess>
+161:	vectview(Eigen::Block<Base, dim, 1, PacketAccess> block) : base(&block.coeffRef(0)) {}
+162-
+163-};
+164-
+165-
+166-} // namespace MTK
+167-
+168-#endif /* VECTVIEW_HPP_ */
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/src/mtkmath.hpp
+147-	static scalar const taylor_0_bound = boost::math::tools::epsilon<scalar>();
+148-	static scalar const taylor_2_bound = sqrt(taylor_0_bound);
+149-	static scalar const taylor_n_bound = sqrt(taylor_2_bound);
+150-	
+151-	assert(x2>=0 && "argument must be non-negative and must not be nan/-nan");
+152-	
+153-	// FIXME check if bigger bounds are possible
+154-	if(x2>=taylor_n_bound) {
+155:		// slow fall-back solution
+156-		scalar x = sqrt(x2);
+157-		return std::make_pair(cos(x), sin(x)/x); // x is greater than 0.
+158-	}
+159-	
+160-	// FIXME Replace by Horner-Scheme (4 instead of 5 FLOP/term, numerically more stable, theoretically cos and sinc can be calculated in parallel using SSE2 mulpd/addpd)
+161-	// TODO Find optimal coefficients using Remez algorithm
+162-	static scalar const inv[] = {1/3., 1/4., 1/5., 1/6., 1/7., 1/8., 1/9.};
+163-	scalar cosi = 1., sinc=1;
+
+===== 3. UPDATE ITERATION AND NOISE SETTINGS =====
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp
+63-{
+64-	bool valid;
+65-	bool converge;
+66:	T M_Noise;
+67-	Eigen::Matrix<T, Eigen::Dynamic, 1> z;
+68-	Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic> h_x;
+69-	Eigen::Matrix<T, 6, 1> z_IMU;
+70-	Eigen::Matrix<T, 6, 1> R_IMU;
+71:	bool satu_check[6];
+72-};
+73-
+74-template<typename state, int process_noise_dof, typename input = state, typename measurement=state, int measurement_noise_dof=0>
+--
+111-		// f_w = f_w_in;
+112-		h_dyn_share_modified_1 = h_dyn_share_in1;
+113-		// h_dyn_share_modified_3 = h_dyn_share_in3;
+114:		maximum_iter = 1;
+115-		x_.build_S2_state();
+116-		x_.build_SO3_state();
+117-		x_.build_vect_state();
+--
+126-		h_dyn_share_modified_1 = h_dyn_share_in1;
+127-		h_dyn_share_modified_2 = h_dyn_share_in2;
+128-		// h_dyn_share_modified_3 = h_dyn_share_in3;
+129:		maximum_iter = 1;
+130-		x_.build_S2_state();
+131-		x_.build_SO3_state();
+132-		x_.build_vect_state();
+--
+186-		state x_propagated = x_;
+187-		int dof_Measurement;
+188-		double m_noise;
+189:		for(int i=0; i<maximum_iter; i++)
+190-		{
+191-			dyn_share.valid = true;
+192-			h_dyn_share_modified_1(x_, P_.template block<3, 3>(0, 0), P_. template block<3, 3>(3, 3), dyn_share);
+--
+200-			Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> h_x = dyn_share.h_x;
+201-			// Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> h_v = dyn_share.h_v;
+202-			dof_Measurement = h_x.rows();
+203:			m_noise = dyn_share.M_Noise;
+204-			// dof_Measurement_noise = dyn_share.R.rows();
+205-			// vectorized_state dx, dx_new;
+206-			// x_.boxminus(dx, x_propagated);
+--
+242-	void update_iterated_dyn_share_IMU() {
+243-		
+244-		dyn_share_modified<scalar_type> dyn_share;
+245:		for(int i=0; i<maximum_iter; i++)
+246-		{
+247-			dyn_share.valid = true;
+248-			h_dyn_share_modified_2(x_, dyn_share);
+--
+257-			HPHT.setZero();
+258-			for (int l_ = 0; l_ < 6; l_++)
+259-			{
+260:				if (!dyn_share.satu_check[l_])
+261-				{
+262-					PHT.col(l_) = P_.col(15+l_) + P_.col(24+l_);
+263-					HP.row(l_) = P_.row(15+l_) + P_.row(24+l_);
+--
+265-			}
+266-			for (int l_ = 0; l_ < 6; l_++)
+267-			{
+268:				if (!dyn_share.satu_check[l_])
+269-				{
+270-					HPHT.col(l_) = HP.col(15+l_) + HP.col(24+l_);
+271-				}
+--
+332-
+333-	measurementModel_dyn_share_modified *h_dyn_share_modified_3;
+334-
+335:	int maximum_iter = 0;
+336-	scalar_type limit[n];
+337-	
+338-public:
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/laserMapping.cpp
+871-        }
+872-        if (!use_imu_as_input) {
+873-          bool imu_upda_cov = false;
+874:          effct_feat_num = 0;
+875-          /**** point by point update ****/
+876-          if (time_seq.size() > 0) {
+877-            double pcl_beg_time = Measures.lidar_beg_time;
+--
+1113-          }
+1114-        } else {
+1115-          bool imu_prop_cov = false;
+1116:          effct_feat_num = 0;
+1117-          if (time_seq.size() > 0) {
+1118-            double pcl_beg_time = Measures.lidar_beg_time;
+1119-            idx = -1;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/parameters.h
+45-extern float  DET_RANGE;
+46-extern bool   imu_en;
+47-extern double imu_time_inte;
+48:extern double laser_point_cov, acc_norm;
+49-extern double acc_cov_input, gyr_cov_input, vel_cov;
+50:extern double gyr_cov_output, acc_cov_output, b_gyr_cov, b_acc_cov;
+51:extern double imu_meas_acc_cov, imu_meas_omg_cov; 
+52-extern int    lidar_type, pcd_save_interval;
+53-extern std::vector<double> gravity_init, gravity;
+54-extern bool   runtime_pos_log, pcd_save_en, path_en;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/parameters.cpp
+21-float  DET_RANGE = 450;
+22-bool   imu_en = true;
+23-double imu_time_inte = 0.005;
+24:double laser_point_cov = 0.01, acc_norm;
+25-double vel_cov, acc_cov_input, gyr_cov_input;
+26:double gyr_cov_output, acc_cov_output, b_gyr_cov, b_acc_cov;
+27:double imu_meas_acc_cov, imu_meas_omg_cov; 
+28-int    lidar_type, pcd_save_interval;
+29-std::vector<double> gravity_init, gravity;
+30-bool   runtime_pos_log, pcd_save_en, path_en, extrinsic_est_en = true;
+--
+121-  node->get_parameter("mapping.imu_time_inte", imu_time_inte);
+122-
+123-  node->declare_parameter<double>("mapping.lidar_meas_cov", 0.1);
+124:  node->get_parameter("mapping.lidar_meas_cov", laser_point_cov);
+125-
+126-  node->declare_parameter<double>("mapping.acc_cov_input", 0.1);
+127-  node->get_parameter("mapping.acc_cov_input", acc_cov_input);
+--
+132-  node->declare_parameter<double>("mapping.gyr_cov_input", 0.1);
+133-  node->get_parameter("mapping.gyr_cov_input", gyr_cov_input);
+134-
+135:  node->declare_parameter<double>("mapping.gyr_cov_output", 0.1);
+136:  node->get_parameter("mapping.gyr_cov_output", gyr_cov_output);
+137-
+138-  node->declare_parameter<double>("mapping.acc_cov_output", 0.1);
+139-  node->get_parameter("mapping.acc_cov_output", acc_cov_output);
+140-
+141:  node->declare_parameter<double>("mapping.b_gyr_cov", 0.0001);
+142:  node->get_parameter("mapping.b_gyr_cov", b_gyr_cov);
+143-
+144-  node->declare_parameter<double>("mapping.b_acc_cov", 0.0001);
+145-  node->get_parameter("mapping.b_acc_cov", b_acc_cov);
+--
+147-  node->declare_parameter<double>("mapping.imu_meas_acc_cov", 0.1);
+148-  node->get_parameter("mapping.imu_meas_acc_cov", imu_meas_acc_cov);
+149-
+150:  node->declare_parameter<double>("mapping.imu_meas_omg_cov", 0.1);
+151:  node->get_parameter("mapping.imu_meas_omg_cov", imu_meas_omg_cov);
+152-
+153-  node->declare_parameter<double>("preprocess.blind", 1.0);
+154-  node->get_parameter("preprocess.blind", p_pre->blind);
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/Estimator.cpp
+11-std::vector<float> pointSearchSqDis(NUM_MATCH_POINTS);
+12-bool   point_selected_surf[100000] = {0};
+13-std::vector<M3D> crossmat_list;
+14:int effct_feat_num = 0;
+15-int k = 0;
+16-int idx = -1;
+17-esekfom::esekf<state_input, 24, input_ikfom> kf_input;
+--
+29-	cov.setZero();
+30-	cov.block<3, 3>(3, 3).diagonal() << gyr_cov_input, gyr_cov_input, gyr_cov_input;
+31-	cov.block<3, 3>(12, 12).diagonal() << acc_cov_input, acc_cov_input, acc_cov_input;
+32:	cov.block<3, 3>(15, 15).diagonal() << b_gyr_cov, b_gyr_cov, b_gyr_cov;
+33-	cov.block<3, 3>(18, 18).diagonal() << b_acc_cov, b_acc_cov, b_acc_cov;
+34-	// MTK::get_cov<process_noise_input>::type cov = MTK::get_cov<process_noise_input>::type::Zero();
+35-	// MTK::setDiagonal<process_noise_input, vect3, 0>(cov, &process_noise_input::ng, gyr_cov_input);// 0.03
+36-	// MTK::setDiagonal<process_noise_input, vect3, 3>(cov, &process_noise_input::na, acc_cov_input); // *dt 0.01 0.01 * dt * dt 0.05
+37:	// MTK::setDiagonal<process_noise_input, vect3, 6>(cov, &process_noise_input::nbg, b_gyr_cov); // *dt 0.00001 0.00001 * dt *dt 0.3 //0.001 0.0001 0.01
+38-	// MTK::setDiagonal<process_noise_input, vect3, 9>(cov, &process_noise_input::nba, b_acc_cov);   //0.001 0.05 0.0001/out 0.01
+39-	return cov;
+40-}
+--
+44-	Eigen::Matrix<double, 30, 30> cov;
+45-	cov.setZero();
+46-	cov.block<3, 3>(12, 12).diagonal() << vel_cov, vel_cov, vel_cov;
+47:	cov.block<3, 3>(15, 15).diagonal() << gyr_cov_output, gyr_cov_output, gyr_cov_output;
+48-	cov.block<3, 3>(18, 18).diagonal() << acc_cov_output, acc_cov_output, acc_cov_output;
+49:	cov.block<3, 3>(24, 24).diagonal() << b_gyr_cov, b_gyr_cov, b_gyr_cov;
+50-	cov.block<3, 3>(27, 27).diagonal() << b_acc_cov, b_acc_cov, b_acc_cov;
+51-	return cov;
+52-}
+--
+175-		ekfom_data.valid = false;
+176-		return;
+177-	}
+178:	ekfom_data.M_Noise = laser_point_cov;
+179-	ekfom_data.h_x.resize(effect_num_k, 12);
+180-	ekfom_data.h_x = Eigen::MatrixXd::Zero(effect_num_k, 12);
+181-	ekfom_data.z.resize(effect_num_k);
+--
+212-			m++;
+213-		}
+214-	}
+215:	effct_feat_num += effect_num_k;
+216-}
+217-
+218-void h_model_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data)
+--
+283-		ekfom_data.valid = false;
+284-		return;
+285-	}
+286:	ekfom_data.M_Noise = laser_point_cov;
+287-	ekfom_data.h_x.resize(effect_num_k, 12);
+288-	ekfom_data.h_x = Eigen::MatrixXd::Zero(effect_num_k, 12);
+289-	ekfom_data.z.resize(effect_num_k);
+--
+318-			m++;
+319-		}
+320-	}
+321:	effct_feat_num += effect_num_k;
+322-}
+323-
+324-void h_model_IMU_output(state_output &s, esekfom::dyn_share_modified<double> &ekfom_data)
+325-{
+326:    std::memset(ekfom_data.satu_check, false, 6);
+327-	ekfom_data.z_IMU.block<3,1>(0, 0) = angvel_avr - s.omg - s.bg;
+328-	ekfom_data.z_IMU.block<3,1>(3, 0) = acc_avr * G_m_s2 / acc_norm - s.acc - s.ba;
+329:    ekfom_data.R_IMU << imu_meas_omg_cov, imu_meas_omg_cov, imu_meas_omg_cov, imu_meas_acc_cov, imu_meas_acc_cov, imu_meas_acc_cov;
+330-	if(check_satu)
+331-	{
+332-		if(fabs(angvel_avr(0)) >= 0.99 * satu_gyro)
+333-		{
+334:			ekfom_data.satu_check[0] = true; 
+335-			ekfom_data.z_IMU(0) = 0.0;
+336-		}
+337-		
+338-		if(fabs(angvel_avr(1)) >= 0.99 * satu_gyro) 
+339-		{
+340:			ekfom_data.satu_check[1] = true;
+341-			ekfom_data.z_IMU(1) = 0.0;
+342-		}
+343-		
+344-		if(fabs(angvel_avr(2)) >= 0.99 * satu_gyro)
+345-		{
+346:			ekfom_data.satu_check[2] = true;
+347-			ekfom_data.z_IMU(2) = 0.0;
+348-		}
+349-		
+350-		if(fabs(acc_avr(0)) >= 0.99 * satu_acc)
+351-		{
+352:			ekfom_data.satu_check[3] = true;
+353-			ekfom_data.z_IMU(3) = 0.0;
+354-		}
+355-
+356-		if(fabs(acc_avr(1)) >= 0.99 * satu_acc) 
+357-		{
+358:			ekfom_data.satu_check[4] = true;
+359-			ekfom_data.z_IMU(4) = 0.0;
+360-		}
+361-
+362-		if(fabs(acc_avr(2)) >= 0.99 * satu_acc) 
+363-		{
+364:			ekfom_data.satu_check[5] = true;
+365-			ekfom_data.z_IMU(5) = 0.0;
+366-		}
+367-	}
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/Estimator.h
+21-extern std::vector<float> pointSearchSqDis;
+22-extern bool point_selected_surf[100000]; // = {0};
+23-extern std::vector<M3D> crossmat_list;
+24:extern int effct_feat_num;
+25-extern int k;
+26-extern int idx;
+27-extern V3D angvel_avr, acc_avr, acc_avr_norm;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/config/velody16.yaml
+23-    acc_norm: 9.81 # 1.0 for g as unit, 9.81 for m/s^2 as unit of the IMU's acceleration
+24-    lidar_meas_cov: 0.01 # 0.001
+25-    acc_cov_output: 500
+26:    gyr_cov_output: 1000 
+27-    b_acc_cov: 0.0001 
+28:    b_gyr_cov: 0.0001 
+29-    imu_meas_acc_cov: 0.1 #0.1 # 2
+30:    imu_meas_omg_cov: 0.1 #0.1 # 2 
+31-    gyr_cov_input: 0.01 # for IMU as input model
+32-    acc_cov_input: 0.1 # for IMU as input model
+33-    plane_thr: 0.1 # 0.05, the threshold for plane criteria, the smaller, the flatter a plane
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/config/mid360_ros2.yaml
+37-      acc_norm: 1.0
+38-      lidar_meas_cov: 0.01
+39-      acc_cov_output: 500.0
+40:      gyr_cov_output: 1000.0
+41-      b_acc_cov: 0.0001
+42:      b_gyr_cov: 0.0001
+43-      imu_meas_acc_cov: 0.1
+44:      imu_meas_omg_cov: 0.1
+45-      gyr_cov_input: 0.01
+46-      acc_cov_input: 0.1
+47-      vel_cov: 20.0
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/config/horizon.yaml
+23-    acc_norm: 1.0 # 1.0 for g as unit, 9.81 for m/s^2 as unit of the IMU's acceleration
+24-    lidar_meas_cov: 0.01 # 0.001
+25-    acc_cov_output: 500
+26:    gyr_cov_output: 1000 
+27-    b_acc_cov: 0.0001 
+28:    b_gyr_cov: 0.0001 
+29-    imu_meas_acc_cov: 0.01 #0.1 # 2
+30:    imu_meas_omg_cov: 0.01 #0.1 # 2 
+31-    gyr_cov_input: 0.01 # for IMU as input model
+32-    acc_cov_input: 0.1 # for IMU as input model
+33-    plane_thr: 0.1 # 0.05, the threshold for plane criteria, the smaller, the flatter a plane
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/config/ouster64.yaml
+23-    acc_norm: 9.81 # 1.0 for g as unit, 9.81 for m/s^2 as unit of the IMU's acceleration
+24-    lidar_meas_cov: 0.01 # 0.001
+25-    acc_cov_output: 500
+26:    gyr_cov_output: 1000 
+27-    b_acc_cov: 0.0001 
+28:    b_gyr_cov: 0.0001 
+29-    imu_meas_acc_cov: 0.1 #0.1 # 2
+30:    imu_meas_omg_cov: 0.1 #0.1 # 2 
+31-    gyr_cov_input: 0.01 # for IMU as input model
+32-    acc_cov_input: 0.1 # for IMU as input model
+33-    plane_thr: 0.1 # 0.05, the threshold for plane criteria, the smaller, the flatter a plane
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/config/avia.yaml
+23-    acc_norm: 1.0 # 9.810 # 1.0 for g as unit, 9.81 for m/s^2 as unit of the IMU's acceleration
+24-    lidar_meas_cov: 0.01 # 0.001; 0.01
+25-    acc_cov_output: 500
+26:    gyr_cov_output: 1000 
+27-    b_acc_cov: 0.0001 
+28:    b_gyr_cov: 0.0001 
+29-    imu_meas_acc_cov: 0.1 #0.1 # 0.1
+30:    imu_meas_omg_cov: 0.1 #0.01 # 0.1
+31-    gyr_cov_input: 0.01 # for IMU as input model
+32-    acc_cov_input: 0.1 # for IMU as input model
+33-    plane_thr: 0.1 # 0.05, the threshold for plane criteria, the smaller, the flatter a plane
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/config/avia_ros2.yaml
+38-      acc_norm: 1.0
+39-      lidar_meas_cov: 0.01
+40-      acc_cov_output: 500.0
+41:      gyr_cov_output: 1000.0
+42-      b_acc_cov: 0.0001
+43:      b_gyr_cov: 0.0001
+44-      imu_meas_acc_cov: 0.1
+45:      imu_meas_omg_cov: 0.1
+46-      gyr_cov_input: 0.01
+47-      acc_cov_input: 0.1
+48-      plane_thr: 0.1
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/config/velodyne_urbanloco.yaml
+41-      acc_norm: 1.0
+42-      lidar_meas_cov: 0.01       # Rk = 1e-2 * I (Point-LIO paper)
+43-      acc_cov_output: 500.0
+44:      gyr_cov_output: 1000.0
+45-      b_acc_cov: 0.0001
+46:      b_gyr_cov: 0.0001
+47-      imu_meas_acc_cov: 0.1
+48:      imu_meas_omg_cov: 0.1
+49-      gyr_cov_input: 0.01
+50-      acc_cov_input: 0.1
+51-      plane_thr: 0.1
