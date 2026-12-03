@@ -1,0 +1,288 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ WS="$HOME/workspace/robodog_pointlio_workspace"
+SRC="$WS/pointlio_bias_audit_20261202/src/point_lio"
+EKF="$SRC/include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp"
+
+echo "===== 1. LiDAR ITERATED UPDATE ====="
+sed -n '184,241p' "$EKF"
+
+echo
+echo "===== 2. IMU ITERATED UPDATE ====="
+sed -n '242,340p' "$EKF"
+
+echo
+echo "===== 3. MEASUREMENT MODEL DEFINITIONS ====="
+rg -n -C 4 \
+  "h_model_IMU|h_model|h_share|dyn_share\\.h|dyn_share\\.H|K_\\s*=|K\\s*=" \
+  "$SRC/include" "$SRC/src" \
+  --glob '*.{h,hpp,cpp,cc,cxx}'
+===== 1. LiDAR ITERATED UPDATE =====
+	bool update_iterated_dyn_share_modified() {
+		dyn_share_modified<scalar_type> dyn_share;
+		state x_propagated = x_;
+		int dof_Measurement;
+		double m_noise;
+		for(int i=0; i<maximum_iter; i++)
+		{
+			dyn_share.valid = true;
+			h_dyn_share_modified_1(x_, P_.template block<3, 3>(0, 0), P_. template block<3, 3>(3, 3), dyn_share);
+			if(! dyn_share.valid)
+			{
+				return false;
+				// continue;
+			}
+			Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> z = dyn_share.z;
+			// Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> R = dyn_share.R; 
+			Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> h_x = dyn_share.h_x;
+			// Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> h_v = dyn_share.h_v;
+			dof_Measurement = h_x.rows();
+			m_noise = dyn_share.M_Noise;
+			// dof_Measurement_noise = dyn_share.R.rows();
+			// vectorized_state dx, dx_new;
+			// x_.boxminus(dx, x_propagated);
+			// dx_new = dx;
+			// P_ = P_propagated;
+
+			Matrix<scalar_type, n, Eigen::Dynamic> PHT;
+			Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> HPHT;
+			Matrix<scalar_type, n, Eigen::Dynamic> K_;
+			if(n > dof_Measurement)
+			{
+				PHT = P_. template block<n, 12>(0, 0) * h_x.transpose();
+				HPHT = h_x * PHT.topRows(12);
+				for (int m = 0; m < dof_Measurement; m++)
+				{
+					HPHT(m, m) += m_noise;
+				}
+				K_= PHT*HPHT.inverse();
+			}
+			else
+			{
+				Matrix<scalar_type, 12, 12> HTH = m_noise * h_x.transpose() * h_x;
+				Matrix<scalar_type, n, n> P_inv = P_.inverse();
+				P_inv.template block<12, 12>(0, 0) += HTH;
+				P_inv = P_inv.inverse();
+				K_ = P_inv.template block<n, 12>(0, 0) * h_x.transpose() * m_noise;
+			}
+			Matrix<scalar_type, n, 1> dx_ = K_ * z; // - h) + (K_x - Matrix<scalar_type, n, n>::Identity()) * dx_new; 
+			// state x_before = x_;
+
+			x_.boxplus(dx_);
+			{
+				P_ = P_ - K_*h_x*P_. template block<12, n>(0, 0);
+			}
+		}
+		return true;
+	}
+	
+
+===== 2. IMU ITERATED UPDATE =====
+	void update_iterated_dyn_share_IMU() {
+		
+		dyn_share_modified<scalar_type> dyn_share;
+		for(int i=0; i<maximum_iter; i++)
+		{
+			dyn_share.valid = true;
+			h_dyn_share_modified_2(x_, dyn_share);
+
+			Matrix<scalar_type, 6, 1> z = dyn_share.z_IMU;
+
+			Matrix<double, 30, 6> PHT;
+            Matrix<double, 6, 30> HP;
+            Matrix<double, 6, 6> HPHT;
+			PHT.setZero();
+			HP.setZero();
+			HPHT.setZero();
+			for (int l_ = 0; l_ < 6; l_++)
+			{
+				if (!dyn_share.satu_check[l_])
+				{
+					PHT.col(l_) = P_.col(15+l_) + P_.col(24+l_);
+					HP.row(l_) = P_.row(15+l_) + P_.row(24+l_);
+				}
+			}
+			for (int l_ = 0; l_ < 6; l_++)
+			{
+				if (!dyn_share.satu_check[l_])
+				{
+					HPHT.col(l_) = HP.col(15+l_) + HP.col(24+l_);
+				}
+				HPHT(l_, l_) += dyn_share.R_IMU(l_); //, l);
+			}
+        	Eigen::Matrix<double, 30, 6> K = PHT * HPHT.inverse(); 
+                                    
+            Matrix<scalar_type, n, 1> dx_ = K * z; 
+
+            P_ -= K * HP;
+			x_.boxplus(dx_);
+		}
+		return;
+	}
+	
+	void change_x(state &input_state)
+	{
+		x_ = input_state;
+
+		if((!x_.vect_state.size())&&(!x_.SO3_state.size())&&(!x_.S2_state.size())&&(!x_.SEN_state.size()))
+		{
+			x_.build_S2_state();
+			x_.build_SO3_state();
+			x_.build_vect_state();
+			x_.build_SEN_state();
+		}
+	}
+
+	void change_P(cov &input_cov)
+	{
+		P_ = input_cov;
+	}
+
+	const state& get_x() const {
+		return x_;
+	}
+	const cov& get_P() const {
+		return P_;
+	}
+	cov P_;
+	state x_;
+private:
+	measurement m_;
+	spMt l_;
+	spMt f_x_1;
+	spMt f_x_2;
+	cov F_x1 = cov::Identity();
+	cov F_x2 = cov::Identity();
+	cov L_ = cov::Identity();
+
+	processModel *f;
+	processMatrix1 *f_x;
+	processMatrix2 *f_w;
+
+	measurementMatrix1 *h_x;
+	measurementMatrix2 *h_v;
+
+	measurementMatrix1_dyn *h_x_dyn;
+	measurementMatrix2_dyn *h_v_dyn;
+
+	measurementModel_dyn_share_modified_cov *h_dyn_share_modified_1;
+
+	measurementModel_dyn_share_modified *h_dyn_share_modified_2;
+
+	measurementModel_dyn_share_modified *h_dyn_share_modified_3;
+
+	int maximum_iter = 0;
+	scalar_type limit[n];
+	
+public:
+	EIGEN_MAKE_ALIGNED_OPERATOR_NEW
+};
+
+===== 3. MEASUREMENT MODEL DEFINITIONS =====
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/laserMapping.cpp
+628-
+629-    p_imu->lidar_type = p_pre->lidar_type = lidar_type;
+630-    p_imu->imu_en = imu_en;
+631-
+632:    kf_input.init_dyn_share_modified_2h(get_f_input, df_dx_input, h_model_input);
+633-    kf_output.init_dyn_share_modified_3h(
+634:      get_f_output, df_dx_output, h_model_output, h_model_IMU_output);
+635-    Eigen::Matrix<double, 24, 24> P_init;
+636-    reset_cov(P_init);
+637-    kf_input.change_P(P_init);
+638-    Eigen::Matrix<double, 30, 30> P_init_output;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/Estimator.cpp
+108-	cov.template block<3, 3>(3, 15) = Eigen::Matrix3d::Identity(); 
+109-	return cov;
+110-}
+111-
+112:void h_model_input(state_input &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data)
+113-{
+114-	bool match_in_map = false;
+115-	VF(4) pabcd;
+116-	pabcd.setZero();
+--
+214-	}
+215-	effct_feat_num += effect_num_k;
+216-}
+217-
+218:void h_model_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data)
+219-{
+220-	bool match_in_map = false;
+221-	VF(4) pabcd;
+222-	pabcd.setZero();
+--
+320-	}
+321-	effct_feat_num += effect_num_k;
+322-}
+323-
+324:void h_model_IMU_output(state_output &s, esekfom::dyn_share_modified<double> &ekfom_data)
+325-{
+326-    std::memset(ekfom_data.satu_check, false, 6);
+327-	ekfom_data.z_IMU.block<3,1>(0, 0) = angvel_avr - s.omg - s.bg;
+328-	ekfom_data.z_IMU.block<3,1>(3, 0) = acc_avr * G_m_s2 / acc_norm - s.acc - s.ba;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/Estimator.h
+49-Eigen::Matrix<double, 30, 30> df_dx_output(state_output &s, const input_ikfom &in);
+50-
+51-// Eigen::Matrix<double, 30, 15> df_dw_output(state_output &s);
+52-
+53:void h_model_input(state_input &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data);
+54-
+55:void h_model_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data);
+56-
+57:void h_model_IMU_output(state_output &s, esekfom::dyn_share_modified<double> &ekfom_data);
+58-
+59-void pointBodyToWorld(PointType const * const pi, PointType * const po);
+60-
+61-#endif
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp
+196-				// continue;
+197-			}
+198-			Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> z = dyn_share.z;
+199-			// Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> R = dyn_share.R; 
+200:			Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> h_x = dyn_share.h_x;
+201:			// Matrix<scalar_type, Eigen::Dynamic, Eigen::Dynamic> h_v = dyn_share.h_v;
+202-			dof_Measurement = h_x.rows();
+203-			m_noise = dyn_share.M_Noise;
+204-			// dof_Measurement_noise = dyn_share.R.rows();
+205-			// vectorized_state dx, dx_new;
+--
+217-				for (int m = 0; m < dof_Measurement; m++)
+218-				{
+219-					HPHT(m, m) += m_noise;
+220-				}
+221:				K_= PHT*HPHT.inverse();
+222-			}
+223-			else
+224-			{
+225-				Matrix<scalar_type, 12, 12> HTH = m_noise * h_x.transpose() * h_x;
+226-				Matrix<scalar_type, n, n> P_inv = P_.inverse();
+227-				P_inv.template block<12, 12>(0, 0) += HTH;
+228-				P_inv = P_inv.inverse();
+229:				K_ = P_inv.template block<n, 12>(0, 0) * h_x.transpose() * m_noise;
+230-			}
+231-			Matrix<scalar_type, n, 1> dx_ = K_ * z; // - h) + (K_x - Matrix<scalar_type, n, n>::Identity()) * dx_new; 
+232-			// state x_before = x_;
+233-
+--
+270-					HPHT.col(l_) = HP.col(15+l_) + HP.col(24+l_);
+271-				}
+272-				HPHT(l_, l_) += dyn_share.R_IMU(l_); //, l);
+273-			}
+274:        	Eigen::Matrix<double, 30, 6> K = PHT * HPHT.inverse(); 
+275-                                    
+276-            Matrix<scalar_type, n, 1> dx_ = K * z; 
+277-
+278-            P_ -= K * HP;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/ivox/ivox3d_node.hpp
+85-    PointT GetPoint(const std::size_t idx) const;
+86-
+87-    bool NNPoint(const PointT& cur_pt, DistPoint& dist_point) const;
+88-
+89:    int KNNPointByCondition(std::vector<DistPoint>& dis_points, const PointT& cur_pt, const int& K = 5,
+90-                            const double& max_range = 5.0);
+91-
+92-   private:
+93-    uint32_t CalculatePhcIndex(const PointT& pt) const;
