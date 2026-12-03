@@ -1,0 +1,1808 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ WS="$HOME/workspace/robodog_pointlio_workspace"
+AUDIT="$WS/pointlio_bias_audit_20261202"
+SRC="$AUDIT/src/point_lio"
+
+echo "===== 1. OUTPUT PREDICT CALL SITES ====="
+rg -n -C 12 \
+  'kf_output\.predict|predict\(' \
+  "$SRC/src" "$SRC/include/IKFoM"
+
+echo
+echo "===== 2. OUTPUT PREDICTION TIME INTERVAL ====="
+rg -n -C 8 \
+  'dt|imu_time_inte|time_update_last|time_current|imu_next|imu_last' \
+  "$SRC/src/laserMapping.cpp" "$SRC/src/IMU_Processing.cpp"
+
+echo "===== END ====="nfig.*yaml|config_path|config_file' \u_meas_omg_cov' \
+===== 1. OUTPUT PREDICT CALL SITES =====
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/laserMapping.cpp.before_cross_cov_final_20261203_173519
+917-                }
+918-                bool imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+919-                while (imu_comes) {
+920-                  imu_upda_cov = true;
+921-                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+922-                    imu_next.angular_velocity.z;
+923-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+924-                    imu_next.linear_acceleration.z;
+925-
+926-                  /*** covariance update ***/
+927-                  double dt =
+928-                    rclcpp::Time(imu_next.header.stamp).seconds() - time_predict_last_const;
+929:                  kf_output.predict(dt, Q_output, input_in, true, false);
+930-                  time_predict_last_const = rclcpp::Time(imu_next.header.stamp).seconds();
+931-
+932-                  {
+933-                    double dt_cov =
+934-                      rclcpp::Time(imu_next.header.stamp).seconds() - time_update_last;
+935-
+936-                    if (dt_cov > 0.0) {
+937-                      time_update_last = rclcpp::Time(imu_next.header.stamp).seconds();
+938-#ifdef ENABLE_PROFILING
+939-                      double propag_imu_start = omp_get_wtime();
+940-#endif
+941:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+942-#ifdef ENABLE_PROFILING
+943-                      propag_time += omp_get_wtime() - propag_imu_start;
+944-                      double solve_imu_start = omp_get_wtime();
+945-#endif
+946-                      ++g_bias_imu_update_seq;
+947-                      log_bias_update_trace(
+948-                        "imu_before",
+949-                        rclcpp::Time(imu_next.header.stamp).seconds(),
+950-                        Measures.lidar_beg_time, g_bias_imu_update_seq,
+951-                        angvel_avr, acc_avr);
+952-                      kf_output.update_iterated_dyn_share_IMU();
+953-                      log_bias_update_trace(
+--
+969-              }
+970-              if (flg_reset) {
+971-                break;
+972-              }
+973-
+974-              double dt = time_current - time_predict_last_const;
+975-#ifdef ENABLE_PROFILING
+976-              double propag_state_start = omp_get_wtime();
+977-#endif
+978-              if (!prop_at_freq_of_imu) {
+979-                double dt_cov = time_current - time_update_last;
+980-                if (dt_cov > 0.0) {
+981:                  kf_output.predict(dt_cov, Q_output, input_in, false, true);
+982-                  time_update_last = time_current;
+983-                }
+984-              }
+985:              kf_output.predict(dt, Q_output, input_in, true, false);
+986-#ifdef ENABLE_PROFILING
+987-              propag_time += omp_get_wtime() - propag_state_start;
+988-#endif
+989-              time_predict_last_const = time_current;
+990-#ifdef ENABLE_PROFILING
+991-              double t_update_start = omp_get_wtime();
+992-#endif
+993-
+994-              if (feats_down_size < 1) {
+995-                printf("No point, skip this scan!\n");
+996-                idx += time_seq[k];
+997-                continue;
+--
+1069-                  time_update_last = time_current;
+1070-                  time_predict_last_const = time_current;
+1071-
+1072-                  is_first_frame = false;
+1073-                }
+1074-                time_current = rclcpp::Time(imu_next.header.stamp).seconds();
+1075-
+1076-                if (!is_first_frame) {
+1077-                  double dt = time_current - time_predict_last_const;
+1078-                  {
+1079-                    double dt_cov = time_current - time_update_last;
+1080-                    if (dt_cov > 0.0) {
+1081:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+1082-                      time_update_last = time_current;
+1083-                    }
+1084:                    kf_output.predict(dt, Q_output, input_in, true, false);
+1085-                  }
+1086-
+1087-                  time_predict_last_const = time_current;
+1088-
+1089-                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+1090-                    imu_next.angular_velocity.z;
+1091-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+1092-                    imu_next.linear_acceleration.z;
+1093-                  ++g_bias_imu_update_seq;
+1094-                  log_bias_update_trace(
+1095-                    "imu_before", time_current, Measures.lidar_beg_time,
+1096-                    g_bias_imu_update_seq, angvel_avr, acc_avr);
+--
+1144-              while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+1145-                imu_deque.pop_front();
+1146-
+1147-                input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+1148-                  imu_last.angular_velocity.z;
+1149-                input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+1150-                  imu_last.linear_acceleration.z;
+1151-                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+1152-                double dt = rclcpp::Time(imu_last.header.stamp).seconds() - t_last;
+1153-
+1154-                double dt_cov = rclcpp::Time(imu_last.header.stamp).seconds() - time_update_last;
+1155-                if (dt_cov > 0.0) {
+1156:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1157-                  time_update_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1158-                }
+1159:                kf_input.predict(dt, Q_input, input_in, true, false);
+1160-                t_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1161-                imu_prop_cov = true;
+1162-
+1163-                if (imu_deque.empty()) break;
+1164-                imu_last = imu_next;
+1165-                imu_next = *(imu_deque.front());
+1166-              }
+1167-              if (flg_reset) {
+1168-                break;
+1169-              }
+1170-              double dt = time_current - t_last;
+1171-              t_last = time_current;
+1172-#ifdef ENABLE_PROFILING
+1173-              double propag_start = omp_get_wtime();
+1174-#endif
+1175-              if (!prop_at_freq_of_imu) {
+1176-                double dt_cov = time_current - time_update_last;
+1177-                if (dt_cov > 0.0) {
+1178:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1179-                  time_update_last = time_current;
+1180-                }
+1181-              }
+1182:              kf_input.predict(dt, Q_input, input_in, true, false);
+1183-#ifdef ENABLE_PROFILING
+1184-              propag_time += omp_get_wtime() - propag_start;
+1185-#endif
+1186-#ifdef ENABLE_PROFILING
+1187-              double t_update_start = omp_get_wtime();
+1188-#endif
+1189-
+1190-              if (feats_down_size < 1) {
+1191-                printf("No point, skip this scan!\n");
+1192-
+1193-                idx += time_seq[k];
+1194-                continue;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/laserMapping.cpp.before_cross_cov_exact_20261203_170937
+917-                }
+918-                bool imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+919-                while (imu_comes) {
+920-                  imu_upda_cov = true;
+921-                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+922-                    imu_next.angular_velocity.z;
+923-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+924-                    imu_next.linear_acceleration.z;
+925-
+926-                  /*** covariance update ***/
+927-                  double dt =
+928-                    rclcpp::Time(imu_next.header.stamp).seconds() - time_predict_last_const;
+929:                  kf_output.predict(dt, Q_output, input_in, true, false);
+930-                  time_predict_last_const = rclcpp::Time(imu_next.header.stamp).seconds();
+931-
+932-                  {
+933-                    double dt_cov =
+934-                      rclcpp::Time(imu_next.header.stamp).seconds() - time_update_last;
+935-
+936-                    if (dt_cov > 0.0) {
+937-                      time_update_last = rclcpp::Time(imu_next.header.stamp).seconds();
+938-#ifdef ENABLE_PROFILING
+939-                      double propag_imu_start = omp_get_wtime();
+940-#endif
+941:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+942-#ifdef ENABLE_PROFILING
+943-                      propag_time += omp_get_wtime() - propag_imu_start;
+944-                      double solve_imu_start = omp_get_wtime();
+945-#endif
+946-                      ++g_bias_imu_update_seq;
+947-                      log_bias_update_trace(
+948-                        "imu_before",
+949-                        rclcpp::Time(imu_next.header.stamp).seconds(),
+950-                        Measures.lidar_beg_time, g_bias_imu_update_seq,
+951-                        angvel_avr, acc_avr);
+952-                      kf_output.update_iterated_dyn_share_IMU();
+953-                      log_bias_update_trace(
+--
+969-              }
+970-              if (flg_reset) {
+971-                break;
+972-              }
+973-
+974-              double dt = time_current - time_predict_last_const;
+975-#ifdef ENABLE_PROFILING
+976-              double propag_state_start = omp_get_wtime();
+977-#endif
+978-              if (!prop_at_freq_of_imu) {
+979-                double dt_cov = time_current - time_update_last;
+980-                if (dt_cov > 0.0) {
+981:                  kf_output.predict(dt_cov, Q_output, input_in, false, true);
+982-                  time_update_last = time_current;
+983-                }
+984-              }
+985:              kf_output.predict(dt, Q_output, input_in, true, false);
+986-#ifdef ENABLE_PROFILING
+987-              propag_time += omp_get_wtime() - propag_state_start;
+988-#endif
+989-              time_predict_last_const = time_current;
+990-#ifdef ENABLE_PROFILING
+991-              double t_update_start = omp_get_wtime();
+992-#endif
+993-
+994-              if (feats_down_size < 1) {
+995-                printf("No point, skip this scan!\n");
+996-                idx += time_seq[k];
+997-                continue;
+--
+1069-                  time_update_last = time_current;
+1070-                  time_predict_last_const = time_current;
+1071-
+1072-                  is_first_frame = false;
+1073-                }
+1074-                time_current = rclcpp::Time(imu_next.header.stamp).seconds();
+1075-
+1076-                if (!is_first_frame) {
+1077-                  double dt = time_current - time_predict_last_const;
+1078-                  {
+1079-                    double dt_cov = time_current - time_update_last;
+1080-                    if (dt_cov > 0.0) {
+1081:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+1082-                      time_update_last = time_current;
+1083-                    }
+1084:                    kf_output.predict(dt, Q_output, input_in, true, false);
+1085-                  }
+1086-
+1087-                  time_predict_last_const = time_current;
+1088-
+1089-                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+1090-                    imu_next.angular_velocity.z;
+1091-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+1092-                    imu_next.linear_acceleration.z;
+1093-                  ++g_bias_imu_update_seq;
+1094-                  log_bias_update_trace(
+1095-                    "imu_before", time_current, Measures.lidar_beg_time,
+1096-                    g_bias_imu_update_seq, angvel_avr, acc_avr);
+--
+1144-              while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+1145-                imu_deque.pop_front();
+1146-
+1147-                input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+1148-                  imu_last.angular_velocity.z;
+1149-                input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+1150-                  imu_last.linear_acceleration.z;
+1151-                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+1152-                double dt = rclcpp::Time(imu_last.header.stamp).seconds() - t_last;
+1153-
+1154-                double dt_cov = rclcpp::Time(imu_last.header.stamp).seconds() - time_update_last;
+1155-                if (dt_cov > 0.0) {
+1156:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1157-                  time_update_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1158-                }
+1159:                kf_input.predict(dt, Q_input, input_in, true, false);
+1160-                t_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1161-                imu_prop_cov = true;
+1162-
+1163-                if (imu_deque.empty()) break;
+1164-                imu_last = imu_next;
+1165-                imu_next = *(imu_deque.front());
+1166-              }
+1167-              if (flg_reset) {
+1168-                break;
+1169-              }
+1170-              double dt = time_current - t_last;
+1171-              t_last = time_current;
+1172-#ifdef ENABLE_PROFILING
+1173-              double propag_start = omp_get_wtime();
+1174-#endif
+1175-              if (!prop_at_freq_of_imu) {
+1176-                double dt_cov = time_current - time_update_last;
+1177-                if (dt_cov > 0.0) {
+1178:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1179-                  time_update_last = time_current;
+1180-                }
+1181-              }
+1182:              kf_input.predict(dt, Q_input, input_in, true, false);
+1183-#ifdef ENABLE_PROFILING
+1184-              propag_time += omp_get_wtime() - propag_start;
+1185-#endif
+1186-#ifdef ENABLE_PROFILING
+1187-              double t_update_start = omp_get_wtime();
+1188-#endif
+1189-
+1190-              if (feats_down_size < 1) {
+1191-                printf("No point, skip this scan!\n");
+1192-
+1193-                idx += time_seq[k];
+1194-                continue;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp
+125-		// f_w = f_w_in;
+126-		h_dyn_share_modified_1 = h_dyn_share_in1;
+127-		h_dyn_share_modified_2 = h_dyn_share_in2;
+128-		// h_dyn_share_modified_3 = h_dyn_share_in3;
+129-		maximum_iter = 1;
+130-		x_.build_S2_state();
+131-		x_.build_SO3_state();
+132-		x_.build_vect_state();
+133-		x_.build_SEN_state();
+134-	}
+135-
+136-	// iterated error state EKF propogation
+137:	void predict(double &dt, processnoisecovariance &Q, const input &i_in, bool predict_state, bool prop_cov){
+138-		if (predict_state)
+139-		{
+140-			flatted_state f_ = f(x_, i_in);
+141-			x_.oplus(f_, dt);
+142-		}
+143-
+144-		if (prop_cov)
+145-		{
+146-			flatted_state f_ = f(x_, i_in);
+147-			// state x_before = x_;
+148-
+149-			cov_ f_x_ = f_x(x_, i_in);
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/README.md
+95-esekfom::esekf<state, process_noise_dof, input, measurement, measurement_noise_dof> kf;
+96-```
+97-where **process_noise_dof** is the dimension of process noise, with the type of std int, and so for **measurement_noise_dof**.
+98-
+99-7. Deliver the defined models, std int maximum iteration numbers **Maximum_iter**, and the std array for testing convergence **epsi** into the **esekf** object:
+100-```
+101-double epsi[state_dof] = {0.001};
+102-fill(epsi, epsi+state_dof, 0.001); // if the absolute of innovation of ekf update is smaller than epso, the update iteration is converged
+103-kf.init(f, df_dx, df_dw, h, dh_dx, dh_dv, Maximum_iter, epsi);
+104-```
+105-8. In the running time, once an input **in** is received with time interval **dt**, a propagation is executed:
+106-```
+107:kf.predict(dt, Q, in); // process noise covariance: Q, an Eigen matrix
+108-```
+109-9. Once a measurement **z** is received, an iterated update is executed:
+110-```
+111-kf.update_iterated(z, R); // measurement noise covariance: R, an Eigen matrix
+112-```
+113-*Remarks(1):*
+114-- We also combine the output equation and its differentiation into an union function, whose usage is the same as the above steps 1-4, and steps 5-9 are shown as follows.
+115-
+116-5. Implement the output equation <a href="https://www.codecogs.com/eqnedit.php?latex=\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)" target="_blank"><img src="https://latex.codecogs.com/gif.latex?\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)" title="\mathbf{h}\left(\mathbf{x}, \mathbf{v}\right)" /></a> and its differentiation <a href="https://www.codecogs.com/eqnedit.php?latex=\frac{\partial\left(\mathbf{h}\left(\mathbf{x}\boxplus\delta\mathbf{x},&space;\mathbf{0}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\delta\mathbf{x}}" target="_blank"><img src="https://latex.codecogs.com/gif.latex?\frac{\partial\left(\mathbf{h}\left(\mathbf{x}\boxplus\delta\mathbf{x},&space;\mathbf{0}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\delta\mathbf{x}}" title="\frac{\partial\left(\mathbf{h}\left(\mathbf{x}\boxplus\delta\mathbf{x}, \mathbf{0}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\delta\mathbf{x}}" /></a>, <a href="https://www.codecogs.com/eqnedit.php?latex=\frac{\partial\left(\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\mathbf{v}}" target="_blank"><img src="https://latex.codecogs.com/gif.latex?\frac{\partial\left(\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\mathbf{v}}" title="\frac{\partial\left(\mathbf{h}\left(\mathbf{x}, \mathbf{v}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\mathbf{v}}" /></a>:
+117-```
+118-measurement h_share(state &s, esekfom::share_datastruct<state, measurement, measurement_noise_dof> &share_data) 
+119-{
+--
+142-(2) default state and covariance:
+143-```
+144-esekfom::esekf<state, process_noise_dof, input, measurement, measurement_noise_dof> kf;
+145-```
+146-7. Deliver the defined models, std int maximum iteration numbers **Maximum_iter**, and the std array for testing convergence **epsi** into the **esekf** object:
+147-```
+148-double epsi[state_dof] = {0.001};
+149-fill(epsi, epsi+state_dof, 0.001); // if the absolute of innovation of ekf update is smaller than epso, the update iteration is converged
+150-kf.init_share(f, df_dx, df_dw, h_share, Maximum_iter, epsi);
+151-```
+152-8. In the running time, once an input **in** is received with time interval **dt**, a propagation is executed:
+153-```
+154:kf.predict(dt, Q, in); // process noise covariance: Q
+155-```
+156-9. Once a measurement **z** is received, an iterated update is executed:
+157-```
+158-kf.update_iterated_share();
+159-```
+160-
+161-*Remarks(2):*
+162-- The value of the state **x** and the covariance **P** are able to be changed by functions **change_x()** and **change_P()**:
+163-```
+164-state set_x;
+165-kf.change_x(set_x);
+166-esekfom::esekf<state, process_noise_dof, input, measurement, measurement_noise_dof>::cov set_P;
+--
+247-esekfom::esekf<state, process_noise_dof, input> kf;
+248-```
+249-where **process_noise_dof** is the dimension of process noise, with the type of std int, and so for **measurement_noise_dof**
+250-
+251-7. Deliver the defined models, std int maximum iteration numbers **Maximum_iter**, and the std array for testing convergence **epsi** into the **esekf** object:
+252-```
+253-double epsi[state_dof] = {0.001};
+254-fill(epsi, epsi+state_dof, 0.001); // if the absolute of innovation of ekf update is smaller than epso, the update iteration is converged
+255-kf.init_dyn(f, df_dx, df_dw, h, dh_dx, dh_dv, Maximum_iter, epsi);
+256-```
+257-8. In the running time, once an input **in** is received with time interval **dt**, a propagation is executed:
+258-```
+259:kf.predict(dt, Q, in); // process noise covariance: Q, an Eigen matrix
+260-```
+261-9. Once a measurement **z** is received, an iterated update is executed:
+262-```
+263-kf.update_iterated_dyn(z, R); // measurement noise covariance: R, an Eigen matrix
+264-```
+265-*Remarks(1):*
+266-- We also combine the output equation and its differentiation into an union function, whose usage is the same as the above steps 1-4, and steps 5-9 are shown as follows.
+267-5. Implement the output equation <a href="https://www.codecogs.com/eqnedit.php?latex=\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)" target="_blank"><img src="https://latex.codecogs.com/gif.latex?\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)" title="\mathbf{h}\left(\mathbf{x}, \mathbf{v}\right)" /></a> and its differentiation <a href="https://www.codecogs.com/eqnedit.php?latex=\frac{\partial\left(\mathbf{h}\left(\mathbf{x}\boxplus\delta\mathbf{x},&space;\mathbf{0}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\delta\mathbf{x}}" target="_blank"><img src="https://latex.codecogs.com/gif.latex?\frac{\partial\left(\mathbf{h}\left(\mathbf{x}\boxplus\delta\mathbf{x},&space;\mathbf{0}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\delta\mathbf{x}}" title="\frac{\partial\left(\mathbf{h}\left(\mathbf{x}\boxplus\delta\mathbf{x}, \mathbf{0}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\delta\mathbf{x}}" /></a>, <a href="https://www.codecogs.com/eqnedit.php?latex=\frac{\partial\left(\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\mathbf{v}}" target="_blank"><img src="https://latex.codecogs.com/gif.latex?\frac{\partial\left(\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\mathbf{v}}" title="\frac{\partial\left(\mathbf{h}\left(\mathbf{x}, \mathbf{v}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\mathbf{v}}" /></a>:
+268-```
+269-Eigen::Matrix<double, Eigen::Dynamic, 1> h_dyn_share(state &s, esekfom::dyn_share_datastruct<double> &dyn_share_data) 
+270-{
+271-	if(dyn_share_data.converge) {} // this value is true means iteration is converged 
+--
+291-(2) default state and covariance:
+292-```
+293-esekfom::esekf<state, process_noise_dof, input> kf;
+294-```
+295-7. Deliver the defined models, std int maximum iteration numbers **Maximum_iter**, and the std array for testing convergence **epsi** into the **esekf** object:
+296-```
+297-double epsi[state_dof] = {0.001};
+298-fill(epsi, epsi+state_dof, 0.001); // if the absolute of innovation of ekf update is smaller than epso, the update iteration is converged
+299-kf.init_dyn_share(f, df_dx, df_dw, h_dyn_share, Maximum_iter, epsi);
+300-```
+301-8. In the running time, once an input **in** is received with time interval **dt**, a propagation is executed:
+302-```
+303:kf.predict(dt, Q, in); // process noise covariance: Q, an Eigen matrix
+304-```
+305-9. Once a measurement **z** is received, an iterated update is executed:
+306-```
+307-kf.update_iterated_dyn_share();
+308-```
+309-
+310-*Remarks(2):*
+311-- The value of the state **x** and the covariance **P** are able to be changed by functions **change_x()** and **change_P()**:
+312-```
+313-state set_x;
+314-kf.change_x(set_x);
+315-esekfom::esekf<state, process_noise_dof, input>::cov set_P;
+--
+389-esekfom::esekf<state, process_noise_dof, input> kf;
+390-```
+391-Where **process_noise_dof** is the dimension of process noise, of type of std int
+392-
+393-7. Deliver the defined models, std int maximum iteration numbers **Maximum_iter**, and the std array for testing convergence **epsi** into the **esekf** object:
+394-```
+395-double epsi[state_dof] = {0.001};
+396-fill(epsi, epsi+state_dof, 0.001); // if the absolute of innovation of ekf update is smaller than epso, the update iteration is converged
+397-kf.init_dyn_runtime(f, df_dx, df_dw, dh_dx, dh_dv, Maximum_iter, epsi);
+398-```
+399-8. In the running time, once an input **in** is received with time interval **dt**, a propagation is executed:
+400-```
+401:kf.predict(dt, Q, in); // process noise covariance: Q
+402-```
+403-9. Once a measurement **z** is received, build system measurement as compound manifolds following step 3 and implement the output equation <a href="https://www.codecogs.com/eqnedit.php?latex=\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)" target="_blank"><img src="https://latex.codecogs.com/gif.latex?\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)" title="\mathbf{h}\left(\mathbf{x}, \mathbf{v}\right)" /></a> :
+404-```
+405-measurement h(state &s, bool &valid) //the iteration stops before convergence when valid is false
+406-{
+407-	if (condition) valid = false; // the update iteration could be stopped when the condition other than convergence is satisfied
+408-	measurement h_;
+409-	h_.pos = s.pos;
+410-	return h_;
+411-}
+412-``` 
+413-then an iterated update is executed:
+--
+427-(2) default state and covariance:
+428-```
+429-esekfom::esekf<state, process_noise_dof, input> kf;
+430-```
+431-6. Deliver the defined models, std int maximum iteration numbers **Maximum_iter**, and the std array for testing convergence **epsi** into the **esekf** object:
+432-```
+433-double epsi[state_dof] = {0.001};
+434-fill(epsi, epsi+state_dof, 0.001); // if the absolute of innovation of ekf update is smaller than epso, the update iteration is converged
+435-kf.init_dyn_runtime_share(f, df_dx, df_dw, Maximum_iter, epsi);
+436-```
+437-7. In the running time, once an input **in** is received with time interval **dt**, a propagation is executed:
+438-```
+439:kf.predict(dt, Q, in); // process noise covariance: Q. an Eigen matrix
+440-```
+441-8. Once a measurement **z** is received, build system measurement as compound manifolds following step 3 and implement the output equation <a href="https://www.codecogs.com/eqnedit.php?latex=\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)" target="_blank"><img src="https://latex.codecogs.com/gif.latex?\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)" title="\mathbf{h}\left(\mathbf{x}, \mathbf{v}\right)" /></a> and its differentiation <a href="https://www.codecogs.com/eqnedit.php?latex=\frac{\partial\left(\mathbf{h}\left(\mathbf{x}\boxplus\delta\mathbf{x},&space;\mathbf{0}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\delta\mathbf{x}}" target="_blank"><img src="https://latex.codecogs.com/gif.latex?\frac{\partial\left(\mathbf{h}\left(\mathbf{x}\boxplus\delta\mathbf{x},&space;\mathbf{0}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\delta\mathbf{x}}" title="\frac{\partial\left(\mathbf{h}\left(\mathbf{x}\boxplus\delta\mathbf{x}, \mathbf{0}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\delta\mathbf{x}}" /></a>, <a href="https://www.codecogs.com/eqnedit.php?latex=\frac{\partial\left(\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\mathbf{v}}" target="_blank"><img src="https://latex.codecogs.com/gif.latex?\frac{\partial\left(\mathbf{h}\left(\mathbf{x},&space;\mathbf{v}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\mathbf{v}}" title="\frac{\partial\left(\mathbf{h}\left(\mathbf{x}, \mathbf{v}\right)\boxminus\mathbf{h}\left(\mathbf{x},\mathbf{0}\right)\right)}{\partial\mathbf{v}}" /></a>:
+442-```
+443-measurement h_dyn_runtime_share(state &s, esekfom::dyn_runtime_share_datastruct<double> &dyn_runtime_share_data) 
+444-{
+445-	if(dyn_runtime_share_data.converge) {} // this value is true means iteration is converged 
+446-	if(condition) dyn_runtime_share_data.valid = false; // the iteration stops before convergence when this value is false, if conditions other than convergence is satisfied
+447-	dyn_runtime_share_data.h_x = H_x; // H_x is the result matrix of the first differentiation 
+448-	dyn_runtime_share_data.h_v = H_v; // H_v is the result matrix of the second differentiation
+449-	dyn_runtime_share_data.R = R; // R is the measurement noise covariance
+450-	
+451-	measurement h_;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/laserMapping.cpp.before_cross_cov_20261203_165835
+917-                }
+918-                bool imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+919-                while (imu_comes) {
+920-                  imu_upda_cov = true;
+921-                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+922-                    imu_next.angular_velocity.z;
+923-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+924-                    imu_next.linear_acceleration.z;
+925-
+926-                  /*** covariance update ***/
+927-                  double dt =
+928-                    rclcpp::Time(imu_next.header.stamp).seconds() - time_predict_last_const;
+929:                  kf_output.predict(dt, Q_output, input_in, true, false);
+930-                  time_predict_last_const = rclcpp::Time(imu_next.header.stamp).seconds();
+931-
+932-                  {
+933-                    double dt_cov =
+934-                      rclcpp::Time(imu_next.header.stamp).seconds() - time_update_last;
+935-
+936-                    if (dt_cov > 0.0) {
+937-                      time_update_last = rclcpp::Time(imu_next.header.stamp).seconds();
+938-#ifdef ENABLE_PROFILING
+939-                      double propag_imu_start = omp_get_wtime();
+940-#endif
+941:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+942-#ifdef ENABLE_PROFILING
+943-                      propag_time += omp_get_wtime() - propag_imu_start;
+944-                      double solve_imu_start = omp_get_wtime();
+945-#endif
+946-                      ++g_bias_imu_update_seq;
+947-                      log_bias_update_trace(
+948-                        "imu_before",
+949-                        rclcpp::Time(imu_next.header.stamp).seconds(),
+950-                        Measures.lidar_beg_time, g_bias_imu_update_seq,
+951-                        angvel_avr, acc_avr);
+952-                      kf_output.update_iterated_dyn_share_IMU();
+953-                      log_bias_update_trace(
+--
+969-              }
+970-              if (flg_reset) {
+971-                break;
+972-              }
+973-
+974-              double dt = time_current - time_predict_last_const;
+975-#ifdef ENABLE_PROFILING
+976-              double propag_state_start = omp_get_wtime();
+977-#endif
+978-              if (!prop_at_freq_of_imu) {
+979-                double dt_cov = time_current - time_update_last;
+980-                if (dt_cov > 0.0) {
+981:                  kf_output.predict(dt_cov, Q_output, input_in, false, true);
+982-                  time_update_last = time_current;
+983-                }
+984-              }
+985:              kf_output.predict(dt, Q_output, input_in, true, false);
+986-#ifdef ENABLE_PROFILING
+987-              propag_time += omp_get_wtime() - propag_state_start;
+988-#endif
+989-              time_predict_last_const = time_current;
+990-#ifdef ENABLE_PROFILING
+991-              double t_update_start = omp_get_wtime();
+992-#endif
+993-
+994-              if (feats_down_size < 1) {
+995-                printf("No point, skip this scan!\n");
+996-                idx += time_seq[k];
+997-                continue;
+--
+1069-                  time_update_last = time_current;
+1070-                  time_predict_last_const = time_current;
+1071-
+1072-                  is_first_frame = false;
+1073-                }
+1074-                time_current = rclcpp::Time(imu_next.header.stamp).seconds();
+1075-
+1076-                if (!is_first_frame) {
+1077-                  double dt = time_current - time_predict_last_const;
+1078-                  {
+1079-                    double dt_cov = time_current - time_update_last;
+1080-                    if (dt_cov > 0.0) {
+1081:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+1082-                      time_update_last = time_current;
+1083-                    }
+1084:                    kf_output.predict(dt, Q_output, input_in, true, false);
+1085-                  }
+1086-
+1087-                  time_predict_last_const = time_current;
+1088-
+1089-                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+1090-                    imu_next.angular_velocity.z;
+1091-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+1092-                    imu_next.linear_acceleration.z;
+1093-                  ++g_bias_imu_update_seq;
+1094-                  log_bias_update_trace(
+1095-                    "imu_before", time_current, Measures.lidar_beg_time,
+1096-                    g_bias_imu_update_seq, angvel_avr, acc_avr);
+--
+1144-              while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+1145-                imu_deque.pop_front();
+1146-
+1147-                input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+1148-                  imu_last.angular_velocity.z;
+1149-                input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+1150-                  imu_last.linear_acceleration.z;
+1151-                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+1152-                double dt = rclcpp::Time(imu_last.header.stamp).seconds() - t_last;
+1153-
+1154-                double dt_cov = rclcpp::Time(imu_last.header.stamp).seconds() - time_update_last;
+1155-                if (dt_cov > 0.0) {
+1156:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1157-                  time_update_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1158-                }
+1159:                kf_input.predict(dt, Q_input, input_in, true, false);
+1160-                t_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1161-                imu_prop_cov = true;
+1162-
+1163-                if (imu_deque.empty()) break;
+1164-                imu_last = imu_next;
+1165-                imu_next = *(imu_deque.front());
+1166-              }
+1167-              if (flg_reset) {
+1168-                break;
+1169-              }
+1170-              double dt = time_current - t_last;
+1171-              t_last = time_current;
+1172-#ifdef ENABLE_PROFILING
+1173-              double propag_start = omp_get_wtime();
+1174-#endif
+1175-              if (!prop_at_freq_of_imu) {
+1176-                double dt_cov = time_current - time_update_last;
+1177-                if (dt_cov > 0.0) {
+1178:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1179-                  time_update_last = time_current;
+1180-                }
+1181-              }
+1182:              kf_input.predict(dt, Q_input, input_in, true, false);
+1183-#ifdef ENABLE_PROFILING
+1184-              propag_time += omp_get_wtime() - propag_start;
+1185-#endif
+1186-#ifdef ENABLE_PROFILING
+1187-              double t_update_start = omp_get_wtime();
+1188-#endif
+1189-
+1190-              if (feats_down_size < 1) {
+1191-                printf("No point, skip this scan!\n");
+1192-
+1193-                idx += time_seq[k];
+1194-                continue;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/laserMapping.cpp.before_cross_cov_rebuild_20261203_172509
+917-                }
+918-                bool imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+919-                while (imu_comes) {
+920-                  imu_upda_cov = true;
+921-                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+922-                    imu_next.angular_velocity.z;
+923-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+924-                    imu_next.linear_acceleration.z;
+925-
+926-                  /*** covariance update ***/
+927-                  double dt =
+928-                    rclcpp::Time(imu_next.header.stamp).seconds() - time_predict_last_const;
+929:                  kf_output.predict(dt, Q_output, input_in, true, false);
+930-                  time_predict_last_const = rclcpp::Time(imu_next.header.stamp).seconds();
+931-
+932-                  {
+933-                    double dt_cov =
+934-                      rclcpp::Time(imu_next.header.stamp).seconds() - time_update_last;
+935-
+936-                    if (dt_cov > 0.0) {
+937-                      time_update_last = rclcpp::Time(imu_next.header.stamp).seconds();
+938-#ifdef ENABLE_PROFILING
+939-                      double propag_imu_start = omp_get_wtime();
+940-#endif
+941:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+942-#ifdef ENABLE_PROFILING
+943-                      propag_time += omp_get_wtime() - propag_imu_start;
+944-                      double solve_imu_start = omp_get_wtime();
+945-#endif
+946-                      ++g_bias_imu_update_seq;
+947-                      log_bias_update_trace(
+948-                        "imu_before",
+949-                        rclcpp::Time(imu_next.header.stamp).seconds(),
+950-                        Measures.lidar_beg_time, g_bias_imu_update_seq,
+951-                        angvel_avr, acc_avr);
+952-                      kf_output.update_iterated_dyn_share_IMU();
+953-                      log_bias_update_trace(
+--
+969-              }
+970-              if (flg_reset) {
+971-                break;
+972-              }
+973-
+974-              double dt = time_current - time_predict_last_const;
+975-#ifdef ENABLE_PROFILING
+976-              double propag_state_start = omp_get_wtime();
+977-#endif
+978-              if (!prop_at_freq_of_imu) {
+979-                double dt_cov = time_current - time_update_last;
+980-                if (dt_cov > 0.0) {
+981:                  kf_output.predict(dt_cov, Q_output, input_in, false, true);
+982-                  time_update_last = time_current;
+983-                }
+984-              }
+985:              kf_output.predict(dt, Q_output, input_in, true, false);
+986-#ifdef ENABLE_PROFILING
+987-              propag_time += omp_get_wtime() - propag_state_start;
+988-#endif
+989-              time_predict_last_const = time_current;
+990-#ifdef ENABLE_PROFILING
+991-              double t_update_start = omp_get_wtime();
+992-#endif
+993-
+994-              if (feats_down_size < 1) {
+995-                printf("No point, skip this scan!\n");
+996-                idx += time_seq[k];
+997-                continue;
+--
+1069-                  time_update_last = time_current;
+1070-                  time_predict_last_const = time_current;
+1071-
+1072-                  is_first_frame = false;
+1073-                }
+1074-                time_current = rclcpp::Time(imu_next.header.stamp).seconds();
+1075-
+1076-                if (!is_first_frame) {
+1077-                  double dt = time_current - time_predict_last_const;
+1078-                  {
+1079-                    double dt_cov = time_current - time_update_last;
+1080-                    if (dt_cov > 0.0) {
+1081:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+1082-                      time_update_last = time_current;
+1083-                    }
+1084:                    kf_output.predict(dt, Q_output, input_in, true, false);
+1085-                  }
+1086-
+1087-                  time_predict_last_const = time_current;
+1088-
+1089-                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+1090-                    imu_next.angular_velocity.z;
+1091-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+1092-                    imu_next.linear_acceleration.z;
+1093-                  ++g_bias_imu_update_seq;
+1094-                  log_bias_update_trace(
+1095-                    "imu_before", time_current, Measures.lidar_beg_time,
+1096-                    g_bias_imu_update_seq, angvel_avr, acc_avr);
+--
+1144-              while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+1145-                imu_deque.pop_front();
+1146-
+1147-                input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+1148-                  imu_last.angular_velocity.z;
+1149-                input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+1150-                  imu_last.linear_acceleration.z;
+1151-                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+1152-                double dt = rclcpp::Time(imu_last.header.stamp).seconds() - t_last;
+1153-
+1154-                double dt_cov = rclcpp::Time(imu_last.header.stamp).seconds() - time_update_last;
+1155-                if (dt_cov > 0.0) {
+1156:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1157-                  time_update_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1158-                }
+1159:                kf_input.predict(dt, Q_input, input_in, true, false);
+1160-                t_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1161-                imu_prop_cov = true;
+1162-
+1163-                if (imu_deque.empty()) break;
+1164-                imu_last = imu_next;
+1165-                imu_next = *(imu_deque.front());
+1166-              }
+1167-              if (flg_reset) {
+1168-                break;
+1169-              }
+1170-              double dt = time_current - t_last;
+1171-              t_last = time_current;
+1172-#ifdef ENABLE_PROFILING
+1173-              double propag_start = omp_get_wtime();
+1174-#endif
+1175-              if (!prop_at_freq_of_imu) {
+1176-                double dt_cov = time_current - time_update_last;
+1177-                if (dt_cov > 0.0) {
+1178:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1179-                  time_update_last = time_current;
+1180-                }
+1181-              }
+1182:              kf_input.predict(dt, Q_input, input_in, true, false);
+1183-#ifdef ENABLE_PROFILING
+1184-              propag_time += omp_get_wtime() - propag_start;
+1185-#endif
+1186-#ifdef ENABLE_PROFILING
+1187-              double t_update_start = omp_get_wtime();
+1188-#endif
+1189-
+1190-              if (feats_down_size < 1) {
+1191-                printf("No point, skip this scan!\n");
+1192-
+1193-                idx += time_seq[k];
+1194-                continue;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/laserMapping.cpp
+973-                }
+974-                bool imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+975-                while (imu_comes) {
+976-                  imu_upda_cov = true;
+977-                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+978-                    imu_next.angular_velocity.z;
+979-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+980-                    imu_next.linear_acceleration.z;
+981-
+982-                  /*** covariance update ***/
+983-                  double dt =
+984-                    rclcpp::Time(imu_next.header.stamp).seconds() - time_predict_last_const;
+985:                  kf_output.predict(dt, Q_output, input_in, true, false);
+986-                  time_predict_last_const = rclcpp::Time(imu_next.header.stamp).seconds();
+987-
+988-                  {
+989-                    double dt_cov =
+990-                      rclcpp::Time(imu_next.header.stamp).seconds() - time_update_last;
+991-
+992-                    if (dt_cov > 0.0) {
+993-                      time_update_last = rclcpp::Time(imu_next.header.stamp).seconds();
+994-#ifdef ENABLE_PROFILING
+995-                      double propag_imu_start = omp_get_wtime();
+996-#endif
+997:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+998-#ifdef ENABLE_PROFILING
+999-                      propag_time += omp_get_wtime() - propag_imu_start;
+1000-                      double solve_imu_start = omp_get_wtime();
+1001-#endif
+1002-                      ++g_bias_imu_update_seq;
+1003-                      log_bias_update_trace(
+1004-                        "imu_before",
+1005-                        rclcpp::Time(imu_next.header.stamp).seconds(),
+1006-                        Measures.lidar_beg_time, g_bias_imu_update_seq,
+1007-                        angvel_avr, acc_avr);
+1008-                      kf_output.update_iterated_dyn_share_IMU();
+1009-                      log_bias_update_trace(
+--
+1025-              }
+1026-              if (flg_reset) {
+1027-                break;
+1028-              }
+1029-
+1030-              double dt = time_current - time_predict_last_const;
+1031-#ifdef ENABLE_PROFILING
+1032-              double propag_state_start = omp_get_wtime();
+1033-#endif
+1034-              if (!prop_at_freq_of_imu) {
+1035-                double dt_cov = time_current - time_update_last;
+1036-                if (dt_cov > 0.0) {
+1037:                  kf_output.predict(dt_cov, Q_output, input_in, false, true);
+1038-                  time_update_last = time_current;
+1039-                }
+1040-              }
+1041:              kf_output.predict(dt, Q_output, input_in, true, false);
+1042-#ifdef ENABLE_PROFILING
+1043-              propag_time += omp_get_wtime() - propag_state_start;
+1044-#endif
+1045-              time_predict_last_const = time_current;
+1046-#ifdef ENABLE_PROFILING
+1047-              double t_update_start = omp_get_wtime();
+1048-#endif
+1049-
+1050-              if (feats_down_size < 1) {
+1051-                printf("No point, skip this scan!\n");
+1052-                idx += time_seq[k];
+1053-                continue;
+--
+1127-                  time_update_last = time_current;
+1128-                  time_predict_last_const = time_current;
+1129-
+1130-                  is_first_frame = false;
+1131-                }
+1132-                time_current = rclcpp::Time(imu_next.header.stamp).seconds();
+1133-
+1134-                if (!is_first_frame) {
+1135-                  double dt = time_current - time_predict_last_const;
+1136-                  {
+1137-                    double dt_cov = time_current - time_update_last;
+1138-                    if (dt_cov > 0.0) {
+1139:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+1140-                      time_update_last = time_current;
+1141-                    }
+1142:                    kf_output.predict(dt, Q_output, input_in, true, false);
+1143-                  }
+1144-
+1145-                  time_predict_last_const = time_current;
+1146-
+1147-                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+1148-                    imu_next.angular_velocity.z;
+1149-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+1150-                    imu_next.linear_acceleration.z;
+1151-                  ++g_bias_imu_update_seq;
+1152-                  log_bias_update_trace(
+1153-                    "imu_before", time_current, Measures.lidar_beg_time,
+1154-                    g_bias_imu_update_seq, angvel_avr, acc_avr);
+--
+1202-              while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+1203-                imu_deque.pop_front();
+1204-
+1205-                input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+1206-                  imu_last.angular_velocity.z;
+1207-                input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+1208-                  imu_last.linear_acceleration.z;
+1209-                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+1210-                double dt = rclcpp::Time(imu_last.header.stamp).seconds() - t_last;
+1211-
+1212-                double dt_cov = rclcpp::Time(imu_last.header.stamp).seconds() - time_update_last;
+1213-                if (dt_cov > 0.0) {
+1214:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1215-                  time_update_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1216-                }
+1217:                kf_input.predict(dt, Q_input, input_in, true, false);
+1218-                t_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1219-                imu_prop_cov = true;
+1220-
+1221-                if (imu_deque.empty()) break;
+1222-                imu_last = imu_next;
+1223-                imu_next = *(imu_deque.front());
+1224-              }
+1225-              if (flg_reset) {
+1226-                break;
+1227-              }
+1228-              double dt = time_current - t_last;
+1229-              t_last = time_current;
+1230-#ifdef ENABLE_PROFILING
+1231-              double propag_start = omp_get_wtime();
+1232-#endif
+1233-              if (!prop_at_freq_of_imu) {
+1234-                double dt_cov = time_current - time_update_last;
+1235-                if (dt_cov > 0.0) {
+1236:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1237-                  time_update_last = time_current;
+1238-                }
+1239-              }
+1240:              kf_input.predict(dt, Q_input, input_in, true, false);
+1241-#ifdef ENABLE_PROFILING
+1242-              propag_time += omp_get_wtime() - propag_start;
+1243-#endif
+1244-#ifdef ENABLE_PROFILING
+1245-              double t_update_start = omp_get_wtime();
+1246-#endif
+1247-
+1248-              if (feats_down_size < 1) {
+1249-                printf("No point, skip this scan!\n");
+1250-
+1251-                idx += time_seq[k];
+1252-                continue;
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/laserMapping.cpp.before_cross_cov_final2_20261203_173813
+917-                }
+918-                bool imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+919-                while (imu_comes) {
+920-                  imu_upda_cov = true;
+921-                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+922-                    imu_next.angular_velocity.z;
+923-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+924-                    imu_next.linear_acceleration.z;
+925-
+926-                  /*** covariance update ***/
+927-                  double dt =
+928-                    rclcpp::Time(imu_next.header.stamp).seconds() - time_predict_last_const;
+929:                  kf_output.predict(dt, Q_output, input_in, true, false);
+930-                  time_predict_last_const = rclcpp::Time(imu_next.header.stamp).seconds();
+931-
+932-                  {
+933-                    double dt_cov =
+934-                      rclcpp::Time(imu_next.header.stamp).seconds() - time_update_last;
+935-
+936-                    if (dt_cov > 0.0) {
+937-                      time_update_last = rclcpp::Time(imu_next.header.stamp).seconds();
+938-#ifdef ENABLE_PROFILING
+939-                      double propag_imu_start = omp_get_wtime();
+940-#endif
+941:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+942-#ifdef ENABLE_PROFILING
+943-                      propag_time += omp_get_wtime() - propag_imu_start;
+944-                      double solve_imu_start = omp_get_wtime();
+945-#endif
+946-                      ++g_bias_imu_update_seq;
+947-                      log_bias_update_trace(
+948-                        "imu_before",
+949-                        rclcpp::Time(imu_next.header.stamp).seconds(),
+950-                        Measures.lidar_beg_time, g_bias_imu_update_seq,
+951-                        angvel_avr, acc_avr);
+952-                      kf_output.update_iterated_dyn_share_IMU();
+953-                      log_bias_update_trace(
+--
+969-              }
+970-              if (flg_reset) {
+971-                break;
+972-              }
+973-
+974-              double dt = time_current - time_predict_last_const;
+975-#ifdef ENABLE_PROFILING
+976-              double propag_state_start = omp_get_wtime();
+977-#endif
+978-              if (!prop_at_freq_of_imu) {
+979-                double dt_cov = time_current - time_update_last;
+980-                if (dt_cov > 0.0) {
+981:                  kf_output.predict(dt_cov, Q_output, input_in, false, true);
+982-                  time_update_last = time_current;
+983-                }
+984-              }
+985:              kf_output.predict(dt, Q_output, input_in, true, false);
+986-#ifdef ENABLE_PROFILING
+987-              propag_time += omp_get_wtime() - propag_state_start;
+988-#endif
+989-              time_predict_last_const = time_current;
+990-#ifdef ENABLE_PROFILING
+991-              double t_update_start = omp_get_wtime();
+992-#endif
+993-
+994-              if (feats_down_size < 1) {
+995-                printf("No point, skip this scan!\n");
+996-                idx += time_seq[k];
+997-                continue;
+--
+1069-                  time_update_last = time_current;
+1070-                  time_predict_last_const = time_current;
+1071-
+1072-                  is_first_frame = false;
+1073-                }
+1074-                time_current = rclcpp::Time(imu_next.header.stamp).seconds();
+1075-
+1076-                if (!is_first_frame) {
+1077-                  double dt = time_current - time_predict_last_const;
+1078-                  {
+1079-                    double dt_cov = time_current - time_update_last;
+1080-                    if (dt_cov > 0.0) {
+1081:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+1082-                      time_update_last = time_current;
+1083-                    }
+1084:                    kf_output.predict(dt, Q_output, input_in, true, false);
+1085-                  }
+1086-
+1087-                  time_predict_last_const = time_current;
+1088-
+1089-                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+1090-                    imu_next.angular_velocity.z;
+1091-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+1092-                    imu_next.linear_acceleration.z;
+1093-                  ++g_bias_imu_update_seq;
+1094-                  log_bias_update_trace(
+1095-                    "imu_before", time_current, Measures.lidar_beg_time,
+1096-                    g_bias_imu_update_seq, angvel_avr, acc_avr);
+--
+1144-              while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+1145-                imu_deque.pop_front();
+1146-
+1147-                input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+1148-                  imu_last.angular_velocity.z;
+1149-                input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+1150-                  imu_last.linear_acceleration.z;
+1151-                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+1152-                double dt = rclcpp::Time(imu_last.header.stamp).seconds() - t_last;
+1153-
+1154-                double dt_cov = rclcpp::Time(imu_last.header.stamp).seconds() - time_update_last;
+1155-                if (dt_cov > 0.0) {
+1156:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1157-                  time_update_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1158-                }
+1159:                kf_input.predict(dt, Q_input, input_in, true, false);
+1160-                t_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1161-                imu_prop_cov = true;
+1162-
+1163-                if (imu_deque.empty()) break;
+1164-                imu_last = imu_next;
+1165-                imu_next = *(imu_deque.front());
+1166-              }
+1167-              if (flg_reset) {
+1168-                break;
+1169-              }
+1170-              double dt = time_current - t_last;
+1171-              t_last = time_current;
+1172-#ifdef ENABLE_PROFILING
+1173-              double propag_start = omp_get_wtime();
+1174-#endif
+1175-              if (!prop_at_freq_of_imu) {
+1176-                double dt_cov = time_current - time_update_last;
+1177-                if (dt_cov > 0.0) {
+1178:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1179-                  time_update_last = time_current;
+1180-                }
+1181-              }
+1182:              kf_input.predict(dt, Q_input, input_in, true, false);
+1183-#ifdef ENABLE_PROFILING
+1184-              propag_time += omp_get_wtime() - propag_start;
+1185-#endif
+1186-#ifdef ENABLE_PROFILING
+1187-              double t_update_start = omp_get_wtime();
+1188-#endif
+1189-
+1190-              if (feats_down_size < 1) {
+1191-                printf("No point, skip this scan!\n");
+1192-
+1193-                idx += time_seq[k];
+1194-                continue;
+
+===== 2. OUTPUT PREDICTION TIME INTERVAL =====
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/laserMapping.cpp
+472-  }
+473-}
+474-
+475-void publish_odometry()
+476-{
+477-  odomAftMapped.header.frame_id = "camera_init";
+478-  odomAftMapped.child_frame_id = "body";
+479-  if (publish_odometry_without_downsample) {
+480:    odomAftMapped.header.stamp = stamp_from_sec(time_current);
+481-  } else {
+482-    odomAftMapped.header.stamp = stamp_from_sec(lidar_end_time);
+483-  }
+484-  set_posestamp(odomAftMapped.pose.pose);
+485-
+486-  pubOdomAftMapped->publish(odomAftMapped);
+487-
+488-  if (!g_tf_broadcaster) {
+--
+801-            ivox_.reset(new IVoxType(ivox_options_));
+802-          }
+803-        }
+804-
+805-        if (flg_first_scan) {
+806-          first_lidar_time = Measures.lidar_beg_time;
+807-          flg_first_scan = false;
+808-          if (first_imu_time < 1) {
+809:            first_imu_time = rclcpp::Time(imu_next.header.stamp).seconds();
+810-            printf("first imu time: %f\n", first_imu_time);
+811-          }
+812:          time_current = 0.0;
+813-          if (imu_en) {
+814-            kf_input.x_.gravity << VEC_FROM_ARRAY(gravity);
+815-            kf_output.x_.gravity << VEC_FROM_ARRAY(gravity);
+816-
+817-            {
+818:              while (Measures.lidar_beg_time > rclcpp::Time(imu_next.header.stamp).seconds()) {
+819-                imu_deque.pop_front();
+820-                if (imu_deque.empty()) {
+821-                  break;
+822-                }
+823:                imu_last = imu_next;
+824:                imu_next = *(imu_deque.front());
+825-              }
+826-            }
+827-          } else {
+828-            kf_input.x_.gravity << VEC_FROM_ARRAY(gravity);
+829-            kf_output.x_.gravity << VEC_FROM_ARRAY(gravity);
+830-            kf_output.x_.acc << VEC_FROM_ARRAY(gravity);
+831-            kf_output.x_.acc *= -1;
+832-            p_imu->imu_need_init_ = false;
+--
+930-          effct_feat_num = 0;
+931-          /**** point by point update ****/
+932-          if (time_seq.size() > 0) {
+933-            double pcl_beg_time = Measures.lidar_beg_time;
+934-            idx = -1;
+935-            for (k = 0; k < (int)time_seq.size(); k++) {
+936-              PointType & point_body = feats_down_body->points[idx + time_seq[k]];
+937-
+938:              time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+939-
+940-              if (is_first_frame) {
+941-                if (imu_en) {
+942:                  while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+943-                    imu_deque.pop_front();
+944-                    if (imu_deque.empty()) break;
+945:                    imu_last = imu_next;
+946:                    imu_next = *(imu_deque.front());
+947-                  }
+948:                  angvel_avr << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+949:                    imu_last.angular_velocity.z;
+950:                  acc_avr << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+951:                    imu_last.linear_acceleration.z;
+952-                }
+953-                is_first_frame = false;
+954-                imu_upda_cov = true;
+955:                time_update_last = time_current;
+956:                time_predict_last_const = time_current;
+957-              }
+958-              if (imu_en && !imu_deque.empty()) {
+959:                bool last_imu = rclcpp::Time(imu_next.header.stamp).seconds() ==
+960-                                rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+961:                while (rclcpp::Time(imu_next.header.stamp).seconds() < time_predict_last_const &&
+962-                       !imu_deque.empty()) {
+963-                  if (!last_imu) {
+964:                    imu_last = imu_next;
+965:                    imu_next = *(imu_deque.front());
+966-                    break;
+967-                  } else {
+968-                    imu_deque.pop_front();
+969-                    if (imu_deque.empty()) break;
+970:                    imu_last = imu_next;
+971:                    imu_next = *(imu_deque.front());
+972-                  }
+973-                }
+974:                bool imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+975-                while (imu_comes) {
+976-                  imu_upda_cov = true;
+977:                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+978:                    imu_next.angular_velocity.z;
+979:                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+980:                    imu_next.linear_acceleration.z;
+981-
+982-                  /*** covariance update ***/
+983:                  double dt =
+984:                    rclcpp::Time(imu_next.header.stamp).seconds() - time_predict_last_const;
+985:                  kf_output.predict(dt, Q_output, input_in, true, false);
+986:                  time_predict_last_const = rclcpp::Time(imu_next.header.stamp).seconds();
+987-
+988-                  {
+989:                    double dt_cov =
+990:                      rclcpp::Time(imu_next.header.stamp).seconds() - time_update_last;
+991-
+992:                    if (dt_cov > 0.0) {
+993:                      time_update_last = rclcpp::Time(imu_next.header.stamp).seconds();
+994-#ifdef ENABLE_PROFILING
+995-                      double propag_imu_start = omp_get_wtime();
+996-#endif
+997:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+998-#ifdef ENABLE_PROFILING
+999-                      propag_time += omp_get_wtime() - propag_imu_start;
+1000-                      double solve_imu_start = omp_get_wtime();
+1001-#endif
+1002-                      ++g_bias_imu_update_seq;
+1003-                      log_bias_update_trace(
+1004-                        "imu_before",
+1005:                        rclcpp::Time(imu_next.header.stamp).seconds(),
+1006-                        Measures.lidar_beg_time, g_bias_imu_update_seq,
+1007-                        angvel_avr, acc_avr);
+1008-                      kf_output.update_iterated_dyn_share_IMU();
+1009-                      log_bias_update_trace(
+1010-                        "imu_after",
+1011:                        rclcpp::Time(imu_next.header.stamp).seconds(),
+1012-                        Measures.lidar_beg_time, g_bias_imu_update_seq,
+1013-                        angvel_avr, acc_avr);
+1014-#ifdef ENABLE_PROFILING
+1015-                      solve_time += omp_get_wtime() - solve_imu_start;
+1016-#endif
+1017-                    }
+1018-                  }
+1019-                  imu_deque.pop_front();
+1020-                  if (imu_deque.empty()) break;
+1021:                  imu_last = imu_next;
+1022:                  imu_next = *(imu_deque.front());
+1023:                  imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+1024-                }
+1025-              }
+1026-              if (flg_reset) {
+1027-                break;
+1028-              }
+1029-
+1030:              double dt = time_current - time_predict_last_const;
+1031-#ifdef ENABLE_PROFILING
+1032-              double propag_state_start = omp_get_wtime();
+1033-#endif
+1034-              if (!prop_at_freq_of_imu) {
+1035:                double dt_cov = time_current - time_update_last;
+1036:                if (dt_cov > 0.0) {
+1037:                  kf_output.predict(dt_cov, Q_output, input_in, false, true);
+1038:                  time_update_last = time_current;
+1039-                }
+1040-              }
+1041:              kf_output.predict(dt, Q_output, input_in, true, false);
+1042-#ifdef ENABLE_PROFILING
+1043-              propag_time += omp_get_wtime() - propag_state_start;
+1044-#endif
+1045:              time_predict_last_const = time_current;
+1046-#ifdef ENABLE_PROFILING
+1047-              double t_update_start = omp_get_wtime();
+1048-#endif
+1049-
+1050-              if (feats_down_size < 1) {
+1051-                printf("No point, skip this scan!\n");
+1052-                idx += time_seq[k];
+1053-                continue;
+1054-              }
+1055-              log_bias_update_trace(
+1056:                "lidar_before", time_current, Measures.lidar_beg_time,
+1057-                g_bias_imu_update_seq, angvel_avr, acc_avr);
+1058-              const bool lidar_update_ok =
+1059-                kf_output.update_iterated_dyn_share_modified();
+1060-              if (!lidar_update_ok) {
+1061-                log_bias_update_trace(
+1062:                  "lidar_reject", time_current, Measures.lidar_beg_time,
+1063-                  g_bias_imu_update_seq, angvel_avr, acc_avr);
+1064-                idx = idx + time_seq[k];
+1065-                continue;
+1066-              }
+1067-              log_bias_channel_trace(
+1068:                time_current, Measures.lidar_beg_time, g_bias_imu_update_seq);
+1069-              log_bias_update_trace(
+1070:                "lidar_after", time_current, Measures.lidar_beg_time,
+1071-                g_bias_imu_update_seq, angvel_avr, acc_avr);
+1072-#ifdef ENABLE_PROFILING
+1073-              solve_start = omp_get_wtime();
+1074-#endif
+1075-              if (publish_odometry_without_downsample) {
+1076-                publish_odometry();
+1077-                if (runtime_pos_log) {
+1078-                  euler_cur = SO3ToEuler(kf_output.x_.rot);
+--
+1094-#ifdef ENABLE_PROFILING
+1095-              solve_time += omp_get_wtime() - solve_start;
+1096-              update_time += omp_get_wtime() - t_update_start;
+1097-#endif
+1098-              idx += time_seq[k];
+1099-            }
+1100-          } else {
+1101-            if (!imu_deque.empty()) {
+1102:              imu_last = imu_next;
+1103:              imu_next = *(imu_deque.front());
+1104-
+1105:              while (rclcpp::Time(imu_next.header.stamp).seconds() > time_current &&
+1106:                     ((rclcpp::Time(imu_next.header.stamp).seconds() <
+1107-                       Measures.lidar_beg_time + lidar_time_inte))) {
+1108-                if (is_first_frame) {
+1109-                  {
+1110-                    {
+1111:                      while (rclcpp::Time(imu_next.header.stamp).seconds() <
+1112-                             Measures.lidar_beg_time + lidar_time_inte) {
+1113-                        imu_deque.pop_front();
+1114-                        if (imu_deque.empty()) break;
+1115:                        imu_last = imu_next;
+1116:                        imu_next = *(imu_deque.front());
+1117-                      }
+1118-                    }
+1119-                  }
+1120:                  angvel_avr << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+1121:                    imu_last.angular_velocity.z;
+1122-
+1123:                  acc_avr << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+1124:                    imu_last.linear_acceleration.z;
+1125-
+1126-                  imu_upda_cov = true;
+1127:                  time_update_last = time_current;
+1128:                  time_predict_last_const = time_current;
+1129-
+1130-                  is_first_frame = false;
+1131-                }
+1132:                time_current = rclcpp::Time(imu_next.header.stamp).seconds();
+1133-
+1134-                if (!is_first_frame) {
+1135:                  double dt = time_current - time_predict_last_const;
+1136-                  {
+1137:                    double dt_cov = time_current - time_update_last;
+1138:                    if (dt_cov > 0.0) {
+1139:                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+1140:                      time_update_last = time_current;
+1141-                    }
+1142:                    kf_output.predict(dt, Q_output, input_in, true, false);
+1143-                  }
+1144-
+1145:                  time_predict_last_const = time_current;
+1146-
+1147:                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+1148:                    imu_next.angular_velocity.z;
+1149:                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+1150:                    imu_next.linear_acceleration.z;
+1151-                  ++g_bias_imu_update_seq;
+1152-                  log_bias_update_trace(
+1153:                    "imu_before", time_current, Measures.lidar_beg_time,
+1154-                    g_bias_imu_update_seq, angvel_avr, acc_avr);
+1155-                  kf_output.update_iterated_dyn_share_IMU();
+1156-                  log_bias_update_trace(
+1157:                    "imu_after", time_current, Measures.lidar_beg_time,
+1158-                    g_bias_imu_update_seq, angvel_avr, acc_avr);
+1159-                  imu_deque.pop_front();
+1160-                  if (imu_deque.empty()) break;
+1161:                  imu_last = imu_next;
+1162:                  imu_next = *(imu_deque.front());
+1163-                } else {
+1164-                  imu_deque.pop_front();
+1165-                  if (imu_deque.empty()) break;
+1166:                  imu_last = imu_next;
+1167:                  imu_next = *(imu_deque.front());
+1168-                }
+1169-              }
+1170-            }
+1171-          }
+1172-        } else {
+1173-          bool imu_prop_cov = false;
+1174-          effct_feat_num = 0;
+1175-          if (time_seq.size() > 0) {
+1176-            double pcl_beg_time = Measures.lidar_beg_time;
+1177-            idx = -1;
+1178-            for (k = 0; k < (int)time_seq.size(); k++) {
+1179-              PointType & point_body = feats_down_body->points[idx + time_seq[k]];
+1180:              time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+1181-              if (is_first_frame) {
+1182:                while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+1183-                  imu_deque.pop_front();
+1184-                  if (imu_deque.empty()) break;
+1185:                  imu_last = imu_next;
+1186:                  imu_next = *(imu_deque.front());
+1187-                }
+1188-                imu_prop_cov = true;
+1189-
+1190-                is_first_frame = false;
+1191:                t_last = time_current;
+1192:                time_update_last = time_current;
+1193-                {
+1194:                  input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+1195:                    imu_last.angular_velocity.z;
+1196:                  input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+1197:                    imu_last.linear_acceleration.z;
+1198-                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+1199-                }
+1200-              }
+1201-
+1202:              while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+1203-                imu_deque.pop_front();
+1204-
+1205:                input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+1206:                  imu_last.angular_velocity.z;
+1207:                input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+1208:                  imu_last.linear_acceleration.z;
+1209-                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+1210:                double dt = rclcpp::Time(imu_last.header.stamp).seconds() - t_last;
+1211-
+1212:                double dt_cov = rclcpp::Time(imu_last.header.stamp).seconds() - time_update_last;
+1213:                if (dt_cov > 0.0) {
+1214:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1215:                  time_update_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1216-                }
+1217:                kf_input.predict(dt, Q_input, input_in, true, false);
+1218:                t_last = rclcpp::Time(imu_last.header.stamp).seconds();
+1219-                imu_prop_cov = true;
+1220-
+1221-                if (imu_deque.empty()) break;
+1222:                imu_last = imu_next;
+1223:                imu_next = *(imu_deque.front());
+1224-              }
+1225-              if (flg_reset) {
+1226-                break;
+1227-              }
+1228:              double dt = time_current - t_last;
+1229:              t_last = time_current;
+1230-#ifdef ENABLE_PROFILING
+1231-              double propag_start = omp_get_wtime();
+1232-#endif
+1233-              if (!prop_at_freq_of_imu) {
+1234:                double dt_cov = time_current - time_update_last;
+1235:                if (dt_cov > 0.0) {
+1236:                  kf_input.predict(dt_cov, Q_input, input_in, false, true);
+1237:                  time_update_last = time_current;
+1238-                }
+1239-              }
+1240:              kf_input.predict(dt, Q_input, input_in, true, false);
+1241-#ifdef ENABLE_PROFILING
+1242-              propag_time += omp_get_wtime() - propag_start;
+1243-#endif
+1244-#ifdef ENABLE_PROFILING
+1245-              double t_update_start = omp_get_wtime();
+1246-#endif
+1247-
+1248-              if (feats_down_size < 1) {
+--
+1280-#ifdef ENABLE_PROFILING
+1281-              solve_time += omp_get_wtime() - solve_start;
+1282-              update_time += omp_get_wtime() - t_update_start;
+1283-#endif
+1284-              idx = idx + time_seq[k];
+1285-            }
+1286-          } else {
+1287-            if (!imu_deque.empty()) {
+1288:              imu_last = imu_next;
+1289:              imu_next = *(imu_deque.front());
+1290:              while (rclcpp::Time(imu_next.header.stamp).seconds() > time_current &&
+1291:                     ((rclcpp::Time(imu_next.header.stamp).seconds() <
+1292-                       Measures.lidar_beg_time + lidar_time_inte))) {
+1293-                if (is_first_frame) {
+1294-                  {
+1295-                    {
+1296:                      while (rclcpp::Time(imu_next.header.stamp).seconds() <
+1297-                             Measures.lidar_beg_time + lidar_time_inte) {
+1298-                        imu_deque.pop_front();
+1299-                        if (imu_deque.empty()) break;
+1300:                        imu_last = imu_next;
+1301:                        imu_next = *(imu_deque.front());
+1302-                      }
+1303-                    }
+1304-                  }
+1305-                  imu_prop_cov = true;
+1306-
+1307:                  t_last = time_current;
+1308:                  time_update_last = time_current;
+1309:                  input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+1310:                    imu_last.angular_velocity.z;
+1311:                  input_in.acc << imu_last.linear_acceleration.x, imu_last.linear_acceleration.y,
+1312:                    imu_last.linear_acceleration.z;
+1313-                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+1314-
+1315-                  is_first_frame = false;
+1316-                }
+1317:                time_current = rclcpp::Time(imu_next.header.stamp).seconds();
+1318-
+1319-                if (!is_first_frame) {
+1320:                  double dt = time_current - t_last;
+1321-
+1322:                  double dt_cov = time_current - time_update_last;
+1323:                  if (dt_cov > 0.0) {
+1324:                    time_update_last = rclcpp::Time(imu_next.header.stamp).seconds();
+1325-                  }
+1326-
+1327:                  t_last = rclcpp::Time(imu_next.header.stamp).seconds();
+1328-
+1329:                  input_in.gyro << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+1330:                    imu_next.angular_velocity.z;
+1331:                  input_in.acc << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+1332:                    imu_next.linear_acceleration.z;
+1333-                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+1334-                  imu_deque.pop_front();
+1335-                  if (imu_deque.empty()) break;
+1336:                  imu_last = imu_next;
+1337:                  imu_next = *(imu_deque.front());
+1338-                } else {
+1339-                  imu_deque.pop_front();
+1340-                  if (imu_deque.empty()) break;
+1341:                  imu_last = imu_next;
+1342:                  imu_next = *(imu_deque.front());
+1343-                }
+1344-              }
+1345-            }
+1346-          }
+1347-        }
+1348-        /******* Publish odometry downsample *******/
+1349-        if (!publish_odometry_without_downsample) {
+1350-          publish_odometry();
+
+===== 3. PREDICT IMPLEMENTATION =====
+		// f_w = f_w_in;
+		h_dyn_share_modified_1 = h_dyn_share_in1;
+		h_dyn_share_modified_2 = h_dyn_share_in2;
+		// h_dyn_share_modified_3 = h_dyn_share_in3;
+		maximum_iter = 1;
+		x_.build_S2_state();
+		x_.build_SO3_state();
+		x_.build_vect_state();
+		x_.build_SEN_state();
+	}
+
+	// iterated error state EKF propogation
+	void predict(double &dt, processnoisecovariance &Q, const input &i_in, bool predict_state, bool prop_cov){
+		if (predict_state)
+		{
+			flatted_state f_ = f(x_, i_in);
+			x_.oplus(f_, dt);
+		}
+
+		if (prop_cov)
+		{
+			flatted_state f_ = f(x_, i_in);
+			// state x_before = x_;
+
+			cov_ f_x_ = f_x(x_, i_in);
+			cov f_x_final;
+			F_x1 = cov::Identity();
+			for (std::vector<std::pair<std::pair<int, int>, int> >::iterator it = x_.vect_state.begin(); it != x_.vect_state.end(); it++) {
+				int idx = (*it).first.first;
+				int dim = (*it).first.second;
+				int dof = (*it).second;
+				for(int i = 0; i < n; i++){
+					for(int j=0; j<dof; j++)
+					{f_x_final(idx+j, i) = f_x_(dim+j, i);}
+				}
+			}
+
+			Matrix<scalar_type, 3, 3> res_temp_SO3;
+			MTK::vect<3, scalar_type> seg_SO3;
+			for (std::vector<std::pair<int, int> >::iterator it = x_.SO3_state.begin(); it != x_.SO3_state.end(); it++) {
+				int idx = (*it).first;
+				int dim = (*it).second;
+				for(int i = 0; i < 3; i++){
+					seg_SO3(i) = -1 * f_(dim + i) * dt;
+				}
+				// MTK::SO3<scalar_type> res;
+				// res.w() = MTK::exp<scalar_type, 3>(res.vec(), seg_SO3, scalar_type(1/2));
+				F_x1.template block<3, 3>(idx, idx) = MTK::SO3<scalar_type>::exp(seg_SO3); // res.normalized().toRotationMatrix();	 	
+				res_temp_SO3 = MTK::A_matrix(seg_SO3);
+				for(int i = 0; i < n; i++){
+					f_x_final. template block<3, 1>(idx, i) = res_temp_SO3 * (f_x_. template block<3, 1>(dim, i));	
+				}
+			}
+	
+			F_x1 += f_x_final * dt;
+			P_ = F_x1 * P_ * (F_x1).transpose() + Q * (dt * dt);
+		}
+	}
+
+	bool update_iterated_dyn_share_modified() {
+		last_bg_actual_dx.setZero();
+
+===== 4. ACTIVE CONFIGURATION =====
+28-      blind: 0.5
+29-
+30-    mapping:
+31-      imu_en: true
+32-      extrinsic_est_en: false
+33:      imu_time_inte: 0.005
+34-      lidar_time_inte: 0.1
+35-      satu_acc: 3.0
+36-      satu_gyro: 35.0
+37-      acc_norm: 1.0
+38-      lidar_meas_cov: 0.01
+39:      acc_cov_output: 500.0
+40:      gyr_cov_output: 1000.0
+41-      b_acc_cov: 0.0001
+42:      b_gyr_cov: 0.0001
+43-      imu_meas_acc_cov: 0.1
+44:      imu_meas_omg_cov: 0.1
+45-      gyr_cov_input: 0.01
+46-      acc_cov_input: 0.1
+47-      vel_cov: 20.0
+48-      plane_thr: 0.1
+49-      match_s: 81.0
+
+===== 5. LAUNCH CONFIGURATION SELECTION =====
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/launch/mapping_avia.launch
+2-<!-- Launch file for Livox AVIA LiDAR -->
+3-
+4-	<arg name="rviz" default="true" />
+5-
+6-	<node pkg="point_lio" type="pointlio_mapping" name="laserMapping" output="screen" > 
+7:	<rosparam command="load" file="$(find point_lio)/config/avia.yaml" />
+8-	<param name="use_imu_as_input" type="bool" value="0"/> <!--change to 1 to use IMU as input of Point-LIO-->
+9-	<param name="prop_at_freq_of_imu" type="bool" value="1"/>
+10-	<param name="check_satu" type="bool" value="1"/>
+11-	<param name="init_map_size" type="int" value="10"/>
+12-	<param name="point_filter_num" type="int" value="1"/> <!--4, 3--> 
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/launch/mapping_horizon.launch
+2-<!-- Launch file for Livox Horizon LiDAR -->
+3-
+4-	<arg name="rviz" default="true" />
+5-
+6-	<node pkg="point_lio" type="pointlio_mapping" name="laserMapping" output="screen">
+7:	<rosparam command="load" file="$(find point_lio)/config/horizon.yaml" />
+8-	<param name="use_imu_as_input" type="bool" value="0"/> <!--change to 1 to use IMU as input of Point-LIO-->
+9-	<param name="prop_at_freq_of_imu" type="bool" value="1"/>
+10-	<param name="check_satu" type="bool" value="1"/>
+11-	<param name="init_map_size" type="int" value="10"/>
+12-	<param name="point_filter_num" type="int" value="3"/> <!--1, 3--> 
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/launch/mapping.launch.py
+6-from ament_index_python.packages import get_package_share_directory
+7-
+8-
+9-def generate_launch_description():
+10-    package_share = get_package_share_directory('point_lio')
+11:    default_config = os.path.join(package_share, 'config', 'avia_ros2.yaml')
+12-
+13-    config_arg = DeclareLaunchArgument(
+14:        'config', default_value=default_config, description='Path to config yaml'
+15-    )
+16-
+17-    return LaunchDescription([
+18-        config_arg,
+19-        Node(
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/launch/mapping_velody16.launch
+2-<!-- Launch file for Velodyne16 VLP-16 LiDAR -->
+3-
+4-	<arg name="rviz" default="true" />
+5-
+6-	<node pkg="point_lio" type="pointlio_mapping" name="laserMapping" output="screen">
+7:	<rosparam command="load" file="$(find point_lio)/config/velody16.yaml" />
+8-	<param name="use_imu_as_input" type="bool" value="0"/> <!--change to 1 to use IMU as input of Point-LIO-->
+9-	<param name="prop_at_freq_of_imu" type="bool" value="1"/>
+10-	<param name="check_satu" type="bool" value="1"/>
+11-	<param name="init_map_size" type="int" value="10"/>
+12-	<param name="point_filter_num" type="int" value="4"/> <!--4, 3--> 
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/launch/mapping_ouster64.launch
+2-<!-- Launch file for Ouster OS2-64 LiDAR -->
+3-
+4-	<arg name="rviz" default="true" />
+5-
+6-	<node pkg="point_lio" type="pointlio_mapping" name="laserMapping" output="screen">
+7:	<rosparam command="load" file="$(find point_lio)/config/ouster64.yaml" />
+8-	<param name="use_imu_as_input" type="bool" value="0"/> <!--change to 1 to use IMU as input of Point-LIO-->
+9-	<param name="prop_at_freq_of_imu" type="bool" value="1"/>
+10-	<param name="check_satu" type="bool" value="1"/>
+11-	<param name="init_map_size" type="int" value="10"/>
+12-	<param name="point_filter_num" type="int" value="4"/> <!--4, 3--> 
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/launch/gdb_debug_example.launch
+2-<!-- Launch file for Livox AVIA LiDAR -->
+3-
+4-	<arg name="rviz" default="true" />
+5-
+6-	<node pkg="point_lio" type="pointlio_mapping" name="laserMapping" output="screen" required="true" launch-prefix="gdb -ex run --args">
+7:	<rosparam command="load" file="$(find point_lio)/config/avia.yaml" />
+8-	<param name="use_imu_as_input" type="bool" value="0"/>  <!--change to 1 to use IMU as input of Point-LIO-->
+9-	<param name="prop_at_freq_of_imu" type="bool" value="1"/>
+10-	<param name="check_satu" type="bool" value="1"/>
+11-	<param name="init_map_size" type="int" value="10"/>
+12-	<param name="point_filter_num" type="int" value="1"/> <!--4, 3--> 
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/launch/mapping_avia.launch
+2-<!-- Launch file for Livox AVIA LiDAR -->
+3-
+4-	<arg name="rviz" default="true" />
+5-
+6-	<node pkg="point_lio" type="pointlio_mapping" name="laserMapping" output="screen" > 
+7:	<rosparam command="load" file="$(find point_lio)/config/avia.yaml" />
+8-	<param name="use_imu_as_input" type="bool" value="0"/> <!--change to 1 to use IMU as input of Point-LIO-->
+9-	<param name="prop_at_freq_of_imu" type="bool" value="1"/>
+10-	<param name="check_satu" type="bool" value="1"/>
+11-	<param name="init_map_size" type="int" value="10"/>
+12-	<param name="point_filter_num" type="int" value="1"/> <!--4, 3--> 
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/launch/mapping_horizon.launch
+2-<!-- Launch file for Livox Horizon LiDAR -->
+3-
+4-	<arg name="rviz" default="true" />
+5-
+6-	<node pkg="point_lio" type="pointlio_mapping" name="laserMapping" output="screen">
+7:	<rosparam command="load" file="$(find point_lio)/config/horizon.yaml" />
+8-	<param name="use_imu_as_input" type="bool" value="0"/> <!--change to 1 to use IMU as input of Point-LIO-->
+9-	<param name="prop_at_freq_of_imu" type="bool" value="1"/>
+10-	<param name="check_satu" type="bool" value="1"/>
+11-	<param name="init_map_size" type="int" value="10"/>
+12-	<param name="point_filter_num" type="int" value="3"/> <!--1, 3--> 
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/launch/mapping.launch.py
+6-from ament_index_python.packages import get_package_share_directory
+7-
+8-
+9-def generate_launch_description():
+10-    package_share = get_package_share_directory('point_lio')
+11:    default_config = os.path.join(package_share, 'config', 'avia_ros2.yaml')
+12-
+13-    config_arg = DeclareLaunchArgument(
+14:        'config', default_value=default_config, description='Path to config yaml'
+15-    )
+16-
+17-    return LaunchDescription([
+18-        config_arg,
+19-        Node(
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/launch/mapping_velody16.launch
+2-<!-- Launch file for Velodyne16 VLP-16 LiDAR -->
+3-
+4-	<arg name="rviz" default="true" />
+5-
+6-	<node pkg="point_lio" type="pointlio_mapping" name="laserMapping" output="screen">
+7:	<rosparam command="load" file="$(find point_lio)/config/velody16.yaml" />
+8-	<param name="use_imu_as_input" type="bool" value="0"/> <!--change to 1 to use IMU as input of Point-LIO-->
+9-	<param name="prop_at_freq_of_imu" type="bool" value="1"/>
+10-	<param name="check_satu" type="bool" value="1"/>
+11-	<param name="init_map_size" type="int" value="10"/>
+12-	<param name="point_filter_num" type="int" value="4"/> <!--4, 3--> 
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/launch/mapping_ouster64.launch
+2-<!-- Launch file for Ouster OS2-64 LiDAR -->
+3-
+4-	<arg name="rviz" default="true" />
+5-
+6-	<node pkg="point_lio" type="pointlio_mapping" name="laserMapping" output="screen">
+7:	<rosparam command="load" file="$(find point_lio)/config/ouster64.yaml" />
+8-	<param name="use_imu_as_input" type="bool" value="0"/> <!--change to 1 to use IMU as input of Point-LIO-->
+9-	<param name="prop_at_freq_of_imu" type="bool" value="1"/>
+10-	<param name="check_satu" type="bool" value="1"/>
+11-	<param name="init_map_size" type="int" value="10"/>
+12-	<param name="point_filter_num" type="int" value="4"/> <!--4, 3--> 
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/launch/gdb_debug_example.launch
+2-<!-- Launch file for Livox AVIA LiDAR -->
+3-
+4-	<arg name="rviz" default="true" />
+5-
+6-	<node pkg="point_lio" type="pointlio_mapping" name="laserMapping" output="screen" required="true" launch-prefix="gdb -ex run --args">
+7:	<rosparam command="load" file="$(find point_lio)/config/avia.yaml" />
+8-	<param name="use_imu_as_input" type="bool" value="0"/>  <!--change to 1 to use IMU as input of Point-LIO-->
+9-	<param name="prop_at_freq_of_imu" type="bool" value="1"/>
+10-	<param name="check_satu" type="bool" value="1"/>
+11-	<param name="init_map_size" type="int" value="10"/>
+12-	<param name="point_filter_num" type="int" value="1"/> <!--4, 3--> 
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/README.md
+117-
+118-### 5.2 For Livox serials with external IMU
+119-
+120-mapping_avia.launch theratically supports mid-70, mid-40 or other livox serial LiDAR, but need to setup some parameters befor run:
+121-
+122:Edit ``` config/avia.yaml ``` to set the below parameters:
+123-
+124-1. LiDAR point cloud topic name: ``` lid_topic ```
+125-2. IMU topic name: ``` imu_topic ```
+126-3. Translational extrinsic: ``` extrinsic_T ```
+127-4. Rotational extrinsic: ``` extrinsic_R ``` (only support rotation matrix)
+--
+131-
+132-### 5.3 For Velodyne or Ouster (Velodyne as an example)
+133-
+134-Step A: Setup before run
+135-
+136:Edit ``` config/velodyne.yaml ``` to set the below parameters:
+137-
+138-1. LiDAR point cloud topic name: ``` lid_topic ```
+139-2. IMU topic name: ``` imu_topic ``` (both internal and external, 6-aixes or 9-axies are fine)
+140-3. Set the parameter ```timestamp_unit``` based on the unit of **time** (Velodyne) or **t** (Ouster) field in PoindCloud2 rostopic
+141-4. Line number (we tested 16, 32 and 64 line, but not tested 128 or above): ``` scan_line ```
+
+===== END =====
