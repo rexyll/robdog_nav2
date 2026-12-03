@@ -1,0 +1,1190 @@
+earl@earl-VMware-Virtual-Platform:\~/workspace/robdog_nav2$ cd \~/workspace/robdog_nav2\
+\
+echo "===== 1. RESET COORDINATOR HEADER ====="\
+sed -n '1,280p' src/robodog_localization_core/include/robodog_localization_core/reset_coordinator.hpp\
+\
+echo\
+echo "===== 2. RESET COORDINATOR IMPLEMENTATION ====="\
+sed -n '1,360p' src/robodog_localization_core/src/reset_coordinator.cpp\
+\
+echo\
+echo "===== 3. LOCALIZATION ADAPTER ====="\
+sed -n '1,420p' src/robodog_localization_ros/src/localization_adapter_node.cpp\
+\
+echo\
+echo "===== 4. BACKEND EVIDENCE MAPPING ====="\
+sed -n '1,320p' docs/localization/point_lio_backend_evidence_mapping.md\
+\
+echo\
+echo "===== 5. RUNTIME POC DESIGN RECORD ====="\
+sed -n '1,280p' docs/implementation/point_lio_runtime_poc_20261130.md\
+\===== 1. RESET COORDINATOR HEADER =====\
+\#pragma once\
+\
+\#include \<cstddef>\
+\#include \<cstdint>\
+\#include \<mutex>\
+\#include \<string>\
+\#include \<vector>\
+\
+namespace robodog_localization\
+{\
+\
+enum class EstimatorMode { Input24, Output30 };\
+enum class ResetPhase { Uninitialized, Tracking, Resetting, WaitingForInitialization, Faulted };\
+enum class CovarianceProvenance { ApprovedProfile, SyntheticTestFixture, Unavailable };\
+\
+struct ResetCandidate\
+{\
+&#x20; EstimatorMode mode{EstimatorMode::Output30};\
+&#x20; std::vector\<double> state;\
+&#x20; std::vector\<double> covariance;  // row-major square matrix\
+&#x20; CovarianceProvenance covariance_provenance{CovarianceProvenance::Unavailable};\
+&#x20; bool test_only{false};\
+&#x20; bool static_calibration_valid{false};\
+&#x20; bool initialization_policy_valid{false};  // policy/config is ready; samples are gated after reset\
+};\
+\
+struct ResetSnapshot\
+{\
+&#x20; std::uint64_t epoch{0};\
+&#x20; ResetPhase phase{ResetPhase::Uninitialized};\
+&#x20; EstimatorMode mode{EstimatorMode::Output30};\
+&#x20; bool output_enabled{false};\
+};\
+\
+enum class InitializationGateCode\
+{\
+&#x20; Accepted,\
+&#x20; InvalidPolicy,\
+&#x20; EpochMismatch,\
+&#x20; InvalidEvidence,\
+&#x20; TestEvidenceNotAllowed,\
+&#x20; SensorIdentityMismatch,\
+&#x20; CalibrationMismatch,\
+&#x20; InsufficientImuSamples,\
+&#x20; InsufficientLidarData,\
+&#x20; StaleOrDisorderedSamples,\
+&#x20; ClockUnsynchronized,\
+&#x20; ImuQualityRejected,\
+&#x20; LidarQualityRejected,\
+&#x20; EstimatorNotConverged,\
+&#x20; CovarianceUnhealthy,\
+&#x20; ReadbackMismatch\
+};\
+\
+// Immutable local bringup policy. Production thresholds must be sourced from\
+// approved device/backend evidence; no production policy is provided by default.\
+struct InitializationQualityPolicy\
+{\
+&#x20; std::string policy_id;\
+&#x20; std::string version;\
+&#x20; std::string imu_device_id;\
+&#x20; std::string lidar_device_id;\
+&#x20; std::string calibration_hash;\
+&#x20; std::string clock_domain_id;\
+&#x20; bool production_approved{false};\
+&#x20; bool test_only{true};\
+&#x20; std::uint64_t minimum_imu_samples{0};\
+&#x20; std::uint64_t minimum_lidar_scans{0};\
+&#x20; std::uint64_t minimum_lidar_points{0};\
+&#x20; std::uint64_t maximum_sample_age_ns{0};\
+&#x20; std::uint64_t maximum_imu_gap_ns{0};\
+&#x20; std::uint64_t maximum_clock_uncertainty_ns{0};\
+&#x20; double maximum_gyro_mean_rad_s{0.0};\
+&#x20; double maximum_gyro_stddev_rad_s{0.0};\
+&#x20; double acceleration_magnitude_mps2{0.0};\
+&#x20; double acceleration_magnitude_tolerance_mps2{0.0};\
+&#x20; double maximum_acceleration_stddev_mps2{0.0};\
+&#x20; double maximum_lidar_registration_residual{0.0};\
+&#x20; double minimum_lidar_inlier_ratio{0.0};\
+};\
+\
+struct InitializationEvidence\
+{\
+&#x20; std::uint64_t epoch{0};\
+&#x20; std::string evidence_window_id;\
+&#x20; std::uint64_t evidence_window_sequence{0};\
+&#x20; std::string imu_device_id;\
+&#x20; std::string lidar_device_id;\
+&#x20; std::string calibration_hash;\
+&#x20; std::string clock_domain_id;\
+&#x20; bool test_only{true};\
+&#x20; std::uint64_t imu_sample_count{0};\
+&#x20; std::uint64_t lidar_scan_count{0};\
+&#x20; std::uint64_t lidar_point_count{0};\
+&#x20; std::uint64_t first_sample_stamp_ns{0};\
+&#x20; std::uint64_t last_sample_stamp_ns{0};\
+&#x20; std::uint64_t evaluation_stamp_ns{0};\
+&#x20; std::uint64_t maximum_imu_gap_ns{0};\
+&#x20; std::uint64_t clock_uncertainty_ns{0};\
+&#x20; bool clock_synchronized{false};\
+&#x20; double gyro_mean_norm_rad_s{0.0};\
+&#x20; double gyro_stddev_max_rad_s{0.0};\
+&#x20; double acceleration_mean_magnitude_mps2{0.0};\
+&#x20; double acceleration_stddev_max_mps2{0.0};\
+&#x20; bool lidar_converged{false};\
+&#x20; double lidar_registration_residual{0.0};\
+&#x20; double lidar_inlier_ratio{0.0};\
+&#x20; bool estimator_converged{false};\
+&#x20; bool covariance_healthy{false};\
+&#x20; std::size_t state_dimension{0};\
+&#x20; std::size_t covariance_dimension{0};\
+&#x20; std::uint64_t readback_epoch{0};\
+};\
+\
+struct InitializationGateResult\
+{\
+&#x20; InitializationGateCode code{InitializationGateCode::InvalidEvidence};\
+&#x20; std::string reason;\
+&#x20; bool accepted{false};\
+};\
+\
+InitializationGateResult evaluate_initialization_quality(\
+&#x20; EstimatorMode mode,\
+&#x20; std::uint64_t expected_epoch,\
+&#x20; const InitializationQualityPolicy & policy,\
+&#x20; const InitializationEvidence & evidence);\
+\
+class ResetBackend\
+{\
+public:\
+&#x20; virtual \~ResetBackend() = default;\
+&#x20; virtual bool reset_filter_state(EstimatorMode mode, const std::vector\<double> & state) = 0;\
+&#x20; virtual bool reset_covariance(EstimatorMode mode, const std::vector\<double> & covariance) = 0;\
+&#x20; virtual bool reset_context(std::uint64_t new_epoch) = 0;\
+&#x20; virtual bool verify_readback(\
+&#x20;   EstimatorMode mode, const std::vector\<double> & state,\
+&#x20;   const std::vector\<double> & covariance, std::uint64_t epoch) = 0;\
+};\
+\
+class ResetCoordinator\
+{\
+public:\
+&#x20; explicit ResetCoordinator(ResetBackend & backend);\
+\
+&#x20; // A reset always closes output first. Any partial backend failure is terminal\
+&#x20; // for this coordinator instance: it enters Faulted and never rolls back.\
+&#x20; bool reset(const ResetCandidate & candidate);\
+&#x20; InitializationGateResult complete_initialization(\
+&#x20;   std::uint64_t epoch, const InitializationQualityPolicy & policy,\
+&#x20;   const InitializationEvidence & evidence);\
+&#x20; bool accepts_generation(std::uint64_t generation) const;\
+&#x20; ResetSnapshot snapshot() const;\
+\
+&#x20; static std::size_t state_dof(EstimatorMode mode) noexcept;\
+\
+private:\
+&#x20; static bool validate_candidate(const ResetCandidate & candidate);\
+&#x20; static bool covariance_is_symmetric_psd(\
+&#x20;   const std::vector\<double> & covariance, std::size_t n);\
+\
+&#x20; ResetBackend & backend\_;\
+&#x20; mutable std::mutex mutex\_;\
+&#x20; std::uint64_t epoch\_{0};\
+&#x20; ResetPhase phase\_{ResetPhase::Uninitialized};\
+&#x20; EstimatorMode mode\_{EstimatorMode::Output30};\
+&#x20; bool output_enabled\_{false};\
+&#x20; std::uint64_t last_initialization_evidence_window_sequence\_{0};\
+};\
+\
+}  // namespace robodog_localization\
+\
+\===== 2. RESET COORDINATOR IMPLEMENTATION =====\
+\#include "robodog_localization_core/reset_coordinator.hpp"\
+\
+\#include \<algorithm>\
+\#include \<cmath>\
+\#include \<limits>\
+\
+namespace robodog_localization\
+{\
+\
+ResetCoordinator::ResetCoordinator(ResetBackend & backend) : backend\_(backend) {}\
+\
+std::size_t ResetCoordinator::state_dof(EstimatorMode mode) noexcept\
+{\
+&#x20; return mode == EstimatorMode::Input24 ? 24U : 30U;\
+}\
+\
+bool ResetCoordinator::covariance_is_symmetric_psd(\
+&#x20; const std::vector\<double> & p, std::size_t n)\
+{\
+&#x20; if (p.size() != n \* n) {\
+&#x20;   return false;\
+&#x20; }\
+&#x20; constexpr double symmetry_tolerance = 1e-9;\
+&#x20; constexpr double pivot_tolerance = 1e-10;\
+&#x20; std::vector\<double> a(p);\
+&#x20; for (std::size_t r = 0; r < n; ++r) {\
+&#x20;   for (std::size_t c = 0; c < n; ++c) {\
+&#x20;     const double value = a[r \* n + c];\
+&#x20;     if (!std::isfinite(value)) {\
+&#x20;       return false;\
+&#x20;     }\
+&#x20;     if (std::abs(value - a[c \* n + r]) > symmetry_tolerance) {\
+&#x20;       return false;\
+&#x20;     }\
+&#x20;   }\
+&#x20; }\
+\
+&#x20; // Semidefinite LDL^T check without external linear-algebra dependencies.\
+&#x20; // A near-zero pivot is accepted only when its remaining Schur column is\
+&#x20; // also near zero; otherwise the matrix is not positive semidefinite.\
+&#x20; std::vector\<double> l(n \* n, 0.0);\
+&#x20; std::vector\<double> d(n, 0.0);\
+&#x20; for (std::size_t i = 0; i < n; ++i) {\
+&#x20;   l[i \* n + i] = 1.0;\
+&#x20; }\
+&#x20; for (std::size_t j = 0; j < n; ++j) {\
+&#x20;   double pivot = a[j \* n + j];\
+&#x20;   for (std::size_t k = 0; k < j; ++k) {\
+&#x20;     pivot -= l[j \* n + k] \* l[j \* n + k] \* d[k];\
+&#x20;   }\
+&#x20;   if (pivot < -pivot_tolerance) {\
+&#x20;     return false;\
+&#x20;   }\
+&#x20;   if (std::abs(pivot) <= pivot_tolerance) {\
+&#x20;     d[j] = 0.0;\
+&#x20;     for (std::size_t i = j + 1; i < n; ++i) {\
+&#x20;       double residual = a[i \* n + j];\
+&#x20;       for (std::size_t k = 0; k < j; ++k) {\
+&#x20;         residual -= l[i \* n + k] \* l[j \* n + k] \* d[k];\
+&#x20;       }\
+&#x20;       if (std::abs(residual) > pivot_tolerance) {\
+&#x20;         return false;\
+&#x20;       }\
+&#x20;     }\
+&#x20;     continue;\
+&#x20;   }\
+&#x20;   d[j] = pivot;\
+&#x20;   for (std::size_t i = j + 1; i < n; ++i) {\
+&#x20;     double residual = a[i \* n + j];\
+&#x20;     for (std::size_t k = 0; k < j; ++k) {\
+&#x20;       residual -= l[i \* n + k] \* l[j \* n + k] \* d[k];\
+&#x20;     }\
+&#x20;     l[i \* n + j] = residual / d[j];\
+&#x20;   }\
+&#x20; }\
+&#x20; return true;\
+}\
+\
+bool ResetCoordinator::validate_candidate(const ResetCandidate & c)\
+{\
+&#x20; const std::size_t n = state_dof(c.mode);\
+&#x20; if (c.state.size() != n || c.covariance.size() != n \* n) {\
+&#x20;   return false;\
+&#x20; }\
+&#x20; if (!std::all_of(c.state.begin(), c.state.end(),\
+&#x20;     []\(double value) { return std::isfinite(value); })) {\
+&#x20;   return false;\
+&#x20; }\
+&#x20; if (!covariance_is_symmetric_psd(c.covariance, n)) {\
+&#x20;   return false;\
+&#x20; }\
+&#x20; if (c.test_only) {\
+&#x20;   return c.covariance_provenance == CovarianceProvenance::SyntheticTestFixture;\
+&#x20; }\
+&#x20; return c.covariance_provenance == CovarianceProvenance::ApprovedProfile &&\
+&#x20;        c.static_calibration_valid && c.initialization_policy_valid;\
+}\
+\
+bool ResetCoordinator::reset(const ResetCandidate & candidate)\
+{\
+&#x20; std::lock_guard\<std::mutex> lock(mutex\_);\
+&#x20; // A reset cannot supersede an epoch that is still waiting for its first\
+&#x20; // accepted measurements. The caller must either complete initialization or\
+&#x20; // reconstruct the coordinator after a fault; do not mutate the pending epoch.\
+&#x20; if (phase\_ == ResetPhase::Resetting ||\
+&#x20;     phase\_ == ResetPhase::WaitingForInitialization ||\
+&#x20;     phase\_ == ResetPhase::Faulted) {\
+&#x20;   return false;\
+&#x20; }\
+&#x20; output_enabled\_ = false;\
+&#x20; phase\_ = ResetPhase::Resetting;\
+&#x20; if (!validate_candidate(candidate)) {\
+&#x20;   phase\_ = ResetPhase::Faulted;\
+&#x20;   return false;\
+&#x20; }\
+\
+&#x20; const std::uint64_t next_epoch = epoch\_ + 1U;\
+&#x20; if (next_epoch == 0U ||\
+&#x20;     !backend\_.reset_filter_state(candidate.mode, candidate.state) ||\
+&#x20;     !backend\_.reset_covariance(candidate.mode, candidate.covariance) ||\
+&#x20;     !backend\_.reset_context(next_epoch) ||\
+&#x20;     !backend\_.verify_readback(candidate.mode, candidate.state,\
+&#x20;       candidate.covariance, next_epoch)) {\
+&#x20;   phase\_ = ResetPhase::Faulted;\
+&#x20;   return false;\
+&#x20; }\
+\
+&#x20; epoch\_ = next_epoch;\
+&#x20; mode\_ = candidate.mode;\
+&#x20; last_initialization_evidence_window_sequence\_ = 0U;\
+&#x20; phase\_ = ResetPhase::WaitingForInitialization;\
+&#x20; return true;\
+}\
+\
+InitializationGateResult evaluate_initialization_quality(\
+&#x20; EstimatorMode mode,\
+&#x20; std::uint64_t expected_epoch,\
+&#x20; const InitializationQualityPolicy & policy,\
+&#x20; const InitializationEvidence & evidence)\
+{\
+&#x20; const auto reject = []\(InitializationGateCode code, const std::string & reason) {\
+&#x20;     return InitializationGateResult{code, reason, false};\
+&#x20;   };\
+&#x20; const auto finite_nonnegative = []\(double value) {\
+&#x20;     return std::isfinite(value) && value >= 0.0;\
+&#x20;   };\
+&#x20; if (policy.policy_id.empty() || policy.version.empty() ||\
+&#x20;   policy.imu_device_id.empty() || policy.lidar_device_id.empty() ||\
+&#x20;   policy.calibration_hash.empty() || policy.clock_domain_id.empty() || policy.minimum_imu_samples == 0U ||\
+&#x20;   policy.minimum_lidar_scans == 0U || policy.minimum_lidar_points == 0U ||\
+&#x20;   policy.maximum_sample_age_ns == 0U || policy.maximum_imu_gap_ns == 0U ||\
+&#x20;   policy.maximum_clock_uncertainty_ns == 0U ||\
+&#x20;   !finite_nonnegative(policy.maximum_gyro_mean_rad_s) ||\
+&#x20;   !finite_nonnegative(policy.maximum_gyro_stddev_rad_s) ||\
+&#x20;   !std::isfinite(policy.acceleration_magnitude_mps2) ||\
+&#x20;   policy.acceleration_magnitude_mps2 <= 0.0 ||\
+&#x20;   !finite_nonnegative(policy.acceleration_magnitude_tolerance_mps2) ||\
+&#x20;   !finite_nonnegative(policy.maximum_acceleration_stddev_mps2) ||\
+&#x20;   !finite_nonnegative(policy.maximum_lidar_registration_residual) ||\
+&#x20;   !std::isfinite(policy.minimum_lidar_inlier_ratio) ||\
+&#x20;   policy.minimum_lidar_inlier_ratio < 0.0 ||\
+&#x20;   policy.minimum_lidar_inlier_ratio > 1.0 ||\
+&#x20;   (policy.test_only && policy.production_approved) ||\
+&#x20;   (!policy.test_only && !policy.production_approved))\
+&#x20; {\
+&#x20;   return reject(InitializationGateCode::InvalidPolicy, "INVALID_POLICY");\
+&#x20; }\
+&#x20; if (expected_epoch == 0U || evidence.epoch != expected_epoch) {\
+&#x20;   return reject(InitializationGateCode::EpochMismatch, "EPOCH_MISMATCH");\
+&#x20; }\
+&#x20; if (evidence.test_only != policy.test_only) {\
+&#x20;   return reject(\
+&#x20;     InitializationGateCode::TestEvidenceNotAllowed, "TEST_EVIDENCE_POLICY_MISMATCH");\
+&#x20; }\
+&#x20; if (evidence.imu_device_id != policy.imu_device_id ||\
+&#x20;   evidence.lidar_device_id != policy.lidar_device_id)\
+&#x20; {\
+&#x20;   return reject(\
+&#x20;     InitializationGateCode::SensorIdentityMismatch, "SENSOR_IDENTITY_MISMATCH");\
+&#x20; }\
+&#x20; if (evidence.calibration_hash != policy.calibration_hash) {\
+&#x20;   return reject(InitializationGateCode::CalibrationMismatch, "CALIBRATION_HASH_MISMATCH");\
+&#x20; }\
+&#x20; if (evidence.evidence_window_id.empty() || evidence.evidence_window_sequence == 0U ||\
+&#x20;   evidence.clock_domain_id.empty() || evidence.imu_sample_count == 0U ||\
+&#x20;   evidence.lidar_scan_count == 0U || evidence.lidar_point_count == 0U ||\
+&#x20;   evidence.first_sample_stamp_ns == 0U || evidence.last_sample_stamp_ns == 0U ||\
+&#x20;   evidence.evaluation_stamp_ns == 0U ||\
+&#x20;   evidence.last_sample_stamp_ns < evidence.first_sample_stamp_ns ||\
+&#x20;   evidence.evaluation_stamp_ns < evidence.last_sample_stamp_ns)\
+&#x20; {\
+&#x20;   return reject(InitializationGateCode::InvalidEvidence, "INVALID_EVIDENCE");\
+&#x20; }\
+&#x20; if (evidence.imu_sample_count < policy.minimum_imu_samples) {\
+&#x20;   return reject(\
+&#x20;     InitializationGateCode::InsufficientImuSamples, "INSUFFICIENT_IMU_SAMPLES");\
+&#x20; }\
+&#x20; if (evidence.lidar_scan_count < policy.minimum_lidar_scans ||\
+&#x20;   evidence.lidar_point_count < policy.minimum_lidar_points)\
+&#x20; {\
+&#x20;   return reject(\
+&#x20;     InitializationGateCode::InsufficientLidarData, "INSUFFICIENT_LIDAR_DATA");\
+&#x20; }\
+&#x20; if (evidence.clock_domain_id != policy.clock_domain_id) {\
+&#x20;   return reject(InitializationGateCode::ClockUnsynchronized, "CLOCK_DOMAIN_MISMATCH");\
+&#x20; }\
+&#x20; const std::uint64_t sample_age_ns =\
+&#x20;   evidence.evaluation_stamp_ns - evidence.last_sample_stamp_ns;\
+&#x20; if (sample_age_ns > policy.maximum_sample_age_ns ||\
+&#x20;   evidence.maximum_imu_gap_ns > policy.maximum_imu_gap_ns)\
+&#x20; {\
+&#x20;   return reject(\
+&#x20;     InitializationGateCode::StaleOrDisorderedSamples, "STALE_OR_DISORDERED_SAMPLES");\
+&#x20; }\
+&#x20; if (!evidence.clock_synchronized ||\
+&#x20;   evidence.clock_uncertainty_ns > policy.maximum_clock_uncertainty_ns)\
+&#x20; {\
+&#x20;   return reject(InitializationGateCode::ClockUnsynchronized, "CLOCK_UNSYNCHRONIZED");\
+&#x20; }\
+&#x20; if (!finite_nonnegative(evidence.gyro_mean_norm_rad_s) ||\
+&#x20;   !finite_nonnegative(evidence.gyro_stddev_max_rad_s) ||\
+&#x20;   !std::isfinite(evidence.acceleration_mean_magnitude_mps2) ||\
+&#x20;   !finite_nonnegative(evidence.acceleration_stddev_max_mps2) ||\
+&#x20;   evidence.gyro_mean_norm_rad_s > policy.maximum_gyro_mean_rad_s ||\
+&#x20;   evidence.gyro_stddev_max_rad_s > policy.maximum_gyro_stddev_rad_s ||\
+&#x20;   std::abs(evidence.acceleration_mean_magnitude_mps2 -\
+&#x20;     policy.acceleration_magnitude_mps2) > policy.acceleration_magnitude_tolerance_mps2 ||\
+&#x20;   evidence.acceleration_stddev_max_mps2 > policy.maximum_acceleration_stddev_mps2)\
+&#x20; {\
+&#x20;   return reject(InitializationGateCode::ImuQualityRejected, "IMU_QUALITY_REJECTED");\
+&#x20; }\
+&#x20; if (!evidence.lidar_converged ||\
+&#x20;   !finite_nonnegative(evidence.lidar_registration_residual) ||\
+&#x20;   !std::isfinite(evidence.lidar_inlier_ratio) ||\
+&#x20;   evidence.lidar_registration_residual > policy.maximum_lidar_registration_residual ||\
+&#x20;   evidence.lidar_inlier_ratio < policy.minimum_lidar_inlier_ratio ||\
+&#x20;   evidence.lidar_inlier_ratio > 1.0)\
+&#x20; {\
+&#x20;   return reject(InitializationGateCode::LidarQualityRejected, "LIDAR_QUALITY_REJECTED");\
+&#x20; }\
+&#x20; if (!evidence.estimator_converged) {\
+&#x20;   return reject(\
+&#x20;     InitializationGateCode::EstimatorNotConverged, "ESTIMATOR_NOT_CONVERGED");\
+&#x20; }\
+&#x20; const std::size_t dimension = ResetCoordinator::state_dof(mode);\
+&#x20; if (!evidence.covariance_healthy ||\
+&#x20;   evidence.state_dimension != dimension ||\
+&#x20;   evidence.covariance_dimension != dimension)\
+&#x20; {\
+&#x20;   return reject(InitializationGateCode::CovarianceUnhealthy, "COVARIANCE_UNHEALTHY");\
+&#x20; }\
+&#x20; if (evidence.readback_epoch != expected_epoch) {\
+&#x20;   return reject(InitializationGateCode::ReadbackMismatch, "BACKEND_READBACK_MISMATCH");\
+&#x20; }\
+&#x20; return InitializationGateResult{\
+&#x20;   InitializationGateCode::Accepted, "INITIALIZATION_QUALITY_GATE_PASSED", true};\
+}\
+\
+InitializationGateResult ResetCoordinator::complete_initialization(\
+&#x20; std::uint64_t epoch,\
+&#x20; const InitializationQualityPolicy & policy,\
+&#x20; const InitializationEvidence & evidence)\
+{\
+&#x20; std::lock_guard\<std::mutex> lock(mutex\_);\
+&#x20; if (phase\_ != ResetPhase::WaitingForInitialization) {\
+&#x20;   return InitializationGateResult{\
+&#x20;     InitializationGateCode::InvalidEvidence, "NOT_WAITING_FOR_INITIALIZATION", false};\
+&#x20; }\
+&#x20; if (epoch != epoch\_) {\
+&#x20;   return InitializationGateResult{\
+&#x20;     InitializationGateCode::EpochMismatch, "EPOCH_MISMATCH", false};\
+&#x20; }\
+&#x20; if (evidence.evidence_window_id.empty() || evidence.evidence_window_sequence == 0U ||\
+&#x20;   evidence.evidence_window_sequence <= last_initialization_evidence_window_sequence\_)\
+&#x20; {\
+&#x20;   return InitializationGateResult{\
+&#x20;     InitializationGateCode::InvalidEvidence, "REPLAYED_OR_OUT_OF_ORDER_EVIDENCE_WINDOW", false};\
+&#x20; }\
+&#x20; // Consume each monotonically numbered evidence window exactly once, including rejected windows.\
+&#x20; last_initialization_evidence_window_sequence\_ = evidence.evidence_window_sequence;\
+&#x20; const auto result = evaluate_initialization_quality(mode\_, epoch, policy, evidence);\
+&#x20; if (!result.accepted) {\
+&#x20;   if (result.code == InitializationGateCode::SensorIdentityMismatch ||\
+&#x20;     result.code == InitializationGateCode::CalibrationMismatch ||\
+&#x20;     result.code == InitializationGateCode::CovarianceUnhealthy ||\
+&#x20;     result.code == InitializationGateCode::ReadbackMismatch)\
+&#x20;   {\
+&#x20;     phase\_ = ResetPhase::Faulted;\
+&#x20;     output_enabled\_ = false;\
+&#x20;   }\
+&#x20;   return result;\
+&#x20; }\
+&#x20; phase\_ = ResetPhase::Tracking;\
+&#x20; output_enabled\_ = true;\
+&#x20; return result;\
+}\
+\
+bool ResetCoordinator::accepts_generation(std::uint64_t generation) const\
+{\
+&#x20; std::lock_guard\<std::mutex> lock(mutex\_);\
+&#x20; return output_enabled\_ && phase\_ == ResetPhase::Tracking && generation == epoch\_;\
+}\
+\
+ResetSnapshot ResetCoordinator::snapshot() const\
+{\
+&#x20; std::lock_guard\<std::mutex> lock(mutex\_);\
+&#x20; return ResetSnapshot{epoch\_, phase\_, mode\_, output_enabled\_};\
+}\
+\
+}  // namespace robodog_localization\
+\
+\===== 3. LOCALIZATION ADAPTER =====\
+\#include \<chrono>\
+\#include \<cstddef>\
+\#include \<cstdint>\
+\#include \<deque>\
+\#include \<functional>\
+\#include \<vector>\
+\
+\#include "robodog_localization_core/reset_coordinator.hpp"\
+\#include \<memory>\
+\#include \<mutex>\
+\#include \<string>\
+\#include \<unordered_map>\
+\#include \<utility>\
+\
+\#include "diagnostic_msgs/msg/diagnostic_array.hpp"\
+\#include "diagnostic_msgs/msg/diagnostic_status.hpp"\
+\#include "diagnostic_msgs/msg/key_value.hpp"\
+\#include "rclcpp/rclcpp.hpp"\
+\#include "rclcpp_lifecycle/lifecycle_node.hpp"\
+\#include "rclcpp_lifecycle/lifecycle_publisher.hpp"\
+\#include "robodog_localization_interfaces/msg/localization_status.hpp"\
+\#include "robodog_localization_interfaces/srv/reset_estimator.hpp"\
+\
+using namespace std::chrono_literals;\
+\
+namespace robodog_localization_ros\
+{\
+\
+\#ifdef ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND\
+class TestBackendDiagnostics\
+{\
+public:\
+&#x20; virtual \~TestBackendDiagnostics() = default;\
+&#x20; virtual std::string operation_trace() const = 0;\
+&#x20; virtual bool readback_matches() const = 0;\
+};\
+\#endif\
+\
+class LocalizationAdapterNode final : public rclcpp_lifecycle::LifecycleNode\
+{\
+public:\
+&#x20; using CandidateResolver = std::function\<bool(\
+&#x20;   const robodog_localization_interfaces::srv::ResetEstimator::Request &, robodog_localization::ResetCandidate &, std::string &)>;\
+\
+&#x20; explicit LocalizationAdapterNode(\
+&#x20;   const rclcpp::NodeOptions & options,\
+&#x20;   std::shared_ptr\<robodog_localization::ResetBackend> backend = nullptr,\
+&#x20;   CandidateResolver candidate_resolver = {})\
+&#x20; : rclcpp_lifecycle::LifecycleNode("robodog_localization_adapter", options),\
+&#x20;   backend\_(std::move(backend)), candidate_resolver\_(std::move(candidate_resolver))\
+&#x20; {\
+&#x20;   diagnostics_topic\_ = declare_parameter\<std::string>(\
+&#x20;     "diagnostics_topic", "/diagnostics/robodog_localization");\
+&#x20;   status_topic\_ = declare_parameter\<std::string>(\
+&#x20;     "status_topic", "/localization/status");\
+&#x20;   reset_service_name\_ = declare_parameter\<std::string>(\
+&#x20;     "reset_service", "/robodog_localization_adapter/reset_estimator");\
+&#x20;   if (backend\_ && candidate_resolver\_) {\
+&#x20;     coordinator\_ = std::make_unique\<robodog_localization::ResetCoordinator>(\*backend\_);\
+&#x20;   }\
+&#x20; }\
+\
+private:\
+&#x20; using CallbackReturn = rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn;\
+&#x20; using LocalizationStatus =\
+&#x20;   robodog_localization_interfaces::msg::LocalizationStatus;\
+&#x20; using ResetEstimator = robodog_localization_interfaces::srv::ResetEstimator;\
+\
+&#x20; struct RequestFingerprint\
+&#x20; {\
+&#x20;   std::uint64_t expected_epoch{0};\
+&#x20;   std::uint8_t target_mode{0};\
+&#x20;   std::string calibration_profile_id;\
+&#x20;   std::string initialization_policy_id;\
+\
+&#x20;   bool operator==(const RequestFingerprint & other) const\
+&#x20;   {\
+&#x20;     return expected_epoch == other.expected_epoch &&\
+&#x20;            target_mode == other.target_mode &&\
+&#x20;            calibration_profile_id == other.calibration_profile_id &&\
+&#x20;            initialization_policy_id == other.initialization_policy_id;\
+&#x20;   }\
+&#x20; };\
+\
+&#x20; struct CachedResetResponse\
+&#x20; {\
+&#x20;   RequestFingerprint fingerprint;\
+&#x20;   ResetEstimator::Response response;\
+&#x20; };\
+\
+&#x20; static constexpr std::size_t kMaxRequestIdBytes = 128;\
+&#x20; static constexpr std::size_t kMaxCachedRequests = 256;\
+\
+&#x20; CallbackReturn on_configure(const rclcpp_lifecycle::State &) override\
+&#x20; {\
+&#x20;   if (diagnostics_topic\_.empty() || status_topic\_.empty() || reset_service_name\_.empty()) {\
+&#x20;     RCLCPP_ERROR(\
+&#x20;       get_logger(), "diagnostics_topic, status_topic and reset_service must not be empty");\
+&#x20;     return CallbackReturn::FAILURE;\
+&#x20;   }\
+\
+&#x20;   diagnostics_publisher\_ =\
+&#x20;     create_publisher\<diagnostic_msgs::msg::DiagnosticArray>(diagnostics_topic\_, 10);\
+\
+&#x20;   auto status_qos = rclcpp::QoS(rclcpp::KeepLast(1)).transient_local();\
+&#x20;   status_publisher\_ =\
+&#x20;     create_publisher\<LocalizationStatus>(status_topic\_, status_qos);\
+\
+&#x20;   reset_service\_ = create_service\<ResetEstimator>(\
+&#x20;     reset_service_name\_,\
+&#x20;     [this]\(\
+&#x20;       const std::shared_ptr\<ResetEstimator::Request> request,\
+&#x20;       std::shared_ptr\<ResetEstimator::Response> response)\
+&#x20;     {\
+&#x20;       handle_reset_request(\*request, \*response);\
+&#x20;     });\
+\
+&#x20;   if (!coordinator\_) {\
+&#x20;     RCLCPP_WARN(\
+&#x20;       get_logger(), "Localization backend is not connected; estimator outputs remain unavailable");\
+&#x20;   }\
+&#x20;   return CallbackReturn::SUCCESS;\
+&#x20; }\
+\
+&#x20; CallbackReturn on_activate(const rclcpp_lifecycle::State &) override\
+&#x20; {\
+&#x20;   diagnostics_publisher\_->on_activate();\
+&#x20;   status_publisher\_->on_activate();\
+&#x20;   publish_diagnostics();\
+&#x20;   publish_status();\
+&#x20;   diagnostics_timer\_ = create_wall_timer(\
+&#x20;     1s,\
+&#x20;     [this]\() {\
+&#x20;       publish_diagnostics();\
+&#x20;       publish_status();\
+&#x20;     });\
+&#x20;   return CallbackReturn::SUCCESS;\
+&#x20; }\
+\
+&#x20; CallbackReturn on_deactivate(const rclcpp_lifecycle::State &) override\
+&#x20; {\
+&#x20;   diagnostics_timer\_.reset();\
+&#x20;   status_publisher\_->on_deactivate();\
+&#x20;   diagnostics_publisher\_->on_deactivate();\
+&#x20;   return CallbackReturn::SUCCESS;\
+&#x20; }\
+\
+&#x20; CallbackReturn on_cleanup(const rclcpp_lifecycle::State &) override\
+&#x20; {\
+&#x20;   diagnostics_timer\_.reset();\
+&#x20;   reset_service\_.reset();\
+&#x20;   status_publisher\_.reset();\
+&#x20;   diagnostics_publisher\_.reset();\
+&#x20;   return CallbackReturn::SUCCESS;\
+&#x20; }\
+\
+&#x20; void handle_reset_request(\
+&#x20;   const ResetEstimator::Request & request,\
+&#x20;   ResetEstimator::Response & response)\
+&#x20; {\
+&#x20;   std::lock_guard\<std::mutex> lock(reset_mutex\_);\
+\
+&#x20;   response.accepted = false;\
+&#x20;   response.request_id = request.request_id;\
+&#x20;   response.current_epoch = epoch\_;\
+&#x20;   response.phase = phase\_;\
+&#x20;   response.output_enabled = output_enabled\_;\
+\
+&#x20;   if (request.request_id.empty() || request.request_id.size() > kMaxRequestIdBytes) {\
+&#x20;     response.reason = "INVALID_REQUEST_ID";\
+&#x20;     last_error_code\_ = response.reason;\
+&#x20;     publish_status();\
+&#x20;     return;\
+&#x20;   }\
+\
+&#x20;   const RequestFingerprint fingerprint{\
+&#x20;     request.expected_epoch,\
+&#x20;     request.target_mode,\
+&#x20;     request.calibration_profile_id,\
+&#x20;     request.initialization_policy_id};\
+\
+&#x20;   const auto cached = reset_response_cache\_.find(request.request_id);\
+&#x20;   if (cached != reset_response_cache\_.end()) {\
+&#x20;     if (cached->second.fingerprint == fingerprint) {\
+&#x20;       response = cached->second.response;\
+&#x20;     } else {\
+&#x20;       response.reason = "IDEMPOTENCY_CONFLICT";\
+&#x20;     }\
+&#x20;     last_error_code\_ = response.reason;\
+&#x20;     publish_status();\
+&#x20;     return;\
+&#x20;   }\
+\
+&#x20;   if (request.target_mode != LocalizationStatus::MODE_INPUT_24 &&\
+&#x20;     request.target_mode != LocalizationStatus::MODE_OUTPUT_30)\
+&#x20;   {\
+&#x20;     response.reason = "UNSUPPORTED_MODE";\
+&#x20;   } else if (request.expected_epoch != epoch\_) {\
+&#x20;     response.reason = "STALE_EPOCH";\
+&#x20;   } else {\
+&#x20;     if (!coordinator\_ || !candidate_resolver\_) {\
+&#x20;       response.reason = "BACKEND_UNAVAILABLE";\
+&#x20;     } else {\
+&#x20;       robodog_localization::ResetCandidate candidate;\
+&#x20;       std::string resolution_error;\
+&#x20;       if (!candidate_resolver\_(request, candidate, resolution_error)) {\
+&#x20;         response.reason = resolution_error.empty() ? "PROFILE_OR_POLICY_REJECTED" : resolution_error;\
+&#x20;       } else if (!coordinator\_->reset(candidate)) {\
+&#x20;         sync_from_coordinator();\
+&#x20;         response.reason = phase\_ == LocalizationStatus::PHASE_FAULTED ?\
+&#x20;           "RESET_BACKEND_FAILURE" : "RESET_REJECTED";\
+&#x20;       } else {\
+&#x20;         sync_from_coordinator();\
+&#x20;         response.accepted = true;\
+&#x20;         response.reason = "RESET_COMMITTED_WAITING_FOR_INITIALIZATION";\
+&#x20;       }\
+&#x20;     }\
+&#x20;   }\
+\
+&#x20;   response.current_epoch = epoch\_;\
+&#x20;   response.phase = phase\_;\
+&#x20;   response.output_enabled = output_enabled\_;\
+&#x20;   last_error_code\_ = response.reason;\
+&#x20;   cache_reset_response(request.request_id, fingerprint, response);\
+&#x20;   publish_status();\
+&#x20; }\
+\
+&#x20; void sync_from_coordinator()\
+&#x20; {\
+&#x20;   if (!coordinator\_) return;\
+&#x20;   const auto snapshot = coordinator\_->snapshot();\
+&#x20;   epoch\_ = snapshot.epoch;\
+&#x20;   if (snapshot.epoch > 0U) {\
+&#x20;     mode\_ = snapshot.mode == robodog_localization::EstimatorMode::Input24 ?\
+&#x20;       LocalizationStatus::MODE_INPUT_24 : LocalizationStatus::MODE_OUTPUT_30;\
+&#x20;   }\
+&#x20;   switch (snapshot.phase) {\
+&#x20;     case robodog_localization::ResetPhase::Uninitialized:\
+&#x20;       phase\_ = LocalizationStatus::PHASE_UNINITIALIZED; break;\
+&#x20;     case robodog_localization::ResetPhase::Tracking:\
+&#x20;       phase\_ = LocalizationStatus::PHASE_TRACKING; break;\
+&#x20;     case robodog_localization::ResetPhase::Resetting:\
+&#x20;       phase\_ = LocalizationStatus::PHASE_RESETTING; break;\
+&#x20;     case robodog_localization::ResetPhase::WaitingForInitialization:\
+&#x20;       phase\_ = LocalizationStatus::PHASE_WAITING_FOR_INITIALIZATION; break;\
+&#x20;     case robodog_localization::ResetPhase::Faulted:\
+&#x20;       phase\_ = LocalizationStatus::PHASE_FAULTED; break;\
+&#x20;   }\
+&#x20;   output_enabled\_ = snapshot.output_enabled;\
+&#x20; }\
+\
+&#x20; void cache_reset_response(\
+&#x20;   const std::string & request_id,\
+&#x20;   const RequestFingerprint & fingerprint,\
+&#x20;   const ResetEstimator::Response & response)\
+&#x20; {\
+&#x20;   while (reset_response_cache\_.size() >= kMaxCachedRequests &&\
+&#x20;     !reset_request_order\_.empty())\
+&#x20;   {\
+&#x20;     reset_response_cache\_.erase(reset_request_order\_.front());\
+&#x20;     reset_request_order\_.pop_front();\
+&#x20;   }\
+\
+&#x20;   reset_response_cache\_.emplace(\
+&#x20;     request_id, CachedResetResponse{fingerprint, response});\
+&#x20;   reset_request_order\_.push_back(request_id);\
+&#x20; }\
+\
+&#x20; void publish_diagnostics()\
+&#x20; {\
+&#x20;   if (!diagnostics_publisher\_ || !diagnostics_publisher\_->is_activated()) {\
+&#x20;     return;\
+&#x20;   }\
+\
+&#x20;   diagnostic_msgs::msg::DiagnosticArray message;\
+&#x20;   message.header.stamp = now();\
+\
+&#x20;   diagnostic_msgs::msg::DiagnosticStatus status;\
+&#x20;   status.name = "robodog_localization_ros/backend";\
+&#x20;   status.hardware_id = coordinator\_ ? "test_backend_injected" : "not_connected";\
+&#x20;   const bool backend_ready = static_cast\<bool>(coordinator\_);\
+&#x20;   const bool reset_available = backend_ready &&\
+&#x20;     coordinator\_->snapshot().phase != robodog_localization::ResetPhase::Faulted;\
+&#x20;   status.level = !backend_ready ? diagnostic_msgs::msg::DiagnosticStatus::WARN :\
+&#x20;     (reset_available ? diagnostic_msgs::msg::DiagnosticStatus::OK :\
+&#x20;     diagnostic_msgs::msg::DiagnosticStatus::ERROR);\
+&#x20;   status.message = !backend_ready ? "backend_not_connected; estimator_output_disabled" :\
+&#x20;     (reset_available ? "reset_backend_available; estimator_output_gated" :\
+&#x20;     "reset_backend_faulted; estimator_output_disabled");\
+\
+&#x20;   const auto add_value = [&status]\(std::string key, std::string value) {\
+&#x20;       diagnostic_msgs::msg::KeyValue item;\
+&#x20;       item.key = std::move(key);\
+&#x20;       item.value = std::move(value);\
+&#x20;       status.values.push_back(std::move(item));\
+&#x20;     };\
+\
+&#x20;   add_value("backend_connected", backend_ready ? "true" : "false");\
+&#x20;   add_value("reset_backend_available", reset_available ? "true" : "false");\
+&#x20;   add_value("estimator_output_enabled", output_enabled\_ ? "true" : "false");\
+&#x20;   add_value("odometry_published", "false");\
+&#x20;   add_value("tf_published", "false");\
+&#x20;   add_value("motion_commands_published", "false");\
+&#x20;   add_value("core_linked", "true");\
+\#ifdef ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND\
+&#x20;   if (auto \* test_backend = dynamic_cast\<TestBackendDiagnostics \*>(backend\_.get())) {\
+&#x20;     add_value("test_operation_trace", test_backend->operation_trace());\
+&#x20;     add_value("test_readback_matches", test_backend->readback_matches() ? "true" : "false");\
+&#x20;   }\
+\#endif\
+&#x20;   add_value("integration_stage", backend_ready ?\
+&#x20;     "reset_coordinator_injected_backend_no_estimator_outputs" : "reset_control_shell_no_backend");\
+\
+&#x20;   message.status.push_back(std::move(status));\
+&#x20;   diagnostics_publisher\_->publish(message);\
+&#x20; }\
+\
+&#x20; void publish_status()\
+&#x20; {\
+&#x20;   if (!status_publisher\_ || !status_publisher\_->is_activated()) {\
+&#x20;     return;\
+&#x20;   }\
+\
+&#x20;   LocalizationStatus status;\
+&#x20;   status.stamp = now();\
+&#x20;   status.epoch = epoch\_;\
+&#x20;   status.mode = mode\_;\
+&#x20;   status.phase = phase\_;\
+&#x20;   status.output_enabled = output_enabled\_;\
+&#x20;   status.backend_connected = static_cast\<bool>(coordinator\_);\
+&#x20;   status.reset_backend_available = coordinator\_ &&\
+&#x20;     coordinator\_->snapshot().phase != robodog_localization::ResetPhase::Faulted;\
+&#x20;   status.active_request_id.clear();\
+&#x20;   status.last_error_code = last_error_code\_;\
+&#x20;   status_publisher\_->publish(status);\
+&#x20; }\
+\
+&#x20; std::shared_ptr\<robodog_localization::ResetBackend> backend\_;\
+&#x20; CandidateResolver candidate_resolver\_;\
+&#x20; std::unique_ptr\<robodog_localization::ResetCoordinator> coordinator\_;\
+\
+&#x20; std::string diagnostics_topic\_;\
+&#x20; std::string status_topic\_;\
+&#x20; std::string reset_service_name\_;\
+\
+&#x20; std::uint64_t epoch\_{0};\
+&#x20; std::uint8_t mode\_{LocalizationStatus::MODE_UNSPECIFIED};\
+&#x20; std::uint8_t phase\_{LocalizationStatus::PHASE_UNINITIALIZED};\
+&#x20; bool output_enabled\_{false};\
+&#x20; std::string last_error_code\_;\
+\
+&#x20; std::mutex reset_mutex\_;\
+&#x20; std::unordered_map\<std::string, CachedResetResponse> reset_response_cache\_;\
+&#x20; std::deque\<std::string> reset_request_order\_;\
+\
+&#x20; rclcpp::Service\<ResetEstimator>::SharedPtr reset_service\_;\
+&#x20; rclcpp_lifecycle::LifecyclePublisher\<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr\
+&#x20;   diagnostics_publisher\_;\
+&#x20; rclcpp_lifecycle::LifecyclePublisher\<LocalizationStatus>::SharedPtr status_publisher\_;\
+&#x20; rclcpp::TimerBase::SharedPtr diagnostics_timer\_;\
+};\
+\
+}  // namespace robodog_localization_ros\
+\
+\#ifdef ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND\
+namespace\
+{\
+class TestOnlyFakeBackend final :\
+&#x20; public robodog_localization::ResetBackend,\
+&#x20; public robodog_localization_ros::TestBackendDiagnostics\
+{\
+public:\
+&#x20; bool reset_filter_state(\
+&#x20;   robodog_localization::EstimatorMode mode,\
+&#x20;   const std::vector\<double> & state) override\
+&#x20; {\
+&#x20;   events\_.emplace_back("state");\
+&#x20;   actual_mode\_ = mode;\
+&#x20;   actual_state\_ = state;\
+\#ifdef ROBODOG_LOCALIZATION_TEST_FAIL_STATE\
+&#x20;   return false;\
+\#else\
+&#x20;   return true;\
+\#endif\
+&#x20; }\
+\
+&#x20; bool reset_covariance(\
+&#x20;   robodog_localization::EstimatorMode,\
+&#x20;   const std::vector\<double> & covariance) override\
+&#x20; {\
+&#x20;   events\_.emplace_back("covariance");\
+&#x20;   actual_covariance\_ = covariance;\
+\#ifdef ROBODOG_LOCALIZATION_TEST_FAIL_COVARIANCE\
+&#x20;   return false;\
+\#else\
+&#x20;   return true;\
+\#endif\
+&#x20; }\
+\
+&#x20; bool reset_context(std::uint64_t epoch) override\
+&#x20; {\
+&#x20;   events\_.emplace_back("context");\
+&#x20;   actual_epoch\_ = epoch;\
+\#ifdef ROBODOG_LOCALIZATION_TEST_FAIL_CONTEXT\
+&#x20;   return false;\
+\#else\
+&#x20;   return true;\
+\#endif\
+&#x20; }\
+\
+&#x20; bool verify_readback(\
+&#x20;   robodog_localization::EstimatorMode mode,\
+&#x20;   const std::vector\<double> & state,\
+&#x20;   const std::vector\<double> & covariance,\
+&#x20;   std::uint64_t epoch) override\
+&#x20; {\
+&#x20;   events\_.emplace_back("readback");\
+\#ifdef ROBODOG_LOCALIZATION_TEST_MISMATCH_READBACK\
+&#x20;   if (!actual_state\_.empty()) actual_state\_[0] += 1.0;\
+\#endif\
+\
+\===== 4. BACKEND EVIDENCE MAPPING =====\
+\# Pinned Point-LIO Backend Evidence Mapping\
+\
+\- Date: 2026-11-29\
+\- Status: \*\*Read-only source audit; no production collector or backend implementation yet\*\*\
+\- Upstream: \`hku-mars/Point-LIO\` commit \`97b0042e397ec71c327966abebff9b4b7e2c154a\`\
+\- ROS 2 port: Intel \`open-edge-platform/edge-ai-suites\` commit \`decbb06fc1b746b229957b66b92ab972e1f05609\`, patches 0001–0003\
+\- Related contracts: \`initialization_quality_gate_contract.md\`, \`estimator_epoch_fresh_state_policy.md\`, \`point_lio_jazzy_poc_baseline.md\`\
+\- This document records only fields and behavior confirmed in the pinned source. It does not claim that the ROS 2 port has been built or run in the user's VM, or that real sensor evidence exists.\
+\
+\## 1. Confirmed in-process state and covariance access\
+\
+The pinned source declares two global ESEKF instances in \`src/Estimator.cpp\`:\
+\
+\| Runtime mode | State type | Error-state dimension | State field order |\
+\|---|---|---:|---|\
+\| \`use_imu_as_input=true\` | \`state_input\` / \`kf_input\` | 24 | pos, rot, offset_R_L_I, offset_T_L_I, vel, bg, ba, gravity |\
+\| \`use_imu_as_input=false\` | \`state_output\` / \`kf_output\` | 30 | pos, rot, offset_R_L_I, offset_T_L_I, vel, omg, acc, gravity, bg, ba |\
+\
+The pinned IKFoM \`esekf\` exposes:\
+\- \`get_x() const\` and \`get_P() const\` for read-only state/covariance access;\
+\- \`change_x(state&)\` and \`change_P(cov&)\` for reset writes;\
+\- \`change_x()\` rebuilds manifold index bookkeeping when the supplied state has no built state-index vectors.\
+\
+These are C++ object APIs inside the Point-LIO process. They are not ROS topics/services, are not remotely readable by a separate adapter process, and do not themselves provide a synchronized snapshot or an epoch identifier. Any production bridge must execute inside the same process and under a processing/reset barrier that prevents concurrent mutation while copying x/P.\
+\
+\## 2. What the pinned source actually exposes for initialization\
+\
+\### 2.1 IMU initialization\
+\
+Confirmed in \`src/IMU_Processing.h/.cpp\` and \`src/laserMapping.cpp\`:\
+\
+\- \`MAX_INI_COUNT\` is fixed at 100.\
+\- \`ImuProcess::IMU_init()\` accumulates \`mean_acc\` and \`mean_gyr\` over received IMU samples and increments private \`init_iter_num\`.\
+\- \`mean_acc\`, \`imu_need_init\_\`, \`after_imu_init\_\`, and \`b_first_frame\_\` are public members. \`mean_gyr\` and \`init_iter_num\` are private.\
+\- Once \`init_iter_num > MAX_INI_COUNT\`, \`imu_need_init\_\` becomes false. The main loop then calls \`Set_init()\`, derives an initial gravity-alignment rotation, and sets \`after_imu_init\_\`.\
+\- The inspected code does not calculate an IMU stationarity variance/window-dispersion statistic, does not expose a timestamped initialization window summary, and does not provide a typed initialization result.\
+\- \`mean_gyr\` is accumulated but is not assigned to the filter gyro-bias state in the inspected initialization path. Do not report it as an initialized bias.\
+\
+Consequently, \`after_imu_init\_ == true\` means the fixed sample-count initialization path ran; it is not proof of stationarity, calibrated bias, time synchronization, or statistically valid covariance. The adapter may independently count and analyze actual post-barrier IMU messages, but must label those derived statistics as adapter measurements and validate their units/frame/time provenance.\
+\
+\### 2.2 LiDAR map and measurement update\
+\
+Confirmed in \`src/laserMapping.cpp\` and \`src/Estimator.cpp\`:\
+\
+\- The first local map is populated until \`init_feats_world->size() >= init_map_size\`, after which \`init_map\` becomes true.\
+\- \`init_map\` therefore reports that the initial map reached a configured point-count condition. It is not an estimator convergence indicator.\
+\- \`h_model_input/output\` rejects an update when its effective feature count is zero by setting \`dyn_share.valid=false\`; it increments \`effct_feat_num\` for selected plane correspondences.\
+\- \`update_iterated_dyn_share_modified()\` sets \`maximum_iter=1\` in the pinned initializer, returns false when the measurement callback marks the update invalid, and otherwise returns true after one update. It does not expose a convergence metric or perform multiple relinearization iterations.\
+\- The \`converge\` member exists in the dynamic-share structure, but the inspected Point-LIO measurement code does not populate it as a usable convergence report.\
+\
+Therefore, a successful update return or \`init_map == true\` must not be relabeled as “LiDAR converged”. A future collector can record scan counts, accepted-update counts, effective correspondence counts, and explicitly defined residual statistics only after their exact collection point and semantics are instrumented and tested. Production thresholds remain unapproved.\
+\
+\## 3. Reset-relevant state/context inventory\
+\
+The pinned \`flg_reset\` branch in \`src/laserMapping.cpp\` currently:\
+\- calls \`p_imu->Reset()\`;\
+\- replaces \`feats_undistort\`;\
+\- resets the active filter covariance using \`change_P(P_init)\` or \`change_P(P_init_output)\`;\
+\- assigns a default state to temporary \`state_in/state_out\`, but does not pass that state to \`change_x()\`;\
+\- resets first-scan/map flags and recreates the IVox map.\
+\
+It does not establish a complete new epoch. The earlier source audit in \`point_lio_jazzy_poc_baseline.md §12.4\` records the critical x/P inconsistency: the active filter state is not reset while its covariance is replaced. The reset branch also does not demonstrate a complete clear/rebuild of every input queue, time cursor, scan accumulator, map staging buffer, and output state.\
+\
+The adapter-owned reset context must explicitly account for at least:\
+\
+\| State/context | Pinned source location | Required adapter action |\
+\|---|---|---|\
+\| Active filter x and P | \`kf_input/kf_output\`; \`get_x/get_P/change_x/change_P\` | Replace both under one output-closed barrier; read back both |\
+\| Inactive filter | other global filter instance | Mark invalid for use or reset explicitly; never silently reuse after a mode switch |\
+\| IMU initialization | \`p_imu\` | Reset/reconstruct and validate all required flags/statistics; do not assume upstream Reset covers the complete epoch |\
+\| IMU queue and last/next samples | \`imu_deque\`, \`imu_last\`, \`imu_next\` | Clear old-generation samples and re-prime from post-barrier samples |\
+\| LiDAR queues/time buffers | \`lidar_buffer\`, \`time_buffer\`, \`lidar_pushed\`, \`imu_pushed\` | Clear and fence old callbacks |\
+\| Timestamp cursors | \`last_timestamp_lidar\`, \`last_timestamp_imu\`, \`time_current\`, \`time_update_last\`, \`time_predict_last_const\`, \`t_last\`, first-scan timestamps | Reinitialize with explicit validity flags; never reuse prior-epoch cursors |\
+\| Current scan / undistorted points | \`Measures\`, \`feats_undistort\`, downsampled point vectors | Clear and reject pre-barrier data |\
+\| Local map | \`init_map\`, \`init_feats_world\`, \`ivox\_\` | Reconstruct all map staging and search structures |\
+\| Output state | odometry publisher, TF broadcaster, path/cloud publishers | Disable before barrier and keep disabled until the project-owned quality gate accepts the current epoch |\
+\
+This table is a minimum inventory, not proof that every symbol has already been reset by a new adapter.\
+\
+\## 4. Timestamp and source identity boundary\
+\
+\- Point-LIO receives ROS IMU and LiDAR messages and uses their ROS header stamps as seconds-valued doubles in synchronization and propagation.\
+\- The project baseline separately audits Livox Driver2 1.2.6 CustomMsg \`timebase/header.stamp\` and per-point \`offset_time\` semantics. The adapter must preserve the original message timestamps and point offsets; it must not infer PTP lock or zero LiDAR/IMU offset from equal units alone.\
+\- The pinned Point-LIO code does not provide a stable device serial/session identity, calibration content hash, host monotonic receive timestamp, clock-domain identifier, or reset epoch. Those must be captured/assigned at the trusted ROS adapter ingress and local configuration boundary.\
+\- Existing \`time_diff_lidar_to_imu\` and \`time_lag_IMU_wtr_lidar\` adjustment variables are not proof of measured clock synchronization. Their configured/effective values and provenance must be recorded separately.\
+\
+\## 5. Evidence mapping: implementable now vs. not exposed\
+\
+\| Quality-gate concept | Actual source evidence | Status / rule |\
+\|---|---|---|\
+\| Active estimator mode | \`use_imu_as_input\` parameter | Read once at process configuration; bind every reset and snapshot to that mode |\
+\| State/covariance dimensions | \`kf_input\` 24D / \`kf_output\` 30D and \`get_x/get_P\` | Available in-process; copy under barrier and validate dimensions, finite values, symmetry, PSD and readback |\
+\| IMU initialization completion | \`imu_need_init\_\`, \`after_imu_init\_\`, fixed 100-sample counter behavior | Available but weak; not a stationarity or bias-quality pass |\
+\| IMU sample count/window | No public exact count/window snapshot | Adapter must count actual post-barrier samples itself |\
+\| IMU mean acceleration | \`p_imu->mean_acc\` | Available; only meaningful with validated units, axes, timestamps and a defined sample window |\
+\| IMU mean gyro | private \`mean_gyr\` | Not directly exposed; do not make it a production gate field without an explicit internal accessor or adapter-side accumulation |\
+\| IMU dispersion/stationarity | No variance or stationarity result | Not exposed; adapter-side calculation required and needs approved thresholds |\
+\| LiDAR map initialized | \`init_map\` | Available in process; only point-count/map readiness, not convergence |\
+\| LiDAR update accepted | return value of \`update_iterated_dyn_share_modified()\` | Available at call site; means measurement update accepted, not converged |\
+\| Effective correspondences | \`effct_feat_num\` | Internal transient count; instrument at update boundary and define aggregation/window |\
+\| LiDAR residual distribution / inlier ratio | Per-point plane residual exists in measurement model, but no stable exported summary | Requires explicit instrumentation, documented formula and tests; no generic “inlier ratio” claim |\
+\| Estimator convergence | No validated convergence output in the inspected pinned path | Not exposed; cannot be asserted from elapsed time, map initialization, or successful update return |\
+\| Backend readback | \`get_x()\`, \`get_P()\` | Available in-process; must be captured after reset/initialization under synchronization |\
+\| Sensor identity/calibration hash | Not in Point-LIO core state | Trusted adapter/configuration responsibility |\
+\| Host monotonic freshness | Not in Point-LIO messages/state | Trusted adapter ingress responsibility |\
+\
+\## 6. Integration architecture decision\
+\
+The Point-LIO C++ estimator objects and internal queues are process-local. A separate ROS node cannot implement a correct \`ResetBackend\` by observing only \`/aft_mapped_to_init\`; the ROS output omits state/covariance fields and the current upstream reset path is inconsistent.\
+\
+The first production-capable integration seam must therefore live \*\*inside the same Point-LIO process\*\* (or a deliberately refactored library/process boundary that owns the estimator objects). It must expose a narrow project-owned interface to the localization adapter:\
+\
+1\. request a reset barrier and close all estimator output publishers;\
+2\. construct a mode-specific fresh state and an explicitly approved covariance profile (production remains blocked until such a profile exists);\
+3\. replace active x and P, invalidate the inactive filter, clear/rebuild all queues/time/map/IMU context, and commit a new generation;\
+4\. provide a synchronized readback snapshot of x/P/context after reset;\
+5\. collect post-barrier IMU/LiDAR evidence with adapter-assigned monotonic sequence and receive timestamps;\
+6\. report only metrics that are actually observed or explicitly instrumented; do not synthesize a \`converged\` boolean;\
+7\. keep output closed while evidence is incomplete or while production covariance/calibration policy is unavailable.\
+\
+The reset barrier must be coordinated with the Point-LIO processing loop. The exact executor/threading model in the Intel ROS 2 patch must be verified before choosing a mutex or callback-group implementation; do not assume the upstream ROS 1 \`spinOnce()\` threading model survived unchanged.\
+\
+\## 7. Immediate implementation sequence\
+\
+1\. Audit the fixed Intel ROS 2 patch's main-loop/executor and publisher lifecycle changes; record which thread owns estimator mutation and how callbacks are serialized.\
+2\. Add a small internal Point-LIO runtime facade around the actual globals. First tests must prove same-thread/barrier behavior and x/P readback; no ROS output is enabled.\
+3\. Implement the project-owned reset operation through \`change_x()\` + \`change_P()\` and complete context clear/rebuild. Add fault injection at every stage and test both 24D and 30D modes.\
+4\. Add adapter-side post-barrier sensor ingress counters and host monotonic timestamps. Keep device time, ROS time and host monotonic time distinct.\
+5\. Instrument actual LiDAR update accepted/effective-correspondence/residual data without calling it convergence; add deterministic unit/integration tests for the metric definitions.\
+6\. Extend the typed initialization gate only with these observed metrics. Production acceptance remains blocked until approved hardware-specific thresholds, static calibration identity/hash and covariance profile are supported by device evidence.\
+7\. Only after the above gates pass may a separate pose/twist/covariance adapter be considered. Do not publish trusted Odometry/TF/Nav2 inputs or motion commands in this phase.\
+\
+\## 8. Fixed source links\
+\
+\- [Point-LIO common state declarations]\(https\://github.com/hku-mars/Point-LIO/blob/97b0042e397ec71c327966abebff9b4b7e2c154a/include/common_lib.h)\
+\- [Point-LIO ESEKF implementation]\(https\://github.com/hku-mars/Point-LIO/blob/97b0042e397ec71c327966abebff9b4b7e2c154a/include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp)\
+\- [Point-LIO IMU initialization]\(https\://github.com/hku-mars/Point-LIO/blob/97b0042e397ec71c327966abebff9b4b7e2c154a/src/IMU_Processing.cpp)\
+\- [Point-LIO estimator update]\(https\://github.com/hku-mars/Point-LIO/blob/97b0042e397ec71c327966abebff9b4b7e2c154a/src/Estimator.cpp)\
+\- [Point-LIO main processing loop and reset path]\(https\://github.com/hku-mars/Point-LIO/blob/97b0042e397ec71c327966abebff9b4b7e2c154a/src/laserMapping.cpp)\
+\- [Intel fixed ROS 2 port and patch series]\(https\://github.com/open-edge-platform/edge-ai-suites/tree/decbb06fc1b746b229957b66b92ab972e1f05609/robotics-ai-suite/pipelines/point-lio-demo)\
+\
+\
+\## 9. Intel ROS 2 patch executor and callback ownership\
+\
+The fixed Intel Patch 0001 changes the ROS 1 \`AsyncSpinner\` path to:\
+\- construct \`rclcpp::executors::MultiThreadedExecutor\`;\
+\- add the Point-LIO node;\
+\- call \`executor->spin_some()\` from inside the existing 500 Hz estimator main loop before \`sync_packages(Measures)\`.\
+\
+The executor type name alone does not mean callbacks are currently running in a worker pool. In ROS 2 Jazzy \`rclcpp\`, \`Executor::spin_some()\` calls \`spin_some_impl()\`, which obtains ready executables and calls \`execute_any_executable()\` synchronously in the calling thread. The worker-thread creation loop is in \`MultiThreadedExecutor::spin()\`; Patch 0001 does not call \`spin()\` or start a background executor thread.\
+\
+\*\*Current-thread conclusion:\*\* under the pinned Patch 0001 control flow, sensor callbacks and any future service callbacks serviced by that \`spin_some()\` execute serially on the estimator main-loop thread, and the main loop proceeds to \`sync_packages\` / ESEKF processing only after \`spin_some()\` returns. This provides a possible serialized integration seam, but it is an implicit property of the current call pattern, not a guarantee if the executor is later moved to a background thread or changed to \`spin()\`.\
+\
+The callbacks' old \`m_time\`/buffer lock calls are commented out in the patch. They are therefore relying on the synchronous \`spin_some()\` call pattern for serialization. A future patch must make the ownership contract explicit and test it. Preferred choices are:\
+1\. use \`SingleThreadedExecutor\` explicitly while callbacks and estimator processing remain in one loop; or\
+2\. if a background/multi-threaded executor is required, add a shared, audited synchronization/barrier protocol covering every callback queue and every estimator/context mutation.\
+\
+For a reset service integrated in this process, the callback must execute the complete reset transaction on the serialized estimator thread (or submit a request that the main loop commits before any further processing/output). It must close output first and must not start a detached reset worker.\
+\
+\*\*Queued sensor-message caveat:\*\* serialization does not prove that a message delivered after the reset callback was measured after the reset barrier. The middleware may already have queued old IMU/LiDAR samples. The runtime facade must fence or drain pre-reset queued samples, preserve original measurement stamps, bind callbacks to the active connection/session generation, and require strictly post-barrier sample timestamps under the approved clock policy. Host receive time captured only when a queued callback finally executes is not sufficient by itself to establish sample freshness.\
+\
+Fixed references:\
+\- [Intel ROS 2 Patch 0001]\(https\://github.com/open-edge-platform/edge-ai-suites/blob/decbb06fc1b746b229957b66b92ab972e1f05609/robotics-ai-suite/pipelines/point-lio-demo/patches/0001-Port-Point-LIO-to-ROS2-and-add-benchmarking-instrume.patch)\
+\- [ROS 2 Jazzy rclcpp Executor::spin_some]\(https\://github.com/ros2/rclcpp/blob/jazzy/rclcpp/src/rclcpp/executor.cpp)\
+\- [ROS 2 Jazzy MultiThreadedExecutor::spin]\(https\://github.com/ros2/rclcpp/blob/jazzy/rclcpp/src/rclcpp/executors/multi_threaded_executor.cpp)\
+\
+\===== 5. RUNTIME POC DESIGN RECORD =====\
+\# Point-LIO Jazzy Runtime POC 实测记录\
+\
+\- 日期：2026-11-30\
+\- 分支：\`nav\`\
+\- 状态：\*\*隔离 Docker x86_64 / ROS 2 Jazzy 构建与合成输入运行 POC 通过；同进程 Runtime Facade 尚未实现\*\*\
+\- 固定源码：\
+&#x20; \- Point-LIO upstream \`hku-mars/Point-LIO@97b0042e397ec71c327966abebff9b4b7e2c154a\`\
+&#x20; \- Intel ROS 2 port \`open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609\`，patches 0001–0003\
+&#x20; \- Livox ROS Driver2 \`13eb05e4e6dd7a765b934d0c5fd6236676a57b49\`\
+&#x20; \- Livox SDK2 \`f5d9375f84efe2b15bc0a052d3e18482ed13adf4\`\
+\
+\## 1. 隔离构建环境\
+\
+\- Docker 容器：\`robodog-pointlio-jazzy-build-20261130\`，镜像 \`ros:jazzy-ros-base\`，x86_64。\
+\- 工作区挂载到容器 \`/work\`，日志挂载到 \`/host_logs\`；未挂载 docker.sock、用户 home 或主机系统目录。\
+\- Livox SDK2 在 GCC 13 下以 \`-O1 -DNDEBUG\` 单独构建安装成功；O3 构建曾触发 GCC 13.3 ICE，不能把该失败归类为 OOM。\
+\- Driver2 与 Point-LIO 均在 Jazzy 下构建成功，colcon 汇总为 2 packages finished。安装空间中两个 package prefix 和 \`pointlio_mapping\` 可执行文件均验证存在。\
+\- 证据：\`log28_driver2_pointlio_build_20261130_174419.txt\`、\`log29_pointlio_install_verify_20261130_174902.txt\`。\
+\
+\## 2. MID-360 输入契约和运行前提\
+\
+\- Driver2 MID360 launch 使用 Livox CustomMsg，单话题模式发布 \`/livox/lidar\` 与 \`/livox/imu\`，LiDAR frame 为 \`livox_frame\`。\
+\- Point-LIO MID360 YAML 需显式指定；launch 默认仍指向 Avia YAML。\
+\- CustomMsg 的 header stamp/timebase 为基准时间，point offset_time 为纳秒偏移；Point-LIO 将 offset_time 除以 1e6 转换为内部毫秒。\
+\- Driver2 IMU 原始字段按其源码注释为 gyro rad/s、acc g，并直接映射至 ROS Imu；Point-LIO 当前配置 \`acc_norm: 1.0\` 后再乘 9.81。真实设备输出单位、轴向与时钟同步仍须实测。\
+\- 固定 Point-LIO 源码中的 \`common.time_diff_lidar_to_imu\` 在本版本没有接入实际补偿路径；\`timediff_imu_wrt_lidar\` 和 \`time_lag_IMU_wtr_lidar\` 保持初始化零值。不得把 YAML 参数当作已生效的时钟标定。\
+\- MID-360 示例 IP 与用户 VM 网段不匹配；没有对示例 IP 启动驱动，没有更改 VM NIC/路由。\
+\- 证据：\`log30\`–\`log36\`（具体文件名见仓库 log 目录）。\
+\
+\## 3. 无传感器启动与生命周期缺陷\
+\
+\- Point-LIO 使用指定 MID360 YAML 可启动，ROS graph 能发现 LiDAR/IMU subscriptions 与 Odometry/Cloud/Path publishers；没有真实输入时没有有效估计输出。\
+\- 原始 Intel port 在受控 SIGINT/SIGTERM 退出时出现 Fast DDS/ROS entity teardown 异常或崩溃。域 ID 42 本身未解决问题；UDP-only Fast DDS profile 避免了 SHM 初始化异常，但未解决 teardown。\
+\- GDB 证据将一次 SIGSEGV 定位到 Node destructor / Fast DDS unregister_type；源码审计发现 ROS node、publisher、TF broadcaster 的全局/静态生命周期与 \`rclcpp::shutdown()\` 次序存在风险。\
+\- 证据：\`log37\`–\`log48\`。\
+\
+\## 4. POC 局部补丁（尚未纳入仓库）\
+\
+隔离容器中的 \`/work/src/point_lio/src/laserMapping.cpp\` 有两组未提交改动：\
+\
+1\. \*\*Lifecycle/shutdown patch\*\*\
+&#x20;  \- 将退出标志改为 \`volatile std::sig_atomic_t\`，信号处理器仅设置退出标志，不在异步 signal handler 中调用 condition_variable。\
+&#x20;  \- 显式使用 SIGINT/SIGTERM 退出路径。\
+&#x20;  \- 显式按 executor、subscriptions、TF broadcaster、publishers、executor、node 的顺序释放 ROS 实体，再调用 \`rclcpp::shutdown()\`。\
+2\. \*\*Path consistency patch\*\*\
+&#x20;  \- 每次发布 Path 时同步更新外层 header stamp/frame_id。\
+&#x20;  \- 限制 Path 历史长度为 2000，超出后移除最旧 pose。\
+\
+\- 两组补丁在 Docker 隔离环境中编译成功。\
+\- Lifecycle patch 的 6 次 no-sensor SIGINT/SIGTERM 回归均以 exit code 0 退出；之后合成输入运行中，对指定 Point-LIO node PID 发 SIGTERM 也正常退出。\
+\- Path patch 合成输入运行时检查：Path 104 条消息，路径长度 1–104，header/pose 时间戳差异 0、frame mismatch 0、时间顺序错误 0、路径上限错误 0，发布频率约 10 Hz。\
+\- 一次 Path runtime 测试因终止 launch 父进程而返回 143，后续发现残留 Point-LIO 子进程；之后通过直接对 node PID 发 SIGTERM 的独立测试验证正常退出。不得把 launch 父进程 exit 143 记作 Point-LIO graceful shutdown pass。\
+\- 证据：\`log49\`、\`log50b\`、\`log51\`、\`log66\`–\`log68\`。\
+\
+\*\*重要：\*\* 上述补丁当前只存在于隔离 Docker 工作区，尚未导出成仓库 patch 文件、尚未加入 \`scripts/prepare_point_lio_intel_ros2.sh\` 的受控补丁链，也没有在 nav 分支提交。不能宣称它们已成为正式项目源码。\
+\
+\## 5. 合成输入运行证据\
+\
+\- 使用合成 IMU（约 200 Hz）与 Livox CustomMsg（约 10 Hz、每帧 512 points）驱动 Point-LIO。\
+\- Point-LIO 完成其固定 100-sample IMU 初始化路径，发布 Odometry、registered cloud 与 Path。\
+\- 输出频率约 10 Hz；Odometry 静止位姿接近零；Cloud 非空。\
+\- Odometry pose/twist covariance 全零是消息默认值，因为固定 Point-LIO 发布代码没有赋值；不是有效的零不确定度估计。\
+\- Path 外层 header 原本没有随消息更新；应用 Path patch 后时间戳/frame 一致。\
+\- 这些合成数据只验证消息接入、执行路径、输出接口和软件生命周期；不能证明真实 MID-360、PTP、LiDAR-IMU 外参、算法精度、收敛或生产质量门通过。\
+\- 证据：\`log61\`–\`log68\`。\
+\
+\## 6. 遗留进程收尾\
+\
+\- \`log67\` 终止 launch 父进程时遗留 PID 13165 的 Point-LIO 子进程。\
+\- \`log70\` 对该 PID 发送 SIGTERM 后进程进入 Z 状态。\
+\- \`log71\` 确认没有活跃 Point-LIO 进程；PID 13165 仍为 PPID 1 的僵尸记录。容器 PID 1 是 \`sleep infinity\`，不会主动 wait/reap。该僵尸不再执行代码，也不持有活跃 ROS 节点。\
+\- 不应为清除该记录重启/删除容器；后续测试启动前检查活跃 Point-LIO 进程即可。\
+\
+\## 7. 当前结论与下一步\
+\
+已通过：\
+\- 固定来源的隔离 x86_64 / Jazzy build；\
+\- Point-LIO no-sensor startup/ROS graph smoke；\
+\- 合成 IMU + CustomMsg 输入及 Odometry/Cloud/Path 输出；\
+\- Path header consistency；\
+\- 经局部 lifecycle patch 的 SIGINT/SIGTERM graceful shutdown。\
+\
+未通过/未完成：\
+\- 补丁尚未导出、固化和纳入仓库；\
+\- 同进程 Runtime Facade 尚未实现；\
+\- 两种 ESEKF 模式的完整 x/P/context reset/readback 尚未实现；\
+\- reset callback ordering、middleware old-message fencing、epoch/session generation tests 尚未实现；\
+\- Point-LIO 真实 LiDAR convergence/residual/inlier metrics 尚未暴露/验证；\
+\- 真实 MID-360、PTP/IMU 同步、外参、Orin/JetPack、Lite3 真机定位尚未验证。\
+\
+\*\*下一步严格按 TaskPlan：\*\*\
+1\. 从隔离容器导出 \`laserMapping.cpp\` 的 lifecycle + Path diff，核对只涉及预期文件，并计算 patch SHA256；先审阅再将补丁加入仓库固定 patch chain。\
+2\. 将固定 Point-LIO source 的 estimator loop、ROS ingress、publishers 和 process entry 分层拆分为可测试内部运行单元；显式使用 SingleThreadedExecutor，并用测试锁定 callback→processing 的串行顺序。\
+3\. 在同进程 facade 中实现 reset barrier、24D/30D x+P+context 完整清理/readback、old queued message fencing 和阶段故障注入；始终关闭输出。\
+4\. 只有真实采集/仪器化证据到位后，才扩展 typed initialization gate；不将合成输入的通过结果当作生产初始化质量证据。\
+5\. 在真实传感器与设备条件具备之前，不开放可信 Odometry covariance、TF 或 Nav2 定位输入。
