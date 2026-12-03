@@ -1,0 +1,664 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ WS="$HOME/workspace/robodog_pointlio_workspace"
+SRC="$WS/pointlio_covariance_run_20261203/src/point_lio"
+
+echo "===== 1. LIVOX CALLBACK IMPLEMENTATION ====="
+grep -R -n -B8 -A45 -E \
+  'livox_pcl_cbk|standard_pcl_cbk' \
+  "$SRC/src" "$SRC/include" \
+  --include='*.cpp' --include='*.h'
+
+echo
+echo "===== 2. LIDAR TYPE HANDLER DISPATCH ====="
+grep -R -n -B8 -A15 -E \
+  'avia_handler|lidar_type[[:space:]]*==' \
+  "$SRC/src" "$SRC/include" \
+  --include='*.cpp' --include='*.h'
+
+echo
+echo "===== 3. COVARIANCE LOGGER CALL SITE ====="
+grep -n -B12 -A18 'log_bias_update_trace' \
+  "$SRC/src/laserMapping.cpp"
+
+echo
+echo "===== 4. COVARIANCE LOGGER INITIALIZATION ====="
+  "$SRC/config/mid360_ros2.yaml"nd:|det_range:|lidar_type:|scan_line:|scan_rate:
+===== 1. LIVOX CALLBACK IMPLEMENTATION =====
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.h-26-extern std::mutex m_time;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.h-27-extern bool lidar_pushed, imu_pushed;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.h-28-extern double imu_first_time;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.h-29-extern bool lose_lid;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.h-30-extern sensor_msgs::msg::Imu imu_last, imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.h-31-extern PointCloudXYZI::Ptr  ptr_con;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.h-32-extern double T1[MAXN], s_plot[MAXN], s_plot2[MAXN], s_plot3[MAXN], s_plot11[MAXN];
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.h-33-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.h:34:void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::SharedPtr msg); 
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.h:35:void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg); 
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.h-36-void imu_cbk(const sensor_msgs::msg::Imu::SharedPtr msg_in); 
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.h-37-bool sync_packages(MeasureGroup &meas);
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-845-        fprintf(stderr, "[PROFILING] failed to open %s: %s\n", csv_dir.c_str(), strerror(errno));
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-846-      }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-847-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-848-#endif
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-849-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-850-    /*** ROS subscribe initialization ***/
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-851-    if (p_pre->lidar_type == AVIA) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-852-      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp:853:        lid_topic, rclcpp::QoS(200000), livox_pcl_cbk);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-854-    } else {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-855-      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp:856:        lid_topic, rclcpp::QoS(200000), standard_pcl_cbk);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-857-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-858-    sub_imu =
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-859-      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-860-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-861-    pubLaserCloudFullRes =
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-862-      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-863-    pubLaserCloudFullRes_body =
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-864-      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-865-    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-866-    pubOdomAftMapped =
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-867-      g_node->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-868-    pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-869-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-870-    //------------------------------------------------------------------------------------------------------
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-871-    rclcpp::Rate loop_rate(500);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-872-    while (rclcpp::ok()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-873-      if (flg_exit) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-874-      executor->spin_some();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-875-      if (sync_packages(Measures)) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-876-        if (flg_reset) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-877-          printf("reset when rosbag play back\n");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-878-          p_imu->Reset();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-879-          feats_undistort.reset(new PointCloudXYZI());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-880-          if (use_imu_as_input) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-881-            state_in = state_input();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-882-            kf_input.change_P(P_init);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-883-          } else {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-884-            state_out = state_output();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-885-            kf_output.change_P(P_init_output);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-886-          }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-887-          flg_first_scan = true;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-888-          is_first_frame = true;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-889-          flg_reset = false;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-890-          init_map = false;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-891-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-892-          {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-893-            ivox_.reset(new IVoxType(ivox_options_));
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-894-          }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-895-        }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-896-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-897-        if (flg_first_scan) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-898-          first_lidar_time = Measures.lidar_beg_time;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-899-          flg_first_scan = false;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-900-          if (first_imu_time < 1) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-901-            first_imu_time = rclcpp::Time(imu_next.header.stamp).seconds();
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-36-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-37-static inline builtin_interfaces::msg::Time stamp_from_sec(double t) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-38-    builtin_interfaces::msg::Time s;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-39-    s.sec = static_cast<int32_t>(t);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-40-    s.nanosec = static_cast<uint32_t>((t - s.sec) * 1e9);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-41-    return s;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-42-}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-43-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp:44:void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::SharedPtr msg) 
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-45-{
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-46-    scan_count ++;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-47-    double preprocess_start_time = realtime_sec();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-48-    double preprocess_start_mono = omp_get_wtime();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-49-    if (rclcpp::Time(msg->header.stamp).seconds() < last_timestamp_lidar)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-50-    {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-51-        fprintf(stderr, "lidar loop back, clear buffer\n");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-52-        return;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-53-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-54-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-55-    last_timestamp_lidar = rclcpp::Time(msg->header.stamp).seconds();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-56-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-57-    if ((lidar_type == VELO16 || lidar_type == OUST64 || lidar_type == HESAIxt32) && cut_frame_init) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-58-        deque<PointCloudXYZI::Ptr> ptr;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-59-        deque<double> timestamp_lidar;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-60-        p_pre->process_cut_frame_pcl2(msg, ptr, timestamp_lidar, cut_frame_num, scan_count);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-61-        while (!ptr.empty() && !timestamp_lidar.empty()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-62-            lidar_buffer.push_back(ptr.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-63-            ptr.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-64-            time_buffer.push_back(timestamp_lidar.front() / double(1000));
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-65-            timestamp_lidar.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-66-#ifdef ENABLE_PROFILING
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-67-            recv_wall_buffer.push_back(preprocess_start_time);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-68-            recv_mono_buffer.push_back(preprocess_start_mono);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-69-            raw_pts_buffer.push_back((int)msg->width * (int)msg->height);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-70-#endif
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-71-        }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-72-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-73-    else
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-74-    {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-75-    int raw_pts = (int)msg->width * (int)msg->height;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-76-    PointCloudXYZI::Ptr  ptr(new PointCloudXYZI(20000,1));
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-77-    p_pre->process(msg, ptr);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-78-    if (con_frame)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-79-    {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-80-        if (frame_ct == 0)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-81-        {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-82-            time_con = last_timestamp_lidar;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-83-        }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-84-        if (frame_ct < 10)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-85-        {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-86-            for (int i = 0; i < (int)ptr->size(); i++)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-87-            {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-88-                ptr->points[i].curvature += (last_timestamp_lidar - time_con) * 1000;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-89-                ptr_con->push_back(ptr->points[i]);
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-118-            raw_pts_buffer.emplace_back(raw_pts);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-119-#endif
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-120-        }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-121-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-122-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-123-    s_plot11[scan_count] = omp_get_wtime() - preprocess_start_mono;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-124-}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-125-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp:126:void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg) 
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-127-{
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-128-    double preprocess_start_time = realtime_sec();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-129-    double preprocess_start_mono = omp_get_wtime();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-130-    scan_count ++;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-131-    if (rclcpp::Time(msg->header.stamp).seconds() < last_timestamp_lidar)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-132-    {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-133-        fprintf(stderr, "lidar loop back, clear buffer\n");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-134-        return;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-135-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-136-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-137-    last_timestamp_lidar = rclcpp::Time(msg->header.stamp).seconds();    
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-138-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-139-    if (cut_frame_init) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-140-        deque<PointCloudXYZI::Ptr> ptr;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-141-        deque<double> timestamp_lidar;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-142-        p_pre->process_cut_frame_livox(msg, ptr, timestamp_lidar, cut_frame_num, scan_count);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-143-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-144-        while (!ptr.empty() && !timestamp_lidar.empty()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-145-            lidar_buffer.push_back(ptr.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-146-            ptr.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-147-            time_buffer.push_back(timestamp_lidar.front() / double(1000));
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-148-            timestamp_lidar.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-149-#ifdef ENABLE_PROFILING
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-150-            recv_wall_buffer.push_back(preprocess_start_time);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-151-            recv_mono_buffer.push_back(preprocess_start_mono);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-152-            raw_pts_buffer.push_back((int)msg->point_num);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-153-#endif
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-154-        }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-155-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-156-    else
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-157-    {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-158-    int raw_pts = (int)msg->point_num;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-159-    PointCloudXYZI::Ptr  ptr(new PointCloudXYZI(10000,1));
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-160-    p_pre->process(msg, ptr);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-161-    if (con_frame)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-162-    {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-163-        if (frame_ct == 0)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-164-        {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-165-            time_con = last_timestamp_lidar;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-166-        }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-167-        if (frame_ct < 10)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-168-        {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-169-            for (int i = 0; i < (int)ptr->size(); i++)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-170-            {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-171-                ptr->points[i].curvature += (last_timestamp_lidar - time_con) * 1000;
+
+===== 2. LIDAR TYPE HANDLER DISPATCH =====
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-118-  PointCloudXYZI pl_buff[128]; //maximum 128 line lidar
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-119-  vector<orgtype> typess[128]; //maximum 128 line lidar
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-120-  float time_unit_scale;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-121-  int lidar_type, point_filter_num, N_SCANS, SCAN_RATE, time_unit;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-122-  double blind, det_range;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-123-  bool given_offset_time;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-124-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-125-  private:
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h:126:  void avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-127-  void oust64_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-128-  void velodyne_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-129-  void hesai_handler(const sensor_msgs::msg::PointCloud2::SharedPtr msg);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-130-  void give_feature(PointCloudXYZI &pl, vector<orgtype> &types);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-131-  int  plane_judge(const PointCloudXYZI &pl, vector<orgtype> &types, uint i, uint &i_nex, Eigen::Vector3d &curr_direct);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-132-  bool small_plane(const PointCloudXYZI &pl, vector<orgtype> &types, uint i_cur, uint &i_nex, Eigen::Vector3d &curr_direct);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-133-  bool edge_jump_judge(const PointCloudXYZI &pl, vector<orgtype> &types, uint i, Surround nor_dir);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-134-  
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-135-  int group_size;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-136-  double disA, disB, inf_bound;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-137-  double limit_maxmid, limit_midmin, limit_maxmin;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-138-  double p2l_ratio;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-139-  double jump_up_limit, jump_down_limit;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-140-  double cos160;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.h-141-  double edgea, edgeb;
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-843-            PROFILING_CSV_CPU);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-844-      } else {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-845-        fprintf(stderr, "[PROFILING] failed to open %s: %s\n", csv_dir.c_str(), strerror(errno));
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-846-      }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-847-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-848-#endif
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-849-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-850-    /*** ROS subscribe initialization ***/
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp:851:    if (p_pre->lidar_type == AVIA) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-852-      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-853-        lid_topic, rclcpp::QoS(200000), livox_pcl_cbk);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-854-    } else {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-855-      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-856-        lid_topic, rclcpp::QoS(200000), standard_pcl_cbk);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-857-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-858-    sub_imu =
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-859-      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-860-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-861-    pubLaserCloudFullRes =
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-862-      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-863-    pubLaserCloudFullRes_body =
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-864-      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-865-    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/laserMapping.cpp-866-    pubOdomAftMapped =
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-49-    if (rclcpp::Time(msg->header.stamp).seconds() < last_timestamp_lidar)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-50-    {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-51-        fprintf(stderr, "lidar loop back, clear buffer\n");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-52-        return;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-53-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-54-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-55-    last_timestamp_lidar = rclcpp::Time(msg->header.stamp).seconds();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-56-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp:57:    if ((lidar_type == VELO16 || lidar_type == OUST64 || lidar_type == HESAIxt32) && cut_frame_init) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-58-        deque<PointCloudXYZI::Ptr> ptr;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-59-        deque<double> timestamp_lidar;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-60-        p_pre->process_cut_frame_pcl2(msg, ptr, timestamp_lidar, cut_frame_num, scan_count);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-61-        while (!ptr.empty() && !timestamp_lidar.empty()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-62-            lidar_buffer.push_back(ptr.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-63-            ptr.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-64-            time_buffer.push_back(timestamp_lidar.front() / double(1000));
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-65-            timestamp_lidar.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-66-#ifdef ENABLE_PROFILING
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-67-            recv_wall_buffer.push_back(preprocess_start_time);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-68-            recv_mono_buffer.push_back(preprocess_start_mono);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-69-            raw_pts_buffer.push_back((int)msg->width * (int)msg->height);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-70-#endif
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-71-        }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/li_initialization.cpp-72-    }
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-39-  lidar_type = lid_type;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-40-  blind = bld;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-41-  point_filter_num = pfilt_num;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-42-}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-43-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-44-void Preprocess::process(
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-45-  const livox_ros_driver2::msg::CustomMsg::SharedPtr msg, PointCloudXYZI::Ptr & pcl_out)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-46-{
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp:47:  avia_handler(msg);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-48-  *pcl_out = pl_surf;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-49-}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-50-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-51-void Preprocess::process(
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-52-  const sensor_msgs::msg::PointCloud2::SharedPtr msg, PointCloudXYZI::Ptr & pcl_out)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-53-{
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-54-  switch (time_unit) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-55-    case SEC:
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-56-      time_unit_scale = 1.e3f;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-57-      break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-58-    case MS:
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-59-      time_unit_scale = 1.f;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-60-      break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-61-    case US:
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-62-      time_unit_scale = 1.e-3f;
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-158-#define MAX_LINE_NUM 128
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-159-void Preprocess::process_cut_frame_pcl2(
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-160-  const sensor_msgs::msg::PointCloud2::SharedPtr msg, deque<PointCloudXYZI::Ptr> & pcl_out,
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-161-  deque<double> & time_lidar, const int required_frame_num, int scan_count)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-162-{
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-163-  pl_surf.clear();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-164-  pl_corn.clear();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-165-  pl_full.clear();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp:166:  if (lidar_type == VELO16) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-167-    pcl::PointCloud<velodyne_ros::Point> pl_orig;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-168-    pcl::fromROSMsg(*msg, pl_orig);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-169-    int plsize = pl_orig.points.size();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-170-    pl_surf.reserve(plsize);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-171-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-172-    bool is_first[MAX_LINE_NUM];
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-173-    double yaw_fp[MAX_LINE_NUM] = {0};      // yaw of first scan point
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-174-    double omega_l = 3.61;                  // scan angular velocity (deg/ms)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-175-    float yaw_last[MAX_LINE_NUM] = {0.0};   // yaw of last scan point
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-176-    float time_last[MAX_LINE_NUM] = {0.0};  // last offset time
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-177-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-178-    bool has_time_field = false;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-179-    for (const auto & field : msg->fields) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-180-      if (field.name == "time") {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-181-        has_time_field = true;
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-231-        yaw_last[layer] = yaw_angle;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-232-        time_last[layer] = added_pt.curvature;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-233-      }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-234-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-235-      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-236-        pl_surf.points.push_back(added_pt);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-237-      }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-238-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp:239:  } else if (lidar_type == OUST64) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-240-    pcl::PointCloud<ouster_ros::Point> pl_orig;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-241-    pcl::fromROSMsg(*msg, pl_orig);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-242-    int plsize = pl_orig.points.size();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-243-    pl_surf.reserve(plsize);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-244-    for (int i = 0; i < plsize; i++) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-245-      PointType added_pt;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-246-      added_pt.normal_x = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-247-      added_pt.normal_y = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-248-      added_pt.normal_z = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-249-      added_pt.x = pl_orig.points[i].x;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-250-      added_pt.y = pl_orig.points[i].y;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-251-      added_pt.z = pl_orig.points[i].z;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-252-      added_pt.intensity = pl_orig.points[i].intensity;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-253-      added_pt.curvature = pl_orig.points[i].t / 1e6;  //ns to ms
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-254-
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-257-        dist < blind * blind || dist > det_range * det_range || isnan(added_pt.x) ||
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-258-        isnan(added_pt.y) || isnan(added_pt.z))
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-259-        continue;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-260-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-261-      if (i % point_filter_num == 0 && pl_orig.points[i].ring < N_SCANS) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-262-        pl_surf.points.push_back(added_pt);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-263-      }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-264-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp:265:  } else if (lidar_type == HESAIxt32) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-266-    pcl::PointCloud<hesai_ros::Point> pl_orig;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-267-    pcl::fromROSMsg(*msg, pl_orig);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-268-    int plsize = pl_orig.points.size();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-269-    pl_surf.reserve(plsize);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-270-    for (int i = 0; i < plsize; i++) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-271-      PointType added_pt;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-272-      added_pt.normal_x = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-273-      added_pt.normal_y = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-274-      added_pt.normal_z = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-275-      added_pt.x = pl_orig.points[i].x;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-276-      added_pt.y = pl_orig.points[i].y;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-277-      added_pt.z = pl_orig.points[i].z;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-278-      added_pt.intensity = pl_orig.points[i].intensity;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-279-      added_pt.curvature =
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-280-        (pl_orig.points[i].timestamp - rclcpp::Time(msg->header.stamp).seconds()) * 1000;  //s to ms
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-320-      pcl_out.push_back(pcl_temp);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-321-      last_frame_end_time += pl_surf[i].curvature;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-322-      pcl_cut.clear();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-323-      pcl_cut.reserve(valid_pcl_size * 2 / required_frame_num);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-324-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-325-  }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-326-}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-327-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp:328:void Preprocess::avia_handler(const livox_ros_driver2::msg::CustomMsg::SharedPtr msg)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-329-{
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-330-  pl_surf.clear();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-331-  pl_corn.clear();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-332-  pl_full.clear();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-333-  double t1 = omp_get_wtime();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-334-  int plsize = msg->point_num;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-335-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-336-  pl_corn.reserve(plsize);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-337-  pl_surf.reserve(plsize);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-338-  pl_full.resize(plsize);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-339-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-340-  for (int i = 0; i < N_SCANS; i++) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-341-    pl_buff[i].clear();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-342-    pl_buff[i].reserve(plsize);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-343-  }
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-879-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-880-  }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-881-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-882-  if ((disarrsize < 2) || (disarr[disarr.size() - 2] < 1e-16)) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-883-    curr_direct.setZero();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-884-    return 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-885-  }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-886-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp:887:  if (lidar_type == AVIA) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-888-    double dismax_mid = disarr[0] / disarr[disarrsize / 2];
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-889-    double dismid_min = disarr[disarrsize / 2] / disarr[disarrsize - 2];
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-890-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-891-    if (dismax_mid >= limit_maxmid || dismid_min >= limit_midmin) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-892-      curr_direct.setZero();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-893-      return 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-894-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-895-  } else {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-896-    double dismax_min = disarr[0] / disarr[disarrsize - 2];
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-897-    if (dismax_min >= limit_maxmin) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-898-      curr_direct.setZero();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-899-      return 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-900-    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-901-  }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_run_20261203/src/point_lio/src/preprocess.cpp-902-
+
+===== 3. COVARIANCE LOGGER CALL SITE =====
+301-    "%.12g,%.12g,%.12g,%.12g,%d,%d\n",
+302-    event, event_time, scan_time,
+303-    static_cast<unsigned long long>(imu_seq),
+304-    all_finite ? 1 : 0,
+305-    symmetry_error, min_diagonal,
+306-    min_eigenvalue, max_eigenvalue,
+307-    eigensolver_success, negative_eigenvalue_count);
+308-
+309-  fflush(g_covariance_health_trace_fp);
+310-}
+311-// COVARIANCE_HEALTH_TRACE_END
+312-
+313:void log_bias_update_trace(
+314-  const char * event, double event_time, double scan_time,
+315-  std::uint64_t imu_seq, const V3D & gyro, const V3D & acc)
+316-{
+317-  log_covariance_health_trace(event, event_time, scan_time, imu_seq);
+318-  if (g_bias_trace_fp == nullptr) return;
+319-
+320-  const auto & P = kf_output.get_P();
+321-  const auto & bg = kf_output.x_.bg;
+322-  const auto & omg = kf_output.x_.omg;
+323-
+324-  fprintf(
+325-    g_bias_trace_fp,
+326-    "%s,%.9f,%.9f,%llu,"
+327-    "%.12g,%.12g,%.12g,"
+328-    "%.12g,%.12g,%.12g,"
+329-    "%.12g,%.12g,%.12g,"
+330-    "%.12g,%.12g,%.12g,"
+331-    "%.12g,%.12g,%.12g,"
+--
+1083-
+1084-                    if (dt_cov > 0.0) {
+1085-                      time_update_last = rclcpp::Time(imu_next.header.stamp).seconds();
+1086-#ifdef ENABLE_PROFILING
+1087-                      double propag_imu_start = omp_get_wtime();
+1088-#endif
+1089-                      kf_output.predict(dt_cov, Q_output, input_in, false, true);
+1090-#ifdef ENABLE_PROFILING
+1091-                      propag_time += omp_get_wtime() - propag_imu_start;
+1092-                      double solve_imu_start = omp_get_wtime();
+1093-#endif
+1094-                      ++g_bias_imu_update_seq;
+1095:                      log_bias_update_trace(
+1096-                        "imu_before",
+1097-                        rclcpp::Time(imu_next.header.stamp).seconds(),
+1098-                        Measures.lidar_beg_time, g_bias_imu_update_seq,
+1099-                        angvel_avr, acc_avr);
+1100-                      kf_output.update_iterated_dyn_share_IMU();
+1101:                      log_bias_update_trace(
+1102-                        "imu_after",
+1103-                        rclcpp::Time(imu_next.header.stamp).seconds(),
+1104-                        Measures.lidar_beg_time, g_bias_imu_update_seq,
+1105-                        angvel_avr, acc_avr);
+1106-#ifdef ENABLE_PROFILING
+1107-                      solve_time += omp_get_wtime() - solve_imu_start;
+1108-#endif
+1109-                    }
+1110-                  }
+1111-                  imu_deque.pop_front();
+1112-                  if (imu_deque.empty()) break;
+1113-                  imu_last = imu_next;
+1114-                  imu_next = *(imu_deque.front());
+1115-                  imu_comes = time_current > rclcpp::Time(imu_next.header.stamp).seconds();
+1116-                }
+1117-              }
+1118-              if (flg_reset) {
+1119-                break;
+--
+1135-              propag_time += omp_get_wtime() - propag_state_start;
+1136-#endif
+1137-              time_predict_last_const = time_current;
+1138-#ifdef ENABLE_PROFILING
+1139-              double t_update_start = omp_get_wtime();
+1140-#endif
+1141-
+1142-              if (feats_down_size < 1) {
+1143-                printf("No point, skip this scan!\n");
+1144-                idx += time_seq[k];
+1145-                continue;
+1146-              }
+1147:              log_bias_update_trace(
+1148-                "lidar_before", time_current, Measures.lidar_beg_time,
+1149-                g_bias_imu_update_seq, angvel_avr, acc_avr);
+1150-              const bool lidar_update_ok =
+1151-                kf_output.update_iterated_dyn_share_modified();
+1152-              if (!lidar_update_ok) {
+1153:                log_bias_update_trace(
+1154-                  "lidar_reject", time_current, Measures.lidar_beg_time,
+1155-                  g_bias_imu_update_seq, angvel_avr, acc_avr);
+1156-                idx = idx + time_seq[k];
+1157-                continue;
+1158-              }
+1159-              log_bias_channel_trace(
+1160-                time_current, Measures.lidar_beg_time, g_bias_imu_update_seq);
+1161:              log_bias_update_trace(
+1162-                "lidar_after", time_current, Measures.lidar_beg_time,
+1163-                g_bias_imu_update_seq, angvel_avr, acc_avr);
+1164-#ifdef ENABLE_PROFILING
+1165-              solve_start = omp_get_wtime();
+1166-#endif
+1167-              if (publish_odometry_without_downsample) {
+1168-                publish_odometry();
+1169-                if (runtime_pos_log) {
+1170-                  euler_cur = SO3ToEuler(kf_output.x_.rot);
+1171-                  fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+1172-                           << euler_cur.transpose() << " " << kf_output.x_.pos.transpose() << " "
+1173-                           << kf_output.x_.vel.transpose() << " " << kf_output.x_.omg.transpose()
+1174-                           << " " << kf_output.x_.acc.transpose() << " "
+1175-                           << kf_output.x_.gravity.transpose() << " " << kf_output.x_.bg.transpose()
+1176-                           << " " << kf_output.x_.ba.transpose() << " "
+1177-                           << feats_undistort->points.size() << endl;
+1178-                }
+1179-              }
+--
+1232-                      time_update_last = time_current;
+1233-                    }
+1234-                    kf_output.predict(dt, Q_output, input_in, true, false);
+1235-                  }
+1236-
+1237-                  time_predict_last_const = time_current;
+1238-
+1239-                  angvel_avr << imu_next.angular_velocity.x, imu_next.angular_velocity.y,
+1240-                    imu_next.angular_velocity.z;
+1241-                  acc_avr << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+1242-                    imu_next.linear_acceleration.z;
+1243-                  ++g_bias_imu_update_seq;
+1244:                  log_bias_update_trace(
+1245-                    "imu_before", time_current, Measures.lidar_beg_time,
+1246-                    g_bias_imu_update_seq, angvel_avr, acc_avr);
+1247-                  kf_output.update_iterated_dyn_share_IMU();
+1248:                  log_bias_update_trace(
+1249-                    "imu_after", time_current, Measures.lidar_beg_time,
+1250-                    g_bias_imu_update_seq, angvel_avr, acc_avr);
+1251-                  imu_deque.pop_front();
+1252-                  if (imu_deque.empty()) break;
+1253-                  imu_last = imu_next;
+1254-                  imu_next = *(imu_deque.front());
+1255-                } else {
+1256-                  imu_deque.pop_front();
+1257-                  if (imu_deque.empty()) break;
+1258-                  imu_last = imu_next;
+1259-                  imu_next = *(imu_deque.front());
+1260-                }
+1261-              }
+1262-            }
+1263-          }
+1264-        } else {
+1265-          bool imu_prop_cov = false;
+1266-          effct_feat_num = 0;
+--
+1515-                       << kf_output.x_.acc.transpose() << " " << kf_output.x_.gravity.transpose()
+1516-                       << " " << kf_output.x_.bg.transpose() << " " << kf_output.x_.ba.transpose()
+1517-                       << " " << feats_undistort->points.size() << endl;
+1518-            } else {
+1519-              euler_cur = SO3ToEuler(kf_input.x_.rot);
+1520-              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+1521-                       << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " "
+1522-                       << kf_input.x_.vel.transpose() << " " << kf_input.x_.bg.transpose() << " "
+1523-                       << kf_input.x_.ba.transpose() << " " << kf_input.x_.gravity.transpose()
+1524-                       << " " << feats_undistort->points.size() << endl;
+1525-            }
+1526-          }
+1527:          log_bias_update_trace(
+1528-            "scan_end", Measures.lidar_beg_time, Measures.lidar_beg_time,
+1529-            g_bias_imu_update_seq, angvel_avr, acc_avr);
+1530-          if (pos_log_fp) dump_lio_state_to_log(pos_log_fp);
+1531-        }
+1532-      }
+1533-      loop_rate.sleep();
+1534-    }
+1535-    //--------------------------save map-----------------------------------
+1536-    if (pcl_wait_save->size() > 0 && pcd_save_en) {
+1537-      string file_name = string("scans.pcd");
+1538-      string all_points_dir(string(string(ROOT_DIR) + "PCD/") + file_name);
+1539-      pcl::PCDWriter pcd_writer;
+1540-      pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
+1541-    }
+1542-  } catch (const std::exception & e) {
+1543-    std::cerr << "[FATAL] Unhandled exception in main: " << e.what() << std::endl;
+1544-    return 1;
+1545-  } catch (...) {
+
+===== 4. COVARIANCE LOGGER INITIALIZATION =====
+793-        "event_time,scan_time,imu_seq,measurement_count,update_branch,"
+794-        "actual_x,actual_y,actual_z,pos_x,pos_y,pos_z,"
+795-        "rot_x,rot_y,rot_z,decomposition_error\n");
+796-      fflush(g_bias_channel_trace_fp);
+797-    } else {
+798-      std::cerr << "[BIAS_CHANNEL_TRACE] failed to open "
+799-                << bias_channel_trace_path << ": " << strerror(errno) << std::endl;
+800-    }
+801-
+802-    string covariance_health_trace_path =
+803:      root_dir + "/Log/covariance_health_trace.csv";
+804-    g_covariance_health_trace_fp =
+805-      fopen(covariance_health_trace_path.c_str(), "w");
+806-
+807-    if (g_covariance_health_trace_fp) {
+808-      fprintf(
+809-        g_covariance_health_trace_fp,
+810-        "event,event_time,scan_time,imu_seq,dimension,all_finite,"
+811-        "max_abs_symmetry_error,min_diagonal,min_eigenvalue,"
+812-        "max_eigenvalue,eigensolver_success,negative_eigenvalue_count\n");
+813-      fflush(g_covariance_health_trace_fp);
+814-    } else {
+815-      std::cerr << "[COVARIANCE_HEALTH_TRACE] failed to open "
+816-                << covariance_health_trace_path << ": "
+817-                << strerror(errno) << std::endl;
+818-    }
+819-
+820-    open_file();
+821-
+822-#ifdef ENABLE_PROFILING
+823-    {
+
+===== 5. TAG FILTER RETENTION =====
+total_points=18807648
+accepted_by_tag=18793324
+rejected_by_tag=14324
+accepted_percent=99.923839%
+rejected_percent=0.076161%
+
+===== 6. CONFIGURED POINT FILTER =====
+8:    point_filter_num: 2
+24:      lidar_type: 1
+25:      scan_line: 4
+26:      scan_rate: 10
+28:      blind: 0.5
+51:      det_range: 100.0
