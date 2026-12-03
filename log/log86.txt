@@ -1,0 +1,419 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ WS="$HOME/workspace/robodog_pointlio_workspace"
+SRC="$WS/pointlio_bias_audit_20261202/src/point_lio"
+
+echo "===== LOGGER BODY ====="
+sed -n '245,285p' "$SRC/src/laserMapping.cpp"
+
+echo
+echo "===== get_P DEFINITION AND DECLARATIONS ====="
+rg -n -C 8 \
+  "get_P\\s*\\(|P_\\s*;|Matrix.*P_|Eigen::Matrix.*P_" \
+  "$SRC/include" "$SRC/src" \
+  --glob '*.{h,hpp,cpp,cc,cxx}'
+
+echo
+echo "===== STATE DIMENSION / BIAS INDEX ====="
+rg -n -C 5 \
+  "state_output|DOF|DIM|bg\\s*=|S2_state|state_length" \
+  "$SRC/include" \
+  --glob '*.{h,hpp}' | head -240
+===== LOGGER BODY =====
+void log_bias_update_trace(
+  const char * event, double event_time, double scan_time,
+  std::uint64_t imu_seq, const V3D & gyro, const V3D & acc)
+{
+  if (g_bias_trace_fp == nullptr) return;
+
+  const auto & P = kf_output.get_P();
+  const auto & bg = kf_output.x_.bg;
+  const auto & omg = kf_output.x_.omg;
+
+  fprintf(
+    g_bias_trace_fp,
+    "%s,%.9f,%.9f,%llu,"
+    "%.12g,%.12g,%.12g,"
+    "%.12g,%.12g,%.12g,"
+    "%.12g,%.12g,%.12g,"
+    "%.12g,%.12g,%.12g,"
+    "%.12g,%.12g,%.12g,"
+    "%.12g,%.12g,%.12g,"
+    "%.12g,%.12g,%.12g\n",
+    event, event_time, scan_time,
+    static_cast<unsigned long long>(imu_seq),
+    bg(0), bg(1), bg(2),
+    omg(0), omg(1), omg(2),
+    gyro(0), gyro(1), gyro(2),
+    acc(0), acc(1), acc(2),
+    P(24,24), P(24,25), P(24,26),
+    P(25,24), P(25,25), P(25,26),
+    P(26,24), P(26,25), P(26,26));
+  fflush(g_bias_trace_fp);
+}
+
+void pointBodyLidarToIMU(PointType const * const pi, PointType * const po)
+{
+  V3D p_body_lidar(pi->x, pi->y, pi->z);
+  V3D p_body_imu;
+  if (extrinsic_est_en) {
+    if (!use_imu_as_input) {
+      p_body_imu = kf_output.x_.offset_R_L_I * p_body_lidar + kf_output.x_.offset_T_L_I;
+    } else {
+      p_body_imu = kf_input.x_.offset_R_L_I * p_body_lidar + kf_input.x_.offset_T_L_I;
+
+===== get_P DEFINITION AND DECLARATIONS =====
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/laserMapping.cpp
+243-}
+244-
+245-void log_bias_update_trace(
+246-  const char * event, double event_time, double scan_time,
+247-  std::uint64_t imu_seq, const V3D & gyro, const V3D & acc)
+248-{
+249-  if (g_bias_trace_fp == nullptr) return;
+250-
+251:  const auto & P = kf_output.get_P();
+252-  const auto & bg = kf_output.x_.bg;
+253-  const auto & omg = kf_output.x_.omg;
+254-
+255-  fprintf(
+256-    g_bias_trace_fp,
+257-    "%s,%.9f,%.9f,%llu,"
+258-    "%.12g,%.12g,%.12g,"
+259-    "%.12g,%.12g,%.12g,"
+--
+627-    }
+628-
+629-    p_imu->lidar_type = p_pre->lidar_type = lidar_type;
+630-    p_imu->imu_en = imu_en;
+631-
+632-    kf_input.init_dyn_share_modified_2h(get_f_input, df_dx_input, h_model_input);
+633-    kf_output.init_dyn_share_modified_3h(
+634-      get_f_output, df_dx_output, h_model_output, h_model_IMU_output);
+635:    Eigen::Matrix<double, 24, 24> P_init;
+636-    reset_cov(P_init);
+637-    kf_input.change_P(P_init);
+638:    Eigen::Matrix<double, 30, 30> P_init_output;
+639-    reset_cov_output(P_init_output);
+640-    kf_output.change_P(P_init_output);
+641-    Eigen::Matrix<double, 24, 24> Q_input = process_noise_cov_input();
+642-    Eigen::Matrix<double, 30, 30> Q_output = process_noise_cov_output();
+643-    /*** debug record ***/
+644-    {
+645-      string log_dir = root_dir + "/Log";
+646-      if (mkdir(log_dir.c_str(), 0755) != 0 && errno != EEXIST) {
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/parameters.h
+67-extern double time_update_last, time_current, time_predict_last_const, t_last;
+68-
+69-extern MeasureGroup Measures;
+70-
+71-extern ofstream fout_out, fout_imu_pbp;
+72-void readParameters(rclcpp::Node::SharedPtr node);
+73-void open_file();
+74-Eigen::Matrix<double, 3, 1> SO3ToEuler(const SO3 &orient);
+75:void reset_cov(Eigen::Matrix<double, 24, 24> & P_init);
+76:void reset_cov_output(Eigen::Matrix<double, 30, 30> & P_init_output);
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/src/parameters.cpp
+250-    fout_out.open(DEBUG_FILE_DIR("mat_out.txt"),ios::out);
+251-    fout_imu_pbp.open(DEBUG_FILE_DIR("imu_pbp.txt"),ios::out);
+252-    if (fout_out && fout_imu_pbp)
+253-        cout << "~~~~"<<ROOT_DIR<<" file opened" << endl;
+254-    else
+255-        cout << "~~~~"<<ROOT_DIR<<" doesn't exist" << endl;
+256-}
+257-
+258:void reset_cov(Eigen::Matrix<double, 24, 24> & P_init)
+259-{
+260-    P_init = MD(24, 24)::Identity() * 0.1;
+261-    P_init.block<3, 3>(21, 21) = MD(3,3)::Identity() * 0.0001;
+262-    P_init.block<6, 6>(15, 15) = MD(6,6)::Identity() * 0.001;
+263-}
+264-
+265:void reset_cov_output(Eigen::Matrix<double, 30, 30> & P_init_output)
+266-{
+267-    P_init_output = MD(30, 30)::Identity() * 0.01;
+268-    P_init_output.block<3, 3>(21, 21) = MD(3,3)::Identity() * 0.0001;
+269-    P_init_output.block<6, 6>(24, 24) = MD(6,6)::Identity() * 0.001;
+270-}
+
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp
+218-				{
+219-					HPHT(m, m) += m_noise;
+220-				}
+221-				K_= PHT*HPHT.inverse();
+222-			}
+223-			else
+224-			{
+225-				Matrix<scalar_type, 12, 12> HTH = m_noise * h_x.transpose() * h_x;
+226:				Matrix<scalar_type, n, n> P_inv = P_.inverse();
+227-				P_inv.template block<12, 12>(0, 0) += HTH;
+228-				P_inv = P_inv.inverse();
+229-				K_ = P_inv.template block<n, 12>(0, 0) * h_x.transpose() * m_noise;
+230-			}
+231-			Matrix<scalar_type, n, 1> dx_ = K_ * z; // - h) + (K_x - Matrix<scalar_type, n, n>::Identity()) * dx_new; 
+232-			// state x_before = x_;
+233-
+234-			x_.boxplus(dx_);
+--
+297-	void change_P(cov &input_cov)
+298-	{
+299-		P_ = input_cov;
+300-	}
+301-
+302-	const state& get_x() const {
+303-		return x_;
+304-	}
+305:	const cov& get_P() const {
+306:		return P_;
+307-	}
+308:	cov P_;
+309-	state x_;
+310-private:
+311-	measurement m_;
+312-	spMt l_;
+313-	spMt f_x_1;
+314-	spMt f_x_2;
+315-	cov F_x1 = cov::Identity();
+316-	cov F_x2 = cov::Identity();
+
+===== STATE DIMENSION / BIAS INDEX =====
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-107-#define MTK_S2_hat(          type, id) if(id.IDX == idx){id.S2_hat(res);}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-108-#define MTK_S2_Nx_yy(            type, id) if(id.IDX == idx){id.S2_Nx_yy(res);}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-109-#define MTK_S2_Mx(          type, id) if(id.IDX == idx){id.S2_Mx(res, dx);}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-110-#define MTK_OSTREAM(          type, id) << __var.id << " "
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-111-#define MTK_ISTREAM(          type, id) >> __var.id
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:112:#define MTK_S2_state(         type, id) if(id.TYP == 1){S2_state.push_back(std::make_pair(id.IDX, id.DIM));}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:113:#define MTK_SO3_state(        type, id) if(id.TYP == 2){(SO3_state).push_back(std::make_pair(id.IDX, id.DIM));}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:114:#define MTK_vect_state(        type, id) if(id.TYP == 0){(vect_state).push_back(std::make_pair(std::make_pair(id.IDX, id.DIM), type::DOF));}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:115:#define MTK_SEN_state(        type, id) if(id.TYP == 4){(SEN_state).push_back(std::make_pair(std::make_pair(id.IDX, id.DIM), type::DOF));}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-116-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-117-#define MTK_SUBVARLIST(seq, S2state, SO3state, SENstate) \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-118-BOOST_PP_FOR_1( \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-119-		( \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-120-			BOOST_PP_SEQ_SIZE(seq), \
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-129-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-130-#define MTK_PUT_TYPE(type, id, dof, dim, S2state, SO3state, SENstate) \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-131-	MTK::SubManifold<type, dof, dim> id; 
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-132-#define MTK_PUT_TYPE_AND_ENUM(type, id, dof, dim, S2state, SO3state, SENstate) \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-133-	MTK_PUT_TYPE(type, id, dof, dim, S2state, SO3state, SENstate) \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:134:	enum {DOF = type::DOF + dof}; \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:135:	enum {DIM = type::DIM+dim}; \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-136-	typedef type::scalar scalar; 
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-137-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-138-#define MTK_ENTRIES_OUTPUT(r, state) MTK_ENTRIES_OUTPUT_I state
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-139-#define MTK_ENTRIES_OUTPUT_I(s, head, seq, dof, dim, S2state, SO3state, SENstate) \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-140-	MTK_APPLY_MACRO_ON_TUPLE(~, \
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-149-#define MTK_ENTRIES_NEXT(r, state) MTK_ENTRIES_NEXT_I state
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-150-#define MTK_ENTRIES_NEXT_I(len, head, seq, dof, dim, S2state, SO3state, SENstate) ( \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-151-		BOOST_PP_DEC(len), \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-152-		BOOST_PP_SEQ_HEAD(seq), \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-153-		BOOST_PP_SEQ_TAIL(seq), \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:154:		dof + BOOST_PP_TUPLE_ELEM_2_0 head::DOF,\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:155:		dim + BOOST_PP_TUPLE_ELEM_2_0 head::DIM,\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-156-		S2state,\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-157-		SO3state,\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-158-		SENstate )
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-159-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-160-#endif /* not PARSED_BY_DOXYGEN */
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-184- *       @c vect<double, 3> need to be typedef'ed ahead.
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-185- */
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-186-#define MTK_BUILD_MANIFOLD(name, entries) \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-187-struct name { \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-188-	typedef name self; \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:189:	std::vector<std::pair<int, int> > S2_state;\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-190-	std::vector<std::pair<int, int> > SO3_state;\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-191-	std::vector<std::pair<std::pair<int, int>, int> > vect_state;\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-192-	std::vector<std::pair<std::pair<int, int>, int> > SEN_state;\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:193:	MTK_SUBVARLIST(entries, S2_state, SO3_state, SEN_state) \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-194-	name ( \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-195-		MTK_TRANSFORM_COMMA(MTK_CONSTRUCTOR_ARG, entries) \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-196-		) : \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-197-		MTK_TRANSFORM_COMMA(MTK_CONSTRUCTOR_COPY, entries) {}\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:198:	int getDOF() const { return DOF; } \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:199:	void boxplus(const MTK::vectview<const scalar, DOF> & __vec, scalar __scale = 1 ) { \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-200-		MTK_TRANSFORM(MTK_BOXPLUS, entries)\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-201-	} \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:202:	void oplus(const MTK::vectview<const scalar, DIM> & __vec, scalar __scale = 1 ) { \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-203-		MTK_TRANSFORM(MTK_OPLUS, entries)\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-204-	} \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:205:	void boxminus(MTK::vectview<scalar,DOF> __res, const name& __oth) const { \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-206-		MTK_TRANSFORM(MTK_BOXMINUS, entries)\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-207-	} \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-208-	friend std::ostream& operator<<(std::ostream& __os, const name& __var){ \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-209-		return __os MTK_TRANSFORM(MTK_OSTREAM, entries); \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-210-	} \
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:211:	void build_S2_state(){\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp:212:		MTK_TRANSFORM(MTK_S2_state, entries)\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-213-	}\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-214-	void build_vect_state(){\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-215-		MTK_TRANSFORM(MTK_vect_state, entries)\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-216-	}\
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/build_manifold.hpp-217-	void build_SO3_state(){\
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-97- * requirements added.
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-98- */
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-99-template<int D = 3, class _scalar = double, int _Options=Eigen::AutoAlign>
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-100-struct vect : public Eigen::Matrix<_scalar, D, 1, _Options> {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-101-	typedef Eigen::Matrix<_scalar, D, 1, _Options> base;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:102:	enum {DOF = D, DIM = D, TYP = 0};
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-103-	typedef _scalar scalar;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-104-	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-105-	//using base::operator=;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-106-	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-107-	/** Standard constructor. Sets all values to zero. */
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-110-	/** Constructor copying the value of the expression \a other */
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-111-	template<typename OtherDerived>
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-112-	EIGEN_STRONG_INLINE vect(const Eigen::DenseBase<OtherDerived>& other) : base(other) {}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-113-	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-114-	/** Construct from memory. */
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:115:	vect(const scalar* src, int size = DOF) : base(base::Map(src, size)) { }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-116-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-117-	void boxplus(MTK::vectview<const scalar, D> vec, scalar scale=1) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-118-		*this += scale * vec;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-119-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-120-	void boxminus(MTK::vectview<scalar, D> res, const vect<D, scalar>& other) const {
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-154-    	res = Eigen::Matrix<scalar, 3, 2>::Zero();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-155-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-156-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-157-	friend std::ostream& operator<<(std::ostream &os, const vect<D, scalar, _Options>& v){
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-158-		// Eigen sometimes messes with the streams flags, so output manually:
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:159:		for(int i=0; i<DOF; ++i)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-160-			os << v(i) << " ";
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-161-		return os;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-162-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-163-	friend std::istream& operator>>(std::istream &is, vect<D, scalar, _Options>& v){
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-164-		char term=0;
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-197-		return is;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-198-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-199-	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-200-	template<int dim>
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-201-	vectview<scalar, dim> tail(){
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:202:		BOOST_STATIC_ASSERT(0< dim && dim <= DOF);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-203-		return base::template tail<dim>();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-204-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-205-	template<int dim>
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-206-	vectview<const scalar, dim> tail() const{
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:207:		BOOST_STATIC_ASSERT(0< dim && dim <= DOF);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-208-		return base::template tail<dim>();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-209-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-210-	template<int dim>
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-211-	vectview<scalar, dim> head(){
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:212:		BOOST_STATIC_ASSERT(0< dim && dim <= DOF);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-213-		return base::template head<dim>();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-214-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-215-	template<int dim>
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-216-	vectview<const scalar, dim> head() const{
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:217:		BOOST_STATIC_ASSERT(0< dim && dim <= DOF);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-218-		return base::template head<dim>();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-219-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-220-};
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-221-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-222-
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-226- * requirements added, i.e., matrix is viewed as a plain vector for that.
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-227- */
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-228-template<int M, int N, class _scalar = double, int _Options = Eigen::Matrix<_scalar, M, N>::Options>
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-229-struct matrix : public Eigen::Matrix<_scalar, M, N, _Options> {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-230-	typedef Eigen::Matrix<_scalar, M, N, _Options> base; 
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:231:	enum {DOF = M * N, TYP = 4, DIM=0};
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-232-	typedef _scalar scalar;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-233-	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-234-	using base::operator=; 
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-235-	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-236-	/** Standard constructor. Sets all values to zero. */
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-243-	EIGEN_STRONG_INLINE matrix(const Eigen::MatrixBase<OtherDerived>& other) : base(other) {}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-244-	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-245-	/** Construct from memory. */
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-246-	matrix(const scalar* src) : base(src) { } 
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-247-	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:248:	void boxplus(MTK::vectview<const scalar, DOF> vec, scalar scale = 1) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-249-		*this += scale * base::Map(vec.data());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-250-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:251:	void boxminus(MTK::vectview<scalar, DOF> res, const matrix& other) const {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-252-		base::Map(res.data()) = *this - other;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-253-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-254-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-255-	void hat(Eigen::VectorXd& v, Eigen::MatrixXd &res) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-256-		std::cout << "wrong idx" << std::endl;
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-265-	void S2_hat(Eigen::Matrix<scalar, 3, 3> &res)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-266-	{
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-267-		res = Eigen::Matrix<scalar, 3, 3>::Zero();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-268-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-269-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:270:	void oplus(MTK::vectview<const scalar, DOF> vec, scalar scale = 1) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-271-		*this += scale * base::Map(vec.data());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-272-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-273-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-274-	void S2_Nx_yy(Eigen::Matrix<scalar, 2, 3> &res)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-275-	{
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-284-		std::exit(100);	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-285-    	res = Eigen::Matrix<scalar, 3, 2>::Zero();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-286-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-287-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-288-	friend std::ostream& operator<<(std::ostream &os, const matrix<M, N, scalar, _Options>& mat){
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:289:		for(int i=0; i<DOF; ++i){
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-290-			os << mat.data()[i] << " ";
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-291-		}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-292-		return os;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-293-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-294-	friend std::istream& operator>>(std::istream &is, matrix<M, N, scalar, _Options>& mat){
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:295:		for(int i=0; i<DOF; ++i){
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-296-			is >> mat.data()[i];
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-297-		}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-298-		return is;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-299-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-300-};// @todo What if M / N = Eigen::Dynamic?
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-304-/**
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-305- * A simple scalar type.
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-306- */
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-307-template<class _scalar = double>
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-308-struct Scalar {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:309:	enum {DOF = 1, TYP = 5, DIM=0};
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-310-	typedef _scalar scalar;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-311-	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-312-	scalar value;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-313-	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-314-	Scalar(const scalar& value = scalar(0)) : value(value) {}
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-333-		std::cerr << "wrong idx for S2" << std::endl;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-334-		std::exit(100);	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-335-    	res = Eigen::Matrix<scalar, 3, 2>::Zero();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-336-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-337-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:338:	void oplus(MTK::vectview<const scalar, DOF> vec, scalar scale=1) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-339-		value += scale * vec[0];
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-340-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-341-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:342:	void boxplus(MTK::vectview<const scalar, DOF> vec, scalar scale=1) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-343-		value += scale * vec[0];
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-344-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:345:	void boxminus(MTK::vectview<scalar, DOF> res, const Scalar& other) const {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-346-		res[0] = *this - other;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-347-	}
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-348-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-349-	void hat(Eigen::VectorXd& v, Eigen::MatrixXd &res) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-350-		std::cout << "wrong idx" << std::endl;
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-361- * Positive scalars.
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-362- * Boxplus is implemented using multiplication by @f$x\boxplus\delta = x\cdot\exp(\delta) @f$.
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-363- */
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-364-template<class _scalar = double>
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-365-struct PositiveScalar {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp:366:	enum {DOF = 1, TYP = 6, DIM=0};
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-367-	typedef _scalar scalar;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-368-	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-369-	scalar value;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-370-	
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-371-	PositiveScalar(const scalar& value = scalar(1)) : value(value) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-372-		assert(value > scalar(0));
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_bias_audit_20261202/src/point_lio/include/IKFoM/IKFoM_toolkit/mtk/types/vect.hpp-373-	}
