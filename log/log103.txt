@@ -1,0 +1,851 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/src/point_lio$ WS="$HOME/workspace/robodog_pointlio_workspace"
+NEW="$WS/pointlio_callback_accounting_20261205_01"
+CAND="$NEW/candidate/src"
+
+python3 - <<'PY'
+from pathlib import Path
+import re
+
+base = Path.home() / "workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src"
+
+targets = [
+    ("li_initialization.cpp", r"(lidar_buffer|time_buffer|imu_deque)\.(push_back|emplace_back|pop_front)"),
+    ("laserMapping.cpp", r"(lidar_buffer|time_buffer|imu_deque)\.(push_back|emplace_back|pop_front)"),
+]
+
+for filename, pattern in targets:
+    lines = (base / filename).read_text().splitlines()
+    hits = [
+        i for i, line in enumerate(lines)
+PY          print(f"{j+1:5d}: {lines[j]}")n(lines), i+3)):), i+3)} ---")
+
+===== li_initialization.cpp: 19 queue operations =====
+
+--- lines 99-103 ---
+   99:         p_pre->process_cut_frame_pcl2(msg, ptr, timestamp_lidar, cut_frame_num, scan_count);
+  100:         while (!ptr.empty() && !timestamp_lidar.empty()) {
+  101:             lidar_buffer.push_back(ptr.front());
+  102:             ptr.pop_front();
+  103:             time_buffer.push_back(timestamp_lidar.front() / double(1000));
+
+--- lines 101-105 ---
+  101:             lidar_buffer.push_back(ptr.front());
+  102:             ptr.pop_front();
+  103:             time_buffer.push_back(timestamp_lidar.front() / double(1000));
+  104:             ++g_queue_lidar_push_total;
+  105:             ++g_queue_time_push_total;
+
+--- lines 137-141 ---
+  137:             PointCloudXYZI::Ptr  ptr_con_i(new PointCloudXYZI(10000,1));
+  138:             *ptr_con_i = *ptr_con;
+  139:             lidar_buffer.push_back(ptr_con_i);
+  140:             double time_con_i = time_con;
+  141:             time_buffer.push_back(time_con_i);
+
+--- lines 139-143 ---
+  139:             lidar_buffer.push_back(ptr_con_i);
+  140:             double time_con_i = time_con;
+  141:             time_buffer.push_back(time_con_i);
+  142:             ++g_queue_lidar_push_total;
+  143:             ++g_queue_time_push_total;
+
+--- lines 156-160 ---
+  156:         if (ptr->points.size() > 0)
+  157:         {
+  158:             lidar_buffer.emplace_back(ptr);
+  159:             time_buffer.emplace_back(rclcpp::Time(msg->header.stamp).seconds());
+  160:             ++g_queue_lidar_push_total;
+
+--- lines 157-161 ---
+  157:         {
+  158:             lidar_buffer.emplace_back(ptr);
+  159:             time_buffer.emplace_back(rclcpp::Time(msg->header.stamp).seconds());
+  160:             ++g_queue_lidar_push_total;
+  161:             ++g_queue_time_push_total;
+
+--- lines 193-197 ---
+  193: 
+  194:         while (!ptr.empty() && !timestamp_lidar.empty()) {
+  195:             lidar_buffer.push_back(ptr.front());
+  196:             ptr.pop_front();
+  197:             time_buffer.push_back(timestamp_lidar.front() / double(1000));
+
+--- lines 195-199 ---
+  195:             lidar_buffer.push_back(ptr.front());
+  196:             ptr.pop_front();
+  197:             time_buffer.push_back(timestamp_lidar.front() / double(1000));
+  198:             ++g_queue_lidar_push_total;
+  199:             ++g_queue_time_push_total;
+
+--- lines 232-236 ---
+  232:             *ptr_con_i = *ptr_con;
+  233:             double time_con_i = time_con;
+  234:             lidar_buffer.push_back(ptr_con_i);
+  235:             time_buffer.push_back(time_con_i);
+  236:             ++g_queue_lidar_push_total;
+
+--- lines 233-237 ---
+  233:             double time_con_i = time_con;
+  234:             lidar_buffer.push_back(ptr_con_i);
+  235:             time_buffer.push_back(time_con_i);
+  236:             ++g_queue_lidar_push_total;
+  237:             ++g_queue_time_push_total;
+
+--- lines 250-254 ---
+  250:         if (ptr->points.size() > 0)
+  251:         {
+  252:             lidar_buffer.emplace_back(ptr);
+  253:             time_buffer.emplace_back(rclcpp::Time(msg->header.stamp).seconds());
+  254:             ++g_queue_lidar_push_total;
+
+--- lines 251-255 ---
+  251:         {
+  252:             lidar_buffer.emplace_back(ptr);
+  253:             time_buffer.emplace_back(rclcpp::Time(msg->header.stamp).seconds());
+  254:             ++g_queue_lidar_push_total;
+  255:             ++g_queue_time_push_total;
+
+--- lines 282-286 ---
+  282:         return;
+  283:     }
+  284:     imu_deque.emplace_back(msg);
+  285:     ++g_queue_imu_push_total;
+  286:     last_timestamp_imu = timestamp;
+
+--- lines 326-330 ---
+  326:             if (!raw_pts_buffer.empty()) { raw_pts_size_last = raw_pts_buffer.front(); raw_pts_buffer.pop_front(); }
+  327: #endif
+  328:             time_buffer.pop_front();
+  329:             ++g_queue_time_pop_total;
+  330:             ++g_queue_time_pop_site_1;
+
+--- lines 329-333 ---
+  329:             ++g_queue_time_pop_total;
+  330:             ++g_queue_time_pop_site_1;
+  331:             lidar_buffer.pop_front();
+  332:             ++g_queue_lidar_pop_total;
+  333:             ++g_queue_lidar_pop_site_1;
+
+--- lines 396-400 ---
+  396:                 meas.imu.emplace_back(imu_deque.front());
+  397:                 imu_last = imu_next;
+  398:                 imu_deque.pop_front();
+  399:                 ++g_queue_imu_pop_total;
+  400:                 ++g_queue_imu_pop_site_1;
+
+--- lines 419-423 ---
+  419:                 meas.imu.emplace_back(imu_deque.front());
+  420:                 imu_last = imu_next;
+  421:                 imu_deque.pop_front();
+  422:                 ++g_queue_imu_pop_total;
+  423:                 ++g_queue_imu_pop_site_2;
+
+--- lines 436-440 ---
+  436:     if (!raw_pts_buffer.empty()) { raw_pts_size_last = raw_pts_buffer.front(); raw_pts_buffer.pop_front(); }
+  437: #endif
+  438:     lidar_buffer.pop_front();
+  439:     ++g_queue_lidar_pop_total;
+  440:     ++g_queue_lidar_pop_site_2;
+
+--- lines 439-443 ---
+  439:     ++g_queue_lidar_pop_total;
+  440:     ++g_queue_lidar_pop_site_2;
+  441:     time_buffer.pop_front();
+  442:             ++g_queue_time_pop_total;
+  443:             ++g_queue_time_pop_site_2;
+
+===== laserMapping.cpp: 12 queue operations =====
+
+--- lines 994-998 ---
+  994:             {
+  995:               while (Measures.lidar_beg_time > rclcpp::Time(imu_next.header.stamp).seconds()) {
+  996:                 imu_deque.pop_front();
+  997:                   ++g_queue_imu_pop_total;
+  998:                   ++g_queue_imu_pop_site_3;
+
+--- lines 1120-1124 ---
+ 1120:                 if (imu_en) {
+ 1121:                   while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+ 1122:                     imu_deque.pop_front();
+ 1123:                   ++g_queue_imu_pop_total;
+ 1124:                   ++g_queue_imu_pop_site_4;
+
+--- lines 1147-1151 ---
+ 1147:                     break;
+ 1148:                   } else {
+ 1149:                     imu_deque.pop_front();
+ 1150:                   ++g_queue_imu_pop_total;
+ 1151:                   ++g_queue_imu_pop_site_5;
+
+--- lines 1200-1204 ---
+ 1200:                     }
+ 1201:                   }
+ 1202:                   imu_deque.pop_front();
+ 1203:                   ++g_queue_imu_pop_total;
+ 1204:                   ++g_queue_imu_pop_site_6;
+
+--- lines 1296-1300 ---
+ 1296:                       while (rclcpp::Time(imu_next.header.stamp).seconds() <
+ 1297:                              Measures.lidar_beg_time + lidar_time_inte) {
+ 1298:                         imu_deque.pop_front();
+ 1299:                   ++g_queue_imu_pop_total;
+ 1300:                   ++g_queue_imu_pop_site_7;
+
+--- lines 1344-1348 ---
+ 1344:                     "imu_after", time_current, Measures.lidar_beg_time,
+ 1345:                     g_bias_imu_update_seq, angvel_avr, acc_avr);
+ 1346:                   imu_deque.pop_front();
+ 1347:                   ++g_queue_imu_pop_total;
+ 1348:                   ++g_queue_imu_pop_site_8;
+
+--- lines 1351-1355 ---
+ 1351:                   imu_next = *(imu_deque.front());
+ 1352:                 } else {
+ 1353:                   imu_deque.pop_front();
+ 1354:                   ++g_queue_imu_pop_total;
+ 1355:                   ++g_queue_imu_pop_site_9;
+
+--- lines 1372-1376 ---
+ 1372:               if (is_first_frame) {
+ 1373:                 while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+ 1374:                   imu_deque.pop_front();
+ 1375:                   ++g_queue_imu_pop_total;
+ 1376:                   ++g_queue_imu_pop_site_10;
+
+--- lines 1394-1398 ---
+ 1394: 
+ 1395:               while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+ 1396:                 imu_deque.pop_front();
+ 1397:                   ++g_queue_imu_pop_total;
+ 1398:                   ++g_queue_imu_pop_site_11;
+
+--- lines 1491-1495 ---
+ 1491:                       while (rclcpp::Time(imu_next.header.stamp).seconds() <
+ 1492:                              Measures.lidar_beg_time + lidar_time_inte) {
+ 1493:                         imu_deque.pop_front();
+ 1494:                   ++g_queue_imu_pop_total;
+ 1495:                   ++g_queue_imu_pop_site_12;
+
+--- lines 1529-1533 ---
+ 1529:                     imu_next.linear_acceleration.z;
+ 1530:                   input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+ 1531:                   imu_deque.pop_front();
+ 1532:                   ++g_queue_imu_pop_total;
+ 1533:                   ++g_queue_imu_pop_site_13;
+
+--- lines 1536-1540 ---
+ 1536:                   imu_next = *(imu_deque.front());
+ 1537:                 } else {
+ 1538:                   imu_deque.pop_front();
+ 1539:                   ++g_queue_imu_pop_total;
+ 1540:                   ++g_queue_imu_pop_site_14;
+earl@earl-VMware-Virtual-Platform:~/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/src/point_lio$ echo "===== IMU POP-SITE COUNTERS ====="
+grep -n -B 3 -A 3 -E \
+  'imu_deque\.pop_front|g_queue_imu_pop_site_[0-9]+' \
+  "$CAND/li_initialization.cpp" \
+  "$CAND/laserMapping.cpp"
+===== IMU POP-SITE COUNTERS =====
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-29-std::uint64_t g_queue_time_pop_site_2 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-30-std::uint64_t g_queue_imu_push_total = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-31-std::uint64_t g_queue_imu_pop_total = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:32:std::uint64_t g_queue_imu_pop_site_1 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:33:std::uint64_t g_queue_imu_pop_site_2 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:34:std::uint64_t g_queue_imu_pop_site_3 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:35:std::uint64_t g_queue_imu_pop_site_4 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:36:std::uint64_t g_queue_imu_pop_site_5 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:37:std::uint64_t g_queue_imu_pop_site_6 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:38:std::uint64_t g_queue_imu_pop_site_7 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:39:std::uint64_t g_queue_imu_pop_site_8 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:40:std::uint64_t g_queue_imu_pop_site_9 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:41:std::uint64_t g_queue_imu_pop_site_10 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:42:std::uint64_t g_queue_imu_pop_site_11 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:43:std::uint64_t g_queue_imu_pop_site_12 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:44:std::uint64_t g_queue_imu_pop_site_13 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:45:std::uint64_t g_queue_imu_pop_site_14 = 0;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-46-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-47-bool data_accum_finished = false, data_accum_start = false, online_calib_finish = false, refine_print = false;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-48-int frame_num_init = 0;
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-395-            {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-396-                meas.imu.emplace_back(imu_deque.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-397-                imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:398:                imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-399-                ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:400:                ++g_queue_imu_pop_site_1;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-401-                if(imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-402-                imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-403-                imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-418-            {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-419-                meas.imu.emplace_back(imu_deque.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-420-                imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:421:                imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-422-                ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp:423:                ++g_queue_imu_pop_site_2;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-424-                if(imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-425-                imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/li_initialization.cpp-426-                imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-671-        (unsigned long long)g_queue_time_pop_site_2);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-672-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-673-      std::fprintf(stderr, "[QUEUE_ACCOUNTING] imu_pop_sites=");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:674:        std::fprintf(stderr, "1:%llu%s", (unsigned long long)g_queue_imu_pop_site_1, "\t");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:675:        std::fprintf(stderr, "2:%llu%s", (unsigned long long)g_queue_imu_pop_site_2, "\t");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:676:        std::fprintf(stderr, "3:%llu%s", (unsigned long long)g_queue_imu_pop_site_3, "\t");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:677:        std::fprintf(stderr, "4:%llu%s", (unsigned long long)g_queue_imu_pop_site_4, "\t");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:678:        std::fprintf(stderr, "5:%llu%s", (unsigned long long)g_queue_imu_pop_site_5, "\t");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:679:        std::fprintf(stderr, "6:%llu%s", (unsigned long long)g_queue_imu_pop_site_6, "\t");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:680:        std::fprintf(stderr, "7:%llu%s", (unsigned long long)g_queue_imu_pop_site_7, "\t");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:681:        std::fprintf(stderr, "8:%llu%s", (unsigned long long)g_queue_imu_pop_site_8, "\t");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:682:        std::fprintf(stderr, "9:%llu%s", (unsigned long long)g_queue_imu_pop_site_9, "\t");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:683:        std::fprintf(stderr, "10:%llu%s", (unsigned long long)g_queue_imu_pop_site_10, "\t");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:684:        std::fprintf(stderr, "11:%llu%s", (unsigned long long)g_queue_imu_pop_site_11, "\t");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:685:        std::fprintf(stderr, "12:%llu%s", (unsigned long long)g_queue_imu_pop_site_12, "\t");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:686:        std::fprintf(stderr, "13:%llu%s", (unsigned long long)g_queue_imu_pop_site_13, "\t");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:687:        std::fprintf(stderr, "14:%llu%s", (unsigned long long)g_queue_imu_pop_site_14, "\n");
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-688-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-689-      const auto lidar_size = lidar_buffer.size();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-690-      const auto time_size = time_buffer.size();
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-993-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-994-            {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-995-              while (Measures.lidar_beg_time > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:996:                imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-997-                  ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:998:                  ++g_queue_imu_pop_site_3;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-999-                if (imu_deque.empty()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1000-                  break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1001-                }
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1119-              if (is_first_frame) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1120-                if (imu_en) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1121-                  while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1122:                    imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1123-                  ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1124:                  ++g_queue_imu_pop_site_4;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1125-                    if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1126-                    imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1127-                    imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1146-                    imu_next = *(imu_deque.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1147-                    break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1148-                  } else {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1149:                    imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1150-                  ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1151:                  ++g_queue_imu_pop_site_5;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1152-                    if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1153-                    imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1154-                    imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1199-#endif
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1200-                    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1201-                  }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1202:                  imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1203-                  ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1204:                  ++g_queue_imu_pop_site_6;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1205-                  if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1206-                  imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1207-                  imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1295-                    {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1296-                      while (rclcpp::Time(imu_next.header.stamp).seconds() <
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1297-                             Measures.lidar_beg_time + lidar_time_inte) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1298:                        imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1299-                  ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1300:                  ++g_queue_imu_pop_site_7;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1301-                        if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1302-                        imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1303-                        imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1343-                  log_bias_update_trace(
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1344-                    "imu_after", time_current, Measures.lidar_beg_time,
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1345-                    g_bias_imu_update_seq, angvel_avr, acc_avr);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1346:                  imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1347-                  ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1348:                  ++g_queue_imu_pop_site_8;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1349-                  if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1350-                  imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1351-                  imu_next = *(imu_deque.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1352-                } else {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1353:                  imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1354-                  ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1355:                  ++g_queue_imu_pop_site_9;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1356-                  if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1357-                  imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1358-                  imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1371-              time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1372-              if (is_first_frame) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1373-                while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1374:                  imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1375-                  ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1376:                  ++g_queue_imu_pop_site_10;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1377-                  if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1378-                  imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1379-                  imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1393-              }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1394-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1395-              while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1396:                imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1397-                  ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1398:                  ++g_queue_imu_pop_site_11;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1399-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1400-                input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1401-                  imu_last.angular_velocity.z;
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1490-                    {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1491-                      while (rclcpp::Time(imu_next.header.stamp).seconds() <
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1492-                             Measures.lidar_beg_time + lidar_time_inte) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1493:                        imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1494-                  ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1495:                  ++g_queue_imu_pop_site_12;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1496-                        if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1497-                        imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1498-                        imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1528-                  input_in.acc << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1529-                    imu_next.linear_acceleration.z;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1530-                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1531:                  imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1532-                  ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1533:                  ++g_queue_imu_pop_site_13;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1534-                  if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1535-                  imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1536-                  imu_next = *(imu_deque.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1537-                } else {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1538:                  imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1539-                  ++g_queue_imu_pop_total;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp:1540:                  ++g_queue_imu_pop_site_14;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1541-                  if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1542-                  imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp-1543-                  imu_next = *(imu_deque.front());
+earl@earl-VMware-Virtual-Platform:~/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/src/point_lio$ echo "===== CLEANUP / SUMMARY LOCATIONS ====="
+grep -n -E \
+  'ScopeExit cleanup|QUEUE_ACCOUNTING|queue accounting summary|csv_writer|writer_thread|executor|cancel\(' \
+  "$CAND/laserMapping.cpp"
+===== CLEANUP / SUMMARY LOCATIONS =====
+129:static void csv_writer_thread()
+615:  std::shared_ptr<rclcpp::executors::MultiThreadedExecutor> executor;
+620:  bool executor_node_added = false;
+632:  ScopeExit cleanup([&]() {
+634:    safe("queue accounting summary", [&]() {
+636:        "\n[QUEUE_ACCOUNTING] callbacks: standard=%llu standard_reject=%llu "
+646:        "[QUEUE_ACCOUNTING] pushes: lidar=%llu time=%llu imu=%llu "
+660:        "[QUEUE_ACCOUNTING] pops: lidar=%llu time=%llu imu=%llu\n",
+666:        "[QUEUE_ACCOUNTING] lidar_pop_sites=%llu,%llu "
+673:      std::fprintf(stderr, "[QUEUE_ACCOUNTING] imu_pop_sites=");
+707:        "[QUEUE_ACCOUNTING] remaining: lidar=%zu time=%zu imu=%zu\n",
+710:        "[QUEUE_ACCOUNTING] conservation: lidar=%s time=%s imu=%s "
+765:    safe("cancel executor", [&]() {
+766:      if (executor) executor->cancel();
+768:    safe("remove executor node", [&]() {
+769:      if (executor && executor_node_added && g_node) {
+770:        executor->remove_node(g_node);
+771:        executor_node_added = false;
+784:    safe("reset executor", [&]() { executor.reset(); });
+799:    executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+800:    executor->add_node(g_node);
+801:    executor_node_added = true;
+923:        g_csv_thread = std::thread(csv_writer_thread);
+959:      executor->spin_some();
+earl@earl-VMware-Virtual-Platform:~/workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/src/point_lio$ python3 - <<'PY'
+from pathlib import Path
+
+p = Path.home() / "workspace/robodog_pointlio_workspace/pointlio_callback_accounting_20261205_01/candidate/src/laserMapping.cpp"
+lines = p.read_text().splitlines()
+
+terms = [
+    "ScopeExit cleanup",
+    "QUEUE_ACCOUNTING",
+    'safe("queue accounting summary"',
+]
+
+hits = [
+    i for i, line in enumerate(lines)
+    if any(term in line for term in terms)
+]
+
+for i in hits:
+    print(f"\n===== CONTEXT AROUND LINE {i+1} =====")
+    for j in range(max(0, i-5), min(len(lines), i+35)):
+        print(f"{j+1:5d}: {lines[j]}")
+PY
+
+===== CONTEXT AROUND LINE 632 =====
+  627:     } catch (...) {
+  628:       std::cerr << "[CLEANUP] " << name << ": unknown exception" << std::endl;
+  629:     }
+  630:   };
+  631: 
+  632:   ScopeExit cleanup([&]() {
+  633: 
+  634:     safe("queue accounting summary", [&]() {
+  635:       std::fprintf(stderr,
+  636:         "\n[QUEUE_ACCOUNTING] callbacks: standard=%llu standard_reject=%llu "
+  637:         "livox=%llu livox_reject=%llu imu=%llu imu_reject=%llu\n",
+  638:         (unsigned long long)g_queue_lidar_standard_cb_total,
+  639:         (unsigned long long)g_queue_lidar_standard_cb_reject,
+  640:         (unsigned long long)g_queue_lidar_livox_cb_total,
+  641:         (unsigned long long)g_queue_lidar_livox_cb_reject,
+  642:         (unsigned long long)g_queue_imu_cb_total,
+  643:         (unsigned long long)g_queue_imu_cb_reject);
+  644: 
+  645:       std::fprintf(stderr,
+  646:         "[QUEUE_ACCOUNTING] pushes: lidar=%llu time=%llu imu=%llu "
+  647:         "standard_cut=%llu standard_con=%llu standard_direct=%llu "
+  648:         "livox_cut=%llu livox_con=%llu livox_direct=%llu\n",
+  649:         (unsigned long long)g_queue_lidar_push_total,
+  650:         (unsigned long long)g_queue_time_push_total,
+  651:         (unsigned long long)g_queue_imu_push_total,
+  652:         (unsigned long long)g_queue_standard_cut_push,
+  653:         (unsigned long long)g_queue_standard_con_push,
+  654:         (unsigned long long)g_queue_standard_direct_push,
+  655:         (unsigned long long)g_queue_livox_cut_push,
+  656:         (unsigned long long)g_queue_livox_con_push,
+  657:         (unsigned long long)g_queue_livox_direct_push);
+  658: 
+  659:       std::fprintf(stderr,
+  660:         "[QUEUE_ACCOUNTING] pops: lidar=%llu time=%llu imu=%llu\n",
+  661:         (unsigned long long)g_queue_lidar_pop_total,
+  662:         (unsigned long long)g_queue_time_pop_total,
+  663:         (unsigned long long)g_queue_imu_pop_total);
+  664: 
+  665:       std::fprintf(stderr,
+  666:         "[QUEUE_ACCOUNTING] lidar_pop_sites=%llu,%llu "
+
+===== CONTEXT AROUND LINE 634 =====
+  629:     }
+  630:   };
+  631: 
+  632:   ScopeExit cleanup([&]() {
+  633: 
+  634:     safe("queue accounting summary", [&]() {
+  635:       std::fprintf(stderr,
+  636:         "\n[QUEUE_ACCOUNTING] callbacks: standard=%llu standard_reject=%llu "
+  637:         "livox=%llu livox_reject=%llu imu=%llu imu_reject=%llu\n",
+  638:         (unsigned long long)g_queue_lidar_standard_cb_total,
+  639:         (unsigned long long)g_queue_lidar_standard_cb_reject,
+  640:         (unsigned long long)g_queue_lidar_livox_cb_total,
+  641:         (unsigned long long)g_queue_lidar_livox_cb_reject,
+  642:         (unsigned long long)g_queue_imu_cb_total,
+  643:         (unsigned long long)g_queue_imu_cb_reject);
+  644: 
+  645:       std::fprintf(stderr,
+  646:         "[QUEUE_ACCOUNTING] pushes: lidar=%llu time=%llu imu=%llu "
+  647:         "standard_cut=%llu standard_con=%llu standard_direct=%llu "
+  648:         "livox_cut=%llu livox_con=%llu livox_direct=%llu\n",
+  649:         (unsigned long long)g_queue_lidar_push_total,
+  650:         (unsigned long long)g_queue_time_push_total,
+  651:         (unsigned long long)g_queue_imu_push_total,
+  652:         (unsigned long long)g_queue_standard_cut_push,
+  653:         (unsigned long long)g_queue_standard_con_push,
+  654:         (unsigned long long)g_queue_standard_direct_push,
+  655:         (unsigned long long)g_queue_livox_cut_push,
+  656:         (unsigned long long)g_queue_livox_con_push,
+  657:         (unsigned long long)g_queue_livox_direct_push);
+  658: 
+  659:       std::fprintf(stderr,
+  660:         "[QUEUE_ACCOUNTING] pops: lidar=%llu time=%llu imu=%llu\n",
+  661:         (unsigned long long)g_queue_lidar_pop_total,
+  662:         (unsigned long long)g_queue_time_pop_total,
+  663:         (unsigned long long)g_queue_imu_pop_total);
+  664: 
+  665:       std::fprintf(stderr,
+  666:         "[QUEUE_ACCOUNTING] lidar_pop_sites=%llu,%llu "
+  667:         "time_pop_sites=%llu,%llu\n",
+  668:         (unsigned long long)g_queue_lidar_pop_site_1,
+
+===== CONTEXT AROUND LINE 636 =====
+  631: 
+  632:   ScopeExit cleanup([&]() {
+  633: 
+  634:     safe("queue accounting summary", [&]() {
+  635:       std::fprintf(stderr,
+  636:         "\n[QUEUE_ACCOUNTING] callbacks: standard=%llu standard_reject=%llu "
+  637:         "livox=%llu livox_reject=%llu imu=%llu imu_reject=%llu\n",
+  638:         (unsigned long long)g_queue_lidar_standard_cb_total,
+  639:         (unsigned long long)g_queue_lidar_standard_cb_reject,
+  640:         (unsigned long long)g_queue_lidar_livox_cb_total,
+  641:         (unsigned long long)g_queue_lidar_livox_cb_reject,
+  642:         (unsigned long long)g_queue_imu_cb_total,
+  643:         (unsigned long long)g_queue_imu_cb_reject);
+  644: 
+  645:       std::fprintf(stderr,
+  646:         "[QUEUE_ACCOUNTING] pushes: lidar=%llu time=%llu imu=%llu "
+  647:         "standard_cut=%llu standard_con=%llu standard_direct=%llu "
+  648:         "livox_cut=%llu livox_con=%llu livox_direct=%llu\n",
+  649:         (unsigned long long)g_queue_lidar_push_total,
+  650:         (unsigned long long)g_queue_time_push_total,
+  651:         (unsigned long long)g_queue_imu_push_total,
+  652:         (unsigned long long)g_queue_standard_cut_push,
+  653:         (unsigned long long)g_queue_standard_con_push,
+  654:         (unsigned long long)g_queue_standard_direct_push,
+  655:         (unsigned long long)g_queue_livox_cut_push,
+  656:         (unsigned long long)g_queue_livox_con_push,
+  657:         (unsigned long long)g_queue_livox_direct_push);
+  658: 
+  659:       std::fprintf(stderr,
+  660:         "[QUEUE_ACCOUNTING] pops: lidar=%llu time=%llu imu=%llu\n",
+  661:         (unsigned long long)g_queue_lidar_pop_total,
+  662:         (unsigned long long)g_queue_time_pop_total,
+  663:         (unsigned long long)g_queue_imu_pop_total);
+  664: 
+  665:       std::fprintf(stderr,
+  666:         "[QUEUE_ACCOUNTING] lidar_pop_sites=%llu,%llu "
+  667:         "time_pop_sites=%llu,%llu\n",
+  668:         (unsigned long long)g_queue_lidar_pop_site_1,
+  669:         (unsigned long long)g_queue_lidar_pop_site_2,
+  670:         (unsigned long long)g_queue_time_pop_site_1,
+
+===== CONTEXT AROUND LINE 646 =====
+  641:         (unsigned long long)g_queue_lidar_livox_cb_reject,
+  642:         (unsigned long long)g_queue_imu_cb_total,
+  643:         (unsigned long long)g_queue_imu_cb_reject);
+  644: 
+  645:       std::fprintf(stderr,
+  646:         "[QUEUE_ACCOUNTING] pushes: lidar=%llu time=%llu imu=%llu "
+  647:         "standard_cut=%llu standard_con=%llu standard_direct=%llu "
+  648:         "livox_cut=%llu livox_con=%llu livox_direct=%llu\n",
+  649:         (unsigned long long)g_queue_lidar_push_total,
+  650:         (unsigned long long)g_queue_time_push_total,
+  651:         (unsigned long long)g_queue_imu_push_total,
+  652:         (unsigned long long)g_queue_standard_cut_push,
+  653:         (unsigned long long)g_queue_standard_con_push,
+  654:         (unsigned long long)g_queue_standard_direct_push,
+  655:         (unsigned long long)g_queue_livox_cut_push,
+  656:         (unsigned long long)g_queue_livox_con_push,
+  657:         (unsigned long long)g_queue_livox_direct_push);
+  658: 
+  659:       std::fprintf(stderr,
+  660:         "[QUEUE_ACCOUNTING] pops: lidar=%llu time=%llu imu=%llu\n",
+  661:         (unsigned long long)g_queue_lidar_pop_total,
+  662:         (unsigned long long)g_queue_time_pop_total,
+  663:         (unsigned long long)g_queue_imu_pop_total);
+  664: 
+  665:       std::fprintf(stderr,
+  666:         "[QUEUE_ACCOUNTING] lidar_pop_sites=%llu,%llu "
+  667:         "time_pop_sites=%llu,%llu\n",
+  668:         (unsigned long long)g_queue_lidar_pop_site_1,
+  669:         (unsigned long long)g_queue_lidar_pop_site_2,
+  670:         (unsigned long long)g_queue_time_pop_site_1,
+  671:         (unsigned long long)g_queue_time_pop_site_2);
+  672: 
+  673:       std::fprintf(stderr, "[QUEUE_ACCOUNTING] imu_pop_sites=");
+  674:         std::fprintf(stderr, "1:%llu%s", (unsigned long long)g_queue_imu_pop_site_1, "\t");
+  675:         std::fprintf(stderr, "2:%llu%s", (unsigned long long)g_queue_imu_pop_site_2, "\t");
+  676:         std::fprintf(stderr, "3:%llu%s", (unsigned long long)g_queue_imu_pop_site_3, "\t");
+  677:         std::fprintf(stderr, "4:%llu%s", (unsigned long long)g_queue_imu_pop_site_4, "\t");
+  678:         std::fprintf(stderr, "5:%llu%s", (unsigned long long)g_queue_imu_pop_site_5, "\t");
+  679:         std::fprintf(stderr, "6:%llu%s", (unsigned long long)g_queue_imu_pop_site_6, "\t");
+  680:         std::fprintf(stderr, "7:%llu%s", (unsigned long long)g_queue_imu_pop_site_7, "\t");
+
+===== CONTEXT AROUND LINE 660 =====
+  655:         (unsigned long long)g_queue_livox_cut_push,
+  656:         (unsigned long long)g_queue_livox_con_push,
+  657:         (unsigned long long)g_queue_livox_direct_push);
+  658: 
+  659:       std::fprintf(stderr,
+  660:         "[QUEUE_ACCOUNTING] pops: lidar=%llu time=%llu imu=%llu\n",
+  661:         (unsigned long long)g_queue_lidar_pop_total,
+  662:         (unsigned long long)g_queue_time_pop_total,
+  663:         (unsigned long long)g_queue_imu_pop_total);
+  664: 
+  665:       std::fprintf(stderr,
+  666:         "[QUEUE_ACCOUNTING] lidar_pop_sites=%llu,%llu "
+  667:         "time_pop_sites=%llu,%llu\n",
+  668:         (unsigned long long)g_queue_lidar_pop_site_1,
+  669:         (unsigned long long)g_queue_lidar_pop_site_2,
+  670:         (unsigned long long)g_queue_time_pop_site_1,
+  671:         (unsigned long long)g_queue_time_pop_site_2);
+  672: 
+  673:       std::fprintf(stderr, "[QUEUE_ACCOUNTING] imu_pop_sites=");
+  674:         std::fprintf(stderr, "1:%llu%s", (unsigned long long)g_queue_imu_pop_site_1, "\t");
+  675:         std::fprintf(stderr, "2:%llu%s", (unsigned long long)g_queue_imu_pop_site_2, "\t");
+  676:         std::fprintf(stderr, "3:%llu%s", (unsigned long long)g_queue_imu_pop_site_3, "\t");
+  677:         std::fprintf(stderr, "4:%llu%s", (unsigned long long)g_queue_imu_pop_site_4, "\t");
+  678:         std::fprintf(stderr, "5:%llu%s", (unsigned long long)g_queue_imu_pop_site_5, "\t");
+  679:         std::fprintf(stderr, "6:%llu%s", (unsigned long long)g_queue_imu_pop_site_6, "\t");
+  680:         std::fprintf(stderr, "7:%llu%s", (unsigned long long)g_queue_imu_pop_site_7, "\t");
+  681:         std::fprintf(stderr, "8:%llu%s", (unsigned long long)g_queue_imu_pop_site_8, "\t");
+  682:         std::fprintf(stderr, "9:%llu%s", (unsigned long long)g_queue_imu_pop_site_9, "\t");
+  683:         std::fprintf(stderr, "10:%llu%s", (unsigned long long)g_queue_imu_pop_site_10, "\t");
+  684:         std::fprintf(stderr, "11:%llu%s", (unsigned long long)g_queue_imu_pop_site_11, "\t");
+  685:         std::fprintf(stderr, "12:%llu%s", (unsigned long long)g_queue_imu_pop_site_12, "\t");
+  686:         std::fprintf(stderr, "13:%llu%s", (unsigned long long)g_queue_imu_pop_site_13, "\t");
+  687:         std::fprintf(stderr, "14:%llu%s", (unsigned long long)g_queue_imu_pop_site_14, "\n");
+  688: 
+  689:       const auto lidar_size = lidar_buffer.size();
+  690:       const auto time_size = time_buffer.size();
+  691:       const auto imu_size = imu_deque.size();
+  692: 
+  693:       const bool lidar_ok =
+  694:         g_queue_lidar_push_total >= g_queue_lidar_pop_total &&
+
+===== CONTEXT AROUND LINE 666 =====
+  661:         (unsigned long long)g_queue_lidar_pop_total,
+  662:         (unsigned long long)g_queue_time_pop_total,
+  663:         (unsigned long long)g_queue_imu_pop_total);
+  664: 
+  665:       std::fprintf(stderr,
+  666:         "[QUEUE_ACCOUNTING] lidar_pop_sites=%llu,%llu "
+  667:         "time_pop_sites=%llu,%llu\n",
+  668:         (unsigned long long)g_queue_lidar_pop_site_1,
+  669:         (unsigned long long)g_queue_lidar_pop_site_2,
+  670:         (unsigned long long)g_queue_time_pop_site_1,
+  671:         (unsigned long long)g_queue_time_pop_site_2);
+  672: 
+  673:       std::fprintf(stderr, "[QUEUE_ACCOUNTING] imu_pop_sites=");
+  674:         std::fprintf(stderr, "1:%llu%s", (unsigned long long)g_queue_imu_pop_site_1, "\t");
+  675:         std::fprintf(stderr, "2:%llu%s", (unsigned long long)g_queue_imu_pop_site_2, "\t");
+  676:         std::fprintf(stderr, "3:%llu%s", (unsigned long long)g_queue_imu_pop_site_3, "\t");
+  677:         std::fprintf(stderr, "4:%llu%s", (unsigned long long)g_queue_imu_pop_site_4, "\t");
+  678:         std::fprintf(stderr, "5:%llu%s", (unsigned long long)g_queue_imu_pop_site_5, "\t");
+  679:         std::fprintf(stderr, "6:%llu%s", (unsigned long long)g_queue_imu_pop_site_6, "\t");
+  680:         std::fprintf(stderr, "7:%llu%s", (unsigned long long)g_queue_imu_pop_site_7, "\t");
+  681:         std::fprintf(stderr, "8:%llu%s", (unsigned long long)g_queue_imu_pop_site_8, "\t");
+  682:         std::fprintf(stderr, "9:%llu%s", (unsigned long long)g_queue_imu_pop_site_9, "\t");
+  683:         std::fprintf(stderr, "10:%llu%s", (unsigned long long)g_queue_imu_pop_site_10, "\t");
+  684:         std::fprintf(stderr, "11:%llu%s", (unsigned long long)g_queue_imu_pop_site_11, "\t");
+  685:         std::fprintf(stderr, "12:%llu%s", (unsigned long long)g_queue_imu_pop_site_12, "\t");
+  686:         std::fprintf(stderr, "13:%llu%s", (unsigned long long)g_queue_imu_pop_site_13, "\t");
+  687:         std::fprintf(stderr, "14:%llu%s", (unsigned long long)g_queue_imu_pop_site_14, "\n");
+  688: 
+  689:       const auto lidar_size = lidar_buffer.size();
+  690:       const auto time_size = time_buffer.size();
+  691:       const auto imu_size = imu_deque.size();
+  692: 
+  693:       const bool lidar_ok =
+  694:         g_queue_lidar_push_total >= g_queue_lidar_pop_total &&
+  695:         g_queue_lidar_push_total - g_queue_lidar_pop_total == lidar_size;
+  696:       const bool time_ok =
+  697:         g_queue_time_push_total >= g_queue_time_pop_total &&
+  698:         g_queue_time_push_total - g_queue_time_pop_total == time_size;
+  699:       const bool imu_ok =
+  700:         g_queue_imu_push_total >= g_queue_imu_pop_total &&
+
+===== CONTEXT AROUND LINE 673 =====
+  668:         (unsigned long long)g_queue_lidar_pop_site_1,
+  669:         (unsigned long long)g_queue_lidar_pop_site_2,
+  670:         (unsigned long long)g_queue_time_pop_site_1,
+  671:         (unsigned long long)g_queue_time_pop_site_2);
+  672: 
+  673:       std::fprintf(stderr, "[QUEUE_ACCOUNTING] imu_pop_sites=");
+  674:         std::fprintf(stderr, "1:%llu%s", (unsigned long long)g_queue_imu_pop_site_1, "\t");
+  675:         std::fprintf(stderr, "2:%llu%s", (unsigned long long)g_queue_imu_pop_site_2, "\t");
+  676:         std::fprintf(stderr, "3:%llu%s", (unsigned long long)g_queue_imu_pop_site_3, "\t");
+  677:         std::fprintf(stderr, "4:%llu%s", (unsigned long long)g_queue_imu_pop_site_4, "\t");
+  678:         std::fprintf(stderr, "5:%llu%s", (unsigned long long)g_queue_imu_pop_site_5, "\t");
+  679:         std::fprintf(stderr, "6:%llu%s", (unsigned long long)g_queue_imu_pop_site_6, "\t");
+  680:         std::fprintf(stderr, "7:%llu%s", (unsigned long long)g_queue_imu_pop_site_7, "\t");
+  681:         std::fprintf(stderr, "8:%llu%s", (unsigned long long)g_queue_imu_pop_site_8, "\t");
+  682:         std::fprintf(stderr, "9:%llu%s", (unsigned long long)g_queue_imu_pop_site_9, "\t");
+  683:         std::fprintf(stderr, "10:%llu%s", (unsigned long long)g_queue_imu_pop_site_10, "\t");
+  684:         std::fprintf(stderr, "11:%llu%s", (unsigned long long)g_queue_imu_pop_site_11, "\t");
+  685:         std::fprintf(stderr, "12:%llu%s", (unsigned long long)g_queue_imu_pop_site_12, "\t");
+  686:         std::fprintf(stderr, "13:%llu%s", (unsigned long long)g_queue_imu_pop_site_13, "\t");
+  687:         std::fprintf(stderr, "14:%llu%s", (unsigned long long)g_queue_imu_pop_site_14, "\n");
+  688: 
+  689:       const auto lidar_size = lidar_buffer.size();
+  690:       const auto time_size = time_buffer.size();
+  691:       const auto imu_size = imu_deque.size();
+  692: 
+  693:       const bool lidar_ok =
+  694:         g_queue_lidar_push_total >= g_queue_lidar_pop_total &&
+  695:         g_queue_lidar_push_total - g_queue_lidar_pop_total == lidar_size;
+  696:       const bool time_ok =
+  697:         g_queue_time_push_total >= g_queue_time_pop_total &&
+  698:         g_queue_time_push_total - g_queue_time_pop_total == time_size;
+  699:       const bool imu_ok =
+  700:         g_queue_imu_push_total >= g_queue_imu_pop_total &&
+  701:         g_queue_imu_push_total - g_queue_imu_pop_total == imu_size;
+  702:       const bool lidar_time_equal =
+  703:         g_queue_lidar_push_total == g_queue_time_push_total &&
+  704:         g_queue_lidar_pop_total == g_queue_time_pop_total;
+  705: 
+  706:       std::fprintf(stderr,
+  707:         "[QUEUE_ACCOUNTING] remaining: lidar=%zu time=%zu imu=%zu\n",
+
+===== CONTEXT AROUND LINE 707 =====
+  702:       const bool lidar_time_equal =
+  703:         g_queue_lidar_push_total == g_queue_time_push_total &&
+  704:         g_queue_lidar_pop_total == g_queue_time_pop_total;
+  705: 
+  706:       std::fprintf(stderr,
+  707:         "[QUEUE_ACCOUNTING] remaining: lidar=%zu time=%zu imu=%zu\n",
+  708:         lidar_size, time_size, imu_size);
+  709:       std::fprintf(stderr,
+  710:         "[QUEUE_ACCOUNTING] conservation: lidar=%s time=%s imu=%s "
+  711:         "lidar_time_equal=%s\n",
+  712:         lidar_ok ? "PASS" : "FAIL",
+  713:         time_ok ? "PASS" : "FAIL",
+  714:         imu_ok ? "PASS" : "FAIL",
+  715:         lidar_time_equal ? "PASS" : "FAIL");
+  716:     });
+  717: 
+  718: #ifdef ENABLE_PROFILING
+  719:     safe("stop CSV writer", [&]() {
+  720:       if (g_csv_thread.joinable())
+  721:         g_csv_stop.store(true, std::memory_order_release);
+  722:     });
+  723:     safe("join CSV writer", [&]() {
+  724:       if (g_csv_thread.joinable()) g_csv_thread.join();
+  725:     });
+  726:     if (!g_csv_thread.joinable() && g_csv_fp) {
+  727:       safe("close CSV file", [&]() {
+  728:         fclose(g_csv_fp);
+  729:         g_csv_fp = nullptr;
+  730:       });
+  731:     }
+  732: #endif
+  733: 
+  734:     safe("close position log", [&]() {
+  735:       if (pos_log_fp) {
+  736:         fclose(pos_log_fp);
+  737:         pos_log_fp = nullptr;
+  738:       }
+  739:     });
+  740:     safe("close bias trace", [&]() {
+  741:       if (g_bias_trace_fp) {
+
+===== CONTEXT AROUND LINE 710 =====
+  705: 
+  706:       std::fprintf(stderr,
+  707:         "[QUEUE_ACCOUNTING] remaining: lidar=%zu time=%zu imu=%zu\n",
+  708:         lidar_size, time_size, imu_size);
+  709:       std::fprintf(stderr,
+  710:         "[QUEUE_ACCOUNTING] conservation: lidar=%s time=%s imu=%s "
+  711:         "lidar_time_equal=%s\n",
+  712:         lidar_ok ? "PASS" : "FAIL",
+  713:         time_ok ? "PASS" : "FAIL",
+  714:         imu_ok ? "PASS" : "FAIL",
+  715:         lidar_time_equal ? "PASS" : "FAIL");
+  716:     });
+  717: 
+  718: #ifdef ENABLE_PROFILING
+  719:     safe("stop CSV writer", [&]() {
+  720:       if (g_csv_thread.joinable())
+  721:         g_csv_stop.store(true, std::memory_order_release);
+  722:     });
+  723:     safe("join CSV writer", [&]() {
+  724:       if (g_csv_thread.joinable()) g_csv_thread.join();
+  725:     });
+  726:     if (!g_csv_thread.joinable() && g_csv_fp) {
+  727:       safe("close CSV file", [&]() {
+  728:         fclose(g_csv_fp);
+  729:         g_csv_fp = nullptr;
+  730:       });
+  731:     }
+  732: #endif
+  733: 
+  734:     safe("close position log", [&]() {
+  735:       if (pos_log_fp) {
+  736:         fclose(pos_log_fp);
+  737:         pos_log_fp = nullptr;
+  738:       }
+  739:     });
+  740:     safe("close bias trace", [&]() {
+  741:       if (g_bias_trace_fp) {
+  742:         fclose(g_bias_trace_fp);
+  743:         g_bias_trace_fp = nullptr;
+  744:       }
