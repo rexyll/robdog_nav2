@@ -1,0 +1,370 @@
+earl@earl-VMware-Virtual-Platform:~$ WS="$HOME/workspace/robodog_pointlio_workspace"
+SRC="$WS/pointlio_covariance_replay_20261204_01/src/point_lio"
+
+echo "===== 1. CLEANUP GUARD DEFINITION AND INSTANCE ====="
+grep -n -E 'ScopeExit|cleanup|make_scope|scope_exit' "$SRC/src/laserMapping.cpp" 
+sed -n '650,715p' "$SRC/src/laserMapping.cpp"
+
+echo
+echo "===== 2. MAIN FUNCTION START AND LOOP ====="
+sed -n '800,895p' "$SRC/src/laserMapping.cpp"
+
+echo
+echo "===== 3. MAIN FUNCTION END ====="
+sed -n '1515,1560p' "$SRC/src/laserMapping.cpp"
+
+echo
+echo "===== 4. QUEUE PUSH LOCATIONS ====="
+grep -n -E 'lidar_buffer\.push_back|time_buffer\.push_back|imu_deque\.emplace_back|imu_deque\.push_back' \
+  "$SRC/src/li_initialization.cpp" "$SRC/src/laserMapping.cpp"
+
+echo
+pgrep -af pointlio_mapping || trueHECK ====="laserMapping.cpp"_front|imu_deque\.
+===== 1. CLEANUP GUARD DEFINITION AND INSTANCE =====
+590:class ScopeExit
+593:  explicit ScopeExit(std::function<void()> fn) : fn_(std::move(fn)) {}
+594:  ScopeExit(const ScopeExit &) = delete;
+595:  ScopeExit & operator=(const ScopeExit &) = delete;
+597:  ~ScopeExit() noexcept
+632:  ScopeExit cleanup([&]() {
+      if (pos_log_fp) {
+        fclose(pos_log_fp);
+        pos_log_fp = nullptr;
+      }
+    });
+    safe("close bias trace", [&]() {
+      if (g_bias_trace_fp) {
+        fclose(g_bias_trace_fp);
+        g_bias_trace_fp = nullptr;
+      }
+    });
+    safe("close bias channel trace", [&]() {
+      if (g_bias_channel_trace_fp) {
+        fclose(g_bias_channel_trace_fp);
+        g_bias_channel_trace_fp = nullptr;
+      }
+    });
+    safe("close covariance health trace", [&]() {
+      if (g_covariance_health_trace_fp) {
+        fclose(g_covariance_health_trace_fp);
+        g_covariance_health_trace_fp = nullptr;
+      }
+    });
+    safe("close output log", [&]() {
+      if (fout_out.is_open()) fout_out.close();
+    });
+    safe("close IMU log", [&]() {
+      if (fout_imu_pbp.is_open()) fout_imu_pbp.close();
+    });
+
+    safe("cancel executor", [&]() {
+      if (executor) executor->cancel();
+    });
+    safe("remove executor node", [&]() {
+      if (executor && executor_node_added && g_node) {
+        executor->remove_node(g_node);
+        executor_node_added = false;
+      }
+    });
+
+    safe("reset IMU subscription", [&]() { sub_imu.reset(); });
+    safe("reset LiDAR subscription", [&]() { sub_pcl.reset(); });
+    safe("reset TF broadcaster", [&]() { g_tf_broadcaster.reset(); });
+    safe("reset Path publisher", [&]() { pubPath.reset(); });
+    safe("reset Odometry publisher", [&]() { pubOdomAftMapped.reset(); });
+    safe("reset map publisher", [&]() { pubLaserCloudMap.reset(); });
+    safe("reset body cloud publisher", [&]() { pubLaserCloudFullRes_body.reset(); });
+    safe("reset cloud publisher", [&]() { pubLaserCloudFullRes.reset(); });
+
+    safe("reset executor", [&]() { executor.reset(); });
+    safe("reset node", [&]() { g_node.reset(); });
+    safe("shutdown ROS", [&]() {
+      if (ros_initialized && rclcpp::ok()) rclcpp::shutdown();
+      ros_initialized = false;
+    });
+  });
+
+  try {
+    rclcpp::init(argc, argv);
+    ros_initialized = true;
+    // Override rclcpp's default signal shutdown: let main own teardown.
+    std::signal(SIGINT, SigHandle);
+    std::signal(SIGTERM, SigHandle);
+    g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
+    executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+    executor->add_node(g_node);
+
+===== 2. MAIN FUNCTION START AND LOOP =====
+    }
+
+    string covariance_health_trace_path =
+      root_dir + "/Log/covariance_health_trace.csv";
+    g_covariance_health_trace_fp =
+      fopen(covariance_health_trace_path.c_str(), "w");
+
+    if (g_covariance_health_trace_fp) {
+      fprintf(
+        g_covariance_health_trace_fp,
+        "event,event_time,scan_time,imu_seq,dimension,all_finite,"
+        "max_abs_symmetry_error,min_diagonal,min_eigenvalue,"
+        "max_eigenvalue,eigensolver_success,negative_eigenvalue_count\n");
+      fflush(g_covariance_health_trace_fp);
+    } else {
+      std::cerr << "[COVARIANCE_HEALTH_TRACE] failed to open "
+                << covariance_health_trace_path << ": "
+                << strerror(errno) << std::endl;
+    }
+
+    open_file();
+
+#ifdef ENABLE_PROFILING
+    {
+      string log_dir = root_dir + "/Log";
+      if (mkdir(log_dir.c_str(), 0755) != 0 && errno != EEXIST) {
+        std::cerr << "Failed to create log directory " << log_dir << ": " << strerror(errno)
+                  << std::endl;
+      }
+      string csv_dir = log_dir + "/point_lio_profiling.csv";
+      g_csv_fp = fopen(csv_dir.c_str(), "w");
+      if (g_csv_fp) {
+        fprintf(
+          g_csv_fp,
+          "timestamp,recv_wall,recv_mono,t0,t1,t3,t5,end_wall,propag_time,kf_solve_time,coord_"
+          "xform_time,feats_down_size,feats_undistort_size,raw_pts_size,queue_wait,s_plot11\n");
+        fflush(g_csv_fp);
+        g_csv_stop.store(false);
+        g_csv_thread = std::thread(csv_writer_thread);
+        // Pin CSV writer outside the algorithm cpuset so it doesn't compete with P-cores.
+        if (!pin_csv_thread(g_csv_thread.native_handle()))
+          fprintf(
+            stderr, "[PROFILING] WARNING: could not pin CSV thread (PROFILING_CSV_CPU=%d)\n",
+            PROFILING_CSV_CPU);
+      } else {
+        fprintf(stderr, "[PROFILING] failed to open %s: %s\n", csv_dir.c_str(), strerror(errno));
+      }
+    }
+#endif
+
+    /*** ROS subscribe initialization ***/
+    if (p_pre->lidar_type == AVIA) {
+      sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+        lid_topic, rclcpp::QoS(200000), livox_pcl_cbk);
+    } else {
+      sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+        lid_topic, rclcpp::QoS(200000), standard_pcl_cbk);
+    }
+    sub_imu =
+      g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+
+    pubLaserCloudFullRes =
+      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+    pubLaserCloudFullRes_body =
+      g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+    pubLaserCloudMap = g_node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+    pubOdomAftMapped =
+      g_node->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
+    pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+
+    //------------------------------------------------------------------------------------------------------
+    rclcpp::Rate loop_rate(500);
+    while (rclcpp::ok()) {
+      if (flg_exit) break;
+      executor->spin_some();
+      if (sync_packages(Measures)) {
+        if (flg_reset) {
+          printf("reset when rosbag play back\n");
+          p_imu->Reset();
+          feats_undistort.reset(new PointCloudXYZI());
+          if (use_imu_as_input) {
+            state_in = state_input();
+            kf_input.change_P(P_init);
+          } else {
+            state_out = state_output();
+            kf_output.change_P(P_init_output);
+          }
+          flg_first_scan = true;
+          is_first_frame = true;
+          flg_reset = false;
+          init_map = false;
+
+          {
+            ivox_.reset(new IVoxType(ivox_options_));
+          }
+        }
+
+===== 3. MAIN FUNCTION END =====
+                       << kf_output.x_.acc.transpose() << " " << kf_output.x_.gravity.transpose()
+                       << " " << kf_output.x_.bg.transpose() << " " << kf_output.x_.ba.transpose()
+                       << " " << feats_undistort->points.size() << endl;
+            } else {
+              euler_cur = SO3ToEuler(kf_input.x_.rot);
+              fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " "
+                       << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " "
+                       << kf_input.x_.vel.transpose() << " " << kf_input.x_.bg.transpose() << " "
+                       << kf_input.x_.ba.transpose() << " " << kf_input.x_.gravity.transpose()
+                       << " " << feats_undistort->points.size() << endl;
+            }
+          }
+          log_bias_update_trace(
+            "scan_end", Measures.lidar_beg_time, Measures.lidar_beg_time,
+            g_bias_imu_update_seq, angvel_avr, acc_avr);
+          if (pos_log_fp) dump_lio_state_to_log(pos_log_fp);
+        }
+      }
+      loop_rate.sleep();
+    }
+    //--------------------------save map-----------------------------------
+    if (pcl_wait_save->size() > 0 && pcd_save_en) {
+      string file_name = string("scans.pcd");
+      string all_points_dir(string(string(ROOT_DIR) + "PCD/") + file_name);
+      pcl::PCDWriter pcd_writer;
+      pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
+    }
+  } catch (const std::exception & e) {
+    std::cerr << "[FATAL] Unhandled exception in main: " << e.what() << std::endl;
+    return 1;
+  } catch (...) {
+    std::cerr << "[FATAL] Unhandled non-standard exception in main" << std::endl;
+    return 1;
+  }
+  return 0;
+}
+
+===== 4. QUEUE PUSH LOCATIONS =====
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:62:            lidar_buffer.push_back(ptr.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:64:            time_buffer.push_back(timestamp_lidar.front() / double(1000));
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:97:            lidar_buffer.push_back(ptr_con_i);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:99:            time_buffer.push_back(time_con_i);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:145:            lidar_buffer.push_back(ptr.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:147:            time_buffer.push_back(timestamp_lidar.front() / double(1000));
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:181:            lidar_buffer.push_back(ptr_con_i);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:182:            time_buffer.push_back(time_con_i);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:223:    imu_deque.emplace_back(msg);
+
+===== 5. QUEUE POP LOCATIONS WITH CONTEXT =====
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-263-            if (!recv_mono_buffer.empty()) { recv_mono = recv_mono_buffer.front(); recv_mono_buffer.pop_front(); }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-264-            if (!raw_pts_buffer.empty()) { raw_pts_size_last = raw_pts_buffer.front(); raw_pts_buffer.pop_front(); }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-265-#endif
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:266:            time_buffer.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:267:            lidar_buffer.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-268-            lidar_pushed = false;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-269-            if (!lose_lid)
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-270-            {
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-329-            {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-330-                meas.imu.emplace_back(imu_deque.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-331-                imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:332:                imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-333-                if(imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-334-                imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-335-                imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-350-            {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-351-                meas.imu.emplace_back(imu_deque.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-352-                imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:353:                imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-354-                if(imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-355-                imu_time = rclcpp::Time(imu_deque.front()->header.stamp).seconds();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-356-                imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-365-    if (!recv_mono_buffer.empty()) { recv_mono = recv_mono_buffer.front(); recv_mono_buffer.pop_front(); }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-366-    if (!raw_pts_buffer.empty()) { raw_pts_size_last = raw_pts_buffer.front(); raw_pts_buffer.pop_front(); }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-367-#endif
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:368:    lidar_buffer.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp:369:    time_buffer.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-370-    lidar_pushed = false;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-371-    imu_pushed = false;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/li_initialization.cpp-372-    return true;
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-908-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-909-            {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-910-              while (Measures.lidar_beg_time > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp:911:                imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-912-                if (imu_deque.empty()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-913-                  break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-914-                }
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1032-              if (is_first_frame) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1033-                if (imu_en) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1034-                  while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp:1035:                    imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1036-                    if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1037-                    imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1038-                    imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1057-                    imu_next = *(imu_deque.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1058-                    break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1059-                  } else {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp:1060:                    imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1061-                    if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1062-                    imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1063-                    imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1108-#endif
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1109-                    }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1110-                  }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp:1111:                  imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1112-                  if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1113-                  imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1114-                  imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1202-                    {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1203-                      while (rclcpp::Time(imu_next.header.stamp).seconds() <
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1204-                             Measures.lidar_beg_time + lidar_time_inte) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp:1205:                        imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1206-                        if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1207-                        imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1208-                        imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1248-                  log_bias_update_trace(
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1249-                    "imu_after", time_current, Measures.lidar_beg_time,
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1250-                    g_bias_imu_update_seq, angvel_avr, acc_avr);
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp:1251:                  imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1252-                  if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1253-                  imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1254-                  imu_next = *(imu_deque.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1255-                } else {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp:1256:                  imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1257-                  if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1258-                  imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1259-                  imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1272-              time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1273-              if (is_first_frame) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1274-                while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp:1275:                  imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1276-                  if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1277-                  imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1278-                  imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1292-              }
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1293-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1294-              while (time_current > rclcpp::Time(imu_next.header.stamp).seconds()) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp:1295:                imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1296-
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1297-                input_in.gyro << imu_last.angular_velocity.x, imu_last.angular_velocity.y,
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1298-                  imu_last.angular_velocity.z;
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1387-                    {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1388-                      while (rclcpp::Time(imu_next.header.stamp).seconds() <
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1389-                             Measures.lidar_beg_time + lidar_time_inte) {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp:1390:                        imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1391-                        if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1392-                        imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1393-                        imu_next = *(imu_deque.front());
+--
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1423-                  input_in.acc << imu_next.linear_acceleration.x, imu_next.linear_acceleration.y,
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1424-                    imu_next.linear_acceleration.z;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1425-                  input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp:1426:                  imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1427-                  if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1428-                  imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1429-                  imu_next = *(imu_deque.front());
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1430-                } else {
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp:1431:                  imu_deque.pop_front();
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1432-                  if (imu_deque.empty()) break;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1433-                  imu_last = imu_next;
+/home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/src/laserMapping.cpp-1434-                  imu_next = *(imu_deque.front());
+
+===== 6. FIRST RUN PROCESS CHECK =====
+7762 /home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/install/point_lio/lib/point_lio/pointlio_mapping --ros-args -r __node:=pointlio_mapping --params-file /home/earl/workspace/robodog_pointlio_workspace/pointlio_covariance_replay_20261204_01/src/point_lio/config/mid360_ros2.yaml
