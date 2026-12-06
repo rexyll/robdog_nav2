@@ -1,0 +1,543 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ cd ~/workspace/robdog_nav2
+
+echo "===== 1. BRANCH / WORKTREE ====="
+git branch --show-current
+git status --short
+git log -1 --oneline
+
+echo
+echo "===== 2. COLLISION MONITOR CONFIG ====="
+grep -n -A100 -B15 -E 'collision_monitor:|FootprintApproach|Stop:|Polygon:' \
+  config/nav2/nav2_mock_params.yaml
+
+echo
+echo "===== 3. SIMULATOR SCAN / OBSTACLE GEOMETRY ====="
+grep -n -A90 -B20 -E 'def ray_box|def publish_scan|LaserScan|obstacle|range_min|range_max' \
+  src/robodog_bringup/scripts/mock_navigation_simulator.py
+
+echo
+echo "===== 4. LAUNCH WIRING ====="
+grep -n -A12 -B8 -E 'mock_navigation_simulator|collision_monitor|cmd_vel|nav2_bringup' \
+ros2 topic info /cmd_vel --verbose--verbosegup.launch.py
+===== 1. BRANCH / WORKTREE =====
+nav
+ M log/latest
+ M log/latest_build
+ M log/latest_list
+ M src/robodog_bringup/CMakeLists.txt
+ M src/robodog_bringup/package.xml
+?? config/nav2/
+?? src/robodog_bringup/launch/nav2_mock_bringup.launch.py
+?? src/robodog_bringup/scripts/
+b1754f2d4 (HEAD -> nav, origin/nav) log
+
+===== 2. COLLISION MONITOR CONFIG =====
+358-    max_accel:
+359-    - 0.5
+360-    - 0.0
+361-    - 1.5
+362-    max_decel:
+363-    - -0.5
+364-    - 0.0
+365-    - -1.5
+366-    odom_topic: odom
+367-    odom_duration: 0.1
+368-    deadband_velocity:
+369-    - 0.0
+370-    - 0.0
+371-    - 0.0
+372-    velocity_timeout: 1.0
+373:collision_monitor:
+374-  ros__parameters:
+375-    base_frame_id: base_link
+376-    odom_frame_id: odom
+377-    cmd_vel_in_topic: cmd_vel_smoothed
+378-    cmd_vel_out_topic: cmd_vel
+379-    state_topic: collision_monitor_state
+380-    transform_tolerance: 0.2
+381-    source_timeout: 1.0
+382-    base_shift_correction: true
+383-    stop_pub_timeout: 2.0
+384-    polygons:
+385:    - FootprintApproach
+386:    FootprintApproach:
+387-      type: polygon
+388-      action_type: approach
+389-      footprint_topic: /local_costmap/published_footprint
+390-      time_before_collision: 1.2
+391-      simulation_time_step: 0.1
+392-      min_points: 6
+393-      visualize: false
+394-      enabled: true
+395-    observation_sources:
+396-    - scan
+397-    scan:
+398-      type: scan
+399-      topic: scan
+400-      min_height: 0.0
+401-      max_height: 2.0
+402-      enabled: true
+403-docking_server:
+404-  ros__parameters:
+405-    controller_frequency: 50.0
+406-    initial_perception_timeout: 5.0
+407-    wait_charge_timeout: 5.0
+408-    dock_approach_timeout: 30.0
+409-    undock_linear_tolerance: 0.05
+410-    undock_angular_tolerance: 0.1
+411-    max_retries: 3
+412-    base_frame: base_link
+413-    fixed_frame: odom
+414-    dock_backwards: false
+415-    dock_prestaging_tolerance: 0.5
+416-    dock_plugins:
+417-    - simple_charging_dock
+418-    simple_charging_dock:
+419-      plugin: opennav_docking::SimpleChargingDock
+420-      docking_threshold: 0.05
+421-      staging_x_offset: -0.7
+422-      use_external_detection_pose: true
+423-      use_battery_status: false
+424-      use_stall_detection: false
+425-      external_detection_timeout: 1.0
+426-      external_detection_translation_x: -0.18
+427-      external_detection_translation_y: 0.0
+428-      external_detection_rotation_roll: -1.57
+429-      external_detection_rotation_pitch: -1.57
+430-      external_detection_rotation_yaw: 0.0
+431-      filter_coef: 0.1
+432-    controller:
+433-      k_phi: 3.0
+434-      k_delta: 2.0
+435-      v_linear_min: 0.15
+436-      v_linear_max: 0.15
+437-      use_collision_detection: true
+438-      costmap_topic: local_costmap/costmap_raw
+439-      footprint_topic: local_costmap/published_footprint
+440-      transform_tolerance: 0.1
+441-      projection_time: 5.0
+442-      simulation_step: 0.1
+443-      dock_collision_threshold: 0.3
+444-loopback_simulator:
+445-  ros__parameters:
+446-    base_frame_id: base_footprint
+447-    odom_frame_id: odom
+448-    map_frame_id: map
+449-    scan_frame_id: base_scan
+450-    update_duration: 0.02
+451-    scan_range_min: 0.05
+452-    scan_range_max: 30.0
+453-    scan_angle_min: -3.1415
+454-    scan_angle_max: 3.1415
+455-    scan_angle_increment: 0.02617
+456-    scan_use_inf: true
+
+===== 3. SIMULATOR SCAN / OBSTACLE GEOMETRY =====
+1-#!/usr/bin/env python3
+2-import math
+3-import time
+4-
+5-import rclpy
+6-from rclpy.node import Node
+7-from geometry_msgs.msg import Twist, TransformStamped
+8-from nav_msgs.msg import Odometry
+9:from sensor_msgs.msg import LaserScan
+10-from tf2_ros import TransformBroadcaster
+11-
+12-
+13:def ray_box(ox, oy, dx, dy, box):
+14-    xmin, xmax, ymin, ymax = box
+15-    tmin = -float("inf")
+16-    tmax = float("inf")
+17-
+18-    for origin, direction, low, high in (
+19-        (ox, dx, xmin, xmax),
+20-        (oy, dy, ymin, ymax),
+21-    ):
+22-        if abs(direction) < 1e-12:
+23-            if origin < low or origin > high:
+24-                return None
+25-            continue
+26-
+27-        a = (low - origin) / direction
+28-        b = (high - origin) / direction
+29-        tmin = max(tmin, min(a, b))
+30-        tmax = min(tmax, max(a, b))
+31-
+32-    if tmax < max(tmin, 0.0):
+33-        return None
+34-
+35-    return tmin if tmin >= 0.0 else tmax
+36-
+37-
+38-class MockNavigationSimulator(Node):
+39-    def __init__(self):
+40-        super().__init__("mock_navigation_simulator")
+41-
+42-        self.declare_parameter("update_rate", 50.0)
+43-        self.declare_parameter("scan_rate", 10.0)
+44-        self.declare_parameter("command_timeout", 0.5)
+45-
+46-        self.rate = float(self.get_parameter("update_rate").value)
+47-        self.scan_rate = float(self.get_parameter("scan_rate").value)
+48-        self.command_timeout = float(
+49-            self.get_parameter("command_timeout").value
+50-        )
+51-
+52-        if self.rate <= 0.0 or self.scan_rate <= 0.0:
+53-            raise ValueError("update_rate and scan_rate must be positive")
+54-
+55-        self.x = -1.5
+56-        self.y = 0.0
+57-        self.yaw = 0.0
+58-
+59-        self.v = 0.0
+60-        self.w = 0.0
+61-        self.last_command = 0.0
+62-        self.last_update = time.monotonic()
+63-        self.last_scan = 0.0
+64-
+65-        self.max_v = 0.25
+66-        self.min_v = -0.10
+67-        self.max_w = 0.8
+68-
+69-        self.odom_pub = self.create_publisher(Odometry, "/odom", 10)
+70:        self.scan_pub = self.create_publisher(LaserScan, "/scan", 10)
+71-        self.cmd_sub = self.create_subscription(
+72-            Twist, "/cmd_vel", self.command_callback, 10
+73-        )
+74-        self.tf_broadcaster = TransformBroadcaster(self)
+75-
+76-        self.timer = self.create_timer(1.0 / self.rate, self.update)
+77-
+78-        # Synthetic static map geometry, matching mock_map.pgm.
+79:        self.obstacles = [
+80-            (-0.35, -0.10, -0.75, 0.75),
+81-        ]
+82-        self.map_bounds = (-2.45, 2.45, -2.45, 2.45)
+83-
+84-        self.get_logger().info(
+85-            "Mock simulator ready: start=(-1.5, 0), "
+86-            "frames=odom->base_link, scan=/scan"
+87-        )
+88-
+89-    def command_callback(self, msg):
+90-        values = (
+91-            msg.linear.x,
+92-            msg.linear.y,
+93-            msg.angular.z,
+94-        )
+95-        if not all(math.isfinite(v) for v in values):
+96-            self.v = 0.0
+97-            self.w = 0.0
+98-            return
+99-
+100-        self.v = max(self.min_v, min(self.max_v, msg.linear.x))
+101-        self.w = max(-self.max_w, min(self.max_w, msg.angular.z))
+102-        self.last_command = time.monotonic()
+103-
+104-    def update(self):
+105-        now = time.monotonic()
+106-        dt = max(0.0, min(now - self.last_update, 0.1))
+107-        self.last_update = now
+108-
+109-        if now - self.last_command > self.command_timeout:
+110-            self.v = 0.0
+111-            self.w = 0.0
+112-
+113-        self.x += self.v * math.cos(self.yaw) * dt
+114-        self.y += self.v * math.sin(self.yaw) * dt
+115-        self.yaw = math.atan2(
+116-            math.sin(self.yaw + self.w * dt),
+117-            math.cos(self.yaw + self.w * dt),
+118-        )
+119-
+120-        stamp = self.get_clock().now().to_msg()
+121-
+122-        odom = Odometry()
+123-        odom.header.stamp = stamp
+124-        odom.header.frame_id = "odom"
+125-        odom.child_frame_id = "base_link"
+126-        odom.pose.pose.position.x = self.x
+127-        odom.pose.pose.position.y = self.y
+128-        odom.pose.pose.orientation.z = math.sin(self.yaw / 2.0)
+129-        odom.pose.pose.orientation.w = math.cos(self.yaw / 2.0)
+130-        odom.twist.twist.linear.x = self.v
+131-        odom.twist.twist.angular.z = self.w
+132-
+133-        # Synthetic covariance for software testing only.
+134-        odom.pose.covariance[0] = 0.01
+135-        odom.pose.covariance[7] = 0.01
+136-        odom.pose.covariance[35] = 0.02
+137-        odom.twist.covariance[0] = 0.02
+138-        odom.twist.covariance[35] = 0.03
+139-        self.odom_pub.publish(odom)
+140-
+141-        tf = TransformStamped()
+142-        tf.header.stamp = stamp
+143-        tf.header.frame_id = "odom"
+144-        tf.child_frame_id = "base_link"
+145-        tf.transform.translation.x = self.x
+146-        tf.transform.translation.y = self.y
+147-        tf.transform.rotation.z = math.sin(self.yaw / 2.0)
+148-        tf.transform.rotation.w = math.cos(self.yaw / 2.0)
+149-        self.tf_broadcaster.sendTransform(tf)
+150-
+151-        if now - self.last_scan >= 1.0 / self.scan_rate:
+152-            self.publish_scan(stamp)
+153-            self.last_scan = now
+154-
+155:    def publish_scan(self, stamp):
+156:        scan = LaserScan()
+157-        scan.header.stamp = stamp
+158-        scan.header.frame_id = "base_link"
+159-        scan.angle_min = -2.35619449
+160-        scan.angle_max = 2.35619449
+161-        scan.angle_increment = math.pi / 180.0
+162-        scan.time_increment = 0.0
+163-        scan.scan_time = 1.0 / self.scan_rate
+164:        scan.range_min = 0.12
+165:        scan.range_max = 8.0
+166-
+167-        angle = scan.angle_min
+168-        while angle <= scan.angle_max + 1e-8:
+169-            world_angle = self.yaw + angle
+170-            dx = math.cos(world_angle)
+171-            dy = math.sin(world_angle)
+172-
+173-            distance = ray_box(
+174-                self.x, self.y, dx, dy, self.map_bounds
+175-            )
+176-
+177:            for box in self.obstacles:
+178-                hit = ray_box(self.x, self.y, dx, dy, box)
+179-                if hit is not None and hit > 0.0:
+180-                    distance = min(distance, hit)
+181-
+182:            if distance is None or distance > scan.range_max:
+183-                scan.ranges.append(float("inf"))
+184-            else:
+185:                scan.ranges.append(max(scan.range_min, distance))
+186-
+187-            angle += scan.angle_increment
+188-
+189-        scan.intensities = [0.0] * len(scan.ranges)
+190-        self.scan_pub.publish(scan)
+191-
+192-
+193-def main(args=None):
+194-    rclpy.init(args=args)
+195-    node = MockNavigationSimulator()
+196-    try:
+197-        rclpy.spin(node)
+198-    except KeyboardInterrupt:
+199-        pass
+200-    finally:
+201-        node.v = 0.0
+202-        node.w = 0.0
+203-        node.destroy_node()
+204-        rclpy.shutdown()
+205-
+206-
+207-if __name__ == "__main__":
+208-    main()
+
+===== 4. LAUNCH WIRING =====
+21-            FindPackageShare("robodog_description"),
+22-            "launch",
+23-            "description.launch.py",
+24-        ]
+25-    )
+26-
+27-    nav2_navigation_launch = PathJoinSubstitution(
+28-        [
+29:            FindPackageShare("nav2_bringup"),
+30-            "launch",
+31-            "navigation_launch.py",
+32-        ]
+33-    )
+34-
+35-    params_file = PathJoinSubstitution(
+36-        [
+37-            FindPackageShare("robodog_bringup"),
+38-            "config",
+39-            "nav2",
+40-            "nav2_mock_params.yaml",
+41-        ]
+--
+63-                PythonLaunchDescriptionSource(description_launch),
+64-                launch_arguments={
+65-                    "use_sim_time": use_sim_time,
+66-                }.items(),
+67-            ),
+68-
+69-            Node(
+70-                package="robodog_bringup",
+71:                executable="mock_navigation_simulator.py",
+72:                name="mock_navigation_simulator",
+73-                output="screen",
+74-                parameters=[
+75-                    {
+76-                        "use_sim_time": use_sim_time,
+77-                        "update_rate": 50.0,
+78-                        "scan_rate": 10.0,
+79-                        "command_timeout": 0.5,
+80-                    }
+81-                ],
+82-            ),
+83-
+84-            Node(
+
+===== 5. LIVE TOPIC ENDPOINTS =====
+Type: sensor_msgs/msg/LaserScan
+
+Publisher count: 1
+
+Node name: mock_navigation_simulator
+Node namespace: /
+Topic type: sensor_msgs/msg/LaserScan
+Topic type hash: RIHS01_64c191398013af96509d518dac71d5164f9382553fce5c1f8cca5be7924bd828
+Endpoint type: PUBLISHER
+GID: 01.0f.8f.c0.9f.78.2a.1c.00.00.00.00.00.00.14.03
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Subscription count: 3
+
+Node name: local_costmap
+Node namespace: /local_costmap
+Topic type: sensor_msgs/msg/LaserScan
+Topic type hash: RIHS01_64c191398013af96509d518dac71d5164f9382553fce5c1f8cca5be7924bd828
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.8f.c0.a3.78.ca.3c.00.00.00.00.00.00.6a.04
+QoS profile:
+  Reliability: BEST_EFFORT
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: global_costmap
+Node namespace: /global_costmap
+Topic type: sensor_msgs/msg/LaserScan
+Topic type hash: RIHS01_64c191398013af96509d518dac71d5164f9382553fce5c1f8cca5be7924bd828
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.8f.c0.a5.78.0b.1b.00.00.00.00.00.00.72.04
+QoS profile:
+  Reliability: BEST_EFFORT
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: collision_monitor
+Node namespace: /
+Topic type: sensor_msgs/msg/LaserScan
+Topic type hash: RIHS01_64c191398013af96509d518dac71d5164f9382553fce5c1f8cca5be7924bd828
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.8f.c0.ab.78.b1.86.00.00.00.00.00.00.21.04
+QoS profile:
+  Reliability: BEST_EFFORT
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Type: geometry_msgs/msg/Twist
+
+Publisher count: 1
+
+Node name: velocity_smoother
+Node namespace: /
+Topic type: geometry_msgs/msg/Twist
+Topic type hash: RIHS01_9c45bf16fe0983d80e3cfe750d6835843d265a9a6c46bd2e609fcddde6fb8d2a
+Endpoint type: PUBLISHER
+GID: 01.0f.8f.c0.aa.78.c4.1e.00.00.00.00.00.00.1f.03
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Subscription count: 1
+
+Node name: collision_monitor
+Node namespace: /
+Topic type: geometry_msgs/msg/Twist
+Topic type hash: RIHS01_9c45bf16fe0983d80e3cfe750d6835843d265a9a6c46bd2e609fcddde6fb8d2a
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.8f.c0.ab.78.b1.86.00.00.00.00.00.00.23.04
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Type: geometry_msgs/msg/Twist
+
+Publisher count: 2
+
+Node name: collision_monitor
+Node namespace: /
+Topic type: geometry_msgs/msg/Twist
+Topic type hash: RIHS01_9c45bf16fe0983d80e3cfe750d6835843d265a9a6c46bd2e609fcddde6fb8d2a
+Endpoint type: PUBLISHER
+GID: 01.0f.8f.c0.ab.78.b1.86.00.00.00.00.00.00.24.03
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Node name: docking_server
+Node namespace: /
+Topic type: geometry_msgs/msg/Twist
+Topic type hash: RIHS01_9c45bf16fe0983d80e3cfe750d6835843d265a9a6c46bd2e609fcddde6fb8d2a
+Endpoint type: PUBLISHER
+GID: 01.0f.8f.c0.ac.78.45.e9.00.00.00.00.00.00.1f.03
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
+
+Subscription count: 1
+
+Node name: mock_navigation_simulator
+Node namespace: /
+Topic type: geometry_msgs/msg/Twist
+Topic type hash: RIHS01_9c45bf16fe0983d80e3cfe750d6835843d265a9a6c46bd2e609fcddde6fb8d2a
+Endpoint type: SUBSCRIPTION
+GID: 01.0f.8f.c0.9f.78.2a.1c.00.00.00.00.00.00.15.04
+QoS profile:
+  Reliability: RELIABLE
+  History (Depth): UNKNOWN
+  Durability: VOLATILE
+  Lifespan: Infinite
+  Deadline: Infinite
+  Liveliness: AUTOMATIC
+  Liveliness lease duration: Infinite
