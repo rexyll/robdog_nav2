@@ -1,0 +1,245 @@
+===== 1. NAV2 PACKAGE VERSION =====
+ros-jazzy-nav2-bringup	1.3.14-1noble.20261109.092855
+ros-jazzy-navigation2	1.3.14-1noble.20261109.092756
+ros-jazzy-opennav-docking	1.3.14-1noble.20261109.091645
+
+===== 2. NAV2 BRINGUP SHARE =====
+/opt/ros/jazzy/share/nav2_bringup
+
+===== 3. INSTALLED NAVIGATION LAUNCH =====
+-rw-r--r-- 1 root root 14163 Oct 17 08:58 /opt/ros/jazzy/share/nav2_bringup/launch/navigation_launch.py
+0eb701c5f309134b030bc59ea5bb64b87d9e5d30f5a3cda238dda4abdb2a31c7  /opt/ros/jazzy/share/nav2_bringup/launch/navigation_launch.py
+
+===== 4. NODE DEFINITIONS AND REMAPPINGS =====
+39-    container_name_full = (namespace, '/', container_name)
+40-    use_respawn = LaunchConfiguration('use_respawn')
+41-    log_level = LaunchConfiguration('log_level')
+42-
+43-    lifecycle_nodes = [
+44:        'controller_server',
+45-        'smoother_server',
+46-        'planner_server',
+47-        'route_server',
+48:        'behavior_server',
+49:        'velocity_smoother',
+50:        'collision_monitor',
+51-        'bt_navigator',
+52-        'waypoint_follower',
+53:        'docking_server',
+54-    ]
+55-
+56-    # Map fully qualified names to relative ones so the node's namespace can be prepended.
+57-    # In case of the transforms (tf), currently, there doesn't seem to be a better alternative
+58-    # https://github.com/ros/geometry2/issues/32
+59-    # https://github.com/ros/robot_state_publisher/pull/30
+60-    # TODO(orduno) Substitute with `PushNodeRemapping`
+61-    #              https://github.com/ros2/launch_ros/issues/56
+62-    remappings = [('/tf', 'tf'), ('/tf_static', 'tf_static')]
+63-
+64-    # Create our own temporary YAML files that include substitutions
+65-    param_substitutions = {'autostart': autostart}
+66-
+67-    configured_params = ParameterFile(
+68-        RewrittenYaml(
+69-            source_file=params_file,
+70-            root_key=namespace,
+71-            param_rewrites=param_substitutions,
+--
+126-        condition=IfCondition(PythonExpression(['not ', use_composition])),
+127-        actions=[
+128-            SetParameter('use_sim_time', use_sim_time),
+129-            Node(
+130-                package='nav2_controller',
+131:                executable='controller_server',
+132-                output='screen',
+133-                respawn=use_respawn,
+134-                respawn_delay=2.0,
+135-                parameters=[configured_params],
+136-                arguments=['--ros-args', '--log-level', log_level],
+137-                remappings=remappings + [('cmd_vel', 'cmd_vel_nav')],
+138-            ),
+139-            Node(
+140-                package='nav2_smoother',
+141-                executable='smoother_server',
+142-                name='smoother_server',
+143-                output='screen',
+144-                respawn=use_respawn,
+145-                respawn_delay=2.0,
+146-                parameters=[configured_params],
+147-                arguments=['--ros-args', '--log-level', log_level],
+148-                remappings=remappings,
+149-            ),
+--
+169-                arguments=['--ros-args', '--log-level', log_level],
+170-                remappings=remappings,
+171-            ),
+172-            Node(
+173-                package='nav2_behaviors',
+174:                executable='behavior_server',
+175:                name='behavior_server',
+176-                output='screen',
+177-                respawn=use_respawn,
+178-                respawn_delay=2.0,
+179-                parameters=[configured_params],
+180-                arguments=['--ros-args', '--log-level', log_level],
+181-                remappings=remappings + [('cmd_vel', 'cmd_vel_nav')],
+182-            ),
+183-            Node(
+184-                package='nav2_bt_navigator',
+185-                executable='bt_navigator',
+186-                name='bt_navigator',
+187-                output='screen',
+188-                respawn=use_respawn,
+189-                respawn_delay=2.0,
+190-                parameters=[configured_params],
+191-                arguments=['--ros-args', '--log-level', log_level],
+192-                remappings=remappings,
+193-            ),
+--
+201-                parameters=[configured_params],
+202-                arguments=['--ros-args', '--log-level', log_level],
+203-                remappings=remappings,
+204-            ),
+205-            Node(
+206:                package='nav2_velocity_smoother',
+207:                executable='velocity_smoother',
+208:                name='velocity_smoother',
+209-                output='screen',
+210-                respawn=use_respawn,
+211-                respawn_delay=2.0,
+212-                parameters=[configured_params],
+213-                arguments=['--ros-args', '--log-level', log_level],
+214-                remappings=remappings
+215-                + [('cmd_vel', 'cmd_vel_nav')],
+216-            ),
+217-            Node(
+218:                package='nav2_collision_monitor',
+219:                executable='collision_monitor',
+220:                name='collision_monitor',
+221-                output='screen',
+222-                respawn=use_respawn,
+223-                respawn_delay=2.0,
+224-                parameters=[configured_params],
+225-                arguments=['--ros-args', '--log-level', log_level],
+226-                remappings=remappings,
+227-            ),
+228-            Node(
+229-                package='opennav_docking',
+230-                executable='opennav_docking',
+231:                name='docking_server',
+232-                output='screen',
+233-                respawn=use_respawn,
+234-                respawn_delay=2.0,
+235-                parameters=[configured_params],
+236-                arguments=['--ros-args', '--log-level', log_level],
+237-                remappings=remappings,
+238-            ),
+239-            Node(
+240-                package='nav2_lifecycle_manager',
+241-                executable='lifecycle_manager',
+242-                name='lifecycle_manager_navigation',
+243-                output='screen',
+244-                arguments=['--ros-args', '--log-level', log_level],
+245-                parameters=[{'autostart': autostart}, {'node_names': lifecycle_nodes}],
+246-            ),
+247-        ],
+248-    )
+249-
+--
+255-                target_container=container_name_full,
+256-                composable_node_descriptions=[
+257-                    ComposableNode(
+258-                        package='nav2_controller',
+259-                        plugin='nav2_controller::ControllerServer',
+260:                        name='controller_server',
+261-                        parameters=[configured_params],
+262-                        remappings=remappings + [('cmd_vel', 'cmd_vel_nav')],
+263-                    ),
+264-                    ComposableNode(
+265-                        package='nav2_smoother',
+266-                        plugin='nav2_smoother::SmootherServer',
+267-                        name='smoother_server',
+268-                        parameters=[configured_params],
+269-                        remappings=remappings,
+270-                    ),
+271-                    ComposableNode(
+272-                        package='nav2_planner',
+273-                        plugin='nav2_planner::PlannerServer',
+274-                        name='planner_server',
+275-                        parameters=[configured_params],
+276-                        remappings=remappings,
+277-                    ),
+278-                    ComposableNode(
+--
+282-                        parameters=[configured_params],
+283-                        remappings=remappings,
+284-                    ),
+285-                    ComposableNode(
+286-                        package='nav2_behaviors',
+287:                        plugin='behavior_server::BehaviorServer',
+288:                        name='behavior_server',
+289-                        parameters=[configured_params],
+290-                        remappings=remappings + [('cmd_vel', 'cmd_vel_nav')],
+291-                    ),
+292-                    ComposableNode(
+293-                        package='nav2_bt_navigator',
+294-                        plugin='nav2_bt_navigator::BtNavigator',
+295-                        name='bt_navigator',
+296-                        parameters=[configured_params],
+297-                        remappings=remappings,
+298-                    ),
+299-                    ComposableNode(
+300-                        package='nav2_waypoint_follower',
+301-                        plugin='nav2_waypoint_follower::WaypointFollower',
+302-                        name='waypoint_follower',
+303-                        parameters=[configured_params],
+304-                        remappings=remappings,
+305-                    ),
+306-                    ComposableNode(
+307:                        package='nav2_velocity_smoother',
+308:                        plugin='nav2_velocity_smoother::VelocitySmoother',
+309:                        name='velocity_smoother',
+310-                        parameters=[configured_params],
+311-                        remappings=remappings
+312-                        + [('cmd_vel', 'cmd_vel_nav')],
+313-                    ),
+314-                    ComposableNode(
+315:                        package='nav2_collision_monitor',
+316:                        plugin='nav2_collision_monitor::CollisionMonitor',
+317:                        name='collision_monitor',
+318-                        parameters=[configured_params],
+319-                        remappings=remappings,
+320-                    ),
+321-                    ComposableNode(
+322-                        package='opennav_docking',
+323-                        plugin='opennav_docking::DockingServer',
+324:                        name='docking_server',
+325-                        parameters=[configured_params],
+326-                        remappings=remappings,
+327-                    ),
+328-                    ComposableNode(
+329-                        package='nav2_lifecycle_manager',
+330-                        plugin='nav2_lifecycle_manager::LifecycleManager',
+331-                        name='lifecycle_manager_navigation',
+332-                        parameters=[
+333-                            {'autostart': autostart, 'node_names': lifecycle_nodes}
+334-                        ],
+335-                    ),
+336-                ],
+337-            ),
+338-        ],
+339-    )
+340-
+341-    # Create the launch description and populate
+342-    ld = LaunchDescription()
+
+===== 5. NAV2 LAUNCH FILE LENGTH =====
+360 /opt/ros/jazzy/share/nav2_bringup/launch/navigation_launch.py
+
+===== 6. LOCAL REPOSITORY STATE =====
+nav
+ M log/collision_test_driver_20261206.txt
+ M log/latest_build
+ M src/robodog_bringup/scripts/mock_navigation_simulator.py
+?? log/nav2_launch_source_audit_20261206.txt
+?? src/robodog_bringup/scripts/mock_navigation_simulator.py.before_test_scene
