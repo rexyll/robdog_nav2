@@ -1,0 +1,1149 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ cd ~/workspace/robdog_nav2
+
+CMAKE_FILE="src/robodog_bringup/CMakeLists.txt"
+BACKUP="${CMAKE_FILE}.before_gateway_integration_test_$(date +%Y%m%d_%H%M%S)"
+
+cp -a "$CMAKE_FILE" "$BACKUP"
+echo "Backup: $BACKUP"
+
+python3 - <<'PY'
+from pathlib import Path
+
+path = Path("src/robodog_bringup/CMakeLists.txt")
+text = path.read_text()
+
+anchor = """  ament_add_pytest_test(
+    test_action_gateway_core
+    tests/test_action_gateway_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+"""
+
+addition = anchor + """
+git diff --check -- "$CMAKE_FILE"=="=")dition, 1))ady registered; no changes mad
+Backup: src/robodog_bringup/CMakeLists.txt.before_gateway_integration_test_20261208_223954
+Registered test_action_gateway
+
+===== VERIFY REGISTRATION =====
+  ament_add_pytest_test(
+    test_docking_action_proxy
+    tests/test_docking_action_proxy.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_action_gateway_core
+    tests/test_action_gateway_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_action_gateway
+    tests/test_action_gateway.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+endif()
+
+ament_package()
+
+===== VERIFY WHITESPACE =====
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ cd ~/workspace/robdog_nav2
+source /opt/ros/jazzy/setup.bash
+
+echo "===== BUILD ====="
+colcon build \
+  --packages-select robodog_bringup \
+  --symlink-install \
+  --event-handlers console_direct+
+
+echo
+echo "===== RUN ACTION GATEWAY INTEGRATION TEST ONLY ====="
+colcon test \
+  --packages-select robodog_bringup \
+  --ctest-args -R '^test_action_gateway$' \
+  --event-handlers console_direct+
+
+echo
+echo "===== INTEGRATION TEST RESULT ====="
+colcon test-result --verbose
+===== BUILD =====
+Starting >>> robodog_bringup
+-- Found ament_cmake: 2.5.7 (/opt/ros/jazzy/share/ament_cmake/cmake)
+-- Override CMake install command with custom implementation using symlinks instead of copying resources
+-- Found ament_cmake_pytest: 2.5.7 (/opt/ros/jazzy/share/ament_cmake_pytest/cmake)
+-- Configuring done (1.8s)                          
+-- Generating done (0.0s)
+-- Build files have been written to: /home/earl/workspace/robdog_nav2/build/robodog_bringup
+-- Install configuration: ""
+-- Execute custom install script
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/launch/__pycache__/nav2_mock_bringup.launch.cpython-312.pyc
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/launch/__pycache__/navigation_launch_robodog.cpython-312.pyc
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/launch/mock_bringup.launch.py
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/launch/nav2_mock_bringup.launch.py
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/launch/navigation_launch_robodog.py
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/config/nav2/maps/mock_map.pgm
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/config/nav2/maps/mock_map.yaml
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/config/nav2/nav2_mock_params.yaml
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/lib/robodog_bringup/mock_navigation_simulator.py
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/lib/robodog_bringup/cmd_vel_arbiter.py
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/lib/robodog_bringup/docking_action_proxy.py
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/lib/robodog_bringup/action_gateway.py
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/lib/robodog_bringup/cmd_vel_arbiter_core.py
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/lib/robodog_bringup/cmd_vel_lease_core.py
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/lib/robodog_bringup/cmd_vel_authority_core.py
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/lib/robodog_bringup/docking_coordinator_core.py
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/lib/robodog_bringup/action_gateway_core.py
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/ament_index/resource_index/package_run_dependencies/robodog_bringup
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/ament_index/resource_index/parent_prefix_path/robodog_bringup
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/environment/ament_prefix_path.sh
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/environment/ament_prefix_path.dsv
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/environment/path.sh
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/environment/path.dsv
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/local_setup.bash
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/local_setup.sh
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/local_setup.zsh
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/local_setup.dsv
+-- Symlinking: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/package.dsv
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/ament_index/resource_index/packages/robodog_bringup
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/cmake/robodog_bringupConfig.cmake
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/cmake/robodog_bringupConfig-version.cmake
+-- Up-to-date symlink: /home/earl/workspace/robdog_nav2/install/robodog_bringup/share/robodog_bringup/package.xml
+Finished <<< robodog_bringup [1.86s]
+
+Summary: 1 package finished [1.96s]
+
+===== RUN ACTION GATEWAY INTEGRATION TEST ONLY =====
+Starting >>> robodog_bringup
+UpdateCTestConfiguration  from :/home/earl/workspace/robdog_nav2/build/robodog_bringup/CTestConfiguration.ini
+Parse Config file:/home/earl/workspace/robdog_nav2/build/robodog_bringup/CTestConfiguration.ini
+   Site: earl-VMware-Virtual-Platform
+   Build name: (empty)
+ Add coverage exclude regular expressions.
+Create new tag: 20261208-1440 - Experimental
+UpdateCTestConfiguration  from :/home/earl/workspace/robdog_nav2/build/robodog_bringup/CTestConfiguration.ini
+Parse Config file:/home/earl/workspace/robdog_nav2/build/robodog_bringup/CTestConfiguration.ini
+Test project /home/earl/workspace/robdog_nav2/build/robodog_bringup
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 7
+    Start 7: test_action_gateway
+
+7: Test command: /usr/bin/python3 "-u" "/opt/ros/jazzy/share/ament_cmake_test/cmake/run_test.py" "/home/earl/workspace/robdog_nav2/build/robodog_bringup/test_results/robodog_bringup/test_action_gateway.xunit.xml" "--package-name" "robodog_bringup" "--output-file" "/home/earl/workspace/robdog_nav2/build/robodog_bringup/ament_cmake_pytest/test_action_gateway.txt" "--append-env" "PYTHONPATH=/home/earl/workspace/robdog_nav2/src/robodog_bringup/scripts" "--command" "/usr/bin/python3" "-u" "-m" "pytest" "/home/earl/workspace/robdog_nav2/src/robodog_bringup/tests/test_action_gateway.py" "-o" "cache_dir=/home/earl/workspace/robdog_nav2/build/robodog_bringup/ament_cmake_pytest/test_action_gateway/.cache" "--junit-xml=/home/earl/workspace/robdog_nav2/build/robodog_bringup/test_results/robodog_bringup/test_action_gateway.xunit.xml" "--junit-prefix=robodog_bringup"
+7: Working Directory: /home/earl/workspace/robdog_nav2/build/robodog_bringup
+7: Test timeout computed to be: 60
+7: -- run_test.py: extra environment variables to append:
+7:  - PYTHONPATH+=/home/earl/workspace/robdog_nav2/src/robodog_bringup/scripts
+7: -- run_test.py: invoking following command in '/home/earl/workspace/robdog_nav2/build/robodog_bringup':
+7:  - /usr/bin/python3 -u -m pytest /home/earl/workspace/robdog_nav2/src/robodog_bringup/tests/test_action_gateway.py -o cache_dir=/home/earl/workspace/robdog_nav2/build/robodog_bringup/ament_cmake_pytest/test_action_gateway/.cache --junit-xml=/home/earl/workspace/robdog_nav2/build/robodog_bringup/test_results/robodog_bringup/test_action_gateway.xunit.xml --junit-prefix=robodog_bringup
+7: ============================= test session starts ==============================
+7: platform linux -- Python 3.12.3, pytest-7.4.4, pluggy-1.4.0
+7: cachedir: build/robodog_bringup/ament_cmake_pytest/test_action_gateway/.cache
+7: rootdir: /home/earl/workspace/robdog_nav2
+7: plugins: ament-lint-0.17.5, ament-copyright-0.17.5, ament-pep257-0.17.5, launch-testing-3.4.13, launch-testing-ros-0.26.13, ament-xmllint-0.17.5, ament-flake8-0.17.5, cov-4.1.0, typeguard-4.1.5, colcon-core-0.21.3
+7: collected 8 items                          
+7: 
+7: ../../src/robodog_bringup/tests/test_action_gateway.py FEEEEEEEE         [100%]
+7: 
+7: ==================================== ERRORS ====================================
+7: _ ERROR at teardown of test_all_four_public_actions_forward_and_succeed[dock_robot] _
+7: 
+7:     @pytest.fixture
+7:     def gateway_stack():
+7:         rclpy.init()
+7:     
+7:         fake = FakeInternalActionServers()
+7:         gateway = ActionGateway()
+7:         client_node = Node("action_gateway_test_client")
+7:     
+7:         clients = {
+7:             action_type: ActionClient(
+7:                 client_node,
+7:                 action_class,
+7:                 public_name,
+7:             )
+7:             for action_type, (action_class, _internal, public_name)
+7:             in ACTION_TYPES.items()
+7:         }
+7:     
+7:         executor = MultiThreadedExecutor(num_threads=8)
+7:         executor.add_node(fake)
+7:         executor.add_node(gateway)
+7:         executor.add_node(client_node)
+7:     
+7:         thread = threading.Thread(
+7:             target=executor.spin,
+7:             daemon=True,
+7:         )
+7:         thread.start()
+7:     
+7:         try:
+7:             for action_type, client in clients.items():
+7:                 assert client.wait_for_server(timeout_sec=8.0), (
+7:                     f"Public Action server unavailable: {action_type}"
+7:                 )
+7:     
+7:             assert wait_until(
+7:                 lambda: all(
+7:                     client.server_is_ready()
+7:                     for client in gateway._clients.values()
+7:                 ),
+7:                 timeout=8.0,
+7:             ), "Gateway did not discover all four internal Action servers"
+7:     
+7:             yield {
+7:                 "fake": fake,
+7:                 "gateway": gateway,
+7:                 "client_node": client_node,
+7:                 "clients": clients,
+7:                 "executor": executor,
+7:             }
+7:     
+7:         finally:
+7:             executor.shutdown(timeout_sec=3.0)
+7:             thread.join(timeout=3.0)
+7:     
+7:             for client in clients.values():
+7:                 client.destroy()
+7:     
+7: >           gateway.destroy_node()
+7: 
+7: ../../src/robodog_bringup/tests/test_action_gateway.py:255: 
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: ../../src/robodog_bringup/scripts/action_gateway.py:497: in destroy_node
+7:     super().destroy_node()
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: 
+7: self = <action_gateway.ActionGateway object at 0x7f3b372f8320>
+7: 
+7:     def destroy_node(self):
+7:         """
+7:         Destroy the node.
+7:     
+7:         Frees resources used by the node, including any entities created by the following methods:
+7:     
+7:         * :func:`create_publisher`
+7:         * :func:`create_subscription`
+7:         * :func:`create_client`
+7:         * :func:`create_service`
+7:         * :func:`create_timer`
+7:         * :func:`create_guard_condition`
+7:     
+7:         """
+7:         # Drop extra reference to parameter event publisher.
+7:         # It will be destroyed with other publishers below.
+7:         self._parameter_event_publisher = None
+7:     
+7:         # Destroy dependent items eagerly to work around a possible hang
+7:         # https://github.com/ros2/build_cop/issues/248
+7:         while self._publishers:
+7:             self.destroy_publisher(self._publishers[0])
+7:         while self._subscriptions:
+7:             self.destroy_subscription(self._subscriptions[0])
+7:         while self._clients:
+7: >           self.destroy_client(self._clients[0])
+7: E           KeyError: 0
+7: 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/node.py:1960: KeyError
+7: ---------------------------- Captured stderr setup -----------------------------
+7: [INFO] [1796740803.742475227] [action_gateway]: Action Gateway ready; public actions=/navigate_to_pose, /navigate_through_poses, /dock_robot, /undock_robot
+7: [INFO] [1796740803.742954983] [action_gateway]: Internal actions=/nav2_internal/navigate_to_pose, /nav2_internal/navigate_through_poses, /docking_server_internal/dock_robot, /docking_server_internal/undock_robot
+7: [INFO] [1796740803.743234782] [action_gateway]: Active-operation status: /action_gateway/active_operation (10.0 Hz)
+7: _ ERROR at setup of test_all_four_public_actions_forward_and_succeed[navigate_through_poses] _
+7: 
+7:     @pytest.fixture
+7:     def gateway_stack():
+7: >       rclpy.init()
+7: 
+7: ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+7:     context.init(args, domain_id=domain_id)
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: 
+7: self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+7: 
+7:     def init(self,
+7:              args: Optional[List[str]] = None,
+7:              *,
+7:              initialize_logging: bool = True,
+7:              domain_id: Optional[int] = None) -> None:
+7:         """
+7:         Initialize ROS communications for a given context.
+7:     
+7:         :param args: List of command line arguments.
+7:         """
+7:         # imported locally to avoid loading extensions on module import
+7:         from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+7:     
+7:         global g_logging_ref_count
+7:         with self._lock:
+7:             if domain_id is not None and domain_id < 0:
+7:                 raise RuntimeError(
+7:                     'Domain id ({}) should not be lower than zero.'
+7:                     .format(domain_id))
+7:     
+7:             if self.__context is not None:
+7: >               raise RuntimeError('Context.init() must only be called once')
+7: E               RuntimeError: Context.init() must only be called once
+7: 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+7: _ ERROR at setup of test_all_four_public_actions_forward_and_succeed[navigate_to_pose] _
+7: 
+7:     @pytest.fixture
+7:     def gateway_stack():
+7: >       rclpy.init()
+7: 
+7: ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+7:     context.init(args, domain_id=domain_id)
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: 
+7: self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+7: 
+7:     def init(self,
+7:              args: Optional[List[str]] = None,
+7:              *,
+7:              initialize_logging: bool = True,
+7:              domain_id: Optional[int] = None) -> None:
+7:         """
+7:         Initialize ROS communications for a given context.
+7:     
+7:         :param args: List of command line arguments.
+7:         """
+7:         # imported locally to avoid loading extensions on module import
+7:         from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+7:     
+7:         global g_logging_ref_count
+7:         with self._lock:
+7:             if domain_id is not None and domain_id < 0:
+7:                 raise RuntimeError(
+7:                     'Domain id ({}) should not be lower than zero.'
+7:                     .format(domain_id))
+7:     
+7:             if self.__context is not None:
+7: >               raise RuntimeError('Context.init() must only be called once')
+7: E               RuntimeError: Context.init() must only be called once
+7: 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+7: _ ERROR at setup of test_all_four_public_actions_forward_and_succeed[undock_robot] _
+7: 
+7:     @pytest.fixture
+7:     def gateway_stack():
+7: >       rclpy.init()
+7: 
+7: ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+7:     context.init(args, domain_id=domain_id)
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: 
+7: self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+7: 
+7:     def init(self,
+7:              args: Optional[List[str]] = None,
+7:              *,
+7:              initialize_logging: bool = True,
+7:              domain_id: Optional[int] = None) -> None:
+7:         """
+7:         Initialize ROS communications for a given context.
+7:     
+7:         :param args: List of command line arguments.
+7:         """
+7:         # imported locally to avoid loading extensions on module import
+7:         from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+7:     
+7:         global g_logging_ref_count
+7:         with self._lock:
+7:             if domain_id is not None and domain_id < 0:
+7:                 raise RuntimeError(
+7:                     'Domain id ({}) should not be lower than zero.'
+7:                     .format(domain_id))
+7:     
+7:             if self.__context is not None:
+7: >               raise RuntimeError('Context.init() must only be called once')
+7: E               RuntimeError: Context.init() must only be called once
+7: 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+7: ______ ERROR at setup of test_dock_feedback_is_forwarded_to_public_client ______
+7: 
+7:     @pytest.fixture
+7:     def gateway_stack():
+7: >       rclpy.init()
+7: 
+7: ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+7:     context.init(args, domain_id=domain_id)
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: 
+7: self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+7: 
+7:     def init(self,
+7:              args: Optional[List[str]] = None,
+7:              *,
+7:              initialize_logging: bool = True,
+7:              domain_id: Optional[int] = None) -> None:
+7:         """
+7:         Initialize ROS communications for a given context.
+7:     
+7:         :param args: List of command line arguments.
+7:         """
+7:         # imported locally to avoid loading extensions on module import
+7:         from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+7:     
+7:         global g_logging_ref_count
+7:         with self._lock:
+7:             if domain_id is not None and domain_id < 0:
+7:                 raise RuntimeError(
+7:                     'Domain id ({}) should not be lower than zero.'
+7:                     .format(domain_id))
+7:     
+7:             if self.__context is not None:
+7: >               raise RuntimeError('Context.init() must only be called once')
+7: E               RuntimeError: Context.init() must only be called once
+7: 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+7: _ ERROR at setup of test_global_gate_rejects_other_action_while_navigation_is_active _
+7: 
+7:     @pytest.fixture
+7:     def gateway_stack():
+7: >       rclpy.init()
+7: 
+7: ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+7:     context.init(args, domain_id=domain_id)
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: 
+7: self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+7: 
+7:     def init(self,
+7:              args: Optional[List[str]] = None,
+7:              *,
+7:              initialize_logging: bool = True,
+7:              domain_id: Optional[int] = None) -> None:
+7:         """
+7:         Initialize ROS communications for a given context.
+7:     
+7:         :param args: List of command line arguments.
+7:         """
+7:         # imported locally to avoid loading extensions on module import
+7:         from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+7:     
+7:         global g_logging_ref_count
+7:         with self._lock:
+7:             if domain_id is not None and domain_id < 0:
+7:                 raise RuntimeError(
+7:                     'Domain id ({}) should not be lower than zero.'
+7:                     .format(domain_id))
+7:     
+7:             if self.__context is not None:
+7: >               raise RuntimeError('Context.init() must only be called once')
+7: E               RuntimeError: Context.init() must only be called once
+7: 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+7: _ ERROR at setup of test_public_cancel_is_forwarded_and_reports_internal_canceled _
+7: 
+7:     @pytest.fixture
+7:     def gateway_stack():
+7: >       rclpy.init()
+7: 
+7: ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+7:     context.init(args, domain_id=domain_id)
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: 
+7: self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+7: 
+7:     def init(self,
+7:              args: Optional[List[str]] = None,
+7:              *,
+7:              initialize_logging: bool = True,
+7:              domain_id: Optional[int] = None) -> None:
+7:         """
+7:         Initialize ROS communications for a given context.
+7:     
+7:         :param args: List of command line arguments.
+7:         """
+7:         # imported locally to avoid loading extensions on module import
+7:         from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+7:     
+7:         global g_logging_ref_count
+7:         with self._lock:
+7:             if domain_id is not None and domain_id < 0:
+7:                 raise RuntimeError(
+7:                     'Domain id ({}) should not be lower than zero.'
+7:                     .format(domain_id))
+7:     
+7:             if self.__context is not None:
+7: >               raise RuntimeError('Context.init() must only be called once')
+7: E               RuntimeError: Context.init() must only be called once
+7: 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+7: _ ERROR at setup of test_gateway_releases_global_gate_after_internal_goal_finishes _
+7: 
+7:     @pytest.fixture
+7:     def gateway_stack():
+7: >       rclpy.init()
+7: 
+7: ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+7:     context.init(args, domain_id=domain_id)
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: 
+7: self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+7: 
+7:     def init(self,
+7:              args: Optional[List[str]] = None,
+7:              *,
+7:              initialize_logging: bool = True,
+7:              domain_id: Optional[int] = None) -> None:
+7:         """
+7:         Initialize ROS communications for a given context.
+7:     
+7:         :param args: List of command line arguments.
+7:         """
+7:         # imported locally to avoid loading extensions on module import
+7:         from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+7:     
+7:         global g_logging_ref_count
+7:         with self._lock:
+7:             if domain_id is not None and domain_id < 0:
+7:                 raise RuntimeError(
+7:                     'Domain id ({}) should not be lower than zero.'
+7:                     .format(domain_id))
+7:     
+7:             if self.__context is not None:
+7: >               raise RuntimeError('Context.init() must only be called once')
+7: E               RuntimeError: Context.init() must only be called once
+7: 
+7: /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+7: =================================== FAILURES ===================================
+7: _________ test_all_four_public_actions_forward_and_succeed[dock_robot] _________
+7: 
+7: gateway_stack = {'client_node': <rclpy.node.Node object at 0x7f3b372fa5a0>, 'clients': {'dock_robot': <rclpy.action.client.ActionClien...cutor object at 0x7f3b342f3380>, 'fake': <test_action_gateway.FakeInternalActionServers object at 0x7f3b372f9490>, ...}
+7: action_type = 'dock_robot'
+7: 
+7:     @pytest.mark.parametrize("action_type", sorted(ACTION_TYPES))
+7:     def test_all_four_public_actions_forward_and_succeed(
+7:         gateway_stack,
+7:         action_type,
+7:     ):
+7:         fake = gateway_stack["fake"]
+7:         client = gateway_stack["clients"][action_type]
+7:     
+7: >       goal_handle = wait_future(
+7:             client.send_goal_async(make_goal(action_type))
+7:         )
+7: 
+7: ../../src/robodog_bringup/tests/test_action_gateway.py:271: 
+7: _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+7: 
+7: future = <rclpy.task.Future object at 0x7f3b3e881dc0>, timeout = 8.0
+7: 
+7:     def wait_future(future, timeout=8.0):
+7:         deadline = time.monotonic() + timeout
+7:         while not future.done() and time.monotonic() < deadline:
+7:             time.sleep(0.01)
+7:     
+7: >       assert future.done(), "ROS Action Future timed out"
+7: E       AssertionError: ROS Action Future timed out
+7: E       assert False
+7: E        +  where False = <bound method Future.done of <rclpy.task.Future object at 0x7f3b3e881dc0>>()
+7: E        +    where <bound method Future.done of <rclpy.task.Future object at 0x7f3b3e881dc0>> = <rclpy.task.Future object at 0x7f3b3e881dc0>.done
+7: 
+7: ../../src/robodog_bringup/tests/test_action_gateway.py:58: AssertionError
+7: ---------------------------- Captured stderr setup -----------------------------
+7: [INFO] [1796740803.742475227] [action_gateway]: Action Gateway ready; public actions=/navigate_to_pose, /navigate_through_poses, /dock_robot, /undock_robot
+7: [INFO] [1796740803.742954983] [action_gateway]: Internal actions=/nav2_internal/navigate_to_pose, /nav2_internal/navigate_through_poses, /docking_server_internal/dock_robot, /docking_server_internal/undock_robot
+7: [INFO] [1796740803.743234782] [action_gateway]: Active-operation status: /action_gateway/active_operation (10.0 Hz)
+7: =============================== warnings summary ===============================
+7: src/robodog_bringup/tests/test_action_gateway.py::test_all_four_public_actions_forward_and_succeed[dock_robot]
+7:   Warning: Exception in thread Thread-1 (spin)
+7:   
+7:   Traceback (most recent call last):
+7:     File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+7:       self.run()
+7:     File "/usr/lib/python3.12/threading.py", line 1010, in run
+7:       self._target(*self._args, **self._kwargs)
+7:     File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 367, in spin
+7:       self._spin_once_impl()
+7:     File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 999, in _spin_once_impl
+7:       handler, entity, node = self.wait_for_ready_callbacks(
+7:                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+7:     File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 885, in wait_for_ready_callbacks
+7:       return next(self._cb_iter)
+7:              ^^^^^^^^^^^^^^^^^^^
+7:     File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 692, in _wait_for_ready_callbacks
+7:       clients.extend(filter(self.can_execute, node.clients))
+7:     File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 629, in can_execute
+7:       return not entity._executor_event and entity.callback_group.can_execute(entity)
+7:                  ^^^^^^^^^^^^^^^^^^^^^^
+7:   AttributeError: 'str' object has no attribute '_executor_event'
+7: 
+7: -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+7: - generated xml file: /home/earl/workspace/robdog_nav2/build/robodog_bringup/test_results/robodog_bringup/test_action_gateway.xunit.xml -
+7: =========================== short test summary info ============================
+7: FAILED ../../src/robodog_bringup/tests/test_action_gateway.py::test_all_four_public_actions_forward_and_succeed[dock_robot]
+7: ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_all_four_public_actions_forward_and_succeed[dock_robot]
+7: ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_all_four_public_actions_forward_and_succeed[navigate_through_poses]
+7: ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_all_four_public_actions_forward_and_succeed[navigate_to_pose]
+7: ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_all_four_public_actions_forward_and_succeed[undock_robot]
+7: ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_dock_feedback_is_forwarded_to_public_client
+7: ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_global_gate_rejects_other_action_while_navigation_is_active
+7: ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_public_cancel_is_forwarded_and_reports_internal_canceled
+7: ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_gateway_releases_global_gate_after_internal_goal_finishes
+7: ==================== 1 failed, 1 warning, 8 errors in 8.77s ====================
+7: -- run_test.py: return code 1              
+7: -- run_test.py: verify result file '/home/earl/workspace/robdog_nav2/build/robodog_bringup/test_results/robodog_bringup/test_action_gateway.xunit.xml'
+1/1 Test #7: test_action_gateway ..............***Failed    9.19 sec
+
+0% tests passed, 1 tests failed out of 1
+
+Label Time Summary:
+pytest    =   9.19 sec*proc (1 test)
+
+Total Test time (real) =   9.19 sec
+
+The following tests FAILED:
+	  7 - test_action_gateway (Failed)
+Errors while running CTest
+Output from these tests are in: /home/earl/workspace/robdog_nav2/build/robodog_bringup/Testing/Temporary/LastTest.log
+Use "--rerun-failed --output-on-failure" to re-run the failed cases verbosely.
+--- stderr: robodog_bringup
+Errors while running CTest
+Output from these tests are in: /home/earl/workspace/robdog_nav2/build/robodog_bringup/Testing/Temporary/LastTest.log
+Use "--rerun-failed --output-on-failure" to re-run the failed cases verbosely.
+---
+Finished <<< robodog_bringup [9.22s]	[ with test failures ]
+
+Summary: 1 package finished [9.32s]
+  1 package had stderr output: robodog_bringup
+  1 package had test failures: robodog_bringup
+
+===== INTEGRATION TEST RESULT =====
+build/robodog_bringup/Testing/20261208-1440/Test.xml: 1 test, 0 errors, 1 failure, 0 skipped
+- test_action_gateway
+  <<< failure message
+    -- run_test.py: extra environment variables to append:
+     - PYTHONPATH+=/home/earl/workspace/robdog_nav2/src/robodog_bringup/scripts
+    -- run_test.py: invoking following command in '/home/earl/workspace/robdog_nav2/build/robodog_bringup':
+     - /usr/bin/python3 -u -m pytest /home/earl/workspace/robdog_nav2/src/robodog_bringup/tests/test_action_gateway.py -o cache_dir=/home/earl/workspace/robdog_nav2/build/robodog_bringup/ament_cmake_pytest/test_action_gateway/.cache --junit-xml=/home/earl/workspace/robdog_nav2/build/robodog_bringup/test_results/robodog_bringup/test_action_gateway.xunit.xml --junit-prefix=robodog_bringup
+    ============================= test session starts ==============================
+    platform linux -- Python 3.12.3, pytest-7.4.4, pluggy-1.4.0
+    cachedir: build/robodog_bringup/ament_cmake_pytest/test_action_gateway/.cache
+    rootdir: /home/earl/workspace/robdog_nav2
+    plugins: ament-lint-0.17.5, ament-copyright-0.17.5, ament-pep257-0.17.5, launch-testing-3.4.13, launch-testing-ros-0.26.13, ament-xmllint-0.17.5, ament-flake8-0.17.5, cov-4.1.0, typeguard-4.1.5, colcon-core-0.21.3
+    collected 8 items
+    
+    ../../src/robodog_bringup/tests/test_action_gateway.py FEEEEEEEE         [100%]
+    
+    ==================================== ERRORS ====================================
+    _ ERROR at teardown of test_all_four_public_actions_forward_and_succeed[dock_robot] _
+    
+        @pytest.fixture
+        def gateway_stack():
+            rclpy.init()
+        
+            fake = FakeInternalActionServers()
+            gateway = ActionGateway()
+            client_node = Node("action_gateway_test_client")
+        
+            clients = {
+                action_type: ActionClient(
+                    client_node,
+                    action_class,
+                    public_name,
+                )
+                for action_type, (action_class, _internal, public_name)
+                in ACTION_TYPES.items()
+            }
+        
+            executor = MultiThreadedExecutor(num_threads=8)
+            executor.add_node(fake)
+            executor.add_node(gateway)
+            executor.add_node(client_node)
+        
+            thread = threading.Thread(
+                target=executor.spin,
+                daemon=True,
+            )
+            thread.start()
+        
+            try:
+                for action_type, client in clients.items():
+                    assert client.wait_for_server(timeout_sec=8.0), (
+                        f"Public Action server unavailable: {action_type}"
+                    )
+        
+                assert wait_until(
+                    lambda: all(
+                        client.server_is_ready()
+                        for client in gateway._clients.values()
+                    ),
+                    timeout=8.0,
+                ), "Gateway did not discover all four internal Action servers"
+        
+                yield {
+                    "fake": fake,
+                    "gateway": gateway,
+                    "client_node": client_node,
+                    "clients": clients,
+                    "executor": executor,
+                }
+        
+            finally:
+                executor.shutdown(timeout_sec=3.0)
+                thread.join(timeout=3.0)
+        
+                for client in clients.values():
+                    client.destroy()
+        
+    >           gateway.destroy_node()
+    
+    ../../src/robodog_bringup/tests/test_action_gateway.py:255: 
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    ../../src/robodog_bringup/scripts/action_gateway.py:497: in destroy_node
+        super().destroy_node()
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    
+    self = <action_gateway.ActionGateway object at 0x7f3b372f8320>
+    
+        def destroy_node(self):
+            """
+            Destroy the node.
+        
+            Frees resources used by the node, including any entities created by the following methods:
+        
+            * :func:`create_publisher`
+            * :func:`create_subscription`
+            * :func:`create_client`
+            * :func:`create_service`
+            * :func:`create_timer`
+            * :func:`create_guard_condition`
+        
+            """
+            # Drop extra reference to parameter event publisher.
+            # It will be destroyed with other publishers below.
+            self._parameter_event_publisher = None
+        
+            # Destroy dependent items eagerly to work around a possible hang
+            # https://github.com/ros2/build_cop/issues/248
+            while self._publishers:
+                self.destroy_publisher(self._publishers[0])
+            while self._subscriptions:
+                self.destroy_subscription(self._subscriptions[0])
+            while self._clients:
+    >           self.destroy_client(self._clients[0])
+    E           KeyError: 0
+    
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/node.py:1960: KeyError
+    ---------------------------- Captured stderr setup -----------------------------
+    [INFO] [1796740803.742475227] [action_gateway]: Action Gateway ready; public actions=/navigate_to_pose, /navigate_through_poses, /dock_robot, /undock_robot
+    [INFO] [1796740803.742954983] [action_gateway]: Internal actions=/nav2_internal/navigate_to_pose, /nav2_internal/navigate_through_poses, /docking_server_internal/dock_robot, /docking_server_internal/undock_robot
+    [INFO] [1796740803.743234782] [action_gateway]: Active-operation status: /action_gateway/active_operation (10.0 Hz)
+    _ ERROR at setup of test_all_four_public_actions_forward_and_succeed[navigate_through_poses] _
+    
+        @pytest.fixture
+        def gateway_stack():
+    >       rclpy.init()
+    
+    ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+        context.init(args, domain_id=domain_id)
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    
+    self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+    
+        def init(self,
+                 args: Optional[List[str]] = None,
+                 *,
+                 initialize_logging: bool = True,
+                 domain_id: Optional[int] = None) -> None:
+            """
+            Initialize ROS communications for a given context.
+        
+            :param args: List of command line arguments.
+            """
+            # imported locally to avoid loading extensions on module import
+            from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+        
+            global g_logging_ref_count
+            with self._lock:
+                if domain_id is not None and domain_id < 0:
+                    raise RuntimeError(
+                        'Domain id ({}) should not be lower than zero.'
+                        .format(domain_id))
+        
+                if self.__context is not None:
+    >               raise RuntimeError('Context.init() must only be called once')
+    E               RuntimeError: Context.init() must only be called once
+    
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+    _ ERROR at setup of test_all_four_public_actions_forward_and_succeed[navigate_to_pose] _
+    
+        @pytest.fixture
+        def gateway_stack():
+    >       rclpy.init()
+    
+    ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+        context.init(args, domain_id=domain_id)
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    
+    self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+    
+        def init(self,
+                 args: Optional[List[str]] = None,
+                 *,
+                 initialize_logging: bool = True,
+                 domain_id: Optional[int] = None) -> None:
+            """
+            Initialize ROS communications for a given context.
+        
+            :param args: List of command line arguments.
+            """
+            # imported locally to avoid loading extensions on module import
+            from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+        
+            global g_logging_ref_count
+            with self._lock:
+                if domain_id is not None and domain_id < 0:
+                    raise RuntimeError(
+                        'Domain id ({}) should not be lower than zero.'
+                        .format(domain_id))
+        
+                if self.__context is not None:
+    >               raise RuntimeError('Context.init() must only be called once')
+    E               RuntimeError: Context.init() must only be called once
+    
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+    _ ERROR at setup of test_all_four_public_actions_forward_and_succeed[undock_robot] _
+    
+        @pytest.fixture
+        def gateway_stack():
+    >       rclpy.init()
+    
+    ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+        context.init(args, domain_id=domain_id)
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    
+    self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+    
+        def init(self,
+                 args: Optional[List[str]] = None,
+                 *,
+                 initialize_logging: bool = True,
+                 domain_id: Optional[int] = None) -> None:
+            """
+            Initialize ROS communications for a given context.
+        
+            :param args: List of command line arguments.
+            """
+            # imported locally to avoid loading extensions on module import
+            from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+        
+            global g_logging_ref_count
+            with self._lock:
+                if domain_id is not None and domain_id < 0:
+                    raise RuntimeError(
+                        'Domain id ({}) should not be lower than zero.'
+                        .format(domain_id))
+        
+                if self.__context is not None:
+    >               raise RuntimeError('Context.init() must only be called once')
+    E               RuntimeError: Context.init() must only be called once
+    
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+    ______ ERROR at setup of test_dock_feedback_is_forwarded_to_public_client ______
+    
+        @pytest.fixture
+        def gateway_stack():
+    >       rclpy.init()
+    
+    ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+        context.init(args, domain_id=domain_id)
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    
+    self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+    
+        def init(self,
+                 args: Optional[List[str]] = None,
+                 *,
+                 initialize_logging: bool = True,
+                 domain_id: Optional[int] = None) -> None:
+            """
+            Initialize ROS communications for a given context.
+        
+            :param args: List of command line arguments.
+            """
+            # imported locally to avoid loading extensions on module import
+            from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+        
+            global g_logging_ref_count
+            with self._lock:
+                if domain_id is not None and domain_id < 0:
+                    raise RuntimeError(
+                        'Domain id ({}) should not be lower than zero.'
+                        .format(domain_id))
+        
+                if self.__context is not None:
+    >               raise RuntimeError('Context.init() must only be called once')
+    E               RuntimeError: Context.init() must only be called once
+    
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+    _ ERROR at setup of test_global_gate_rejects_other_action_while_navigation_is_active _
+    
+        @pytest.fixture
+        def gateway_stack():
+    >       rclpy.init()
+    
+    ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+        context.init(args, domain_id=domain_id)
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    
+    self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+    
+        def init(self,
+                 args: Optional[List[str]] = None,
+                 *,
+                 initialize_logging: bool = True,
+                 domain_id: Optional[int] = None) -> None:
+            """
+            Initialize ROS communications for a given context.
+        
+            :param args: List of command line arguments.
+            """
+            # imported locally to avoid loading extensions on module import
+            from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+        
+            global g_logging_ref_count
+            with self._lock:
+                if domain_id is not None and domain_id < 0:
+                    raise RuntimeError(
+                        'Domain id ({}) should not be lower than zero.'
+                        .format(domain_id))
+        
+                if self.__context is not None:
+    >               raise RuntimeError('Context.init() must only be called once')
+    E               RuntimeError: Context.init() must only be called once
+    
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+    _ ERROR at setup of test_public_cancel_is_forwarded_and_reports_internal_canceled _
+    
+        @pytest.fixture
+        def gateway_stack():
+    >       rclpy.init()
+    
+    ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+        context.init(args, domain_id=domain_id)
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    
+    self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+    
+        def init(self,
+                 args: Optional[List[str]] = None,
+                 *,
+                 initialize_logging: bool = True,
+                 domain_id: Optional[int] = None) -> None:
+            """
+            Initialize ROS communications for a given context.
+        
+            :param args: List of command line arguments.
+            """
+            # imported locally to avoid loading extensions on module import
+            from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+        
+            global g_logging_ref_count
+            with self._lock:
+                if domain_id is not None and domain_id < 0:
+                    raise RuntimeError(
+                        'Domain id ({}) should not be lower than zero.'
+                        .format(domain_id))
+        
+                if self.__context is not None:
+    >               raise RuntimeError('Context.init() must only be called once')
+    E               RuntimeError: Context.init() must only be called once
+    
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+    _ ERROR at setup of test_gateway_releases_global_gate_after_internal_goal_finishes _
+    
+        @pytest.fixture
+        def gateway_stack():
+    >       rclpy.init()
+    
+    ../../src/robodog_bringup/tests/test_action_gateway.py:199: 
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py:88: in init
+        context.init(args, domain_id=domain_id)
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    
+    self = <rclpy.context.Context object at 0x7f3b3c12fe60>, args = None
+    
+        def init(self,
+                 args: Optional[List[str]] = None,
+                 *,
+                 initialize_logging: bool = True,
+                 domain_id: Optional[int] = None) -> None:
+            """
+            Initialize ROS communications for a given context.
+        
+            :param args: List of command line arguments.
+            """
+            # imported locally to avoid loading extensions on module import
+            from rclpy.impl.implementation_singleton import rclpy_implementation as _rclpy
+        
+            global g_logging_ref_count
+            with self._lock:
+                if domain_id is not None and domain_id < 0:
+                    raise RuntimeError(
+                        'Domain id ({}) should not be lower than zero.'
+                        .format(domain_id))
+        
+                if self.__context is not None:
+    >               raise RuntimeError('Context.init() must only be called once')
+    E               RuntimeError: Context.init() must only be called once
+    
+    /opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py:97: RuntimeError
+    =================================== FAILURES ===================================
+    _________ test_all_four_public_actions_forward_and_succeed[dock_robot] _________
+    
+    gateway_stack = {'client_node': <rclpy.node.Node object at 0x7f3b372fa5a0>, 'clients': {'dock_robot': <rclpy.action.client.ActionClien...cutor object at 0x7f3b342f3380>, 'fake': <test_action_gateway.FakeInternalActionServers object at 0x7f3b372f9490>, ...}
+    action_type = 'dock_robot'
+    
+        @pytest.mark.parametrize("action_type", sorted(ACTION_TYPES))
+        def test_all_four_public_actions_forward_and_succeed(
+            gateway_stack,
+            action_type,
+        ):
+            fake = gateway_stack["fake"]
+            client = gateway_stack["clients"][action_type]
+        
+    >       goal_handle = wait_future(
+                client.send_goal_async(make_goal(action_type))
+            )
+    
+    ../../src/robodog_bringup/tests/test_action_gateway.py:271: 
+    _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+    
+    future = <rclpy.task.Future object at 0x7f3b3e881dc0>, timeout = 8.0
+    
+        def wait_future(future, timeout=8.0):
+            deadline = time.monotonic() + timeout
+            while not future.done() and time.monotonic() < deadline:
+                time.sleep(0.01)
+        
+    >       assert future.done(), "ROS Action Future timed out"
+    E       AssertionError: ROS Action Future timed out
+    E       assert False
+    E        +  where False = <bound method Future.done of <rclpy.task.Future object at 0x7f3b3e881dc0>>()
+    E        +    where <bound method Future.done of <rclpy.task.Future object at 0x7f3b3e881dc0>> = <rclpy.task.Future object at 0x7f3b3e881dc0>.done
+    
+    ../../src/robodog_bringup/tests/test_action_gateway.py:58: AssertionError
+    ---------------------------- Captured stderr setup -----------------------------
+    [INFO] [1796740803.742475227] [action_gateway]: Action Gateway ready; public actions=/navigate_to_pose, /navigate_through_poses, /dock_robot, /undock_robot
+    [INFO] [1796740803.742954983] [action_gateway]: Internal actions=/nav2_internal/navigate_to_pose, /nav2_internal/navigate_through_poses, /docking_server_internal/dock_robot, /docking_server_internal/undock_robot
+    [INFO] [1796740803.743234782] [action_gateway]: Active-operation status: /action_gateway/active_operation (10.0 Hz)
+    =============================== warnings summary ===============================
+    src/robodog_bringup/tests/test_action_gateway.py::test_all_four_public_actions_forward_and_succeed[dock_robot]
+      Warning: Exception in thread Thread-1 (spin)
+      
+      Traceback (most recent call last):
+        File "/usr/lib/python3.12/threading.py", line 1073, in _bootstrap_inner
+          self.run()
+        File "/usr/lib/python3.12/threading.py", line 1010, in run
+          self._target(*self._args, **self._kwargs)
+        File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 367, in spin
+          self._spin_once_impl()
+        File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 999, in _spin_once_impl
+          handler, entity, node = self.wait_for_ready_callbacks(
+                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 885, in wait_for_ready_callbacks
+          return next(self._cb_iter)
+                 ^^^^^^^^^^^^^^^^^^^
+        File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 692, in _wait_for_ready_callbacks
+          clients.extend(filter(self.can_execute, node.clients))
+        File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 629, in can_execute
+          return not entity._executor_event and entity.callback_group.can_execute(entity)
+                     ^^^^^^^^^^^^^^^^^^^^^^
+      AttributeError: 'str' object has no attribute '_executor_event'
+    
+    -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+    - generated xml file: /home/earl/workspace/robdog_nav2/build/robodog_bringup/test_results/robodog_bringup/test_action_gateway.xunit.xml -
+    =========================== short test summary info ============================
+    FAILED ../../src/robodog_bringup/tests/test_action_gateway.py::test_all_four_public_actions_forward_and_succeed[dock_robot]
+    ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_all_four_public_actions_forward_and_succeed[dock_robot]
+    ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_all_four_public_actions_forward_and_succeed[navigate_through_poses]
+    ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_all_four_public_actions_forward_and_succeed[navigate_to_pose]
+    ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_all_four_public_actions_forward_and_succeed[undock_robot]
+    ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_dock_feedback_is_forwarded_to_public_client
+    ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_global_gate_rejects_other_action_while_navigation_is_active
+    ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_public_cancel_is_forwarded_and_reports_internal_canceled
+    ERROR ../../src/robodog_bringup/tests/test_action_gateway.py::test_gateway_releases_global_gate_after_internal_goal_finishes
+    ==================== 1 failed, 1 warning, 8 errors in 8.77s ====================
+    -- run_test.py: return code 1
+    -- run_test.py: verify result file '/home/earl/workspace/robdog_nav2/build/robodog_bringup/test_results/robodog_bringup/test_action_gateway.xunit.xml'
+  >>>
+build/robodog_bringup/test_results/robodog_bringup/test_action_gateway.xunit.xml: 8 tests, 8 errors, 1 failure, 0 skipped
+- robodog_bringup.src.robodog_bringup.tests.test_action_gateway test_all_four_public_actions_forward_and_succeed[dock_robot]
+  <<< failure message
+    AssertionError: ROS Action Future timed out
+    assert False
+     +  where False = <bound method Future.done of <rclpy.task.Future object at 0x7f3b3e881dc0>>()
+     +    where <bound method Future.done of <rclpy.task.Future object at 0x7f3b3e881dc0>> = <rclpy.task.Future object at 0x7f3b3e881dc0>.done
+  >>>
+- robodog_bringup.src.robodog_bringup.tests.test_action_gateway test_all_four_public_actions_forward_and_succeed[dock_robot]
+  <<< error message
+    failed on teardown with "KeyError: 0"
+  >>>
+- robodog_bringup.src.robodog_bringup.tests.test_action_gateway test_all_four_public_actions_forward_and_succeed[navigate_through_poses]
+  <<< error message
+    failed on setup with "RuntimeError: Context.init() must only be called once"
+  >>>
+- robodog_bringup.src.robodog_bringup.tests.test_action_gateway test_all_four_public_actions_forward_and_succeed[navigate_to_pose]
+  <<< error message
+    failed on setup with "RuntimeError: Context.init() must only be called once"
+  >>>
+- robodog_bringup.src.robodog_bringup.tests.test_action_gateway test_all_four_public_actions_forward_and_succeed[undock_robot]
+  <<< error message
+    failed on setup with "RuntimeError: Context.init() must only be called once"
+  >>>
+- robodog_bringup.src.robodog_bringup.tests.test_action_gateway test_dock_feedback_is_forwarded_to_public_client
+  <<< error message
+    failed on setup with "RuntimeError: Context.init() must only be called once"
+  >>>
+- robodog_bringup.src.robodog_bringup.tests.test_action_gateway test_global_gate_rejects_other_action_while_navigation_is_active
+  <<< error message
+    failed on setup with "RuntimeError: Context.init() must only be called once"
+  >>>
+- robodog_bringup.src.robodog_bringup.tests.test_action_gateway test_public_cancel_is_forwarded_and_reports_internal_canceled
+  <<< error message
+    failed on setup with "RuntimeError: Context.init() must only be called once"
+  >>>
+- robodog_bringup.src.robodog_bringup.tests.test_action_gateway test_gateway_releases_global_gate_after_internal_goal_finishes
+  <<< error message
+    failed on setup with "RuntimeError: Context.init() must only be called once"
+  >>>
+
+Summary: 401 tests, 8 errors, 2 failures, 0 skipped
