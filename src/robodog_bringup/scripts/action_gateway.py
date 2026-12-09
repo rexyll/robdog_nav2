@@ -39,6 +39,7 @@ class _GatewayContext:
     internal_handle: Optional[object] = None
     cancel_requested: bool = False
     cancel_future: Optional[object] = None
+    docking_feedback: Optional[dict] = None
 
 
 class ActionGateway(Node):
@@ -277,6 +278,18 @@ class ActionGateway(Node):
             ):
                 return
 
+            if ctx.action_type == "dock_robot":
+                try:
+                    feedback = feedback_message.feedback
+                    ctx.docking_feedback = {
+                        "state": int(feedback.state),
+                        "num_retries": int(feedback.num_retries),
+                    }
+                except (AttributeError, TypeError, ValueError) as exc:
+                    self.get_logger().warning(
+                        f"Invalid DockRobot feedback snapshot: {exc}"
+                    )
+
         try:
             ctx.public_handle.publish_feedback(
                 feedback_message.feedback
@@ -453,7 +466,20 @@ class ActionGateway(Node):
 
     def _publish_status(self):
         """Publish a periodic, fail-closed operation snapshot for Coordinator."""
-        snapshot = self._core.active_operation()
+        with self._lock:
+            snapshot = self._core.active_operation()
+            ctx = self._active
+            docking_feedback = (
+                dict(ctx.docking_feedback)
+                if (
+                    ctx is not None
+                    and snapshot is not None
+                    and ctx.goal_uuid == snapshot.goal_uuid
+                    and ctx.action_type == "dock_robot"
+                    and ctx.docking_feedback is not None
+                )
+                else None
+            )
 
         if snapshot is None:
             payload = {
@@ -461,6 +487,7 @@ class ActionGateway(Node):
                 "goal_uuid": "",
                 "phase": "idle",
                 "cancel_requested": False,
+                "docking_feedback": None,
             }
         else:
             payload = {
@@ -468,6 +495,7 @@ class ActionGateway(Node):
                 "goal_uuid": snapshot.goal_uuid or "",
                 "phase": snapshot.phase,
                 "cancel_requested": snapshot.cancel_requested,
+                "docking_feedback": docking_feedback,
             }
 
         message = String()
