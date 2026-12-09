@@ -26,9 +26,9 @@ def generate_launch_description():
 
     nav2_navigation_launch = PathJoinSubstitution(
         [
-            FindPackageShare("nav2_bringup"),
+            FindPackageShare("robodog_bringup"),
             "launch",
-            "navigation_launch.py",
+            "navigation_launch_robodog.py",
         ]
     )
 
@@ -128,6 +128,13 @@ def generate_launch_description():
                     "autostart": "true",
                     "use_composition": "False",
                 }.items(),
+            ),
+
+            Node(
+                package="robodog_bringup",
+                executable="action_gateway.py",
+                name="action_gateway",
+                output="screen",
             ),
         ]
     )
