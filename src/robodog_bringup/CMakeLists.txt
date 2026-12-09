@@ -73,11 +73,13 @@ if(BUILD_TESTING)
       "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
   )
 
+  # Isolate ROS graph integration tests from a concurrently running Nav2 stack.
   ament_add_pytest_test(
     test_action_gateway
     tests/test_action_gateway.py
     APPEND_ENV
       "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+      "ROS_DOMAIN_ID=91"
   )
 endif()
 
