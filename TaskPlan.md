@@ -1,7 +1,7 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.372
-- 更新日期：2026-11-30
+- 文档版本：v0.3.373
+- 更新日期：2026-12-09
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
 - 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
@@ -11,6 +11,16 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Nav2 Action Gateway 首轮 Launch 接线与 Dock feedback 状态快照（2026-12-09 / v0.3.373）
+
+- 已在 `nav` 分支修改 `navigation_launch_robodog.py`：BT Navigator 的 NavigateToPose/NavigateThroughPoses 服务端重映射到 `/nav2_internal/*`；Docking Server 的 Dock/Undock 服务端重映射到 `/docking_server_internal/*`，并将其内部 NavigateToPose client 指向 `/nav2_internal/navigate_to_pose`。组合与非组合 Launch 分支保持相同的 Action endpoint remap。
+- 从自定义 Nav2 lifecycle list 与两种 Launch 分支中移除未纳入本轮控制链的 `waypoint_follower`，避免生命周期管理器等待不存在/未启动的节点。
+- `nav2_mock_bringup.launch.py` 改为加载项目自定义 `navigation_launch_robodog.py`，并启动 `action_gateway.py`。Gateway 对外保留四个公共 Action endpoint，Nav2 BT Navigator 与 Docking Server 使用内部 endpoint。
+- `action_gateway.py` 现在缓存当前 DockRobot goal 的真实 feedback `state` 与 `num_retries`，并将 `docking_feedback` 连同 action type、public goal UUID、phase、cancel 状态发布到 `/action_gateway/active_operation`；idle 或非 Dock goal 时为 null。状态快照在 Gateway 锁内读取，避免 context/UUID 不一致。
+- 新增 Gateway 集成测试，检查 DockRobot feedback 状态快照包含非空 goal UUID、executing phase、实际 feedback enum 和 retry 数。
+- 本次四个代码/测试文件与本任务台账均已写入 GitHub `nav` 分支。**尚未在用户 VM 执行 py_compile、colcon build、pytest 或 Launch graph 验证；不得标记构建/测试通过。** 本轮未发送任何 Navigate/Dock/Undock goal，未执行运动测试。
+- 下一步：用户 VM 拉取最新 `nav` 后先运行 `py_compile` 与 `colcon build --packages-select robodog_bringup --symlink-install`，再运行该包全部 pytest；通过后启动 Mock Bringup，仅检查 Action server/client owner 与 velocity topic publisher/subscriber graph，不发送 Goal。Coordinator ROS adapter、Gateway status freshness/UUID validation、heartbeat publisher 与 Arbiter lease integration 尚未完成，因此暂不启动 `cmd_vel_arbiter`，也不进行 Dock/Undock 运动测试。
 
 ## Point-LIO Jazzy Docker 合成输入 Runtime POC 通过；转入同进程 Facade 工程化（2026-11-30 / v0.3.372）
 
