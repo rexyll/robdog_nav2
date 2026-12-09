@@ -79,6 +79,7 @@ if(BUILD_TESTING)
     tests/test_action_gateway.py
     APPEND_ENV
       "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    ENV
       "ROS_DOMAIN_ID=91"
   )
 endif()
