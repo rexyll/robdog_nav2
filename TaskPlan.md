@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.373
+- 文档版本：v0.3.374
 - 更新日期：2026-12-09
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -21,6 +21,14 @@
 - 新增 Gateway 集成测试，检查 DockRobot feedback 状态快照包含非空 goal UUID、executing phase、实际 feedback enum 和 retry 数。
 - 本次四个代码/测试文件与本任务台账均已写入 GitHub `nav` 分支。**尚未在用户 VM 执行 py_compile、colcon build、pytest 或 Launch graph 验证；不得标记构建/测试通过。** 本轮未发送任何 Navigate/Dock/Undock goal，未执行运动测试。
 - 下一步：用户 VM 拉取最新 `nav` 后先运行 `py_compile` 与 `colcon build --packages-select robodog_bringup --symlink-install`，再运行该包全部 pytest；通过后启动 Mock Bringup，仅检查 Action server/client owner 与 velocity topic publisher/subscriber graph，不发送 Goal。Coordinator ROS adapter、Gateway status freshness/UUID validation、heartbeat publisher 与 Arbiter lease integration 尚未完成，因此暂不启动 `cmd_vel_arbiter`，也不进行 Dock/Undock 运动测试。
+
+## Action Gateway 集成测试 ROS Domain 隔离与 VM 验证（2026-12-09 / v0.3.374）
+
+- 用户 VM 初次执行完整 `robodog_bringup` 测试时，`test_action_gateway` 9 项中 2 项失败；日志出现同名 Action 多 Server 警告（`/navigate_to_pose`、`/dock_robot`、`/undock_robot`），同时 Domain 0 正运行 Mock Nav2（BT Navigator、Docking Server、Waypoint Follower 等），说明集成测试与常驻 Nav2 ROS graph 发生 DDS endpoint 冲突。
+- 用户将测试进程切换到独立 `ROS_DOMAIN_ID=91` 后，单独重跑 `test_action_gateway`：**9/9 passed**；对应包测试汇总 **131 tests, 0 errors, 0 failures, 0 skipped**。因此本轮两个 Gateway ROS 集成测试失败属于 ROS Domain 隔离不足导致的环境冲突；没有证据要求修改 Gateway Action 转发逻辑。
+- 已在 `src/robodog_bringup/CMakeLists.txt` 仅为 `test_action_gateway` 增加 `APPEND_ENV "ROS_DOMAIN_ID=91"`，保留原 `PYTHONPATH`。其他 core/pytest 不改变 Domain；该修改已提交 `cb2958f`。
+- **待用户 VM 拉取并验证固化后的测试隔离配置**：`git pull --ff-only origin nav`，重新 configure/build（CMakeLists 变更会触发 CMake regeneration），再在不手动 export ROS_DOMAIN_ID 的情况下运行 Gateway 集成测试及完整包测试。确认测试命令实际注入 `ROS_DOMAIN_ID=91`，且 9/9 通过后，才将自动隔离标记为 VM 验证通过。
+- 用户 VM 当前工作树有 `log/latest*` 四个文件的未提交修改；不得覆盖、清理或提交这些日志。此前 Domain 0 的 Mock Nav2 保持独立运行；本轮没有发送导航、Dock 或 Undock Goal，也没有进行运动测试。
 
 ## Point-LIO Jazzy Docker 合成输入 Runtime POC 通过；转入同进程 Facade 工程化（2026-11-30 / v0.3.372）
 
