@@ -49,7 +49,6 @@ def generate_launch_description():
         'velocity_smoother',
         'collision_monitor',
         'bt_navigator',
-        'waypoint_follower',
         'docking_server',
     ]
 
@@ -189,18 +188,10 @@ def generate_launch_description():
                 respawn_delay=2.0,
                 parameters=[configured_params],
                 arguments=['--ros-args', '--log-level', log_level],
-                remappings=remappings,
-            ),
-            Node(
-                package='nav2_waypoint_follower',
-                executable='waypoint_follower',
-                name='waypoint_follower',
-                output='screen',
-                respawn=use_respawn,
-                respawn_delay=2.0,
-                parameters=[configured_params],
-                arguments=['--ros-args', '--log-level', log_level],
-                remappings=remappings,
+                remappings=remappings + [
+                    ('/navigate_to_pose', '/nav2_internal/navigate_to_pose'),
+                    ('/navigate_through_poses', '/nav2_internal/navigate_through_poses'),
+                ],
             ),
             Node(
                 package='nav2_velocity_smoother',
@@ -234,7 +225,12 @@ def generate_launch_description():
                 respawn_delay=2.0,
                 parameters=[configured_params],
                 arguments=['--ros-args', '--log-level', log_level],
-                remappings=remappings + [('cmd_vel', 'cmd_vel_docking')],
+                remappings=remappings + [
+                    ('cmd_vel', 'cmd_vel_docking'),
+                    ('/dock_robot', '/docking_server_internal/dock_robot'),
+                    ('/undock_robot', '/docking_server_internal/undock_robot'),
+                    ('/navigate_to_pose', '/nav2_internal/navigate_to_pose'),
+                ],
             ),
             Node(
                 package='nav2_lifecycle_manager',
@@ -294,14 +290,10 @@ def generate_launch_description():
                         plugin='nav2_bt_navigator::BtNavigator',
                         name='bt_navigator',
                         parameters=[configured_params],
-                        remappings=remappings,
-                    ),
-                    ComposableNode(
-                        package='nav2_waypoint_follower',
-                        plugin='nav2_waypoint_follower::WaypointFollower',
-                        name='waypoint_follower',
-                        parameters=[configured_params],
-                        remappings=remappings,
+                        remappings=remappings + [
+                            ('/navigate_to_pose', '/nav2_internal/navigate_to_pose'),
+                            ('/navigate_through_poses', '/nav2_internal/navigate_through_poses'),
+                        ],
                     ),
                     ComposableNode(
                         package='nav2_velocity_smoother',
@@ -323,7 +315,12 @@ def generate_launch_description():
                         plugin='opennav_docking::DockingServer',
                         name='docking_server',
                         parameters=[configured_params],
-                        remappings=remappings + [('cmd_vel', 'cmd_vel_docking')],
+                        remappings=remappings + [
+                            ('cmd_vel', 'cmd_vel_docking'),
+                            ('/dock_robot', '/docking_server_internal/dock_robot'),
+                            ('/undock_robot', '/docking_server_internal/undock_robot'),
+                            ('/navigate_to_pose', '/nav2_internal/navigate_to_pose'),
+                        ],
                     ),
                     ComposableNode(
                         package='nav2_lifecycle_manager',
