@@ -1,0 +1,116 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-7.4.4, pluggy-1.4.0 -- /usr/bin/python3
+cachedir: .pytest_cache
+rootdir: /home/earl/workspace/robdog_nav2
+plugins: ament-lint-0.17.5, ament-copyright-0.17.5, ament-pep257-0.17.5, launch-testing-3.4.13, launch-testing-ros-0.26.13, ament-xmllint-0.17.5, ament-flake8-0.17.5, cov-4.1.0, typeguard-4.1.5, colcon-core-0.21.3
+collecting ... collected 5 items
+
+src/robodog_bringup/tests/test_docking_action_proxy.py::test_dock_success_and_feedback_forwarding [INFO] [1796570745.870632212] [docking_action_proxy]: Docking Action proxy ready: public=(dock_robot, undock_robot), internal=(/docking_server_internal/dock_robot, /docking_server_internal/undock_robot); single-goal policy enabled; velocity authority disabled
+PASSED
+src/robodog_bringup/tests/test_docking_action_proxy.py::test_undock_success_and_result_forwarding [INFO] [1796570745.914915367] [docking_action_proxy]: Docking Action proxy ready: public=(dock_robot, undock_robot), internal=(/docking_server_internal/dock_robot, /docking_server_internal/undock_robot); single-goal policy enabled; velocity authority disabled
+PASSED
+src/robodog_bringup/tests/test_docking_action_proxy.py::test_external_cancel_is_forwarded_to_internal_server [INFO] [1796570745.960081884] [docking_action_proxy]: Docking Action proxy ready: public=(dock_robot, undock_robot), internal=(/docking_server_internal/dock_robot, /docking_server_internal/undock_robot); single-goal policy enabled; velocity authority disabled
+[ERROR] [1796570745.974921722] [fake_docking_server.action_server]: Error raised in execute callback: no running event loop
+Traceback (most recent call last):
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/action/server.py", line 360, in _execute_goal
+    execute_result = await await_or_execute(execute_callback, goal_handle)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 113, in await_or_execute
+    return await callback(*args)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/home/earl/workspace/robdog_nav2/src/robodog_bringup/tests/test_docking_action_proxy.py", line 93, in execute_dock
+    await asyncio.sleep(0.01)
+  File "/usr/lib/python3.12/asyncio/tasks.py", line 659, in sleep
+    loop = events.get_running_loop()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: no running event loop
+[WARN] [1796570745.978893762] [fake_docking_server.action_server]: Goal state not set, assuming aborted. Goal ID: [230 122 148 119  65 172  68 246 145 169 243  97 185  41 198 196]
+FAILED
+src/robodog_bringup/tests/test_docking_action_proxy.py::test_concurrent_undock_goal_is_rejected [INFO] [1796570746.014420681] [docking_action_proxy]: Docking Action proxy ready: public=(dock_robot, undock_robot), internal=(/docking_server_internal/dock_robot, /docking_server_internal/undock_robot); single-goal policy enabled; velocity authority disabled
+[ERROR] [1796570746.023421637] [fake_docking_server.action_server]: Error raised in execute callback: no running event loop
+Traceback (most recent call last):
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/action/server.py", line 360, in _execute_goal
+    execute_result = await await_or_execute(execute_callback, goal_handle)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 113, in await_or_execute
+    return await callback(*args)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/home/earl/workspace/robdog_nav2/src/robodog_bringup/tests/test_docking_action_proxy.py", line 93, in execute_dock
+    await asyncio.sleep(0.01)
+  File "/usr/lib/python3.12/asyncio/tasks.py", line 659, in sleep
+    loop = events.get_running_loop()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: no running event loop
+[WARN] [1796570746.023913945] [fake_docking_server.action_server]: Goal state not set, assuming aborted. Goal ID: [ 63  39 133  37  16 177  78 233 145 166 159  87   4  85   9 124]
+FAILED
+src/robodog_bringup/tests/test_docking_action_proxy.py::test_goal_rejected_when_internal_server_is_unavailable [INFO] [1796570746.068385722] [docking_action_proxy]: Docking Action proxy ready: public=(dock_robot, undock_robot), internal=(/docking_server_internal/dock_robot, /docking_server_internal/undock_robot); single-goal policy enabled; velocity authority disabled
+[WARN] [1796570746.074959051] [docking_action_proxy]: Rejecting dock goal: internal Action server unavailable
+PASSED
+
+=================================== FAILURES ===================================
+_____________ test_external_cancel_is_forwarded_to_internal_server _____________
+
+action_stack = {'client_node': <rclpy.node.Node object at 0x713cd8533ad0>, 'dock_client': <rclpy.action.client.ActionClient object at...xecutor object at 0x713cd8545850>, 'fake': <test_docking_action_proxy.FakeDockingServer object at 0x713ce3ffa060>, ...}
+
+    def test_external_cancel_is_forwarded_to_internal_server(action_stack):
+        fake = action_stack["fake"]
+        fake.dock_hold = True
+    
+        client = action_stack["dock_client"]
+    
+        goal = DockRobot.Goal()
+        goal.use_dock_id = True
+        goal.dock_id = "fake_dock"
+    
+        goal_handle = wait_future(client.send_goal_async(goal))
+    
+        assert goal_handle.accepted
+        assert fake.dock_started.wait(timeout=5.0)
+    
+        cancel_response = wait_future(
+            goal_handle.cancel_goal_async()
+        )
+    
+>       assert cancel_response.goals_canceling
+E       assert []
+E        +  where [] = action_msgs.srv.CancelGoal_Response(return_code=3, goals_canceling=[]).goals_canceling
+
+src/robodog_bringup/tests/test_docking_action_proxy.py:268: AssertionError
+___________________ test_concurrent_undock_goal_is_rejected ____________________
+
+action_stack = {'client_node': <rclpy.node.Node object at 0x713cd8546ab0>, 'dock_client': <rclpy.action.client.ActionClient object at...xecutor object at 0x713cd85472f0>, 'fake': <test_docking_action_proxy.FakeDockingServer object at 0x713ce09647d0>, ...}
+
+    def test_concurrent_undock_goal_is_rejected(action_stack):
+        fake = action_stack["fake"]
+        fake.dock_hold = True
+    
+        dock_client = action_stack["dock_client"]
+        undock_client = action_stack["undock_client"]
+    
+        dock_goal = DockRobot.Goal()
+        dock_goal.use_dock_id = True
+        dock_goal.dock_id = "fake_dock"
+    
+        dock_handle = wait_future(
+            dock_client.send_goal_async(dock_goal)
+        )
+    
+        assert dock_handle.accepted
+        assert fake.dock_started.wait(timeout=5.0)
+    
+        undock_goal = UndockRobot.Goal()
+        undock_goal.dock_type = "fake_dock"
+    
+        undock_handle = wait_future(
+            undock_client.send_goal_async(undock_goal)
+        )
+    
+>       assert not undock_handle.accepted
+E       assert not True
+E        +  where True = ClientGoalHandle <id=[255 218 139 134 116 226  76  32 176  23 123  54 249  92  52  90], accepted=True, status=4>.accepted
+
+src/robodog_bringup/tests/test_docking_action_proxy.py:305: AssertionError
+=========================== short test summary info ============================
+FAILED src/robodog_bringup/tests/test_docking_action_proxy.py::test_external_cancel_is_forwarded_to_internal_server
+FAILED src/robodog_bringup/tests/test_docking_action_proxy.py::test_concurrent_undock_goal_is_rejected
+========================= 2 failed, 3 passed in 0.62s ==========================

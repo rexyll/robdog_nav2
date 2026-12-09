@@ -43,6 +43,22 @@ class MockNavigationSimulator(Node):
         self.declare_parameter("scan_rate", 10.0)
         self.declare_parameter("command_timeout", 0.5)
 
+        # Test-scene controls. Defaults preserve the original scenario.
+        self.declare_parameter("enable_motion", True)
+        self.declare_parameter("initial_x", -1.5)
+        self.declare_parameter("initial_y", 0.0)
+        self.declare_parameter("initial_yaw", 0.0)
+
+        self.declare_parameter("obstacle_enabled", True)
+        self.declare_parameter("obstacle_xmin", -0.35)
+        self.declare_parameter("obstacle_xmax", -0.10)
+        self.declare_parameter("obstacle_ymin", -0.75)
+        self.declare_parameter("obstacle_ymax", 0.75)
+
+        self.enable_motion = bool(
+            self.get_parameter("enable_motion").value
+        )
+
         self.rate = float(self.get_parameter("update_rate").value)
         self.scan_rate = float(self.get_parameter("scan_rate").value)
         self.command_timeout = float(
@@ -52,9 +68,9 @@ class MockNavigationSimulator(Node):
         if self.rate <= 0.0 or self.scan_rate <= 0.0:
             raise ValueError("update_rate and scan_rate must be positive")
 
-        self.x = -1.5
-        self.y = 0.0
-        self.yaw = 0.0
+        self.x = float(self.get_parameter("initial_x").value)
+        self.y = float(self.get_parameter("initial_y").value)
+        self.yaw = float(self.get_parameter("initial_yaw").value)
 
         self.v = 0.0
         self.w = 0.0
@@ -76,13 +92,25 @@ class MockNavigationSimulator(Node):
         self.timer = self.create_timer(1.0 / self.rate, self.update)
 
         # Synthetic static map geometry, matching mock_map.pgm.
-        self.obstacles = [
-            (-0.35, -0.10, -0.75, 0.75),
-        ]
+        if bool(self.get_parameter("obstacle_enabled").value):
+            xmin = float(self.get_parameter("obstacle_xmin").value)
+            xmax = float(self.get_parameter("obstacle_xmax").value)
+            ymin = float(self.get_parameter("obstacle_ymin").value)
+            ymax = float(self.get_parameter("obstacle_ymax").value)
+
+            if xmin >= xmax or ymin >= ymax:
+                raise ValueError("Invalid obstacle bounds")
+
+            self.obstacles = [(xmin, xmax, ymin, ymax)]
+        else:
+            self.obstacles = []
+
         self.map_bounds = (-2.45, 2.45, -2.45, 2.45)
 
         self.get_logger().info(
-            "Mock simulator ready: start=(-1.5, 0), "
+            f"Mock simulator ready: start=({self.x}, {self.y}), "
+            f"enable_motion={self.enable_motion}, "
+            f"obstacles={self.obstacles}, "
             "frames=odom->base_link, scan=/scan"
         )
 
@@ -97,9 +125,15 @@ class MockNavigationSimulator(Node):
             self.w = 0.0
             return
 
+        self.last_command = time.monotonic()
+
+        if not self.enable_motion:
+            self.v = 0.0
+            self.w = 0.0
+            return
+
         self.v = max(self.min_v, min(self.max_v, msg.linear.x))
         self.w = max(-self.max_w, min(self.max_w, msg.angular.z))
-        self.last_command = time.monotonic()
 
     def update(self):
         now = time.monotonic()
@@ -110,12 +144,16 @@ class MockNavigationSimulator(Node):
             self.v = 0.0
             self.w = 0.0
 
-        self.x += self.v * math.cos(self.yaw) * dt
-        self.y += self.v * math.sin(self.yaw) * dt
-        self.yaw = math.atan2(
-            math.sin(self.yaw + self.w * dt),
-            math.cos(self.yaw + self.w * dt),
-        )
+        if self.enable_motion:
+            self.x += self.v * math.cos(self.yaw) * dt
+            self.y += self.v * math.sin(self.yaw) * dt
+            self.yaw = math.atan2(
+                math.sin(self.yaw + self.w * dt),
+                math.cos(self.yaw + self.w * dt),
+            )
+        else:
+            self.v = 0.0
+            self.w = 0.0
 
         stamp = self.get_clock().now().to_msg()
 
