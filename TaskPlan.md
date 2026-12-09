@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.374
+- 文档版本：v0.3.375
 - 更新日期：2026-12-09
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -21,6 +21,15 @@
 - 新增 Gateway 集成测试，检查 DockRobot feedback 状态快照包含非空 goal UUID、executing phase、实际 feedback enum 和 retry 数。
 - 本次四个代码/测试文件与本任务台账均已写入 GitHub `nav` 分支。**尚未在用户 VM 执行 py_compile、colcon build、pytest 或 Launch graph 验证；不得标记构建/测试通过。** 本轮未发送任何 Navigate/Dock/Undock goal，未执行运动测试。
 - 下一步：用户 VM 拉取最新 `nav` 后先运行 `py_compile` 与 `colcon build --packages-select robodog_bringup --symlink-install`，再运行该包全部 pytest；通过后启动 Mock Bringup，仅检查 Action server/client owner 与 velocity topic publisher/subscriber graph，不发送 Goal。Coordinator ROS adapter、Gateway status freshness/UUID validation、heartbeat publisher 与 Arbiter lease integration 尚未完成，因此暂不启动 `cmd_vel_arbiter`，也不进行 Dock/Undock 运动测试。
+
+## Action Gateway ROS Domain 隔离配置完成 VM 回归（2026-12-09 / v0.3.375）
+
+- 用户 VM 已通过 `git pull --ff-only origin nav` 拉取提交 `edd76bdb0`；本地仍保留未提交的 `log/latest`、`log/latest_build`、`log/latest_test`、`log/latest_test-result` 四个日志文件，均未覆盖或清理。
+- 用户执行 `colcon build --packages-select robodog_bringup --symlink-install` 成功。
+- 用户在 `unset ROS_DOMAIN_ID` 后执行 `ctest --test-dir build/robodog_bringup -N -V -R '^test_action_gateway$'`，CTest 注册命令明确显示 `--env ROS_DOMAIN_ID=91`；随后运行测试日志也确认 run_test.py 实际注入该环境变量。原 `PYTHONPATH` 仍通过 `APPEND_ENV` 保留。
+- 单测：`test_action_gateway` **9/9 passed**。完整包测试：**7/7 CTest passed**；pytest 汇总 **131 tests, 0 errors, 0 failures, 0 skipped**。
+- 因此，Action Gateway 集成测试 ROS Domain 自动隔离已在用户 VM 验证通过。此前与 Domain 0 常驻 Mock Nav2 的 Action 名称冲突已通过测试进程隔离解决；没有修改 Gateway Action 转发业务逻辑。
+- 下一步进入 Mock Bringup **只读运行时图验证**：启动自定义 `nav2_mock_bringup.launch.py`，检查公开 Action endpoint 是否仅由 Gateway 提供、内部 endpoint 是否分别由 BT Navigator / Docking Server 提供，以及速度话题 remap。此阶段不发送任何 Navigate/Dock/Undock Goal，不启动 Arbiter 运动闭环；Coordinator ROS heartbeat/adapter 与 Arbiter lease 集成尚未完成，禁止进行运动验证。
 
 ## Action Gateway 集成测试 ROS Domain 隔离与 VM 验证（2026-12-09 / v0.3.374）
 
