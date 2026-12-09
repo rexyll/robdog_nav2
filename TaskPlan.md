@@ -26,7 +26,7 @@
 
 - 用户 VM 初次执行完整 `robodog_bringup` 测试时，`test_action_gateway` 9 项中 2 项失败；日志出现同名 Action 多 Server 警告（`/navigate_to_pose`、`/dock_robot`、`/undock_robot`），同时 Domain 0 正运行 Mock Nav2（BT Navigator、Docking Server、Waypoint Follower 等），说明集成测试与常驻 Nav2 ROS graph 发生 DDS endpoint 冲突。
 - 用户将测试进程切换到独立 `ROS_DOMAIN_ID=91` 后，单独重跑 `test_action_gateway`：**9/9 passed**；对应包测试汇总 **131 tests, 0 errors, 0 failures, 0 skipped**。因此本轮两个 Gateway ROS 集成测试失败属于 ROS Domain 隔离不足导致的环境冲突；没有证据要求修改 Gateway Action 转发逻辑。
-- 已在 `src/robodog_bringup/CMakeLists.txt` 仅为 `test_action_gateway` 增加 `APPEND_ENV "ROS_DOMAIN_ID=91"`，保留原 `PYTHONPATH`。其他 core/pytest 不改变 Domain；该修改已提交 `cb2958f`。
+- 已在 `src/robodog_bringup/CMakeLists.txt` 仅为 `test_action_gateway` 增加 `ENV "ROS_DOMAIN_ID=91"`，精确覆盖测试进程的 Domain ID，保留原 `APPEND_ENV` 对 `PYTHONPATH` 的处理。其他 core/pytest 不改变 Domain；该修改已提交 `cb2958f`。
 - **待用户 VM 拉取并验证固化后的测试隔离配置**：`git pull --ff-only origin nav`，重新 configure/build（CMakeLists 变更会触发 CMake regeneration），再在不手动 export ROS_DOMAIN_ID 的情况下运行 Gateway 集成测试及完整包测试。确认测试命令实际注入 `ROS_DOMAIN_ID=91`，且 9/9 通过后，才将自动隔离标记为 VM 验证通过。
 - 用户 VM 当前工作树有 `log/latest*` 四个文件的未提交修改；不得覆盖、清理或提交这些日志。此前 Domain 0 的 Mock Nav2 保持独立运行；本轮没有发送导航、Dock 或 Undock Goal，也没有进行运动测试。
 
