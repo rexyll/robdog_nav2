@@ -1,3 +1,4 @@
+import json
 import threading
 import time
 
@@ -15,6 +16,8 @@ from rclpy.action import (
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
+
+from std_msgs.msg import String
 
 from nav2_msgs.action import (
     DockRobot,
@@ -416,3 +419,42 @@ def test_gateway_releases_global_gate_after_internal_goal_finishes(
     second_result = wait_future(second.get_result_async())
     assert second_result.status == GoalStatus.STATUS_SUCCEEDED
     assert fake.started["undock_robot"].is_set()
+
+
+def test_status_snapshot_includes_dock_feedback_and_goal_uuid(gateway_stack):
+    fake = gateway_stack["fake"]
+    client = gateway_stack["clients"]["dock_robot"]
+    fake.hold["dock_robot"] = True
+
+    status_messages = []
+    gateway_stack["client_node"].create_subscription(
+        String,
+        "/action_gateway/active_operation",
+        lambda message: status_messages.append(json.loads(message.data)),
+        10,
+    )
+
+    goal_handle = wait_future(
+        client.send_goal_async(make_goal("dock_robot"))
+    )
+    assert goal_handle.accepted
+    assert fake.started["dock_robot"].wait(timeout=5.0)
+
+    assert wait_until(
+        lambda: any(
+            item.get("action_type") == "dock_robot"
+            and item.get("goal_uuid")
+            and item.get("phase") == "executing"
+            and item.get("docking_feedback") == {
+                "state": DockRobot.Feedback.CONTROLLING,
+                "num_retries": 0,
+            }
+            for item in status_messages
+        ),
+        timeout=5.0,
+    ), "Gateway status did not expose the active DockRobot feedback"
+
+    cancel_response = wait_future(goal_handle.cancel_goal_async())
+    assert cancel_response.goals_canceling
+    wrapped = wait_future(goal_handle.get_result_async(), timeout=8.0)
+    assert wrapped.status == GoalStatus.STATUS_CANCELED
