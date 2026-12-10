@@ -125,9 +125,13 @@ class CoordinatorProtocolCore:
                 "navigate_to_pose", "navigate_through_poses"
             ) and source != "nav":
                 return None, "navigation_source_mismatch"
-            if action_type in ("dock_robot", "undock_robot") and (
-                source != "docking"
-            ):
+            if action_type == "dock_robot":
+                # DockRobot is phase-dependent: NAV_TO_STAGING_POSE is
+                # executed by Nav2 navigation; retry approach and CONTROLLING
+                # are executed by the Docking Server.
+                if source not in ("nav", "docking"):
+                    return None, "docking_source_mismatch"
+            elif action_type == "undock_robot" and source != "docking":
                 return None, "docking_source_mismatch"
             if action_type == "none":
                 return None, "authorized_without_action"
