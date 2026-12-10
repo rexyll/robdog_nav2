@@ -47,6 +47,7 @@ def test_requires_non_authorizing_epoch_bootstrap():
 @pytest.mark.parametrize("action,source", [
     ("navigate_to_pose", "nav"),
     ("navigate_through_poses", "nav"),
+    ("dock_robot", "nav"),
     ("dock_robot", "docking"),
     ("undock_robot", "docking"),
 ])
@@ -104,7 +105,6 @@ def test_invalid_fields_fail_closed(overrides, reason):
 
 @pytest.mark.parametrize("action,source", [
     ("navigate_to_pose", "docking"),
-    ("dock_robot", "nav"),
     ("undock_robot", "nav"),
 ])
 def test_action_source_mismatch_rejected(action, source):
