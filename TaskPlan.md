@@ -2856,3 +2856,15 @@
 - 结论：`robodog_localization_core` 的**独立纯逻辑回归阶段达到当前 Gate**，可以进入 ROS 2 adapter/Point-LIO 集成原型。该结论不代表真实 Point-LIO filter/context 已经实现统一 reset，也不代表真实 ESEKF readback、传感器时间队列、ROS executor 并发或真机安全已验证。
 - 下一阶段优先建立 ROS 2 lifecycle/adapter 边界和可替换 backend seam：输入/输出门控、epoch/generation 消息隔离、状态与协方差维度转换、时间/队列/map context 清理、底层 readback、故障状态发布。先实现不发布运动命令的 adapter prototype 和 ROS 2 单元/集成测试，再针对固定 Point-LIO pin 编写具体 backend；禁止将 FakeBackend 结果冒充 Point-LIO 验证。
 - 用户记录中的第二条重复命令是 `--repeat until-fail:100`，不是 `--output-on-failure:100`；重复测试已实际运行。固定 Point-LIO upstream pin 不变；仅 `nav` 分支；不创建新分支、不合并 `main`；不触碰 VM 未提交审计资产。
+
+
+## Nav2 Coordinator→Arbiter 授权协议 v1 纯逻辑核心（2026-12-10）
+
+- 在 `src/robodog_bringup/scripts/coordinator_protocol_core.py` 新增 ROS-independent 协议校验器，当前传输载体暂定 `std_msgs/msg/String` JSON。协议字段固定为 `version`、`coordinator_epoch`、`sequence`、`source`、`action_type`、`goal_uuid`、`phase`、`authorized`。
+- 校验器严格拒绝缺失/额外字段、非法 JSON、未知版本、非字符串/超长 epoch 或 UUID、bool/负数 sequence、非法 source/action/phase、错误授权组合；授权只允许 executing，且导航 Action 只能选择 nav、Dock/Undock 只能选择 docking。
+- 每个 coordinator epoch 必须先发 canonical idle bootstrap（source=none、authorized=false、action_type=none、空 UUID、phase=idle）；同一 epoch 的 sequence 必须严格递增。切换 epoch 必须重新 bootstrap，已退役 epoch 不可重新激活。任何输入校验失败、重复/倒退 sequence 或退役 epoch 消息均立即撤销当前 source。
+- 新增 `tests/test_coordinator_protocol_core.py`，覆盖四类 Action/source 对应、撤销、非法字段/类型、source-action 不匹配、非 executing 授权、重复/乱序 sequence、epoch 切换与旧 epoch 延迟消息、畸形 JSON、字段集合错误。
+- CMake 已安装协议 core 文件并注册 pytest target `test_coordinator_protocol_core`。提交：协议 core `0a287da`；测试 `4de5625`；CMake 注册 `606ce16`。
+- **验证状态：仅已写入 GitHub nav 分支；尚未由用户 VM 拉取、构建或运行 pytest/CTest。** 当前没有实现 Coordinator ROS 节点，也没有修改 Arbiter 的裸字符串解析端；协议 core 尚未接入实际消息链。不得将本次纯逻辑文件提交描述为运行时授权已完成。
+- 安全边界：epoch/sequence 机制用于拒绝延迟、重复和跨会话旧消息，不是发布者身份认证或 DDS 安全策略。ROS graph 权限、QoS/lifespan、节点崩溃与重启时序仍需在 adapter/integration 阶段验证。
+- 下一步先由用户 VM 拉取 nav 分支并运行新测试；通过后再实现 Gateway 状态解析与统一 Coordinator 决策 core，随后才接入 ROS Coordinator Adapter 和 Arbiter 协议端。保持 Arbiter 不加入 Mock Launch，不发送运动目标。
