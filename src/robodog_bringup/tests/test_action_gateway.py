@@ -299,6 +299,40 @@ def test_all_four_public_actions_forward_and_succeed(
     assert fake.feedback_published[action_type].is_set()
 
 
+def test_internal_readiness_is_not_rechecked_after_public_goal_acceptance(
+    gateway_stack,
+    monkeypatch,
+):
+    gateway = gateway_stack["gateway"]
+    fake = gateway_stack["fake"]
+    client = gateway_stack["clients"]["dock_robot"]
+    internal_client = gateway._action_clients["dock_robot"]
+    readiness_checks = []
+
+    def admission_only_readiness_check():
+        readiness_checks.append(True)
+        # Simulate a transient discovery/readiness false-negative if the
+        # Gateway incorrectly performs a second check during execution.
+        return len(readiness_checks) == 1
+
+    monkeypatch.setattr(
+        internal_client,
+        "server_is_ready",
+        admission_only_readiness_check,
+    )
+
+    goal_handle = wait_future(
+        client.send_goal_async(make_goal("dock_robot"))
+    )
+
+    assert goal_handle.accepted
+    assert fake.started["dock_robot"].wait(timeout=5.0)
+    assert len(readiness_checks) == 1
+
+    wrapped = wait_future(goal_handle.get_result_async())
+    assert wrapped.status == GoalStatus.STATUS_SUCCEEDED
+
+
 def test_dock_feedback_is_forwarded_to_public_client(gateway_stack):
     fake = gateway_stack["fake"]
     client = gateway_stack["clients"]["dock_robot"]
