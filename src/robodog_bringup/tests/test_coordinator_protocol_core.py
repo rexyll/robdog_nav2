@@ -94,7 +94,9 @@ def test_invalid_fields_fail_closed(overrides, reason):
         sequence=1, source="nav", action_type="navigate_to_pose",
         goal_uuid="goal-1", phase="executing", authorized=True,
     ))
-    accepted, source, actual_reason = core.accept(message(sequence=2, **overrides))
+    invalid_fields = {"sequence": 2}
+    invalid_fields.update(overrides)
+    accepted, source, actual_reason = core.accept(message(**invalid_fields))
     assert not accepted and source == "none"
     assert actual_reason == reason
     assert core.active_source == "none"
