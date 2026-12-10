@@ -337,11 +337,11 @@ class ActionGateway(Node):
         client = self._action_clients[action_type]
 
         try:
-            if not client.server_is_ready():
-                raise RuntimeError(
-                    "Internal Action server became unavailable"
-                )
-
+            # Availability was checked during public-goal admission. Do not
+            # repeat the instantaneous readiness check here: discovery state
+            # can fluctuate between admission and execution, and a false
+            # negative would abort an already accepted public goal before the
+            # internal request is even submitted.
             send_future = client.send_goal_async(
                 public_handle.request,
                 feedback_callback=(
