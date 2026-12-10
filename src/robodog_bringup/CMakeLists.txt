@@ -29,6 +29,7 @@ install(
     scripts/cmd_vel_authority_core.py
     scripts/docking_coordinator_core.py
     scripts/action_gateway_core.py
+    scripts/coordinator_protocol_core.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -43,6 +44,13 @@ if(BUILD_TESTING)
   ament_add_pytest_test(
     test_cmd_vel_lease_core
     tests/test_cmd_vel_lease_core.py
+  )
+
+  ament_add_pytest_test(
+    test_coordinator_protocol_core
+    tests/test_coordinator_protocol_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
   )
 
   ament_add_pytest_test(
