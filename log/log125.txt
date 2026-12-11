@@ -1,0 +1,1299 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ cd ~/workspace/robdog_nav2
+
+echo "===== 1. ARBITER FILE END AND CLASS STRUCTURE ====="
+wc -l src/robodog_bringup/scripts/cmd_vel_arbiter.py
+sed -n '1,240p' src/robodog_bringup/scripts/cmd_vel_arbiter.py
+sed -n '241,460p' src/robodog_bringup/scripts/cmd_vel_arbiter.py
+
+echo
+echo "===== 2. PROTOCOL AUTHORITY TEST MESSAGE FORMAT ====="
+grep -n -B 8 -A 18 -E \
+  'json.dumps|coordinator_epoch|sequence|source.*nav|source.*docking|accept_protocol' \
+  src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py \
+  src/robodog_bringup/tests/test_footprint_motion_gate_core.py
+
+echo
+echo "===== 3. COORDINATOR PROTOCOL CORE ====="
+nl -ba src/robodog_bringup/scripts/coordinator_protocol_core.py
+
+echo
+echo "===== 4. PROTOCOL AUTHORITY WRAPPER ====="
+nl -ba src/robodog_bringup/scripts/cmd_vel_protocol_authority_core.py
+
+  src/robodog_bringup/launch/nav2_mock_bringup.launch.py
+===== 1. ARBITER FILE END AND CLASS STRUCTURE =====
+449 src/robodog_bringup/scripts/cmd_vel_arbiter.py
+#!/usr/bin/env python3
+
+import math
+import time
+
+import rclpy
+from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
+from rclpy.qos import (
+    QoSProfile,
+    ReliabilityPolicy,
+    DurabilityPolicy,
+    HistoryPolicy,
+)
+
+from geometry_msgs.msg import Twist, PolygonStamped
+from std_msgs.msg import String
+
+from cmd_vel_protocol_authority_core import CmdVelProtocolAuthorityCore
+from footprint_message_validator import FootprintMessageValidator
+from footprint_stream_core import FootprintStreamCore
+from footprint_motion_gate_core import FootprintMotionGateCore
+
+
+class CmdVelArbiter(Node):
+
+    def __init__(self):
+        super().__init__("cmd_vel_arbiter")
+
+        self.declare_parameter("input_timeout_sec", 0.25)
+        self.declare_parameter("coordinator_lease_timeout_sec", 0.5)
+        self.declare_parameter("publish_rate_hz", 50.0)
+        self.declare_parameter(
+            "coordinator_protocol_topic",
+            "/command_coordinator/protocol",
+        )
+
+        self.declare_parameter(
+            "footprint_topic",
+            "/local_costmap/published_footprint",
+        )
+        self.declare_parameter("footprint_timeout_sec", 0.5)
+        self.declare_parameter("footprint_expected_frame_id", "odom")
+        self.declare_parameter("footprint_max_future_skew_sec", 0.05)
+        self.declare_parameter("footprint_required_messages", 2)
+
+        input_timeout = float(
+            self.get_parameter("input_timeout_sec").value
+        )
+        lease_timeout = float(
+            self.get_parameter("coordinator_lease_timeout_sec").value
+        )
+        rate = float(self.get_parameter("publish_rate_hz").value)
+        protocol_topic = str(
+            self.get_parameter("coordinator_protocol_topic").value
+        )
+
+        footprint_topic = str(
+            self.get_parameter("footprint_topic").value
+        )
+        footprint_timeout = float(
+            self.get_parameter("footprint_timeout_sec").value
+        )
+        footprint_frame = str(
+            self.get_parameter("footprint_expected_frame_id").value
+        )
+        future_skew = float(
+            self.get_parameter("footprint_max_future_skew_sec").value
+        )
+        required_messages = int(
+            self.get_parameter("footprint_required_messages").value
+        )
+
+        if not protocol_topic:
+            raise ValueError("coordinator_protocol_topic must not be empty")
+
+        if not footprint_topic:
+            raise ValueError("footprint_topic must not be empty")
+
+        if not footprint_frame:
+            raise ValueError("footprint_expected_frame_id must not be empty")
+
+        if not math.isfinite(rate) or rate <= 0.0:
+            raise ValueError(
+                "publish_rate_hz must be finite and positive"
+            )
+
+        if not math.isfinite(footprint_timeout) or footprint_timeout <= 0.0:
+            raise ValueError(
+                "footprint_timeout_sec must be finite and positive"
+            )
+
+        if not math.isfinite(future_skew) or future_skew < 0.0:
+            raise ValueError(
+                "footprint_max_future_skew_sec must be finite and nonnegative"
+            )
+
+        if required_messages < 2:
+            raise ValueError(
+                "footprint_required_messages must be >= 2"
+            )
+
+        # Keep the protocol state separate from the Footprint motion gate.
+        # A Footprint failure must not reset Coordinator replay protection.
+        self.protocol_authority = CmdVelProtocolAuthorityCore(
+            input_timeout_sec=input_timeout,
+            lease_timeout_sec=lease_timeout,
+        )
+        self.core = FootprintMotionGateCore(self.protocol_authority)
+
+        self.footprint_validator = FootprintMessageValidator(
+            expected_frame_id=footprint_frame,
+            max_stamp_age_sec=footprint_timeout,
+            max_future_skew_sec=future_skew,
+            min_points=6,
+            min_area=1.0e-4,
+        )
+        self.footprint_stream = FootprintStreamCore(
+            timeout_sec=footprint_timeout,
+            required_messages=required_messages,
+        )
+
+        self._gate_ready = False
+        self._last_ros_now_sec = None
+        self._last_footprint_valid = False
+        self._last_footprint_reason = "no_footprint_received"
+        self._last_footprint_frame_id = ""
+        self._last_valid_receive_monotonic = None
+        self._last_logged_footprint_reason = None
+
+        self.nav_sub = self.create_subscription(
+            Twist,
+            "cmd_vel_nav",
+            lambda msg: self._on_command("nav", msg),
+            10,
+        )
+
+        self.docking_sub = self.create_subscription(
+            Twist,
+            "cmd_vel_docking",
+            lambda msg: self._on_command("docking", msg),
+            10,
+        )
+
+        self.authority_sub = self.create_subscription(
+            String,
+            protocol_topic,
+            self._on_authority,
+            10,
+        )
+
+        # Match the local costmap's RELIABLE + TRANSIENT_LOCAL publisher.
+        # A latched sample counts as only one observation. StreamCore
+        # requires another advancing valid sample before opening the gate.
+        footprint_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=10,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+
+        self.footprint_sub = self.create_subscription(
+            PolygonStamped,
+            footprint_topic,
+            self._on_footprint,
+            footprint_qos,
+        )
+
+        self.output_pub = self.create_publisher(
+            Twist,
+            "cmd_vel_selected",
+            10,
+        )
+
+        self.status_pub = self.create_publisher(
+            String,
+            "cmd_vel_arbiter/status",
+            10,
+        )
+
+        self.timer = self.create_timer(
+            1.0 / rate,
+            self._on_timer,
+        )
+
+        self.get_logger().info(
+            "cmd_vel_arbiter ready: "
+            f"input_timeout={input_timeout:.3f}s, "
+            f"lease_timeout={lease_timeout:.3f}s, "
+            f"rate={rate:.1f}Hz; "
+            f"protocol_topic={protocol_topic}; "
+            f"footprint_topic={footprint_topic}; "
+            f"footprint_timeout={footprint_timeout:.3f}s; "
+            f"footprint_frame={footprint_frame}; "
+            f"footprint_required_messages={required_messages}; "
+            "initial motion gate=CLOSED"
+        )
+
+    @staticmethod
+    def _twist_values(msg):
+        return (
+            msg.linear.x,
+            msg.linear.y,
+            msg.linear.z,
+            msg.angular.x,
+            msg.angular.y,
+            msg.angular.z,
+        )
+
+    @staticmethod
+    def _make_twist(values):
+        msg = Twist()
+        (
+            msg.linear.x,
+            msg.linear.y,
+            msg.linear.z,
+            msg.angular.x,
+            msg.angular.y,
+            msg.angular.z,
+        ) = values
+        return msg
+
+    def _publish_zero(self):
+        self.output_pub.publish(Twist())
+
+    def _set_gate_readiness(self, ready, reason):
+        if ready == self._gate_ready:
+            return
+
+        previous = self._gate_ready
+        self._gate_ready = ready
+        self.core.set_footprint_ready(ready)
+
+        if previous and not ready:
+            # A readiness loss must immediately stop both NAV and DOCKING.
+            self._publish_zero()
+            self.get_logger().error(
+                f"Footprint motion gate CLOSED: {reason}"
+            )
+        elif ready:
+            self.get_logger().info(
+                "Footprint motion gate READY; "
+                "waiting for fresh Coordinator authorization "
+                "and a new velocity command"
+            )
+
+    def _on_footprint(self, msg):
+        monotonic_now = time.monotonic()
+        ros_now_sec = (
+            self.get_clock().now().nanoseconds / 1.0e9
+        )
+
+        self._last_footprint_frame_id = msg.header.frame_id
+
+        # ROS clock rollback starts a new timestamp validation epoch.
+        # Do not count the message that exposed the rollback.
+        if (
+            self._last_ros_now_sec is not None
+            and ros_now_sec < self._last_ros_now_sec - 1.0e-6
+        ):
+            self.footprint_validator.reset()
+            self.footprint_stream.reset()
+            self._last_valid_receive_monotonic = None
+            self._last_footprint_valid = False
+            self._last_footprint_reason = "ros_clock_moved_backwards"
+            self._last_ros_now_sec = ros_now_sec
+
+            self._set_gate_readiness(
+                False,
+                "ros_clock_moved_backwards",
+            )
+            self._publish_zero()
+            self.get_logger().error(
+                "ROS clock moved backwards; Footprint validation "
+                "stream reset and motion gate closed"
+            )
+            return
+
+        self._last_ros_now_sec = ros_now_sec
+
+        valid, reason = self.footprint_validator.validate(
+            msg,
+            ros_now_sec,
+        )
+
+        self._last_footprint_valid = valid
+
+        if valid:
+            self._last_valid_receive_monotonic = monotonic_now
+            self._last_footprint_reason = "awaiting_stream_readiness"
+
+            ready = self.footprint_stream.update(
+                True,
+                monotonic_now,
+            )
+
+            if ready:
+                self._last_footprint_reason = "ok"
+                self._set_gate_readiness(True, "ok")
+            else:
+                self._last_footprint_reason = (
+                    "awaiting_additional_valid_footprint"
+                )
+
+        else:
+            self._last_footprint_reason = reason
+            self._last_valid_receive_monotonic = None
+
+            # An invalid observation breaks the consecutive-valid streak.
+            self.footprint_stream.update(False, monotonic_now)
+            self._set_gate_readiness(False, reason)
+
+            if reason != self._last_logged_footprint_reason:
+                self.get_logger().error(
+                    f"Footprint message rejected: {reason}"
+                )
+
+        self._last_logged_footprint_reason = (
+            None if valid else reason
+        )
+
+    def _on_command(self, source, msg):
+        accepted = self.core.update_command(
+            source,
+            self._twist_values(msg),
+            time.monotonic(),
+        )
+
+        if not accepted:
+            self.get_logger().warning(
+                f"Rejected Twist from {source}: "
+                "Footprint gate or authority is not ready"
+            )
+
+    def _on_authority(self, msg):
+        now = time.monotonic()
+        previous_source = self.protocol_authority.active_source
+
+        accepted, requested_source, reason = self.core.accept_protocol(
+            msg.data,
+            now,
+        )
+
+        current_source = self.protocol_authority.active_source
+
+        if not accepted or previous_source != current_source:
+            self._publish_zero()
+
+        if not accepted:
+            self.get_logger().warning(
+                f"Coordinator protocol rejected: {reason}; "
+                "command authority revoked"
+            )
+            return
+
+        if previous_source != current_source:
+            self.get_logger().info(
+                f"Authority changed: {previous_source} -> "
+                f"{current_source}; protocol={reason}"
+            )
+
+    def _on_timer(self):
+        monotonic_now = time.monotonic()
+
+        # Detect publisher interruption even when no invalid callback arrives.
+        stream_ready = self.footprint_stream.is_ready(monotonic_now)
+
+        if not stream_ready:
+            last_valid = self.footprint_stream.freshness.last_valid_at
+
+            if last_valid is None:
+                if self._last_footprint_reason == "ok":
+                    self._last_footprint_reason = "footprint_not_fresh"
+            else:
+                age = monotonic_now - last_valid
+                if age > self.footprint_stream.freshness.timeout_sec:
+                    self._last_footprint_reason = "footprint_timeout"
+
+        self._set_gate_readiness(
+            stream_ready,
+            self._last_footprint_reason,
+        )
+
+        status_data = self.core.status(monotonic_now)
+        values = self.core.output(monotonic_now)
+
+        self.output_pub.publish(self._make_twist(values))
+
+        last_valid = self.footprint_stream.freshness.last_valid_at
+        if last_valid is None:
+            footprint_age = -1.0
+            footprint_fresh = False
+        else:
+            footprint_age = max(0.0, monotonic_now - last_valid)
+            footprint_fresh = (
+                footprint_age <= self.footprint_stream.freshness.timeout_sec
+            )
+
+        status = String()
+        status.data = (
+            f"active_source={status_data['active_source']};"
+            f"input_fresh={str(status_data['input_fresh']).lower()};"
+            f"lease_fresh={str(status_data['lease_fresh']).lower()};"
+            f"output_enabled={str(status_data['output_enabled']).lower()};"
+            f"footprint_valid={str(self._last_footprint_valid).lower()};"
+            f"footprint_fresh={str(footprint_fresh).lower()};"
+            f"footprint_ready={str(status_data['footprint_ready']).lower()};"
+            f"authorized_after_footprint_ready="
+            f"{str(status_data['authorized_after_footprint_ready']).lower()};"
+            f"footprint_age_sec={footprint_age:.3f};"
+            f"footprint_frame_id={self._last_footprint_frame_id};"
+            f"footprint_rejection_reason={self._last_footprint_reason}"
+        )
+        self.status_pub.publish(status)
+
+    def stop(self):
+        """Revoke authority and close Footprint gate before final zero."""
+        self.protocol_authority.revoke()
+        self._set_gate_readiness(False, "node_stopping")
+        self._publish_zero()
+
+
+def main(args=None):
+    rclpy.init(
+        args=args,
+        signal_handler_options=SignalHandlerOptions.NO,
+    )
+    node = None
+
+    try:
+        node = CmdVelArbiter()
+        rclpy.spin(node)
+
+    except KeyboardInterrupt:
+        pass
+
+    finally:
+        if node is not None:
+            try:
+                node.stop()
+            finally:
+                node.destroy_node()
+
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
+
+===== 2. PROTOCOL AUTHORITY TEST MESSAGE FORMAT =====
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-22-def make_core():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-23-    return CmdVelProtocolAuthorityCore(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-24-        input_timeout_sec=0.25,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-25-        lease_timeout_sec=0.5,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-26-    )
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-27-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-28-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-29-def message(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:30:    sequence,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-31-    source="none",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-32-    action_type="none",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-33-    goal_uuid="",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-34-    phase="idle",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-35-    authorized=False,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-36-    epoch=EPOCH_A,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-37-):
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:38:    return json.dumps({
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-39-        "version": 1,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:40:        "coordinator_epoch": epoch,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:41:        "sequence": sequence,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-42-        "source": source,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-43-        "action_type": action_type,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-44-        "goal_uuid": goal_uuid,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-45-        "phase": phase,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-46-        "authorized": authorized,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-47-    })
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-48-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-49-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-50-def bootstrap(core, now=1.0, epoch=EPOCH_A):
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:51:    return core.accept_protocol(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-52-        message(0, epoch=epoch),
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-53-        now,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-54-    )
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-55-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-56-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:57:def nav_message(sequence, epoch=EPOCH_A):
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-58-    return message(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:59:        sequence,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:60:        source="nav",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-61-        action_type="navigate_to_pose",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-62-        goal_uuid=GOAL,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-63-        phase="executing",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-64-        authorized=True,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-65-        epoch=epoch,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-66-    )
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-67-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-68-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:69:def docking_message(sequence, epoch=EPOCH_A):
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-70-    return message(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:71:        sequence,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:72:        source="docking",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-73-        action_type="undock_robot",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-74-        goal_uuid=GOAL,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-75-        phase="executing",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-76-        authorized=True,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-77-        epoch=epoch,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-78-    )
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-79-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-80-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-81-def test_initial_state_is_locked():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-82-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-83-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-84-    assert core.active_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-85-    assert core.output(1.0) == ZERO_TWIST
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-86-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-87-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-88-def test_authorized_message_requires_idle_bootstrap():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-89-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-90-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:91:    accepted, source, reason = core.accept_protocol(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-92-        nav_message(1),
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-93-        1.0,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-94-    )
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-95-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-96-    assert accepted is False
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-97-    assert source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-98-    assert reason == "epoch_requires_idle_bootstrap"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-99-    assert core.active_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-100-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-101-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-102-def test_idle_bootstrap_establishes_session_without_authority():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-103-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-104-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-105-    accepted, source, reason = bootstrap(core)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-106-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-107-    assert accepted is True
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-108-    assert source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-109-    assert reason == "epoch_bootstrapped"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:110:    assert core.coordinator_epoch == EPOCH_A
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:111:    assert core.last_sequence == 0
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-112-    assert core.active_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-113-    assert core.output(1.0) == ZERO_TWIST
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-114-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-115-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-116-def test_nav_protocol_grants_nav_authority():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-117-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-118-    assert bootstrap(core)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-119-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:120:    accepted, source, reason = core.accept_protocol(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-121-        nav_message(1),
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-122-        1.01,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-123-    )
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-124-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-125-    assert accepted is True
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:126:    assert source == "nav"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-127-    assert reason == "accepted"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:128:    assert core.active_source == "nav"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-129-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-130-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-131-def test_nav_command_flows_only_after_protocol_authorization():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-132-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-133-    assert bootstrap(core)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-134-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-135-    core.update_command("nav", NAV, 1.01)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-136-    assert core.output(1.02) == ZERO_TWIST
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-137-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:138:    assert core.accept_protocol(nav_message(1), 1.03)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-139-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-140-    # A new command is required after source activation.
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-141-    assert core.output(1.03) == ZERO_TWIST
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-142-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-143-    core.update_command("nav", NAV, 1.04)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-144-    assert core.output(1.05) == NAV
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-145-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-146-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-147-def test_docking_protocol_grants_docking_authority():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-148-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-149-    assert bootstrap(core)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-150-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:151:    accepted, source, _ = core.accept_protocol(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-152-        docking_message(1),
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-153-        1.01,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-154-    )
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-155-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-156-    assert accepted is True
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:157:    assert source == "docking"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:158:    assert core.active_source == "docking"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-159-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-160-    core.update_command("docking", DOCKING, 1.02)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-161-    assert core.output(1.03) == DOCKING
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-162-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-163-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-164-def test_valid_revocation_clears_authority_and_velocity_cache():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-165-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-166-    assert bootstrap(core)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:167:    assert core.accept_protocol(nav_message(1), 1.01)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-168-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-169-    core.update_command("nav", NAV, 1.02)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-170-    assert core.output(1.03) == NAV
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-171-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-172-    revoked = message(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-173-        2,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-174-        source="none",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-175-        action_type="navigate_to_pose",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-176-        goal_uuid=GOAL,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-177-        phase="canceling",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-178-        authorized=False,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-179-    )
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-180-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:181:    accepted, source, _ = core.accept_protocol(revoked, 1.04)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-182-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-183-    assert accepted is True
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-184-    assert source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-185-    assert core.active_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-186-    assert core.output(1.04) == ZERO_TWIST
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-187-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-188-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-189-def test_malformed_json_revokes_existing_authority():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-190-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-191-    assert bootstrap(core)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:192:    assert core.accept_protocol(nav_message(1), 1.01)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-193-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-194-    core.update_command("nav", NAV, 1.02)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-195-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:196:    accepted, source, reason = core.accept_protocol(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-197-        "{invalid-json",
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-198-        1.03,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-199-    )
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-200-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-201-    assert accepted is False
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-202-    assert source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-203-    assert reason == "invalid_json"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-204-    assert core.active_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-205-    assert core.output(1.03) == ZERO_TWIST
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-206-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-207-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:208:def test_duplicate_sequence_revokes_authority():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-209-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-210-    assert bootstrap(core)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:211:    assert core.accept_protocol(nav_message(1), 1.01)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-212-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-213-    core.update_command("nav", NAV, 1.02)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-214-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:215:    accepted, source, reason = core.accept_protocol(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-216-        nav_message(1),
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-217-        1.03,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-218-    )
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-219-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-220-    assert accepted is False
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-221-    assert source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:222:    assert reason == "non_increasing_sequence"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-223-    assert core.active_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-224-    assert core.output(1.03) == ZERO_TWIST
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-225-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-226-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-227-def test_lease_expiry_revokes_protocol_and_authority():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-228-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-229-    assert bootstrap(core)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:230:    assert core.accept_protocol(nav_message(1), 1.01)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-231-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-232-    core.update_command("nav", NAV, 1.02)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-233-    assert core.output(1.03) == NAV
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-234-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-235-    status = core.status(1.510001)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-236-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-237-    assert status["lease_fresh"] is False
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-238-    assert core.active_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-239-    assert core.protocol_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-240-    assert core.output(1.510001) == ZERO_TWIST
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-241-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-242-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-243-def test_reauthorization_after_lease_expiry_has_empty_cache():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-244-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-245-    assert bootstrap(core)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:246:    assert core.accept_protocol(nav_message(1), 1.01)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-247-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-248-    core.update_command("nav", NAV, 1.02)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-249-    assert core.output(1.03) == NAV
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-250-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-251-    core.status(1.6)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-252-    assert core.active_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-253-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:254:    assert core.accept_protocol(nav_message(2), 1.61)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:255:    assert core.active_source == "nav"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-256-    assert core.output(1.61) == ZERO_TWIST
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-257-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-258-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-259-def test_source_transition_clears_old_velocity_command():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-260-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-261-    assert bootstrap(core)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:262:    assert core.accept_protocol(nav_message(1), 1.01)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-263-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-264-    core.update_command("nav", NAV, 1.02)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-265-    assert core.output(1.03) == NAV
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-266-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:267:    assert core.accept_protocol(docking_message(2), 1.04)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:268:    assert core.active_source == "docking"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-269-    assert core.output(1.04) == ZERO_TWIST
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-270-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-271-    core.update_command("docking", DOCKING, 1.05)
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-272-    assert core.output(1.06) == DOCKING
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-273-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-274-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-275-def test_new_epoch_requires_idle_bootstrap():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-276-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-277-    assert bootstrap(core)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:278:    assert core.accept_protocol(nav_message(1), 1.01)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-279-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:280:    accepted, source, reason = core.accept_protocol(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-281-        nav_message(0, epoch=EPOCH_B),
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-282-        1.02,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-283-    )
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-284-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-285-    assert accepted is False
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-286-    assert source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-287-    assert reason == "new_epoch_requires_idle_bootstrap"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-288-    assert core.active_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-289-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-290-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-291-def test_new_epoch_bootstrap_retires_old_epoch():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-292-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-293-    assert bootstrap(core)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:294:    assert core.accept_protocol(nav_message(1), 1.01)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-295-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:296:    assert core.accept_protocol(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-297-        message(0, epoch=EPOCH_B),
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-298-        1.02,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-299-    )[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-300-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-301-    assert core.active_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:302:    assert core.coordinator_epoch == EPOCH_B
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-303-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:304:    assert core.accept_protocol(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-305-        nav_message(1, epoch=EPOCH_B),
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-306-        1.03,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-307-    )[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-308-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:309:    accepted, source, reason = core.accept_protocol(
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-310-        nav_message(2, epoch=EPOCH_A),
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-311-        1.04,
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-312-    )
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-313-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-314-    assert accepted is False
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-315-    assert source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-316-    assert reason == "retired_epoch"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-317-    assert core.active_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-318-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-319-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-320-def test_explicit_revoke_preserves_replay_protection_state():
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-321-    core = make_core()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-322-    assert bootstrap(core)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:323:    assert core.accept_protocol(nav_message(1), 1.01)[0]
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-324-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:325:    old_epoch = core.coordinator_epoch
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:326:    old_sequence = core.last_sequence
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-327-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-328-    core.revoke()
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-329-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-330-    assert core.active_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-331-    assert core.protocol_source == "none"
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:332:    assert core.coordinator_epoch == old_epoch
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:333:    assert core.last_sequence == old_sequence
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py-334-
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:335:    # A newer valid message can recover; the old sequence cannot.
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:336:    assert core.accept_protocol(nav_message(1), 1.02)[0] is False
+src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py:337:    assert core.accept_protocol(nav_message(2), 1.03)[0]
+--
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-23-    authority = CmdVelProtocolAuthorityCore(
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-24-        input_timeout_sec=0.25,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-25-        lease_timeout_sec=0.5,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-26-    )
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-27-    return FootprintMotionGateCore(authority)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-28-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-29-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-30-def message(
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:31:    sequence,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-32-    source="none",
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-33-    action_type="none",
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-34-    goal_uuid="",
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-35-    phase="idle",
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-36-    authorized=False,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-37-):
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:38:    return json.dumps({
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-39-        "version": 1,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:40:        "coordinator_epoch": EPOCH,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:41:        "sequence": sequence,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-42-        "source": source,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-43-        "action_type": action_type,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-44-        "goal_uuid": goal_uuid,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-45-        "phase": phase,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-46-        "authorized": authorized,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-47-    })
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-48-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-49-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-50-def bootstrap(gate, now=1.0):
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:51:    return gate.accept_protocol(message(0), now)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-52-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-53-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:54:def authorize(gate, source="nav", sequence=1, now=1.01):
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-55-    action_type = (
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:56:        "navigate_to_pose" if source == "nav" else "undock_robot"
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-57-    )
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:58:    return gate.accept_protocol(
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-59-        message(
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:60:            sequence,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-61-            source=source,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-62-            action_type=action_type,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-63-            goal_uuid=GOAL,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-64-            phase="executing",
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-65-            authorized=True,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-66-        ),
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-67-        now,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-68-    )
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-69-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-70-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-71-def test_initial_state_is_fail_closed():
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-72-    gate = make_gate()
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-73-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-74-    assert gate.footprint_ready is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-75-    assert gate.authorized_after_ready is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-76-    assert gate.output(1.0) == ZERO_TWIST
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-77-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-78-
+--
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-91-def test_protocol_bootstrap_is_processed_while_footprint_invalid():
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-92-    gate = make_gate()
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-93-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-94-    accepted, source, reason = bootstrap(gate)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-95-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-96-    assert accepted is True
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-97-    assert source == "none"
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-98-    assert reason == "epoch_bootstrapped"
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:99:    assert gate.authority.coordinator_epoch == EPOCH
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:100:    assert gate.authority.last_sequence == 0
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-101-    assert gate.output(1.0) == ZERO_TWIST
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-102-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-103-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-104-def test_authorization_before_readiness_does_not_survive_recovery():
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-105-    gate = make_gate()
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-106-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-107-    assert bootstrap(gate)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-108-    assert authorize(gate)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:109:    assert gate.authority.active_source == "nav"
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-110-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-111-    # A command cannot be admitted while Footprint is invalid.
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-112-    assert gate.update_command("nav", NAV, 1.02) is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-113-    assert gate.output(1.03) == ZERO_TWIST
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-114-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-115-    # Readiness alone must not activate the earlier authorization.
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-116-    assert gate.set_footprint_ready(True) is True
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-117-    assert gate.authorized_after_ready is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-118-    assert gate.output(1.04) == ZERO_TWIST
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-119-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:120:    # A new protocol sequence is required after readiness.
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:121:    assert authorize(gate, sequence=2, now=1.05)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-122-    assert gate.authorized_after_ready is True
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-123-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-124-    # A new velocity command is also required.
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-125-    assert gate.output(1.06) == ZERO_TWIST
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-126-    assert gate.update_command("nav", NAV, 1.07) is True
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-127-    assert gate.output(1.08) == NAV
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-128-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-129-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-130-@pytest.mark.parametrize(
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-131-    "source,command",
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-132-    [
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-133-        ("nav", NAV),
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-134-        ("docking", DOCKING),
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-135-    ],
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-136-)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-137-def test_nav_and_docking_are_both_gated(source, command):
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-138-    gate = make_gate()
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-139-
+--
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-164-    assert gate.set_footprint_ready(False) is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-165-    assert gate.output(1.04) == ZERO_TWIST
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-166-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-167-    # Recovery cannot replay the previous command or authorization.
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-168-    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-169-    assert gate.output(1.05) == ZERO_TWIST
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-170-    assert gate.authorized_after_ready is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-171-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:172:    assert authorize(gate, sequence=2, now=1.06)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-173-    assert gate.output(1.07) == ZERO_TWIST
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-174-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-175-    # Only a newly received command can restore nonzero output.
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-176-    assert gate.update_command("nav", NAV, 1.08)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-177-    assert gate.output(1.09) == NAV
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-178-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-179-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-180-def test_repeated_ready_does_not_interrupt_valid_motion():
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-181-    gate = make_gate()
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-182-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-183-    assert bootstrap(gate)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-184-    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-185-    assert authorize(gate)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-186-    assert gate.update_command("nav", NAV, 1.02)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-187-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-188-    # A repeated READY observation is not a recovery transition.
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-189-    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-190-    assert gate.authorized_after_ready is True
+--
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-195-    gate = make_gate()
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-196-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-197-    assert bootstrap(gate)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-198-    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-199-    assert authorize(gate)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-200-    assert gate.update_command("nav", NAV, 1.02)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-201-    assert gate.output(1.03) == NAV
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-202-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:203:    accepted, source, reason = gate.accept_protocol(
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-204-        "{invalid-json",
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-205-        1.04,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-206-    )
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-207-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-208-    assert accepted is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-209-    assert source == "none"
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-210-    assert reason == "invalid_json"
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-211-    assert gate.authorized_after_ready is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-212-    assert gate.authority.active_source == "none"
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-213-    assert gate.output(1.04) == ZERO_TWIST
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-214-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-215-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-216-def test_protocol_replay_protection_survives_footprint_loss():
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-217-    gate = make_gate()
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-218-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-219-    assert bootstrap(gate)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-220-    assert authorize(gate)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-221-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:222:    original_epoch = gate.authority.coordinator_epoch
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:223:    original_sequence = gate.authority.last_sequence
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-224-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-225-    gate.set_footprint_ready(False)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-226-    gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-227-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:228:    assert gate.authority.coordinator_epoch == original_epoch
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:229:    assert gate.authority.last_sequence == original_sequence
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-230-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:231:    # Replaying the old authorization sequence must still be rejected.
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-232-    accepted, source, reason = authorize(
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-233-        gate,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:234:        sequence=1,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-235-        now=1.02,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-236-    )
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-237-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-238-    assert accepted is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-239-    assert source == "none"
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:240:    assert reason == "non_increasing_sequence"
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-241-    assert gate.output(1.02) == ZERO_TWIST
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-242-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-243-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-244-def test_none_source_revocation_requires_new_authorization():
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-245-    gate = make_gate()
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-246-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-247-    assert bootstrap(gate)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-248-    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-249-    assert authorize(gate)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-250-    assert gate.update_command("nav", NAV, 1.02)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-251-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-252-    revoked = message(
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-253-        2,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-254-        source="none",
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-255-        action_type="navigate_to_pose",
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-256-        goal_uuid=GOAL,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-257-        phase="canceling",
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-258-        authorized=False,
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-259-    )
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-260-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:261:    accepted, source, _ = gate.accept_protocol(revoked, 1.03)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-262-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-263-    assert accepted is True
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-264-    assert source == "none"
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-265-    assert gate.authorized_after_ready is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-266-    assert gate.output(1.04) == ZERO_TWIST
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-267-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:268:    assert authorize(gate, sequence=3, now=1.05)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-269-    assert gate.output(1.06) == ZERO_TWIST
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-270-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-271-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-272-def test_lease_expiry_closes_post_readiness_authorization():
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-273-    gate = make_gate()
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-274-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-275-    assert bootstrap(gate)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-276-    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-277-    assert authorize(gate)[0]
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-278-    assert gate.update_command("nav", NAV, 1.02)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-279-    assert gate.output(1.03) == NAV
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-280-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-281-    # The lease timeout is 0.5 seconds.
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-282-    assert gate.output(1.510001) == ZERO_TWIST
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-283-    assert gate.authorized_after_ready is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-284-    assert gate.authority.active_source == "none"
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-285-
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py-286-
+
+===== 3. COORDINATOR PROTOCOL CORE =====
+     1	#!/usr/bin/env python3
+     2	"""Versioned, replay-aware coordinator authority message validation.
+     3	
+     4	The transport is JSON over std_msgs/String for now. This module is ROS-
+     5	independent so malformed, stale, or cross-session messages are rejected
+     6	before touching the velocity authority core.
+     7	"""
+     8	
+     9	import json
+    10	
+    11	
+    12	PROTOCOL_VERSION = 1
+    13	SOURCES = frozenset({"none", "nav", "docking"})
+    14	ACTION_TYPES = frozenset({
+    15	    "none",
+    16	    "navigate_to_pose",
+    17	    "navigate_through_poses",
+    18	    "dock_robot",
+    19	    "undock_robot",
+    20	})
+    21	PHASES = frozenset({"idle", "reserved", "executing", "canceling"})
+    22	_REQUIRED_FIELDS = frozenset({
+    23	    "version", "coordinator_epoch", "sequence", "source",
+    24	    "action_type", "goal_uuid", "phase", "authorized",
+    25	})
+    26	
+    27	
+    28	class CoordinatorProtocolCore:
+    29	    """Validate authority snapshots and reject replay/out-of-order messages.
+    30	
+    31	    A new coordinator epoch must begin with a canonical non-authorizing idle
+    32	    message. Epochs already observed by this receiver are retired and cannot
+    33	    become active again. Sequence numbers strictly increase within an epoch.
+    34	    This protects against delayed transport data, not publisher forgery.
+    35	    """
+    36	
+    37	    def __init__(self):
+    38	        self._epoch = None
+    39	        self._last_sequence = None
+    40	        self._retired_epochs = set()
+    41	        self._source = "none"
+    42	
+    43	    @property
+    44	    def active_source(self):
+    45	        return self._source
+    46	
+    47	    @property
+    48	    def coordinator_epoch(self):
+    49	        return self._epoch
+    50	
+    51	    @property
+    52	    def last_sequence(self):
+    53	        return self._last_sequence
+    54	
+    55	    def revoke(self):
+    56	        self._source = "none"
+    57	
+    58	    @staticmethod
+    59	    def _is_int(value):
+    60	        return isinstance(value, int) and not isinstance(value, bool)
+    61	
+    62	    @staticmethod
+    63	    def _canonical_epoch_start(message):
+    64	        return (
+    65	            message["source"] == "none"
+    66	            and message["authorized"] is False
+    67	            and message["action_type"] == "none"
+    68	            and message["goal_uuid"] == ""
+    69	            and message["phase"] == "idle"
+    70	        )
+    71	
+    72	    @classmethod
+    73	    def _parse(cls, payload):
+    74	        if not isinstance(payload, str):
+    75	            return None, "payload_not_string"
+    76	        try:
+    77	            message = json.loads(payload)
+    78	        except (TypeError, ValueError):
+    79	            return None, "invalid_json"
+    80	        if not isinstance(message, dict):
+    81	            return None, "payload_not_object"
+    82	        if set(message) != _REQUIRED_FIELDS:
+    83	            return None, "field_set_mismatch"
+    84	
+    85	        version = message["version"]
+    86	        if not cls._is_int(version) or version != PROTOCOL_VERSION:
+    87	            return None, "unsupported_version"
+    88	
+    89	        epoch = message["coordinator_epoch"]
+    90	        if not isinstance(epoch, str) or not epoch.strip() or len(epoch) > 128:
+    91	            return None, "invalid_epoch"
+    92	
+    93	        sequence = message["sequence"]
+    94	        if not cls._is_int(sequence) or sequence < 0:
+    95	            return None, "invalid_sequence"
+    96	
+    97	        source = message["source"]
+    98	        if not isinstance(source, str) or source not in SOURCES:
+    99	            return None, "invalid_source"
+   100	
+   101	        action_type = message["action_type"]
+   102	        if not isinstance(action_type, str) or action_type not in ACTION_TYPES:
+   103	            return None, "invalid_action_type"
+   104	
+   105	        phase = message["phase"]
+   106	        if not isinstance(phase, str) or phase not in PHASES:
+   107	            return None, "invalid_phase"
+   108	
+   109	        goal_uuid = message["goal_uuid"]
+   110	        if not isinstance(goal_uuid, str) or len(goal_uuid) > 128:
+   111	            return None, "invalid_goal_uuid"
+   112	
+   113	        authorized = message["authorized"]
+   114	        if not isinstance(authorized, bool):
+   115	            return None, "invalid_authorized"
+   116	
+   117	        if authorized:
+   118	            if source == "none":
+   119	                return None, "authorized_none_source"
+   120	            if not goal_uuid.strip():
+   121	                return None, "authorized_empty_goal_uuid"
+   122	            if phase != "executing":
+   123	                return None, "authorized_non_executing_phase"
+   124	            if action_type in (
+   125	                "navigate_to_pose", "navigate_through_poses"
+   126	            ) and source != "nav":
+   127	                return None, "navigation_source_mismatch"
+   128	            if action_type == "dock_robot":
+   129	                # DockRobot is phase-dependent: NAV_TO_STAGING_POSE is
+   130	                # executed by Nav2 navigation; retry approach and CONTROLLING
+   131	                # are executed by the Docking Server.
+   132	                if source not in ("nav", "docking"):
+   133	                    return None, "docking_source_mismatch"
+   134	            elif action_type == "undock_robot" and source != "docking":
+   135	                return None, "docking_source_mismatch"
+   136	            if action_type == "none":
+   137	                return None, "authorized_without_action"
+   138	        else:
+   139	            if source != "none":
+   140	                return None, "revocation_must_use_none_source"
+   141	            if action_type == "none":
+   142	                if goal_uuid != "" or phase != "idle":
+   143	                    return None, "invalid_idle_snapshot"
+   144	            elif not goal_uuid.strip():
+   145	                return None, "revocation_missing_goal_uuid"
+   146	
+   147	        return message, "ok"
+   148	
+   149	    def accept(self, payload):
+   150	        """Return (accepted, source, reason); every rejection revokes source."""
+   151	        message, reason = self._parse(payload)
+   152	        if message is None:
+   153	            self.revoke()
+   154	            return False, "none", reason
+   155	
+   156	        epoch = message["coordinator_epoch"]
+   157	        sequence = message["sequence"]
+   158	
+   159	        if epoch in self._retired_epochs:
+   160	            self.revoke()
+   161	            return False, "none", "retired_epoch"
+   162	
+   163	        if self._epoch is None:
+   164	            if not self._canonical_epoch_start(message):
+   165	                self.revoke()
+   166	                return False, "none", "epoch_requires_idle_bootstrap"
+   167	            self._epoch = epoch
+   168	            self._last_sequence = sequence
+   169	            self._source = "none"
+   170	            return True, "none", "epoch_bootstrapped"
+   171	
+   172	        if epoch != self._epoch:
+   173	            if not self._canonical_epoch_start(message):
+   174	                self.revoke()
+   175	                return False, "none", "new_epoch_requires_idle_bootstrap"
+   176	            self._retired_epochs.add(self._epoch)
+   177	            self._epoch = epoch
+   178	            self._last_sequence = sequence
+   179	            self._source = "none"
+   180	            return True, "none", "epoch_switched"
+   181	
+   182	        if self._last_sequence is not None and sequence <= self._last_sequence:
+   183	            self.revoke()
+   184	            return False, "none", "non_increasing_sequence"
+   185	
+   186	        self._last_sequence = sequence
+   187	        self._source = message["source"]
+   188	        return True, self._source, "accepted"
+
+===== 4. PROTOCOL AUTHORITY WRAPPER =====
+     1	#!/usr/bin/env python3
+     2	"""Combine Coordinator protocol validation and velocity authority."""
+     3	
+     4	from coordinator_protocol_core import CoordinatorProtocolCore
+     5	from cmd_vel_authority_core import CmdVelAuthorityCore
+     6	
+     7	
+     8	class CmdVelProtocolAuthorityCore:
+     9	    """Fail-closed protocol-to-velocity-authority adapter."""
+    10	
+    11	    def __init__(
+    12	        self,
+    13	        input_timeout_sec=0.25,
+    14	        lease_timeout_sec=0.5,
+    15	    ):
+    16	        self.protocol = CoordinatorProtocolCore()
+    17	        self.authority = CmdVelAuthorityCore(
+    18	            input_timeout_sec=input_timeout_sec,
+    19	            lease_timeout_sec=lease_timeout_sec,
+    20	        )
+    21	
+    22	    @property
+    23	    def active_source(self):
+    24	        return self.authority.active_source
+    25	
+    26	    @property
+    27	    def protocol_source(self):
+    28	        return self.protocol.active_source
+    29	
+    30	    @property
+    31	    def coordinator_epoch(self):
+    32	        return self.protocol.coordinator_epoch
+    33	
+    34	    @property
+    35	    def last_sequence(self):
+    36	        return self.protocol.last_sequence
+    37	
+    38	    def clear_command_cache(self):
+    39	        """Clear velocity commands without changing protocol or lease state."""
+    40	        self.authority.clear_command_cache()
+    41	
+    42	    def revoke(self):
+    43	        """Revoke authority without discarding replay-protection state."""
+    44	        self.protocol.revoke()
+    45	        self.authority.revoke()
+    46	
+    47	    def accept_protocol(self, payload, now):
+    48	        """Validate a protocol message before granting velocity authority.
+    49	
+    50	        Returns:
+    51	            (accepted, source, reason)
+    52	        """
+    53	        accepted, source, reason = self.protocol.accept(payload)
+    54	
+    55	        if not accepted:
+    56	            self.authority.revoke()
+    57	            return False, "none", reason
+    58	
+    59	        if not self.authority.accept_authority(source, now):
+    60	            self.protocol.revoke()
+    61	            self.authority.revoke()
+    62	            return False, "none", "authority_rejected"
+    63	
+    64	        return True, source, reason
+    65	
+    66	    def update_command(self, source, values, now):
+    67	        return self.authority.update_command(source, values, now)
+    68	
+    69	    def output(self, now):
+    70	        values = self.authority.output(now)
+    71	
+    72	        # Keep protocol-side visible authority synchronized with lease expiry.
+    73	        if self.authority.active_source == "none":
+    74	            self.protocol.revoke()
+    75	
+    76	        return values
+    77	
+    78	    def status(self, now):
+    79	        status = self.authority.status(now)
+    80	
+    81	        # status() checks and revokes an expired authority lease.
+    82	        if not status["lease_fresh"]:
+    83	            self.protocol.revoke()
+    84	
+    85	        return status
+
+===== 5. DIFF WHITESPACE CHECK =====
