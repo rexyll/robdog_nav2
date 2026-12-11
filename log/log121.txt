@@ -1,0 +1,1218 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ cd ~/workspace/robdog_nav2
+
+echo "===== 1. FULL CMAKE INSTALL AND TEST REGISTRATION ====="
+sed -n '1,180p' src/robodog_bringup/CMakeLists.txt
+
+echo
+echo "===== 2. MOCK COSTMAP FOOTPRINT CONFIG ====="
+grep -n -A18 -B8 -E \
+  "robot_radius|footprint:|published_footprint|global_frame|update_frequency|publish_frequency" \
+  config/nav2/nav2_mock_params.yaml
+
+echo
+echo "===== 3. MOCK LAUNCH ARBITER AND COSTMAP NODES ====="
+grep -n -A25 -B12 -E \
+  "cmd_vel_arbiter|local_costmap|nav2_mock_params|parameters=" \
+  src/robodog_bringup/launch/nav2_mock_bringup.launch.py
+
+echo
+echo "===== 4. INTEGRATION TEST FIXTURE LOCATIONS ====="
+grep -n -A45 -B10 -E \
+  "def .*authority_stack|arbiter = CmdVelArbiter|executor.add_node|yield stack" \
+  src/robodog_bringup/scripts/footprint_freshness_core.py.pytion.pyy \
+===== 1. FULL CMAKE INSTALL AND TEST REGISTRATION =====
+cmake_minimum_required(VERSION 3.8)
+project(robodog_bringup)
+
+find_package(ament_cmake REQUIRED)
+
+install(
+  DIRECTORY launch
+  DESTINATION share/${PROJECT_NAME}
+)
+
+install(
+  DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../config/nav2/
+  DESTINATION share/${PROJECT_NAME}/config/nav2
+)
+
+install(
+  PROGRAMS
+    scripts/mock_navigation_simulator.py
+    scripts/cmd_vel_arbiter.py
+    scripts/docking_action_proxy.py
+    scripts/action_gateway.py
+    scripts/command_coordinator.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+install(
+  FILES
+    scripts/cmd_vel_arbiter_core.py
+    scripts/cmd_vel_lease_core.py
+    scripts/cmd_vel_authority_core.py
+    scripts/docking_coordinator_core.py
+    scripts/command_coordinator_core.py
+    scripts/action_gateway_core.py
+    scripts/coordinator_protocol_core.py
+    scripts/cmd_vel_protocol_authority_core.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(
+    test_cmd_vel_arbiter_core
+    tests/test_cmd_vel_arbiter_core.py
+  )
+
+  ament_add_pytest_test(
+    test_cmd_vel_lease_core
+    tests/test_cmd_vel_lease_core.py
+  )
+
+  ament_add_pytest_test(
+    test_coordinator_protocol_core
+    tests/test_coordinator_protocol_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+  test_footprint_freshness_core
+  tests/test_footprint_freshness_core.py
+  APPEND_ENV
+    "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_cmd_vel_authority_core
+    tests/test_cmd_vel_authority_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_cmd_vel_protocol_authority_core
+    tests/test_cmd_vel_protocol_authority_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_docking_coordinator_core
+    tests/test_docking_coordinator_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_command_coordinator_core
+    tests/test_command_coordinator_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_docking_action_proxy
+    tests/test_docking_action_proxy.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_action_gateway_core
+    tests/test_action_gateway_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_navigation_authority_integration
+    tests/test_navigation_authority_integration.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    ENV
+      "ROS_DOMAIN_ID=93"
+  )
+
+  ament_add_pytest_test(
+    test_docking_authority_integration
+    tests/test_docking_authority_integration.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    ENV
+      "ROS_DOMAIN_ID=94"
+  )
+
+  ament_add_pytest_test(
+    test_undocking_authority_integration
+    tests/test_undocking_authority_integration.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    ENV
+      "ROS_DOMAIN_ID=95"
+  )
+
+  # Isolate ROS graph integration tests from a concurrently running Nav2 stack.
+  ament_add_pytest_test(
+    test_action_gateway
+    tests/test_action_gateway.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    ENV
+      "ROS_DOMAIN_ID=91"
+  )
+endif()
+
+ament_package()
+
+===== 2. MOCK COSTMAP FOOTPRINT CONFIG =====
+5-    alpha3: 0.2
+6-    alpha4: 0.2
+7-    alpha5: 0.2
+8-    base_frame_id: base_footprint
+9-    beam_skip_distance: 0.5
+10-    beam_skip_error_threshold: 0.9
+11-    beam_skip_threshold: 0.3
+12-    do_beamskip: false
+13:    global_frame_id: map
+14-    lambda_short: 0.1
+15-    laser_likelihood_max_dist: 2.0
+16-    laser_max_range: 100.0
+17-    laser_min_range: -1.0
+18-    laser_model_type: likelihood_field
+19-    max_beams: 60
+20-    max_particles: 2000
+21-    min_particles: 500
+22-    odom_frame_id: odom
+23-    pf_err: 0.05
+24-    pf_z: 0.99
+25-    recovery_alpha_fast: 0.0
+26-    recovery_alpha_slow: 0.0
+27-    resample_interval: 1
+28-    robot_model_type: nav2_amcl::DifferentialMotionModel
+29-    save_pose_rate: 0.5
+30-    sigma_hit: 0.2
+31-    tf_broadcast: true
+--
+34-    update_min_d: 0.25
+35-    z_hit: 0.5
+36-    z_max: 0.05
+37-    z_rand: 0.5
+38-    z_short: 0.05
+39-    scan_topic: scan
+40-bt_navigator:
+41-  ros__parameters:
+42:    global_frame: map
+43-    robot_base_frame: base_link
+44-    odom_topic: /odom
+45-    bt_loop_duration: 10
+46-    default_server_timeout: 20
+47-    wait_for_service_timeout: 1000
+48-    action_server_result_timeout: 900.0
+49-    navigators:
+50-    - navigate_to_pose
+51-    - navigate_through_poses
+52-    navigate_to_pose:
+53-      plugin: nav2_bt_navigator::NavigateToPoseNavigator
+54-    navigate_through_poses:
+55-      plugin: nav2_bt_navigator::NavigateThroughPosesNavigator
+56-    error_code_names:
+57-    - compute_path_error_code
+58-    - follow_path_error_code
+59-controller_server:
+60-  ros__parameters:
+--
+139-        cost_weight: 5.0
+140-        threshold_to_consider: 0.5
+141-      CostCritic:
+142-        enabled: true
+143-        cost_power: 1
+144-        cost_weight: 3.81
+145-        near_collision_cost: 253
+146-        critical_cost: 300.0
+147:        consider_footprint: false
+148-        collision_cost: 1000000.0
+149-        near_goal_distance: 1.0
+150-        trajectory_point_step: 2
+151-      PathAlignCritic:
+152-        enabled: true
+153-        cost_power: 1
+154-        cost_weight: 14.0
+155-        max_path_occupancy_ratio: 0.05
+156-        trajectory_point_step: 4
+157-        threshold_to_consider: 0.5
+158-        offset_from_furthest: 20
+159-        use_path_orientations: false
+160-      PathFollowCritic:
+161-        enabled: true
+162-        cost_power: 1
+163-        cost_weight: 5.0
+164-        offset_from_furthest: 5
+165-        threshold_to_consider: 1.4
+--
+170-        offset_from_furthest: 4
+171-        threshold_to_consider: 0.5
+172-        max_angle_to_furthest: 1.0
+173-        mode: 0
+174-      vy_min: 0.0
+175-local_costmap:
+176-  local_costmap:
+177-    ros__parameters:
+178:      update_frequency: 5.0
+179:      publish_frequency: 2.0
+180:      global_frame: odom
+181-      robot_base_frame: base_link
+182-      rolling_window: true
+183-      width: 3
+184-      height: 3
+185-      resolution: 0.05
+186:      robot_radius: 0.22
+187-      plugins:
+188-      - voxel_layer
+189-      - inflation_layer
+190-      inflation_layer:
+191-        plugin: nav2_costmap_2d::InflationLayer
+192-        cost_scaling_factor: 3.0
+193-        inflation_radius: 0.7
+194-      voxel_layer:
+195-        plugin: nav2_costmap_2d::VoxelLayer
+196-        enabled: true
+197-        publish_voxel_map: true
+198-        origin_z: 0.0
+199-        z_resolution: 0.05
+200-        z_voxels: 16
+201-        max_obstacle_height: 2.0
+202-        mark_threshold: 0
+203-        observation_sources: scan
+204-        scan:
+--
+213-          obstacle_min_range: 0.0
+214-      static_layer:
+215-        plugin: nav2_costmap_2d::StaticLayer
+216-        map_subscribe_transient_local: true
+217-      always_send_full_costmap: true
+218-global_costmap:
+219-  global_costmap:
+220-    ros__parameters:
+221:      update_frequency: 1.0
+222:      publish_frequency: 1.0
+223:      global_frame: map
+224-      robot_base_frame: base_link
+225:      robot_radius: 0.22
+226-      resolution: 0.05
+227-      track_unknown_space: true
+228-      plugins:
+229-      - static_layer
+230-      - obstacle_layer
+231-      - inflation_layer
+232-      obstacle_layer:
+233-        plugin: nav2_costmap_2d::ObstacleLayer
+234-        enabled: true
+235-        observation_sources: scan
+236-        scan:
+237-          topic: /scan
+238-          max_obstacle_height: 2.0
+239-          clearing: true
+240-          marking: true
+241-          data_type: LaserScan
+242-          raytrace_max_range: 3.0
+243-          raytrace_min_range: 0.0
+--
+276-      plugin: nav2_smoother::SimpleSmoother
+277-      tolerance: 1.0e-10
+278-      max_its: 1000
+279-      do_refinement: true
+280-behavior_server:
+281-  ros__parameters:
+282-    local_costmap_topic: local_costmap/costmap_raw
+283-    global_costmap_topic: global_costmap/costmap_raw
+284:    local_footprint_topic: local_costmap/published_footprint
+285:    global_footprint_topic: global_costmap/published_footprint
+286-    cycle_frequency: 10.0
+287-    behavior_plugins:
+288-    - spin
+289-    - backup
+290-    - drive_on_heading
+291-    - assisted_teleop
+292-    - wait
+293-    spin:
+294-      plugin: nav2_behaviors::Spin
+295-    backup:
+296-      plugin: nav2_behaviors::BackUp
+297-    drive_on_heading:
+298-      plugin: nav2_behaviors::DriveOnHeading
+299-    wait:
+300-      plugin: nav2_behaviors::Wait
+301-    assisted_teleop:
+302-      plugin: nav2_behaviors::AssistedTeleop
+303-    local_frame: odom
+304:    global_frame: map
+305-    robot_base_frame: base_link
+306-    transform_tolerance: 0.1
+307-    simulate_ahead_time: 2.0
+308-    max_rotational_vel: 1.0
+309-    min_rotational_vel: 0.4
+310-    rotational_acc_lim: 3.2
+311-waypoint_follower:
+312-  ros__parameters:
+313-    loop_rate: 20
+314-    stop_on_failure: false
+315-    action_server_result_timeout: 900.0
+316-    waypoint_task_executor_plugin: wait_at_waypoint
+317-    wait_at_waypoint:
+318-      plugin: nav2_waypoint_follower::WaitAtWaypoint
+319-      enabled: true
+320-      waypoint_pause_duration: 200
+321-route_server:
+322-  ros__parameters:
+--
+381-    source_timeout: 1.0
+382-    base_shift_correction: true
+383-    stop_pub_timeout: 2.0
+384-    polygons:
+385-    - FootprintApproach
+386-    FootprintApproach:
+387-      type: polygon
+388-      action_type: approach
+389:      footprint_topic: /local_costmap/published_footprint
+390-      time_before_collision: 1.2
+391-      simulation_time_step: 0.1
+392-      min_points: 6
+393-      visualize: false
+394-      enabled: true
+395-    observation_sources:
+396-    - scan
+397-    scan:
+398-      type: scan
+399-      topic: scan
+400-      min_height: 0.0
+401-      max_height: 2.0
+402-      enabled: true
+403-docking_server:
+404-  ros__parameters:
+405-    controller_frequency: 50.0
+406-    initial_perception_timeout: 5.0
+407-    wait_charge_timeout: 5.0
+--
+431-      filter_coef: 0.1
+432-    controller:
+433-      k_phi: 3.0
+434-      k_delta: 2.0
+435-      v_linear_min: 0.15
+436-      v_linear_max: 0.15
+437-      use_collision_detection: true
+438-      costmap_topic: local_costmap/costmap_raw
+439:      footprint_topic: local_costmap/published_footprint
+440-      transform_tolerance: 0.1
+441-      projection_time: 5.0
+442-      simulation_step: 0.1
+443-      dock_collision_threshold: 0.3
+444-loopback_simulator:
+445-  ros__parameters:
+446-    base_frame_id: base_footprint
+447-    odom_frame_id: odom
+448-    map_frame_id: map
+449-    scan_frame_id: base_scan
+450-    update_duration: 0.02
+451-    scan_range_min: 0.05
+452-    scan_range_max: 30.0
+453-    scan_angle_min: -3.1415
+454-    scan_angle_max: 3.1415
+455-    scan_angle_increment: 0.02617
+456-    scan_use_inf: true
+
+===== 3. MOCK LAUNCH ARBITER AND COSTMAP NODES =====
+28-        [
+29-            FindPackageShare("robodog_bringup"),
+30-            "launch",
+31-            "navigation_launch_robodog.py",
+32-        ]
+33-    )
+34-
+35-    params_file = PathJoinSubstitution(
+36-        [
+37-            FindPackageShare("robodog_bringup"),
+38-            "config",
+39-            "nav2",
+40:            "nav2_mock_params.yaml",
+41-        ]
+42-    )
+43-
+44-    map_file = PathJoinSubstitution(
+45-        [
+46-            FindPackageShare("robodog_bringup"),
+47-            "config",
+48-            "nav2",
+49-            "maps",
+50-            "mock_map.yaml",
+51-        ]
+52-    )
+53-
+54-    return LaunchDescription(
+55-        [
+56-            DeclareLaunchArgument(
+57-                "use_sim_time",
+58-                default_value="false",
+59-                description="Use ROS simulation clock (false for this first test)",
+60-            ),
+61-
+62-            IncludeLaunchDescription(
+63-                PythonLaunchDescriptionSource(description_launch),
+64-                launch_arguments={
+65-                    "use_sim_time": use_sim_time,
+66-                }.items(),
+67-            ),
+68-
+69-            Node(
+70-                package="robodog_bringup",
+71-                executable="mock_navigation_simulator.py",
+72-                name="mock_navigation_simulator",
+73-                output="screen",
+74:                parameters=[
+75-                    {
+76-                        "use_sim_time": use_sim_time,
+77-                        "update_rate": 50.0,
+78-                        "scan_rate": 10.0,
+79-                        "command_timeout": 0.5,
+80-                        "enable_motion": False,
+81-                    }
+82-                ],
+83-            ),
+84-
+85-            Node(
+86-                package="tf2_ros",
+87-                executable="static_transform_publisher",
+88-                name="mock_map_to_odom",
+89-                arguments=[
+90-                    "0", "0", "0",
+91-                    "0", "0", "0",
+92-                    "map", "odom",
+93-                ],
+94-                output="screen",
+95-            ),
+96-
+97-            Node(
+98-                package="nav2_map_server",
+99-                executable="map_server",
+100-                name="map_server",
+101-                output="screen",
+102:                parameters=[
+103-                    {
+104-                        "yaml_filename": map_file,
+105-                        "use_sim_time": use_sim_time,
+106-                    }
+107-                ],
+108-            ),
+109-
+110-            Node(
+111-                package="nav2_lifecycle_manager",
+112-                executable="lifecycle_manager",
+113-                name="map_lifecycle_manager",
+114-                output="screen",
+115:                parameters=[
+116-                    {
+117-                        "use_sim_time": use_sim_time,
+118-                        "autostart": True,
+119-                        "node_names": ["map_server"],
+120-                    }
+121-                ],
+122-            ),
+123-
+124-            IncludeLaunchDescription(
+125-                PythonLaunchDescriptionSource(nav2_navigation_launch),
+126-                launch_arguments={
+127-                    "use_sim_time": use_sim_time,
+128-                    "params_file": params_file,
+129-                    "autostart": "true",
+130-                    "use_composition": "False",
+131-                }.items(),
+132-            ),
+133-
+134-            Node(
+135-                package="robodog_bringup",
+136-                executable="action_gateway.py",
+137-                name="action_gateway",
+138-                output="screen",
+139-            ),
+140-
+141-            Node(
+142-                package="robodog_bringup",
+143-                executable="command_coordinator.py",
+144-                name="command_coordinator",
+145-                output="screen",
+146:                parameters=[
+147-                    {
+148-                        "gateway_topic": "/action_gateway/active_operation",
+149-                        "protocol_topic": "/command_coordinator/protocol",
+150-                        "gateway_timeout_sec": 0.35,
+151-                        "publish_rate_hz": 20.0,
+152-                    }
+153-                ],
+154-            ),
+155-
+156-            Node(
+157-                package="robodog_bringup",
+158:                executable="cmd_vel_arbiter.py",
+159:                name="cmd_vel_arbiter",
+160-                output="screen",
+161:                parameters=[
+162-                    {
+163-                        "input_timeout_sec": 0.25,
+164-                        "coordinator_lease_timeout_sec": 0.5,
+165-                        "publish_rate_hz": 50.0,
+166-                        "coordinator_protocol_topic": "/command_coordinator/protocol",
+167-                    }
+168-                ],
+169-            ),
+170-        ]
+171-    )
+
+===== 4. INTEGRATION TEST FIXTURE LOCATIONS =====
+src/robodog_bringup/tests/test_navigation_authority_integration.py-87-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-88-        if goal_handle.is_cancel_requested:
+src/robodog_bringup/tests/test_navigation_authority_integration.py-89-            goal_handle.canceled()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-90-        else:
+src/robodog_bringup/tests/test_navigation_authority_integration.py-91-            goal_handle.abort()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-92-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-93-        return result
+src/robodog_bringup/tests/test_navigation_authority_integration.py-94-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-95-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-96-@pytest.fixture
+src/robodog_bringup/tests/test_navigation_authority_integration.py:97:def authority_stack():
+src/robodog_bringup/tests/test_navigation_authority_integration.py-98-    rclpy.init()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-99-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-100-    fake = HeldNavigationServer()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-101-    gateway = ActionGateway()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-102-    coordinator = CommandCoordinator()
+src/robodog_bringup/tests/test_navigation_authority_integration.py:103:    arbiter = CmdVelArbiter()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-104-    client_node = Node("navigation_authority_integration_client")
+src/robodog_bringup/tests/test_navigation_authority_integration.py-105-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-106-    action_client = ActionClient(
+src/robodog_bringup/tests/test_navigation_authority_integration.py-107-        client_node,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-108-        NavigateToPose,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-109-        "/navigate_to_pose",
+src/robodog_bringup/tests/test_navigation_authority_integration.py-110-    )
+src/robodog_bringup/tests/test_navigation_authority_integration.py-111-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-112-    gateway_messages = []
+src/robodog_bringup/tests/test_navigation_authority_integration.py-113-    protocol_messages = []
+src/robodog_bringup/tests/test_navigation_authority_integration.py-114-    arbiter_status_messages = []
+src/robodog_bringup/tests/test_navigation_authority_integration.py-115-    selected_commands = []
+src/robodog_bringup/tests/test_navigation_authority_integration.py-116-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-117-    client_node.create_subscription(
+src/robodog_bringup/tests/test_navigation_authority_integration.py-118-        String,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-119-        "/action_gateway/active_operation",
+src/robodog_bringup/tests/test_navigation_authority_integration.py-120-        lambda msg: gateway_messages.append(json.loads(msg.data)),
+src/robodog_bringup/tests/test_navigation_authority_integration.py-121-        10,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-122-    )
+src/robodog_bringup/tests/test_navigation_authority_integration.py-123-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-124-    client_node.create_subscription(
+src/robodog_bringup/tests/test_navigation_authority_integration.py-125-        String,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-126-        "/command_coordinator/protocol",
+src/robodog_bringup/tests/test_navigation_authority_integration.py-127-        lambda msg: protocol_messages.append(json.loads(msg.data)),
+src/robodog_bringup/tests/test_navigation_authority_integration.py-128-        10,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-129-    )
+src/robodog_bringup/tests/test_navigation_authority_integration.py-130-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-131-    client_node.create_subscription(
+src/robodog_bringup/tests/test_navigation_authority_integration.py-132-        String,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-133-        "/cmd_vel_arbiter/status",
+src/robodog_bringup/tests/test_navigation_authority_integration.py-134-        lambda msg: arbiter_status_messages.append(msg.data),
+src/robodog_bringup/tests/test_navigation_authority_integration.py-135-        10,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-136-    )
+src/robodog_bringup/tests/test_navigation_authority_integration.py-137-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-138-    client_node.create_subscription(
+src/robodog_bringup/tests/test_navigation_authority_integration.py-139-        Twist,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-140-        "/cmd_vel_selected",
+src/robodog_bringup/tests/test_navigation_authority_integration.py-141-        lambda msg: selected_commands.append(msg),
+src/robodog_bringup/tests/test_navigation_authority_integration.py-142-        10,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-143-    )
+src/robodog_bringup/tests/test_navigation_authority_integration.py-144-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-145-    command_pub = client_node.create_publisher(
+src/robodog_bringup/tests/test_navigation_authority_integration.py-146-        Twist,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-147-        "/cmd_vel_nav",
+src/robodog_bringup/tests/test_navigation_authority_integration.py-148-        10,
+--
+src/robodog_bringup/tests/test_navigation_authority_integration.py-168-    executor = MultiThreadedExecutor(num_threads=8)
+src/robodog_bringup/tests/test_navigation_authority_integration.py-169-    stack["executor"] = executor
+src/robodog_bringup/tests/test_navigation_authority_integration.py-170-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-171-    for node in (
+src/robodog_bringup/tests/test_navigation_authority_integration.py-172-        fake,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-173-        gateway,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-174-        coordinator,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-175-        arbiter,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-176-        client_node,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-177-    ):
+src/robodog_bringup/tests/test_navigation_authority_integration.py:178:        executor.add_node(node)
+src/robodog_bringup/tests/test_navigation_authority_integration.py-179-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-180-    spin_thread = threading.Thread(
+src/robodog_bringup/tests/test_navigation_authority_integration.py-181-        target=executor.spin,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-182-        daemon=True,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-183-    )
+src/robodog_bringup/tests/test_navigation_authority_integration.py-184-    spin_thread.start()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-185-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-186-    try:
+src/robodog_bringup/tests/test_navigation_authority_integration.py-187-        assert action_client.wait_for_server(timeout_sec=8.0), (
+src/robodog_bringup/tests/test_navigation_authority_integration.py-188-            "Gateway public NavigateToPose server unavailable"
+src/robodog_bringup/tests/test_navigation_authority_integration.py-189-        )
+src/robodog_bringup/tests/test_navigation_authority_integration.py-190-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-191-        assert wait_until(
+src/robodog_bringup/tests/test_navigation_authority_integration.py-192-            lambda: any(
+src/robodog_bringup/tests/test_navigation_authority_integration.py-193-                item.get("authorized") is False
+src/robodog_bringup/tests/test_navigation_authority_integration.py-194-                and item.get("source") == "none"
+src/robodog_bringup/tests/test_navigation_authority_integration.py-195-                and item.get("phase") == "idle"
+src/robodog_bringup/tests/test_navigation_authority_integration.py-196-                for item in protocol_messages
+src/robodog_bringup/tests/test_navigation_authority_integration.py-197-            ),
+src/robodog_bringup/tests/test_navigation_authority_integration.py-198-            timeout=8.0,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-199-        ), "Coordinator idle bootstrap was not observed"
+src/robodog_bringup/tests/test_navigation_authority_integration.py-200-
+src/robodog_bringup/tests/test_navigation_authority_integration.py:201:        yield stack
+src/robodog_bringup/tests/test_navigation_authority_integration.py-202-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-203-    finally:
+src/robodog_bringup/tests/test_navigation_authority_integration.py-204-        # Stop the test publisher before destroying its ROS node.
+src/robodog_bringup/tests/test_navigation_authority_integration.py-205-        stack["publisher_stop"].set()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-206-        publisher_thread = stack.get("publisher_thread")
+src/robodog_bringup/tests/test_navigation_authority_integration.py-207-        if publisher_thread is not None:
+src/robodog_bringup/tests/test_navigation_authority_integration.py-208-            publisher_thread.join(timeout=2.0)
+src/robodog_bringup/tests/test_navigation_authority_integration.py-209-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-210-        # Also release an action if the test failed before cancellation.
+src/robodog_bringup/tests/test_navigation_authority_integration.py-211-        fake.stop_execution.set()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-212-        fake.release_cancel.set()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-213-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-214-        try:
+src/robodog_bringup/tests/test_navigation_authority_integration.py-215-            executor.shutdown(timeout_sec=4.0)
+src/robodog_bringup/tests/test_navigation_authority_integration.py-216-        finally:
+src/robodog_bringup/tests/test_navigation_authority_integration.py-217-            spin_thread.join(timeout=4.0)
+src/robodog_bringup/tests/test_navigation_authority_integration.py-218-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-219-            try:
+src/robodog_bringup/tests/test_navigation_authority_integration.py-220-                action_client.destroy()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-221-            finally:
+src/robodog_bringup/tests/test_navigation_authority_integration.py-222-                for node in (
+src/robodog_bringup/tests/test_navigation_authority_integration.py-223-                    client_node,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-224-                    arbiter,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-225-                    coordinator,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-226-                    gateway,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-227-                    fake,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-228-                ):
+src/robodog_bringup/tests/test_navigation_authority_integration.py-229-                    try:
+src/robodog_bringup/tests/test_navigation_authority_integration.py-230-                        node.destroy_node()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-231-                    except Exception:
+src/robodog_bringup/tests/test_navigation_authority_integration.py-232-                        pass
+src/robodog_bringup/tests/test_navigation_authority_integration.py-233-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-234-                if rclpy.ok():
+src/robodog_bringup/tests/test_navigation_authority_integration.py-235-                    rclpy.shutdown()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-236-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-237-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-238-def test_gateway_coordinator_arbiter_navigation_authority(
+src/robodog_bringup/tests/test_navigation_authority_integration.py-239-    authority_stack,
+src/robodog_bringup/tests/test_navigation_authority_integration.py-240-):
+src/robodog_bringup/tests/test_navigation_authority_integration.py-241-    stack = authority_stack
+src/robodog_bringup/tests/test_navigation_authority_integration.py-242-    fake = stack["fake"]
+src/robodog_bringup/tests/test_navigation_authority_integration.py-243-
+src/robodog_bringup/tests/test_navigation_authority_integration.py-244-    # 1. Send a public navigation goal through the real Gateway.
+src/robodog_bringup/tests/test_navigation_authority_integration.py-245-    goal = NavigateToPose.Goal()
+src/robodog_bringup/tests/test_navigation_authority_integration.py-246-    goal.pose = PoseStamped()
+--
+src/robodog_bringup/tests/test_docking_authority_integration.py-103-
+src/robodog_bringup/tests/test_docking_authority_integration.py-104-        assert goal_handle is not None, "No active DockRobot goal"
+src/robodog_bringup/tests/test_docking_authority_integration.py-105-
+src/robodog_bringup/tests/test_docking_authority_integration.py-106-        feedback = DockRobot.Feedback()
+src/robodog_bringup/tests/test_docking_authority_integration.py-107-        feedback.state = state
+src/robodog_bringup/tests/test_docking_authority_integration.py-108-        feedback.num_retries = num_retries
+src/robodog_bringup/tests/test_docking_authority_integration.py-109-        goal_handle.publish_feedback(feedback)
+src/robodog_bringup/tests/test_docking_authority_integration.py-110-
+src/robodog_bringup/tests/test_docking_authority_integration.py-111-
+src/robodog_bringup/tests/test_docking_authority_integration.py-112-@pytest.fixture
+src/robodog_bringup/tests/test_docking_authority_integration.py:113:def docking_authority_stack():
+src/robodog_bringup/tests/test_docking_authority_integration.py-114-    rclpy.init()
+src/robodog_bringup/tests/test_docking_authority_integration.py-115-
+src/robodog_bringup/tests/test_docking_authority_integration.py-116-    fake = HeldDockingServer()
+src/robodog_bringup/tests/test_docking_authority_integration.py-117-    gateway = ActionGateway()
+src/robodog_bringup/tests/test_docking_authority_integration.py-118-    coordinator = CommandCoordinator()
+src/robodog_bringup/tests/test_docking_authority_integration.py:119:    arbiter = CmdVelArbiter()
+src/robodog_bringup/tests/test_docking_authority_integration.py-120-    client_node = Node("docking_authority_integration_client")
+src/robodog_bringup/tests/test_docking_authority_integration.py-121-
+src/robodog_bringup/tests/test_docking_authority_integration.py-122-    action_client = ActionClient(
+src/robodog_bringup/tests/test_docking_authority_integration.py-123-        client_node,
+src/robodog_bringup/tests/test_docking_authority_integration.py-124-        DockRobot,
+src/robodog_bringup/tests/test_docking_authority_integration.py-125-        "/dock_robot",
+src/robodog_bringup/tests/test_docking_authority_integration.py-126-    )
+src/robodog_bringup/tests/test_docking_authority_integration.py-127-
+src/robodog_bringup/tests/test_docking_authority_integration.py-128-    gateway_messages = []
+src/robodog_bringup/tests/test_docking_authority_integration.py-129-    protocol_messages = []
+src/robodog_bringup/tests/test_docking_authority_integration.py-130-    arbiter_status_messages = []
+src/robodog_bringup/tests/test_docking_authority_integration.py-131-    selected_commands = []
+src/robodog_bringup/tests/test_docking_authority_integration.py-132-
+src/robodog_bringup/tests/test_docking_authority_integration.py-133-    client_node.create_subscription(
+src/robodog_bringup/tests/test_docking_authority_integration.py-134-        String,
+src/robodog_bringup/tests/test_docking_authority_integration.py-135-        "/action_gateway/active_operation",
+src/robodog_bringup/tests/test_docking_authority_integration.py-136-        lambda msg: gateway_messages.append(json.loads(msg.data)),
+src/robodog_bringup/tests/test_docking_authority_integration.py-137-        10,
+src/robodog_bringup/tests/test_docking_authority_integration.py-138-    )
+src/robodog_bringup/tests/test_docking_authority_integration.py-139-
+src/robodog_bringup/tests/test_docking_authority_integration.py-140-    client_node.create_subscription(
+src/robodog_bringup/tests/test_docking_authority_integration.py-141-        String,
+src/robodog_bringup/tests/test_docking_authority_integration.py-142-        "/command_coordinator/protocol",
+src/robodog_bringup/tests/test_docking_authority_integration.py-143-        lambda msg: protocol_messages.append(json.loads(msg.data)),
+src/robodog_bringup/tests/test_docking_authority_integration.py-144-        10,
+src/robodog_bringup/tests/test_docking_authority_integration.py-145-    )
+src/robodog_bringup/tests/test_docking_authority_integration.py-146-
+src/robodog_bringup/tests/test_docking_authority_integration.py-147-    client_node.create_subscription(
+src/robodog_bringup/tests/test_docking_authority_integration.py-148-        String,
+src/robodog_bringup/tests/test_docking_authority_integration.py-149-        "/cmd_vel_arbiter/status",
+src/robodog_bringup/tests/test_docking_authority_integration.py-150-        lambda msg: arbiter_status_messages.append(msg.data),
+src/robodog_bringup/tests/test_docking_authority_integration.py-151-        10,
+src/robodog_bringup/tests/test_docking_authority_integration.py-152-    )
+src/robodog_bringup/tests/test_docking_authority_integration.py-153-
+src/robodog_bringup/tests/test_docking_authority_integration.py-154-    client_node.create_subscription(
+src/robodog_bringup/tests/test_docking_authority_integration.py-155-        Twist,
+src/robodog_bringup/tests/test_docking_authority_integration.py-156-        "/cmd_vel_selected",
+src/robodog_bringup/tests/test_docking_authority_integration.py-157-        lambda msg: selected_commands.append(msg),
+src/robodog_bringup/tests/test_docking_authority_integration.py-158-        10,
+src/robodog_bringup/tests/test_docking_authority_integration.py-159-    )
+src/robodog_bringup/tests/test_docking_authority_integration.py-160-
+src/robodog_bringup/tests/test_docking_authority_integration.py-161-    nav_pub = client_node.create_publisher(
+src/robodog_bringup/tests/test_docking_authority_integration.py-162-        Twist,
+src/robodog_bringup/tests/test_docking_authority_integration.py-163-        "/cmd_vel_nav",
+src/robodog_bringup/tests/test_docking_authority_integration.py-164-        10,
+--
+src/robodog_bringup/tests/test_docking_authority_integration.py-191-    executor = MultiThreadedExecutor(num_threads=8)
+src/robodog_bringup/tests/test_docking_authority_integration.py-192-    stack["executor"] = executor
+src/robodog_bringup/tests/test_docking_authority_integration.py-193-
+src/robodog_bringup/tests/test_docking_authority_integration.py-194-    for node in (
+src/robodog_bringup/tests/test_docking_authority_integration.py-195-        fake,
+src/robodog_bringup/tests/test_docking_authority_integration.py-196-        gateway,
+src/robodog_bringup/tests/test_docking_authority_integration.py-197-        coordinator,
+src/robodog_bringup/tests/test_docking_authority_integration.py-198-        arbiter,
+src/robodog_bringup/tests/test_docking_authority_integration.py-199-        client_node,
+src/robodog_bringup/tests/test_docking_authority_integration.py-200-    ):
+src/robodog_bringup/tests/test_docking_authority_integration.py:201:        executor.add_node(node)
+src/robodog_bringup/tests/test_docking_authority_integration.py-202-
+src/robodog_bringup/tests/test_docking_authority_integration.py-203-    spin_thread = threading.Thread(
+src/robodog_bringup/tests/test_docking_authority_integration.py-204-        target=executor.spin,
+src/robodog_bringup/tests/test_docking_authority_integration.py-205-        daemon=True,
+src/robodog_bringup/tests/test_docking_authority_integration.py-206-    )
+src/robodog_bringup/tests/test_docking_authority_integration.py-207-    spin_thread.start()
+src/robodog_bringup/tests/test_docking_authority_integration.py-208-
+src/robodog_bringup/tests/test_docking_authority_integration.py-209-    try:
+src/robodog_bringup/tests/test_docking_authority_integration.py-210-        assert action_client.wait_for_server(timeout_sec=8.0), (
+src/robodog_bringup/tests/test_docking_authority_integration.py-211-            "Gateway public DockRobot server unavailable"
+src/robodog_bringup/tests/test_docking_authority_integration.py-212-        )
+src/robodog_bringup/tests/test_docking_authority_integration.py-213-
+src/robodog_bringup/tests/test_docking_authority_integration.py-214-        assert wait_until(
+src/robodog_bringup/tests/test_docking_authority_integration.py-215-            lambda: any(
+src/robodog_bringup/tests/test_docking_authority_integration.py-216-                item.get("authorized") is False
+src/robodog_bringup/tests/test_docking_authority_integration.py-217-                and item.get("source") == "none"
+src/robodog_bringup/tests/test_docking_authority_integration.py-218-                and item.get("phase") == "idle"
+src/robodog_bringup/tests/test_docking_authority_integration.py-219-                for item in protocol_messages
+src/robodog_bringup/tests/test_docking_authority_integration.py-220-            ),
+src/robodog_bringup/tests/test_docking_authority_integration.py-221-            timeout=8.0,
+src/robodog_bringup/tests/test_docking_authority_integration.py-222-        ), "Coordinator idle bootstrap was not observed"
+src/robodog_bringup/tests/test_docking_authority_integration.py-223-
+src/robodog_bringup/tests/test_docking_authority_integration.py:224:        yield stack
+src/robodog_bringup/tests/test_docking_authority_integration.py-225-
+src/robodog_bringup/tests/test_docking_authority_integration.py-226-    finally:
+src/robodog_bringup/tests/test_docking_authority_integration.py-227-        stack["publisher_stop"].set()
+src/robodog_bringup/tests/test_docking_authority_integration.py-228-        publisher_thread = stack.get("publisher_thread")
+src/robodog_bringup/tests/test_docking_authority_integration.py-229-        if publisher_thread is not None:
+src/robodog_bringup/tests/test_docking_authority_integration.py-230-            publisher_thread.join(timeout=2.0)
+src/robodog_bringup/tests/test_docking_authority_integration.py-231-
+src/robodog_bringup/tests/test_docking_authority_integration.py-232-        fake.stop_execution.set()
+src/robodog_bringup/tests/test_docking_authority_integration.py-233-        fake.release_cancel.set()
+src/robodog_bringup/tests/test_docking_authority_integration.py-234-
+src/robodog_bringup/tests/test_docking_authority_integration.py-235-        try:
+src/robodog_bringup/tests/test_docking_authority_integration.py-236-            executor.shutdown(timeout_sec=4.0)
+src/robodog_bringup/tests/test_docking_authority_integration.py-237-        finally:
+src/robodog_bringup/tests/test_docking_authority_integration.py-238-            spin_thread.join(timeout=4.0)
+src/robodog_bringup/tests/test_docking_authority_integration.py-239-
+src/robodog_bringup/tests/test_docking_authority_integration.py-240-            try:
+src/robodog_bringup/tests/test_docking_authority_integration.py-241-                action_client.destroy()
+src/robodog_bringup/tests/test_docking_authority_integration.py-242-            finally:
+src/robodog_bringup/tests/test_docking_authority_integration.py-243-                for node in (
+src/robodog_bringup/tests/test_docking_authority_integration.py-244-                    client_node,
+src/robodog_bringup/tests/test_docking_authority_integration.py-245-                    arbiter,
+src/robodog_bringup/tests/test_docking_authority_integration.py-246-                    coordinator,
+src/robodog_bringup/tests/test_docking_authority_integration.py-247-                    gateway,
+src/robodog_bringup/tests/test_docking_authority_integration.py-248-                    fake,
+src/robodog_bringup/tests/test_docking_authority_integration.py-249-                ):
+src/robodog_bringup/tests/test_docking_authority_integration.py-250-                    try:
+src/robodog_bringup/tests/test_docking_authority_integration.py-251-                        node.destroy_node()
+src/robodog_bringup/tests/test_docking_authority_integration.py-252-                    except Exception:
+src/robodog_bringup/tests/test_docking_authority_integration.py-253-                        pass
+src/robodog_bringup/tests/test_docking_authority_integration.py-254-
+src/robodog_bringup/tests/test_docking_authority_integration.py-255-                if rclpy.ok():
+src/robodog_bringup/tests/test_docking_authority_integration.py-256-                    rclpy.shutdown()
+src/robodog_bringup/tests/test_docking_authority_integration.py-257-
+src/robodog_bringup/tests/test_docking_authority_integration.py-258-
+src/robodog_bringup/tests/test_docking_authority_integration.py-259-def test_gateway_coordinator_arbiter_docking_authority(
+src/robodog_bringup/tests/test_docking_authority_integration.py-260-    docking_authority_stack,
+src/robodog_bringup/tests/test_docking_authority_integration.py-261-):
+src/robodog_bringup/tests/test_docking_authority_integration.py-262-    stack = docking_authority_stack
+src/robodog_bringup/tests/test_docking_authority_integration.py-263-    fake = stack["fake"]
+src/robodog_bringup/tests/test_docking_authority_integration.py-264-
+src/robodog_bringup/tests/test_docking_authority_integration.py-265-    # 1. Send a public DockRobot goal through the real Gateway.
+src/robodog_bringup/tests/test_docking_authority_integration.py-266-    goal = DockRobot.Goal()
+src/robodog_bringup/tests/test_docking_authority_integration.py-267-
+src/robodog_bringup/tests/test_docking_authority_integration.py-268-    goal_handle = wait_future(
+src/robodog_bringup/tests/test_docking_authority_integration.py-269-        stack["action_client"].send_goal_async(goal)
+--
+src/robodog_bringup/tests/test_undocking_authority_integration.py-88-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-89-        if goal_handle.is_cancel_requested:
+src/robodog_bringup/tests/test_undocking_authority_integration.py-90-            goal_handle.canceled()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-91-        else:
+src/robodog_bringup/tests/test_undocking_authority_integration.py-92-            goal_handle.abort()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-93-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-94-        return result
+src/robodog_bringup/tests/test_undocking_authority_integration.py-95-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-96-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-97-@pytest.fixture
+src/robodog_bringup/tests/test_undocking_authority_integration.py:98:def undocking_authority_stack():
+src/robodog_bringup/tests/test_undocking_authority_integration.py-99-    rclpy.init()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-100-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-101-    fake = HeldUndockingServer()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-102-    gateway = ActionGateway()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-103-    coordinator = CommandCoordinator()
+src/robodog_bringup/tests/test_undocking_authority_integration.py:104:    arbiter = CmdVelArbiter()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-105-    client_node = Node("undocking_authority_integration_client")
+src/robodog_bringup/tests/test_undocking_authority_integration.py-106-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-107-    action_client = ActionClient(
+src/robodog_bringup/tests/test_undocking_authority_integration.py-108-        client_node,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-109-        UndockRobot,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-110-        "/undock_robot",
+src/robodog_bringup/tests/test_undocking_authority_integration.py-111-    )
+src/robodog_bringup/tests/test_undocking_authority_integration.py-112-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-113-    gateway_messages = []
+src/robodog_bringup/tests/test_undocking_authority_integration.py-114-    protocol_messages = []
+src/robodog_bringup/tests/test_undocking_authority_integration.py-115-    arbiter_status_messages = []
+src/robodog_bringup/tests/test_undocking_authority_integration.py-116-    selected_commands = []
+src/robodog_bringup/tests/test_undocking_authority_integration.py-117-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-118-    client_node.create_subscription(
+src/robodog_bringup/tests/test_undocking_authority_integration.py-119-        String,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-120-        "/action_gateway/active_operation",
+src/robodog_bringup/tests/test_undocking_authority_integration.py-121-        lambda msg: gateway_messages.append(json.loads(msg.data)),
+src/robodog_bringup/tests/test_undocking_authority_integration.py-122-        10,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-123-    )
+src/robodog_bringup/tests/test_undocking_authority_integration.py-124-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-125-    client_node.create_subscription(
+src/robodog_bringup/tests/test_undocking_authority_integration.py-126-        String,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-127-        "/command_coordinator/protocol",
+src/robodog_bringup/tests/test_undocking_authority_integration.py-128-        lambda msg: protocol_messages.append(json.loads(msg.data)),
+src/robodog_bringup/tests/test_undocking_authority_integration.py-129-        10,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-130-    )
+src/robodog_bringup/tests/test_undocking_authority_integration.py-131-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-132-    client_node.create_subscription(
+src/robodog_bringup/tests/test_undocking_authority_integration.py-133-        String,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-134-        "/cmd_vel_arbiter/status",
+src/robodog_bringup/tests/test_undocking_authority_integration.py-135-        lambda msg: arbiter_status_messages.append(msg.data),
+src/robodog_bringup/tests/test_undocking_authority_integration.py-136-        10,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-137-    )
+src/robodog_bringup/tests/test_undocking_authority_integration.py-138-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-139-    client_node.create_subscription(
+src/robodog_bringup/tests/test_undocking_authority_integration.py-140-        Twist,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-141-        "/cmd_vel_selected",
+src/robodog_bringup/tests/test_undocking_authority_integration.py-142-        lambda msg: selected_commands.append(msg),
+src/robodog_bringup/tests/test_undocking_authority_integration.py-143-        10,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-144-    )
+src/robodog_bringup/tests/test_undocking_authority_integration.py-145-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-146-    nav_pub = client_node.create_publisher(
+src/robodog_bringup/tests/test_undocking_authority_integration.py-147-        Twist,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-148-        "/cmd_vel_nav",
+src/robodog_bringup/tests/test_undocking_authority_integration.py-149-        10,
+--
+src/robodog_bringup/tests/test_undocking_authority_integration.py-176-    executor = MultiThreadedExecutor(num_threads=8)
+src/robodog_bringup/tests/test_undocking_authority_integration.py-177-    stack["executor"] = executor
+src/robodog_bringup/tests/test_undocking_authority_integration.py-178-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-179-    for node in (
+src/robodog_bringup/tests/test_undocking_authority_integration.py-180-        fake,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-181-        gateway,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-182-        coordinator,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-183-        arbiter,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-184-        client_node,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-185-    ):
+src/robodog_bringup/tests/test_undocking_authority_integration.py:186:        executor.add_node(node)
+src/robodog_bringup/tests/test_undocking_authority_integration.py-187-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-188-    spin_thread = threading.Thread(
+src/robodog_bringup/tests/test_undocking_authority_integration.py-189-        target=executor.spin,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-190-        daemon=True,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-191-    )
+src/robodog_bringup/tests/test_undocking_authority_integration.py-192-    spin_thread.start()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-193-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-194-    try:
+src/robodog_bringup/tests/test_undocking_authority_integration.py-195-        assert action_client.wait_for_server(timeout_sec=8.0), (
+src/robodog_bringup/tests/test_undocking_authority_integration.py-196-            "Gateway public UndockRobot server unavailable"
+src/robodog_bringup/tests/test_undocking_authority_integration.py-197-        )
+src/robodog_bringup/tests/test_undocking_authority_integration.py-198-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-199-        assert wait_until(
+src/robodog_bringup/tests/test_undocking_authority_integration.py-200-            lambda: any(
+src/robodog_bringup/tests/test_undocking_authority_integration.py-201-                item.get("authorized") is False
+src/robodog_bringup/tests/test_undocking_authority_integration.py-202-                and item.get("source") == "none"
+src/robodog_bringup/tests/test_undocking_authority_integration.py-203-                and item.get("phase") == "idle"
+src/robodog_bringup/tests/test_undocking_authority_integration.py-204-                for item in protocol_messages
+src/robodog_bringup/tests/test_undocking_authority_integration.py-205-            ),
+src/robodog_bringup/tests/test_undocking_authority_integration.py-206-            timeout=8.0,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-207-        ), "Coordinator idle bootstrap was not observed"
+src/robodog_bringup/tests/test_undocking_authority_integration.py-208-
+src/robodog_bringup/tests/test_undocking_authority_integration.py:209:        yield stack
+src/robodog_bringup/tests/test_undocking_authority_integration.py-210-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-211-    finally:
+src/robodog_bringup/tests/test_undocking_authority_integration.py-212-        stack["publisher_stop"].set()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-213-        publisher_thread = stack.get("publisher_thread")
+src/robodog_bringup/tests/test_undocking_authority_integration.py-214-        if publisher_thread is not None:
+src/robodog_bringup/tests/test_undocking_authority_integration.py-215-            publisher_thread.join(timeout=2.0)
+src/robodog_bringup/tests/test_undocking_authority_integration.py-216-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-217-        fake.stop_execution.set()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-218-        fake.release_cancel.set()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-219-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-220-        try:
+src/robodog_bringup/tests/test_undocking_authority_integration.py-221-            executor.shutdown(timeout_sec=4.0)
+src/robodog_bringup/tests/test_undocking_authority_integration.py-222-        finally:
+src/robodog_bringup/tests/test_undocking_authority_integration.py-223-            spin_thread.join(timeout=4.0)
+src/robodog_bringup/tests/test_undocking_authority_integration.py-224-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-225-            try:
+src/robodog_bringup/tests/test_undocking_authority_integration.py-226-                action_client.destroy()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-227-            finally:
+src/robodog_bringup/tests/test_undocking_authority_integration.py-228-                for node in (
+src/robodog_bringup/tests/test_undocking_authority_integration.py-229-                    client_node,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-230-                    arbiter,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-231-                    coordinator,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-232-                    gateway,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-233-                    fake,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-234-                ):
+src/robodog_bringup/tests/test_undocking_authority_integration.py-235-                    try:
+src/robodog_bringup/tests/test_undocking_authority_integration.py-236-                        node.destroy_node()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-237-                    except Exception:
+src/robodog_bringup/tests/test_undocking_authority_integration.py-238-                        pass
+src/robodog_bringup/tests/test_undocking_authority_integration.py-239-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-240-                if rclpy.ok():
+src/robodog_bringup/tests/test_undocking_authority_integration.py-241-                    rclpy.shutdown()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-242-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-243-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-244-def test_gateway_coordinator_arbiter_undocking_authority(
+src/robodog_bringup/tests/test_undocking_authority_integration.py-245-    undocking_authority_stack,
+src/robodog_bringup/tests/test_undocking_authority_integration.py-246-):
+src/robodog_bringup/tests/test_undocking_authority_integration.py-247-    stack = undocking_authority_stack
+src/robodog_bringup/tests/test_undocking_authority_integration.py-248-    fake = stack["fake"]
+src/robodog_bringup/tests/test_undocking_authority_integration.py-249-
+src/robodog_bringup/tests/test_undocking_authority_integration.py-250-    # 1. Send a public UndockRobot goal through the real Gateway.
+src/robodog_bringup/tests/test_undocking_authority_integration.py-251-    goal = UndockRobot.Goal()
+src/robodog_bringup/tests/test_undocking_authority_integration.py-252-    goal.dock_type = ""
+src/robodog_bringup/tests/test_undocking_authority_integration.py-253-    goal.max_undocking_time = 30.0
+src/robodog_bringup/tests/test_undocking_authority_integration.py-254-
+
+===== 5. FOOTPRINT FRESHNESS CORE TESTS =====
+import math
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+from footprint_freshness_core import FootprintFreshnessCore
+
+
+def make_core():
+    return FootprintFreshnessCore(timeout_sec=0.5)
+
+
+def test_initial_state_is_not_ready():
+    core = make_core()
+
+    assert core.is_fresh(1.0) is False
+    assert core.last_valid_at is None
+
+
+def test_valid_footprint_establishes_readiness():
+    core = make_core()
+
+    assert core.update(True, 1.0) is True
+    assert core.is_fresh(1.0) is True
+    assert core.is_fresh(1.5) is True
+
+
+def test_footprint_expires_after_timeout():
+    core = make_core()
+
+    core.update(True, 1.0)
+
+    assert core.is_fresh(1.500001) is False
+    assert core.last_valid_at is None
+    assert core.is_fresh(1.6) is False
+
+
+def test_invalid_observation_immediately_revokes_readiness():
+    core = make_core()
+
+    core.update(True, 1.0)
+    assert core.is_fresh(1.1)
+
+    assert core.update(False, 1.2) is False
+    assert core.is_fresh(1.2) is False
+
+
+@pytest.mark.parametrize("invalid_value", [
+    None, 0, 1, "true", [], {},
+])
+def test_non_boolean_validity_is_rejected(invalid_value):
+    core = make_core()
+
+    assert core.update(invalid_value, 1.0) is False
+    assert core.is_fresh(1.0) is False
+
+
+@pytest.mark.parametrize("bad_time", [
+    None, True, "invalid", math.nan, math.inf, -math.inf,
+])
+def test_invalid_update_time_fails_closed(bad_time):
+    core = make_core()
+
+    core.update(True, 1.0)
+
+    assert core.update(True, bad_time) is False
+    assert core.is_fresh(1.1) is False
+
+
+def test_time_reversal_during_update_revokes_readiness():
+    core = make_core()
+
+    core.update(True, 10.0)
+
+    assert core.update(True, 9.9) is False
+    assert core.is_fresh(10.1) is False
+
+
+def test_time_reversal_during_freshness_check_revokes_readiness():
+    core = make_core()
+
+    core.update(True, 10.0)
+
+    assert core.is_fresh(9.9) is False
+    assert core.is_fresh(10.1) is False
+
+
+def test_new_valid_footprint_restores_readiness_after_expiry():
+    core = make_core()
+
+    core.update(True, 1.0)
+    assert core.is_fresh(1.6) is False
+
+    assert core.update(True, 1.7) is True
+    assert core.is_fresh(1.8) is True
+
+
+def test_reset_requires_a_new_valid_observation():
+    core = make_core()
+
+    core.update(True, 1.0)
+    core.reset()
+
+    assert core.is_fresh(1.1) is False
+    assert core.last_valid_at is None
+
+
+@pytest.mark.parametrize("timeout", [
+    0.0, -0.1, math.nan, math.inf, -math.inf, None, "invalid",
+])
+def test_invalid_timeout_rejected(timeout):
+    with pytest.raises(ValueError):
+        FootprintFreshnessCore(timeout_sec=timeout)
+
+===== 6. CURRENT FOOTPRINT CORE =====
+#!/usr/bin/env python3
+"""Fail-closed freshness gate for dynamic robot footprints."""
+
+import math
+
+
+class FootprintFreshnessCore:
+    """Track whether a valid footprint has been received recently.
+
+    Time values must come from a monotonic clock.
+    Invalid observations revoke readiness immediately.
+    """
+
+    def __init__(self, timeout_sec=0.5):
+        try:
+            timeout = float(timeout_sec)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("timeout_sec must be finite and positive")
+
+        if not math.isfinite(timeout) or timeout <= 0.0:
+            raise ValueError("timeout_sec must be finite and positive")
+
+        self.timeout_sec = timeout
+        self._last_observation_at = None
+        self._last_valid_at = None
+
+    @staticmethod
+    def _valid_time(now):
+        if isinstance(now, bool):
+            return False
+        try:
+            value = float(now)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return math.isfinite(value)
+
+    def reset(self):
+        """Return to the startup state: no valid footprint."""
+        self._last_observation_at = None
+        self._last_valid_at = None
+
+    def invalidate(self):
+        """Revoke readiness without accepting any cached footprint."""
+        self._last_valid_at = None
+
+    def update(self, valid, now):
+        """Record one footprint observation.
+
+        `valid` must be the literal bool True. Invalid observations,
+        invalid time, and time reversal fail closed.
+        """
+        if valid is not True or not self._valid_time(now):
+            self.reset()
+            return False
+
+        now = float(now)
+
+        if (
+            self._last_observation_at is not None
+            and now < self._last_observation_at
+        ):
+            self.reset()
+            return False
+
+        self._last_observation_at = now
+        self._last_valid_at = now
+        return True
+
+    def is_fresh(self, now):
+        """Return true only while the latest valid footprint is fresh."""
+        if not self._valid_time(now):
+            self.reset()
+            return False
+
+        now = float(now)
+
+        if (
+            self._last_observation_at is not None
+            and now < self._last_observation_at
+        ):
+            self.reset()
+            return False
+
+        if self._last_valid_at is None:
+            return False
+
+        age = now - self._last_valid_at
+
+        if age > self.timeout_sec:
+            self.invalidate()
+            return False
+
+        return age >= 0.0
+
+    @property
+    def last_valid_at(self):
+        return self._last_valid_at
