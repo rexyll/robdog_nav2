@@ -1,0 +1,188 @@
+===== 1. ARBITER CORE =====
+     1	#!/usr/bin/env python3
+     2	
+     3	import math
+     4	
+     5	
+     6	SOURCES = ("none", "nav", "docking")
+     7	ZERO_TWIST = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+     8	
+     9	
+    10	class CmdVelArbiterCore:
+    11	    """ROS-independent command selection and freshness logic."""
+    12	
+    13	    def __init__(self, input_timeout_sec=0.25):
+    14	        if not math.isfinite(input_timeout_sec) or input_timeout_sec <= 0.0:
+    15	            raise ValueError("input_timeout_sec must be finite and positive")
+    16	
+    17	        self.input_timeout_sec = float(input_timeout_sec)
+    18	        self.active_source = "none"
+    19	        self._commands = {
+    20	            "nav": None,
+    21	            "docking": None,
+    22	        }
+    23	
+    24	    def set_active_source(self, source):
+    25	        if source not in SOURCES:
+    26	            raise ValueError(
+    27	                f"active source must be one of {SOURCES}, got {source!r}"
+    28	            )
+    29	
+    30	        if source == self.active_source:
+    31	            return False
+    32	
+    33	        self.active_source = source
+    34	
+    35	        # Never reuse a command received before a source transition.
+    36	        self._commands["nav"] = None
+    37	        self._commands["docking"] = None
+    38	        return True
+    39	
+    40	    def clear_command_cache(self):
+    41	        """Discard every previously received command."""
+    42	        self._commands["nav"] = None
+    43	        self._commands["docking"] = None
+    44	
+    45	    def update_command(self, source, values, now):
+    46	        if source not in ("nav", "docking"):
+    47	            raise ValueError(f"invalid command source: {source!r}")
+    48	
+    49	        try:
+    50	            values = tuple(float(value) for value in values)
+    51	        except (TypeError, ValueError, OverflowError):
+    52	            self._commands[source] = None
+    53	            return False
+    54	
+    55	        if len(values) != 6 or not all(math.isfinite(v) for v in values):
+    56	            self._commands[source] = None
+    57	            return False
+    58	
+    59	        if not math.isfinite(now):
+    60	            self._commands[source] = None
+    61	            return False
+    62	
+    63	        self._commands[source] = (values, float(now))
+    64	        return True
+    65	
+    66	    def is_fresh(self, now):
+    67	        if self.active_source == "none":
+    68	            return False
+    69	
+    70	        entry = self._commands[self.active_source]
+    71	        if entry is None:
+    72	            return False
+    73	
+    74	        _, received_at = entry
+    75	        age = now - received_at
+    76	
+    77	        return 0.0 <= age <= self.input_timeout_sec
+    78	
+    79	    def output(self, now):
+    80	        if not self.is_fresh(now):
+    81	            return ZERO_TWIST
+    82	
+    83	        values, _ = self._commands[self.active_source]
+    84	        return values
+    85	
+    86	    def status(self, now):
+    87	        fresh = self.is_fresh(now)
+    88	        return {
+    89	            "active_source": self.active_source,
+    90	            "input_fresh": fresh,
+    91	            "output_enabled": fresh,
+    92	        }
+
+===== 2. LEASE CORE =====
+     1	#!/usr/bin/env python3
+     2	"""Fail-closed coordinator heartbeat lease for command arbitration."""
+     3	
+     4	import math
+     5	
+     6	
+     7	class CoordinatorLeaseCore:
+     8	    """Track a monotonic-time heartbeat lease.
+     9	
+    10	    A missing, expired, invalid, or time-reversed lease is never fresh.
+    11	    """
+    12	
+    13	    def __init__(self, timeout_sec: float = 0.5):
+    14	        timeout = float(timeout_sec)
+    15	        if not math.isfinite(timeout) or timeout <= 0.0:
+    16	            raise ValueError("timeout_sec must be finite and > 0")
+    17	
+    18	        self.timeout_sec = timeout
+    19	        self._last_heartbeat: float | None = None
+    20	
+    21	    @staticmethod
+    22	    def _valid_time(value) -> bool:
+    23	        if isinstance(value, bool):
+    24	            return False
+    25	        try:
+    26	            value = float(value)
+    27	        except (TypeError, ValueError, OverflowError):
+    28	            return False
+    29	        return math.isfinite(value)
+    30	
+    31	    def update_heartbeat(self, now: float) -> bool:
+    32	        """Record a heartbeat receipt time. Reject invalid/backward time."""
+    33	        if not self._valid_time(now):
+    34	            return False
+    35	
+    36	        now = float(now)
+    37	        if self._last_heartbeat is not None and now < self._last_heartbeat:
+    38	            return False
+    39	
+    40	        self._last_heartbeat = now
+    41	        return True
+    42	
+    43	    def is_fresh(self, now: float) -> bool:
+    44	        """Return true only while a valid heartbeat lease remains active."""
+    45	        if not self._valid_time(now) or self._last_heartbeat is None:
+    46	            return False
+    47	
+    48	        age = float(now) - self._last_heartbeat
+    49	        return 0.0 <= age <= self.timeout_sec
+    50	
+    51	    def reset(self) -> None:
+    52	        """Invalidate the lease, including after coordinator restart."""
+    53	        self._last_heartbeat = None
+    54	
+    55	    @property
+    56	    def last_heartbeat(self):
+    57	        return self._last_heartbeat
+
+===== 3. FOOTPRINT TOPIC CONFIGURATION =====
+config/nav2/nav2_mock_params.yaml:147:        consider_footprint: false
+config/nav2/nav2_mock_params.yaml:186:      robot_radius: 0.22
+config/nav2/nav2_mock_params.yaml:225:      robot_radius: 0.22
+config/nav2/nav2_mock_params.yaml:284:    local_footprint_topic: local_costmap/published_footprint
+config/nav2/nav2_mock_params.yaml:285:    global_footprint_topic: global_costmap/published_footprint
+config/nav2/nav2_mock_params.yaml:385:    - FootprintApproach
+config/nav2/nav2_mock_params.yaml:386:    FootprintApproach:
+config/nav2/nav2_mock_params.yaml:389:      footprint_topic: /local_costmap/published_footprint
+config/nav2/nav2_mock_params.yaml:439:      footprint_topic: local_costmap/published_footprint
+
+===== 4. INSTALL DIRECTORY =====
+
+===== 5. WORKTREE STATUS =====
+ M log/latest
+ M log/latest_build
+ M log/latest_test
+ M log/latest_test-result
+ M src/robodog_bringup/CMakeLists.txt
+ M src/robodog_bringup/launch/nav2_mock_bringup.launch.py
+ M src/robodog_bringup/scripts/action_gateway.py
+ M src/robodog_bringup/scripts/cmd_vel_arbiter.py
+?? log/log122.txt
+?? log/log123.txt
+?? log/log124.txt
+?? src/robodog_bringup/scripts/cmd_vel_protocol_authority_core.py
+?? src/robodog_bringup/scripts/command_coordinator.py
+?? src/robodog_bringup/scripts/command_coordinator_core.py
+?? src/robodog_bringup/scripts/footprint_freshness_core.py
+?? src/robodog_bringup/tests/test_cmd_vel_protocol_authority_core.py
+?? src/robodog_bringup/tests/test_command_coordinator_core.py
+?? src/robodog_bringup/tests/test_docking_authority_integration.py
+?? src/robodog_bringup/tests/test_footprint_freshness_core.py
+?? src/robodog_bringup/tests/test_navigation_authority_integration.py
+?? src/robodog_bringup/tests/test_undocking_authority_integration.py

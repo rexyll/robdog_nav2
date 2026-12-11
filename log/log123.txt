@@ -1,0 +1,511 @@
+===== 1. CMAKE INSTALL AND TEST REGISTRATION =====
+     1	cmake_minimum_required(VERSION 3.8)
+     2	project(robodog_bringup)
+     3	
+     4	find_package(ament_cmake REQUIRED)
+     5	
+     6	install(
+     7	  DIRECTORY launch
+     8	  DESTINATION share/${PROJECT_NAME}
+     9	)
+    10	
+    11	install(
+    12	  DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../config/nav2/
+    13	  DESTINATION share/${PROJECT_NAME}/config/nav2
+    14	)
+    15	
+    16	install(
+    17	  PROGRAMS
+    18	    scripts/mock_navigation_simulator.py
+    19	    scripts/cmd_vel_arbiter.py
+    20	    scripts/docking_action_proxy.py
+    21	    scripts/action_gateway.py
+    22	    scripts/command_coordinator.py
+    23	  DESTINATION lib/${PROJECT_NAME}
+    24	)
+    25	
+    26	install(
+    27	  FILES
+    28	    scripts/cmd_vel_arbiter_core.py
+    29	    scripts/cmd_vel_lease_core.py
+    30	    scripts/cmd_vel_authority_core.py
+    31	    scripts/docking_coordinator_core.py
+    32	    scripts/command_coordinator_core.py
+    33	    scripts/action_gateway_core.py
+    34	    scripts/coordinator_protocol_core.py
+    35	    scripts/cmd_vel_protocol_authority_core.py
+    36	  DESTINATION lib/${PROJECT_NAME}
+    37	)
+    38	
+    39	
+    40	if(BUILD_TESTING)
+    41	  find_package(ament_cmake_pytest REQUIRED)
+    42	  ament_add_pytest_test(
+    43	    test_cmd_vel_arbiter_core
+    44	    tests/test_cmd_vel_arbiter_core.py
+    45	  )
+    46	
+    47	  ament_add_pytest_test(
+    48	    test_cmd_vel_lease_core
+    49	    tests/test_cmd_vel_lease_core.py
+    50	  )
+    51	
+    52	  ament_add_pytest_test(
+    53	    test_coordinator_protocol_core
+    54	    tests/test_coordinator_protocol_core.py
+    55	    APPEND_ENV
+    56	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    57	  )
+    58	
+    59	  ament_add_pytest_test(
+    60	  test_footprint_freshness_core
+    61	  tests/test_footprint_freshness_core.py
+    62	  APPEND_ENV
+    63	    "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    64	  )
+    65	
+    66	  ament_add_pytest_test(
+    67	    test_cmd_vel_authority_core
+    68	    tests/test_cmd_vel_authority_core.py
+    69	    APPEND_ENV
+    70	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    71	  )
+    72	
+    73	  ament_add_pytest_test(
+    74	    test_cmd_vel_protocol_authority_core
+    75	    tests/test_cmd_vel_protocol_authority_core.py
+    76	    APPEND_ENV
+    77	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    78	  )
+    79	
+    80	  ament_add_pytest_test(
+    81	    test_docking_coordinator_core
+    82	    tests/test_docking_coordinator_core.py
+    83	    APPEND_ENV
+    84	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    85	  )
+    86	
+    87	  ament_add_pytest_test(
+    88	    test_command_coordinator_core
+    89	    tests/test_command_coordinator_core.py
+    90	    APPEND_ENV
+    91	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    92	  )
+    93	
+    94	  ament_add_pytest_test(
+    95	    test_docking_action_proxy
+    96	    tests/test_docking_action_proxy.py
+    97	    APPEND_ENV
+    98	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    99	  )
+   100	
+   101	  ament_add_pytest_test(
+   102	    test_action_gateway_core
+   103	    tests/test_action_gateway_core.py
+   104	    APPEND_ENV
+   105	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+   106	  )
+   107	
+   108	  ament_add_pytest_test(
+   109	    test_navigation_authority_integration
+   110	    tests/test_navigation_authority_integration.py
+   111	    APPEND_ENV
+   112	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+   113	    ENV
+   114	      "ROS_DOMAIN_ID=93"
+   115	  )
+   116	
+   117	  ament_add_pytest_test(
+   118	    test_docking_authority_integration
+   119	    tests/test_docking_authority_integration.py
+   120	    APPEND_ENV
+   121	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+   122	    ENV
+   123	      "ROS_DOMAIN_ID=94"
+   124	  )
+   125	
+   126	  ament_add_pytest_test(
+   127	    test_undocking_authority_integration
+   128	    tests/test_undocking_authority_integration.py
+   129	    APPEND_ENV
+   130	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+   131	    ENV
+   132	      "ROS_DOMAIN_ID=95"
+   133	  )
+   134	
+   135	  # Isolate ROS graph integration tests from a concurrently running Nav2 stack.
+   136	  ament_add_pytest_test(
+   137	    test_action_gateway
+   138	    tests/test_action_gateway.py
+   139	    APPEND_ENV
+   140	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+   141	    ENV
+   142	      "ROS_DOMAIN_ID=91"
+   143	  )
+   144	endif()
+   145	
+   146	ament_package()
+
+===== 2. FOOTPRINT FRESHNESS CORE =====
+     1	#!/usr/bin/env python3
+     2	"""Fail-closed freshness gate for dynamic robot footprints."""
+     3	
+     4	import math
+     5	
+     6	
+     7	class FootprintFreshnessCore:
+     8	    """Track whether a valid footprint has been received recently.
+     9	
+    10	    Time values must come from a monotonic clock.
+    11	    Invalid observations revoke readiness immediately.
+    12	    """
+    13	
+    14	    def __init__(self, timeout_sec=0.5):
+    15	        try:
+    16	            timeout = float(timeout_sec)
+    17	        except (TypeError, ValueError, OverflowError):
+    18	            raise ValueError("timeout_sec must be finite and positive")
+    19	
+    20	        if not math.isfinite(timeout) or timeout <= 0.0:
+    21	            raise ValueError("timeout_sec must be finite and positive")
+    22	
+    23	        self.timeout_sec = timeout
+    24	        self._last_observation_at = None
+    25	        self._last_valid_at = None
+    26	
+    27	    @staticmethod
+    28	    def _valid_time(now):
+    29	        if isinstance(now, bool):
+    30	            return False
+    31	        try:
+    32	            value = float(now)
+    33	        except (TypeError, ValueError, OverflowError):
+    34	            return False
+    35	        return math.isfinite(value)
+    36	
+    37	    def reset(self):
+    38	        """Return to the startup state: no valid footprint."""
+    39	        self._last_observation_at = None
+    40	        self._last_valid_at = None
+    41	
+    42	    def invalidate(self):
+    43	        """Revoke readiness without accepting any cached footprint."""
+    44	        self._last_valid_at = None
+    45	
+    46	    def update(self, valid, now):
+    47	        """Record one footprint observation.
+    48	
+    49	        `valid` must be the literal bool True. Invalid observations,
+    50	        invalid time, and time reversal fail closed.
+    51	        """
+    52	        if valid is not True or not self._valid_time(now):
+    53	            self.reset()
+    54	            return False
+    55	
+    56	        now = float(now)
+    57	
+    58	        if (
+    59	            self._last_observation_at is not None
+    60	            and now < self._last_observation_at
+    61	        ):
+    62	            self.reset()
+    63	            return False
+    64	
+    65	        self._last_observation_at = now
+    66	        self._last_valid_at = now
+    67	        return True
+    68	
+    69	    def is_fresh(self, now):
+    70	        """Return true only while the latest valid footprint is fresh."""
+    71	        if not self._valid_time(now):
+    72	            self.reset()
+    73	            return False
+    74	
+    75	        now = float(now)
+    76	
+    77	        if (
+    78	            self._last_observation_at is not None
+    79	            and now < self._last_observation_at
+    80	        ):
+    81	            self.reset()
+    82	            return False
+    83	
+    84	        if self._last_valid_at is None:
+    85	            return False
+    86	
+    87	        age = now - self._last_valid_at
+    88	
+    89	        if age > self.timeout_sec:
+    90	            self.invalidate()
+    91	            return False
+    92	
+    93	        return age >= 0.0
+    94	
+    95	    @property
+    96	    def last_valid_at(self):
+    97	        return self._last_valid_at
+
+===== 3. FOOTPRINT FRESHNESS TESTS =====
+     1	import math
+     2	import sys
+     3	from pathlib import Path
+     4	
+     5	import pytest
+     6	
+     7	sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+     8	
+     9	from footprint_freshness_core import FootprintFreshnessCore
+    10	
+    11	
+    12	def make_core():
+    13	    return FootprintFreshnessCore(timeout_sec=0.5)
+    14	
+    15	
+    16	def test_initial_state_is_not_ready():
+    17	    core = make_core()
+    18	
+    19	    assert core.is_fresh(1.0) is False
+    20	    assert core.last_valid_at is None
+    21	
+    22	
+    23	def test_valid_footprint_establishes_readiness():
+    24	    core = make_core()
+    25	
+    26	    assert core.update(True, 1.0) is True
+    27	    assert core.is_fresh(1.0) is True
+    28	    assert core.is_fresh(1.5) is True
+    29	
+    30	
+    31	def test_footprint_expires_after_timeout():
+    32	    core = make_core()
+    33	
+    34	    core.update(True, 1.0)
+    35	
+    36	    assert core.is_fresh(1.500001) is False
+    37	    assert core.last_valid_at is None
+    38	    assert core.is_fresh(1.6) is False
+    39	
+    40	
+    41	def test_invalid_observation_immediately_revokes_readiness():
+    42	    core = make_core()
+    43	
+    44	    core.update(True, 1.0)
+    45	    assert core.is_fresh(1.1)
+    46	
+    47	    assert core.update(False, 1.2) is False
+    48	    assert core.is_fresh(1.2) is False
+    49	
+    50	
+    51	@pytest.mark.parametrize("invalid_value", [
+    52	    None, 0, 1, "true", [], {},
+    53	])
+    54	def test_non_boolean_validity_is_rejected(invalid_value):
+    55	    core = make_core()
+    56	
+    57	    assert core.update(invalid_value, 1.0) is False
+    58	    assert core.is_fresh(1.0) is False
+    59	
+    60	
+    61	@pytest.mark.parametrize("bad_time", [
+    62	    None, True, "invalid", math.nan, math.inf, -math.inf,
+    63	])
+    64	def test_invalid_update_time_fails_closed(bad_time):
+    65	    core = make_core()
+    66	
+    67	    core.update(True, 1.0)
+    68	
+    69	    assert core.update(True, bad_time) is False
+    70	    assert core.is_fresh(1.1) is False
+    71	
+    72	
+    73	def test_time_reversal_during_update_revokes_readiness():
+    74	    core = make_core()
+    75	
+    76	    core.update(True, 10.0)
+    77	
+    78	    assert core.update(True, 9.9) is False
+    79	    assert core.is_fresh(10.1) is False
+    80	
+    81	
+    82	def test_time_reversal_during_freshness_check_revokes_readiness():
+    83	    core = make_core()
+    84	
+    85	    core.update(True, 10.0)
+    86	
+    87	    assert core.is_fresh(9.9) is False
+    88	    assert core.is_fresh(10.1) is False
+    89	
+    90	
+    91	def test_new_valid_footprint_restores_readiness_after_expiry():
+    92	    core = make_core()
+    93	
+    94	    core.update(True, 1.0)
+    95	    assert core.is_fresh(1.6) is False
+    96	
+    97	    assert core.update(True, 1.7) is True
+    98	    assert core.is_fresh(1.8) is True
+    99	
+   100	
+   101	def test_reset_requires_a_new_valid_observation():
+   102	    core = make_core()
+   103	
+   104	    core.update(True, 1.0)
+   105	    core.reset()
+   106	
+   107	    assert core.is_fresh(1.1) is False
+   108	    assert core.last_valid_at is None
+   109	
+   110	
+   111	@pytest.mark.parametrize("timeout", [
+   112	    0.0, -0.1, math.nan, math.inf, -math.inf, None, "invalid",
+   113	])
+   114	def test_invalid_timeout_rejected(timeout):
+   115	    with pytest.raises(ValueError):
+   116	        FootprintFreshnessCore(timeout_sec=timeout)
+
+===== 4. AUTHORITY CORE =====
+     1	#!/usr/bin/env python3
+     2	"""Fail-closed, single-channel command authority management."""
+     3	
+     4	import math
+     5	
+     6	from cmd_vel_arbiter_core import CmdVelArbiterCore, ZERO_TWIST
+     7	from cmd_vel_lease_core import CoordinatorLeaseCore
+     8	
+     9	
+    10	class CmdVelAuthorityCore:
+    11	    """Combine source selection and coordinator lease into one authority."""
+    12	
+    13	    SOURCES = ("none", "nav", "docking")
+    14	
+    15	    def __init__(
+    16	        self,
+    17	        input_timeout_sec=0.25,
+    18	        lease_timeout_sec=0.5,
+    19	    ):
+    20	        self.arbiter = CmdVelArbiterCore(input_timeout_sec)
+    21	        self.lease = CoordinatorLeaseCore(lease_timeout_sec)
+    22	
+    23	    @property
+    24	    def active_source(self):
+    25	        return self.arbiter.active_source
+    26	
+    27	    @staticmethod
+    28	    def _valid_time(now):
+    29	        if isinstance(now, bool):
+    30	            return False
+    31	        try:
+    32	            value = float(now)
+    33	        except (TypeError, ValueError, OverflowError):
+    34	            return False
+    35	        return math.isfinite(value)
+    36	
+    37	    def revoke(self):
+    38	        """Revoke authority and discard every cached velocity command."""
+    39	        if self.arbiter.active_source != "none":
+    40	            self.arbiter.set_active_source("none")
+    41	        else:
+    42	            self.arbiter.clear_command_cache()
+    43	
+    44	        self.lease.reset()
+    45	
+    46	    def accept_authority(self, source, now):
+    47	        """Accept one authority message and refresh its lease.
+    48	
+    49	        Invalid messages, invalid time, and time reversal revoke authority.
+    50	        A source change or expired lease starts with empty command caches.
+    51	        """
+    52	        if not isinstance(source, str) or source not in self.SOURCES:
+    53	            self.revoke()
+    54	            return False
+    55	
+    56	        if not self._valid_time(now):
+    57	            self.revoke()
+    58	            return False
+    59	
+    60	        now = float(now)
+    61	
+    62	        if source == "none":
+    63	            self.revoke()
+    64	            return True
+    65	
+    66	        last = self.lease.last_heartbeat
+    67	
+    68	        # Detect time reversal before any reset can erase the comparison.
+    69	        if last is not None and now < last:
+    70	            self.revoke()
+    71	            return False
+    72	
+    73	        # An expired lease is a new authorization epoch. Old commands
+    74	        # must not survive even when the source name has not changed.
+    75	        if last is not None and not self.lease.is_fresh(now):
+    76	            self.revoke()
+    77	
+    78	        if not self.lease.update_heartbeat(now):
+    79	            self.revoke()
+    80	            return False
+    81	
+    82	        if self.arbiter.active_source != source:
+    83	            self.arbiter.set_active_source(source)
+    84	
+    85	        return True
+    86	
+    87	    def is_authorized(self, now):
+    88	        """Check the lease and revoke automatically on expiry."""
+    89	        if self.active_source == "none":
+    90	            return False
+    91	
+    92	        if not self._valid_time(now):
+    93	            self.revoke()
+    94	            return False
+    95	
+    96	        if not self.lease.is_fresh(now):
+    97	            self.revoke()
+    98	            return False
+    99	
+   100	        return True
+   101	
+   102	    def update_command(self, source, values, now):
+   103	        return self.arbiter.update_command(source, values, now)
+   104	
+   105	    def output(self, now):
+   106	        if not self.is_authorized(now):
+   107	            return ZERO_TWIST
+   108	
+   109	        return self.arbiter.output(now)
+   110	
+   111	    def status(self, now):
+   112	        authorized = self.is_authorized(now)
+   113	        core_status = self.arbiter.status(now)
+   114	
+   115	        return {
+   116	            "active_source": self.active_source,
+   117	            "lease_fresh": authorized,
+   118	            "input_fresh": core_status["input_fresh"],
+   119	            "output_enabled": (
+   120	                authorized and core_status["input_fresh"]
+   121	            ),
+   122	        }
+
+===== 5. MOCK ARBITER PARAMETERS =====
+153-                ],
+154-            ),
+155-
+156-            Node(
+157-                package="robodog_bringup",
+158:                executable="cmd_vel_arbiter.py",
+159-                name="cmd_vel_arbiter",
+160-                output="screen",
+161-                parameters=[
+162-                    {
+163-                        "input_timeout_sec": 0.25,
+164-                        "coordinator_lease_timeout_sec": 0.5,
+165-                        "publish_rate_hz": 50.0,
+166-                        "coordinator_protocol_topic": "/command_coordinator/protocol",
+167-                    }
+168-                ],
+169-            ),
+170-        ]
+171-    )
+
+===== 6. INSTALLED FOOTPRINT MODULE =====
