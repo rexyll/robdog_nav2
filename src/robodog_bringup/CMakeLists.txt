@@ -157,6 +157,16 @@ if(BUILD_TESTING)
       "ROS_DOMAIN_ID=95"
   )
 
+  # Isolate Footprint publisher fault injection from every running ROS graph.
+  ament_add_pytest_test(
+    test_footprint_fault_injection_integration
+    tests/test_footprint_fault_injection_integration.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts:${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    ENV
+      "ROS_DOMAIN_ID=96"
+  )
+
   # Isolate ROS graph integration tests from a concurrently running Nav2 stack.
   ament_add_pytest_test(
     test_action_gateway
