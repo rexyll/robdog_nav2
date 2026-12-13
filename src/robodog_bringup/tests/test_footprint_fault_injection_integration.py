@@ -340,8 +340,13 @@ def test_footprint_and_velocity_publisher_outages_fail_closed(
         timeout=4.0,
     ), "Arbiter did not output the authorized six-component Twist"
 
-    assert "output_enabled=true" in latest_status(stack)
-    assert "footprint_ready=true" in latest_status(stack)
+    assert wait_until(
+        lambda: (
+            "output_enabled=true" in latest_status(stack)
+            and "footprint_ready=true" in latest_status(stack)
+        ),
+        timeout=2.0,
+    ), "Arbiter status did not confirm enabled output with a ready Footprint"
 
     # 3. Stop only the Footprint stream. Keep velocity input alive so that
     #    Footprint loss, rather than input timeout, must close the gate.
