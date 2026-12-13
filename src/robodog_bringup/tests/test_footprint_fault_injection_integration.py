@@ -276,17 +276,24 @@ def fault_injection_stack():
 
         public_goal_handle = stack.get("public_goal_handle")
         if public_goal_handle is not None and public_goal_handle.accepted:
-            try:
-                result_future = public_goal_handle.get_result_async()
-                deadline = time.monotonic() + 4.0
-                while (
-                    not result_future.done()
-                    and time.monotonic() < deadline
-                ):
-                    time.sleep(0.01)
-            except Exception:
-                # Teardown remains best-effort if the test already failed.
-                pass
+            result_future = public_goal_handle.get_result_async()
+            assert wait_until(
+                lambda: result_future.done(),
+                timeout=8.0,
+            ), "Gateway did not deliver the public Action result before teardown"
+
+            # Retrieve the result explicitly so an exception on the public
+            # result Future cannot be left pending/unobserved at node shutdown.
+            result_future.result()
+
+            assert wait_until(
+                lambda: gateway._active is None,
+                timeout=2.0,
+            ), "Gateway execution context remained active after public result"
+
+            assert gateway._core.active_operation() is None, (
+                "Gateway core retained an operation after public result"
+            )
 
         try:
             executor.shutdown(timeout_sec=4.0)
