@@ -1,0 +1,1725 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ cd ~/workspace/robdog_nav2
+
+echo "===== 1. COMMAND COORDINATOR CORE ====="
+nl -ba src/robodog_bringup/scripts/command_coordinator_core.py \
+  | sed -n '1,360p'
+
+echo
+echo "===== 2. NAVIGATION INTEGRATION TEST ====="
+nl -ba src/robodog_bringup/tests/test_navigation_authority_integration.py \
+  | sed -n '1,440p'
+
+echo
+echo "===== 3. DOCKING INTEGRATION TEST ====="
+nl -ba src/robodog_bringup/tests/test_docking_authority_integration.py \
+  | sed -n '1,520p'
+
+echo
+echo "===== 4. UNDOCKING INTEGRATION TEST ====="
+nl -ba src/robodog_bringup/tests/test_undocking_authority_integration.py \
+  | sed -n '1,440p'
+
+echo
+echo "===== 5. FOOTPRINT PUBLISHER INTERRUPTION COVERAGE ====="
+git status --shortcurrentT STATE ====="llision_monitor|/cmd_vel|velocity_smoothe
+===== 1. COMMAND COORDINATOR CORE =====
+     1	#!/usr/bin/env python3
+     2	"""ROS-independent, fail-closed Gateway-to-velocity-authority coordinator."""
+     3	import math
+     4	import json
+     5	import uuid
+     6	
+     7	from coordinator_protocol_core import PROTOCOL_VERSION
+     8	from docking_coordinator_core import (
+     9	    DockFeedbackState,
+    10	    DockingCoordinatorCore,
+    11	    GoalStatus,
+    12	)
+    13	
+    14	
+    15	class CommandCoordinatorCore:
+    16	    ACTIONS = {
+    17	        "none",
+    18	        "navigate_to_pose",
+    19	        "navigate_through_poses",
+    20	        "dock_robot",
+    21	        "undock_robot",
+    22	    }
+    23	    PHASES = {"idle", "reserved", "executing", "canceling"}
+    24	
+    25	    def __init__(self, coordinator_epoch=None, gateway_timeout_sec=0.35):
+    26	        if (
+    27	            not self._is_finite_number(gateway_timeout_sec)
+    28	            or gateway_timeout_sec <= 0
+    29	        ):
+    30	            raise ValueError(
+    31	                "gateway_timeout_sec must be finite and positive"
+    32	            )
+    33	
+    34	        self._epoch = (
+    35	            uuid.uuid4().hex
+    36	            if coordinator_epoch is None
+    37	            else coordinator_epoch
+    38	        )
+    39	        if (
+    40	            not isinstance(self._epoch, str)
+    41	            or not self._epoch.strip()
+    42	            or len(self._epoch) > 128
+    43	        ):
+    44	            raise ValueError("invalid coordinator_epoch")
+    45	
+    46	        self._timeout = float(gateway_timeout_sec)
+    47	        self._sequence = 0
+    48	        self._last_gateway_time = None
+    49	        self._action_type = "none"
+    50	        self._goal_uuid = ""
+    51	        self._phase = "idle"
+    52	        self._source = "none"
+    53	        self._authorized = False
+    54	        self._docking = DockingCoordinatorCore()
+    55	        self._last_error = "awaiting_gateway_snapshot"
+    56	
+    57	    @staticmethod
+    58	    def _is_int(value):
+    59	        return isinstance(value, int) and not isinstance(value, bool)
+    60	
+    61	    @staticmethod
+    62	    def _idle_state():
+    63	        return {
+    64	            "action_type": "none",
+    65	            "goal_uuid": "",
+    66	            "phase": "idle",
+    67	            "source": "none",
+    68	            "authorized": False,
+    69	        }
+    70	
+    71	    @staticmethod
+    72	    def _is_finite_number(value):
+    73	        if not isinstance(value, (int, float)) or isinstance(value, bool):
+    74	            return False
+    75	        try:
+    76	            return math.isfinite(float(value))
+    77	        except (OverflowError, TypeError, ValueError):
+    78	            return False
+    79	
+    80	    @property
+    81	    def coordinator_epoch(self):
+    82	        return self._epoch
+    83	
+    84	    @property
+    85	    def last_error(self):
+    86	        return self._last_error
+    87	
+    88	    @property
+    89	    def desired_source(self):
+    90	        return self._source if self._authorized else "none"
+    91	
+    92	    @property
+    93	    def gateway_fresh(self):
+    94	        return self._last_gateway_time is not None
+    95	
+    96	    def _revoke(self, reason):
+    97	        self._action_type = "none"
+    98	        self._goal_uuid = ""
+    99	        self._phase = "idle"
+   100	        self._source = "none"
+   101	        self._authorized = False
+   102	        self._docking.reset()
+   103	        self._last_error = reason
+   104	
+   105	    def _parse_snapshot(self, payload):
+   106	        if not isinstance(payload, str):
+   107	            return None, "payload_not_string"
+   108	
+   109	        try:
+   110	            data = json.loads(payload)
+   111	        except (TypeError, ValueError):
+   112	            return None, "invalid_json"
+   113	
+   114	        if not isinstance(data, dict):
+   115	            return None, "payload_not_object"
+   116	
+   117	        required = {
+   118	            "action_type",
+   119	            "goal_uuid",
+   120	            "phase",
+   121	            "cancel_requested",
+   122	            "docking_feedback",
+   123	        }
+   124	        if set(data) != required:
+   125	            return None, "field_set_mismatch"
+   126	
+   127	        action = data["action_type"]
+   128	        goal_uuid = data["goal_uuid"]
+   129	        phase = data["phase"]
+   130	        cancel_requested = data["cancel_requested"]
+   131	        feedback = data["docking_feedback"]
+   132	
+   133	        if not isinstance(action, str) or action not in self.ACTIONS:
+   134	            return None, "invalid_action_type"
+   135	        if not isinstance(goal_uuid, str) or len(goal_uuid) > 128:
+   136	            return None, "invalid_goal_uuid"
+   137	        if not isinstance(phase, str) or phase not in self.PHASES:
+   138	            return None, "invalid_phase"
+   139	        if not isinstance(cancel_requested, bool):
+   140	            return None, "invalid_cancel_requested"
+   141	
+   142	        if action == "none":
+   143	            if (
+   144	                goal_uuid != ""
+   145	                or phase != "idle"
+   146	                or cancel_requested
+   147	                or feedback is not None
+   148	            ):
+   149	                return None, "invalid_idle_snapshot"
+   150	            return data, "ok"
+   151	
+   152	        # A reserved operation may not have a UUID yet. It is valid input,
+   153	        # but cannot authorize motion and maps to the canonical idle message.
+   154	        if phase == "reserved" and goal_uuid == "":
+   155	            if feedback is not None:
+   156	                return None, "reserved_feedback_must_be_null"
+   157	            return data, "ok"
+   158	
+   159	        if not goal_uuid.strip():
+   160	            return None, "active_operation_missing_uuid"
+   161	
+   162	        if action == "dock_robot":
+   163	            if feedback is not None:
+   164	                if not isinstance(feedback, dict):
+   165	                    return None, "invalid_docking_feedback"
+   166	                if set(feedback) != {"state", "num_retries"}:
+   167	                    return None, "docking_feedback_field_set_mismatch"
+   168	                if not self._is_int(feedback["state"]):
+   169	                    return None, "invalid_docking_feedback_state"
+   170	                if (
+   171	                    not self._is_int(feedback["num_retries"])
+   172	                    or feedback["num_retries"] < 0
+   173	                ):
+   174	                    return None, "invalid_docking_feedback_retries"
+   175	        elif feedback is not None:
+   176	            return None, "unexpected_docking_feedback"
+   177	
+   178	        return data, "ok"
+   179	
+   180	    def update_gateway_snapshot(self, payload, now):
+   181	        """Consume one Gateway status JSON snapshot.
+   182	
+   183	        Invalid snapshots revoke immediately and do not refresh the lease.
+   184	        """
+   185	        if not self._is_finite_number(now):
+   186	            self._revoke("invalid_time")
+   187	            return False
+   188	
+   189	        data, reason = self._parse_snapshot(payload)
+   190	        if data is None:
+   191	            self._revoke(reason)
+   192	            return False
+   193	
+   194	        if self._last_gateway_time is not None and now < self._last_gateway_time:
+   195	            self._revoke("time_moved_backwards")
+   196	            return False
+   197	
+   198	        self._last_gateway_time = float(now)
+   199	        self._docking.reset()
+   200	        self._source = "none"
+   201	        self._authorized = False
+   202	
+   203	        action = data["action_type"]
+   204	        goal_uuid = data["goal_uuid"]
+   205	        phase = data["phase"]
+   206	
+   207	        # The canonical idle state also handles reserved-without-UUID.
+   208	        if action == "none" or (phase == "reserved" and not goal_uuid):
+   209	            self._action_type = "none"
+   210	            self._goal_uuid = ""
+   211	            self._phase = "idle"
+   212	            self._last_error = "idle_or_unbound_reservation"
+   213	            return True
+   214	
+   215	        self._action_type = action
+   216	        self._goal_uuid = goal_uuid
+   217	        self._phase = phase
+   218	
+   219	        if cancel_requested := data["cancel_requested"]:
+   220	            self._last_error = "cancel_requested"
+   221	            return True
+   222	
+   223	        if phase != "executing":
+   224	            self._last_error = "operation_not_executing"
+   225	            return True
+   226	
+   227	        if action in ("navigate_to_pose", "navigate_through_poses"):
+   228	            self._source = "nav"
+   229	            self._authorized = True
+   230	            self._last_error = "authorized"
+   231	            return True
+   232	
+   233	        if action in ("dock_robot", "undock_robot"):
+   234	            if not self._docking.begin_goal(action, goal_uuid):
+   235	                self._revoke("docking_goal_registration_failed")
+   236	                return False
+   237	
+   238	            if not self._docking.update_goal_status(
+   239	                goal_uuid, GoalStatus.EXECUTING
+   240	            ):
+   241	                self._revoke("docking_goal_status_failed")
+   242	                return False
+   243	
+   244	            if action == "dock_robot":
+   245	                feedback = data["docking_feedback"]
+   246	                if feedback is not None:
+   247	                    if not self._docking.update_feedback(
+   248	                        goal_uuid,
+   249	                        feedback["state"],
+   250	                        feedback["num_retries"],
+   251	                    ):
+   252	                        self._revoke("docking_feedback_rejected")
+   253	                        return False
+   254	
+   255	            self._source = self._docking.desired_source()
+   256	            self._authorized = self._source != "none"
+   257	            self._last_error = (
+   258	                "authorized" if self._authorized
+   259	                else "docking_state_not_authorizing"
+   260	            )
+   261	            return True
+   262	
+   263	        self._revoke("unsupported_action")
+   264	        return False
+   265	
+   266	    def tick(self, now):
+   267	        """Expire Gateway state when no fresh status snapshot arrives."""
+   268	        if not self._is_finite_number(now):
+   269	            self._revoke("invalid_time")
+   270	            return False
+   271	
+   272	        if self._last_gateway_time is None:
+   273	            self._revoke("awaiting_gateway_snapshot")
+   274	            return False
+   275	
+   276	        if now < self._last_gateway_time:
+   277	            self._revoke("time_moved_backwards")
+   278	            return False
+   279	
+   280	        if now - self._last_gateway_time > self._timeout:
+   281	            self._revoke("gateway_timeout")
+   282	            return False
+   283	
+   284	        return True
+   285	
+   286	    def protocol_message(self, now):
+   287	        """Return the next protocol JSON message; sequence always increases."""
+   288	        self.tick(now)
+   289	
+   290	        if not self._authorized:
+   291	            state = self._idle_state()
+   292	        else:
+   293	            state = {
+   294	                "action_type": self._action_type,
+   295	                "goal_uuid": self._goal_uuid,
+   296	                "phase": "executing",
+   297	                "source": self._source,
+   298	                "authorized": True,
+   299	            }
+   300	
+   301	        message = {
+   302	            "version": PROTOCOL_VERSION,
+   303	            "coordinator_epoch": self._epoch,
+   304	            "sequence": self._sequence,
+   305	            "source": state["source"],
+   306	            "action_type": state["action_type"],
+   307	            "goal_uuid": state["goal_uuid"],
+   308	            "phase": state["phase"],
+   309	            "authorized": state["authorized"],
+   310	        }
+   311	        self._sequence += 1
+   312	        return json.dumps(message, separators=(",", ":"), sort_keys=True)
+
+===== 2. NAVIGATION INTEGRATION TEST =====
+     1	import json
+     2	import threading
+     3	import time
+     4	
+     5	import pytest
+     6	import rclpy
+     7	
+     8	from action_msgs.msg import GoalStatus
+     9	from geometry_msgs.msg import PoseStamped, Twist
+    10	from nav2_msgs.action import NavigateToPose
+    11	from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
+    12	from rclpy.callback_groups import ReentrantCallbackGroup
+    13	from rclpy.executors import MultiThreadedExecutor
+    14	from rclpy.node import Node
+    15	from std_msgs.msg import String
+    16	
+    17	from action_gateway import ActionGateway
+    18	from command_coordinator import CommandCoordinator
+    19	from cmd_vel_arbiter import CmdVelArbiter
+    20	from footprint_test_publisher import FootprintTestPublisher
+    21	
+    22	
+    23	def wait_future(future, timeout=8.0):
+    24	    deadline = time.monotonic() + timeout
+    25	    while not future.done() and time.monotonic() < deadline:
+    26	        time.sleep(0.01)
+    27	
+    28	    assert future.done(), "ROS Future timed out"
+    29	    return future.result()
+    30	
+    31	
+    32	def wait_until(predicate, timeout=8.0):
+    33	    deadline = time.monotonic() + timeout
+    34	    while time.monotonic() < deadline:
+    35	        if predicate():
+    36	            return True
+    37	        time.sleep(0.02)
+    38	    return False
+    39	
+    40	
+    41	class HeldNavigationServer(Node):
+    42	    """Fake internal NavigateToPose server with controllable cancellation."""
+    43	
+    44	    def __init__(self):
+    45	        super().__init__("fake_navigation_authority_server")
+    46	
+    47	        self.callback_group = ReentrantCallbackGroup()
+    48	        self.started = threading.Event()
+    49	        self.cancel_received = threading.Event()
+    50	        self.release_cancel = threading.Event()
+    51	        self.stop_execution = threading.Event()
+    52	
+    53	        self.server = ActionServer(
+    54	            self,
+    55	            NavigateToPose,
+    56	            "/nav2_internal/navigate_to_pose",
+    57	            execute_callback=self.execute,
+    58	            goal_callback=self.accept_goal,
+    59	            cancel_callback=self.cancel,
+    60	            callback_group=self.callback_group,
+    61	        )
+    62	
+    63	    @staticmethod
+    64	    def accept_goal(_request):
+    65	        return GoalResponse.ACCEPT
+    66	
+    67	    def cancel(self, _goal_handle):
+    68	        self.cancel_received.set()
+    69	        return CancelResponse.ACCEPT
+    70	
+    71	    def execute(self, goal_handle):
+    72	        self.started.set()
+    73	
+    74	        # Exit either on cancellation or fixture shutdown.
+    75	        while (
+    76	            not goal_handle.is_cancel_requested
+    77	            and not self.stop_execution.is_set()
+    78	        ):
+    79	            time.sleep(0.01)
+    80	
+    81	        if goal_handle.is_cancel_requested:
+    82	            # Keep the action alive so authority revocation is observable.
+    83	            self.release_cancel.wait(timeout=8.0)
+    84	
+    85	        result = NavigateToPose.Result()
+    86	        result.error_code = result.NONE
+    87	        result.error_msg = "integration test stopped"
+    88	
+    89	        if goal_handle.is_cancel_requested:
+    90	            goal_handle.canceled()
+    91	        else:
+    92	            goal_handle.abort()
+    93	
+    94	        return result
+    95	
+    96	
+    97	@pytest.fixture
+    98	def authority_stack():
+    99	    rclpy.init()
+   100	
+   101	    fake = HeldNavigationServer()
+   102	    gateway = ActionGateway()
+   103	    coordinator = CommandCoordinator()
+   104	    arbiter = CmdVelArbiter()
+   105	    client_node = Node("navigation_authority_integration_client")
+   106	
+   107	    action_client = ActionClient(
+   108	        client_node,
+   109	        NavigateToPose,
+   110	        "/navigate_to_pose",
+   111	    )
+   112	
+   113	    gateway_messages = []
+   114	    protocol_messages = []
+   115	    arbiter_status_messages = []
+   116	    selected_commands = []
+   117	
+   118	    client_node.create_subscription(
+   119	        String,
+   120	        "/action_gateway/active_operation",
+   121	        lambda msg: gateway_messages.append(json.loads(msg.data)),
+   122	        10,
+   123	    )
+   124	
+   125	    client_node.create_subscription(
+   126	        String,
+   127	        "/command_coordinator/protocol",
+   128	        lambda msg: protocol_messages.append(json.loads(msg.data)),
+   129	        10,
+   130	    )
+   131	
+   132	    client_node.create_subscription(
+   133	        String,
+   134	        "/cmd_vel_arbiter/status",
+   135	        lambda msg: arbiter_status_messages.append(msg.data),
+   136	        10,
+   137	    )
+   138	
+   139	    client_node.create_subscription(
+   140	        Twist,
+   141	        "/cmd_vel_selected",
+   142	        lambda msg: selected_commands.append(msg),
+   143	        10,
+   144	    )
+   145	
+   146	    command_pub = client_node.create_publisher(
+   147	        Twist,
+   148	        "/cmd_vel_nav",
+   149	        10,
+   150	    )
+   151	
+   152	    stack = {
+   153	        "fake": fake,
+   154	        "gateway": gateway,
+   155	        "coordinator": coordinator,
+   156	        "arbiter": arbiter,
+   157	        "client_node": client_node,
+   158	        "action_client": action_client,
+   159	        "command_pub": command_pub,
+   160	        "gateway_messages": gateway_messages,
+   161	        "protocol_messages": protocol_messages,
+   162	        "arbiter_status_messages": arbiter_status_messages,
+   163	        "selected_commands": selected_commands,
+   164	        "publisher_stop": threading.Event(),
+   165	        "publisher_thread": None,
+   166	        "executor": None,
+   167	    }
+   168	
+   169	    executor = MultiThreadedExecutor(num_threads=8)
+   170	    stack["executor"] = executor
+   171	
+   172	    for node in (
+   173	        fake,
+   174	        gateway,
+   175	        coordinator,
+   176	        arbiter,
+   177	        client_node,
+   178	    ):
+   179	        executor.add_node(node)
+   180	
+   181	    spin_thread = threading.Thread(
+   182	        target=executor.spin,
+   183	        daemon=True,
+   184	    )
+   185	    spin_thread.start()
+   186	
+   187	    try:
+   188	        footprint_publisher = FootprintTestPublisher(client_node)
+   189	        stack["footprint_publisher"] = footprint_publisher
+   190	        footprint_publisher.start()
+   191	
+   192	        assert action_client.wait_for_server(timeout_sec=8.0), (
+   193	            "Gateway public NavigateToPose server unavailable"
+   194	        )
+   195	
+   196	        assert wait_until(
+   197	            lambda: any(
+   198	                item.get("authorized") is False
+   199	                and item.get("source") == "none"
+   200	                and item.get("phase") == "idle"
+   201	                for item in protocol_messages
+   202	            ),
+   203	            timeout=8.0,
+   204	        ), "Coordinator idle bootstrap was not observed"
+   205	
+   206	        assert wait_until(
+   207	            lambda: any(
+   208	                "footprint_ready=true" in item
+   209	                for item in arbiter_status_messages
+   210	            ),
+   211	            timeout=5.0,
+   212	        ), "Arbiter Footprint gate did not become ready"
+   213	
+   214	        yield stack
+   215	
+   216	    finally:
+   217	        # Stop the test publisher before destroying its ROS node.
+   218	        footprint_publisher = stack.get("footprint_publisher")
+   219	        if footprint_publisher is not None:
+   220	            footprint_publisher.destroy()
+   221	
+   222	        stack["publisher_stop"].set()
+   223	        publisher_thread = stack.get("publisher_thread")
+   224	        if publisher_thread is not None:
+   225	            publisher_thread.join(timeout=2.0)
+   226	
+   227	        # Also release an action if the test failed before cancellation.
+   228	        fake.stop_execution.set()
+   229	        fake.release_cancel.set()
+   230	
+   231	        try:
+   232	            executor.shutdown(timeout_sec=4.0)
+   233	        finally:
+   234	            spin_thread.join(timeout=4.0)
+   235	
+   236	            try:
+   237	                action_client.destroy()
+   238	            finally:
+   239	                for node in (
+   240	                    client_node,
+   241	                    arbiter,
+   242	                    coordinator,
+   243	                    gateway,
+   244	                    fake,
+   245	                ):
+   246	                    try:
+   247	                        node.destroy_node()
+   248	                    except Exception:
+   249	                        pass
+   250	
+   251	                if rclpy.ok():
+   252	                    rclpy.shutdown()
+   253	
+   254	
+   255	def test_gateway_coordinator_arbiter_navigation_authority(
+   256	    authority_stack,
+   257	):
+   258	    stack = authority_stack
+   259	    fake = stack["fake"]
+   260	
+   261	    # 1. Send a public navigation goal through the real Gateway.
+   262	    goal = NavigateToPose.Goal()
+   263	    goal.pose = PoseStamped()
+   264	    goal.pose.header.frame_id = "map"
+   265	    goal.pose.pose.orientation.w = 1.0
+   266	
+   267	    goal_handle = wait_future(
+   268	        stack["action_client"].send_goal_async(goal)
+   269	    )
+   270	
+   271	    assert goal_handle.accepted
+   272	    assert fake.started.wait(timeout=5.0)
+   273	
+   274	    # 2. Verify Gateway -> Coordinator -> Arbiter authorization.
+   275	    assert wait_until(
+   276	        lambda: any(
+   277	            item.get("action_type") == "navigate_to_pose"
+   278	            and item.get("phase") == "executing"
+   279	            and item.get("goal_uuid")
+   280	            for item in stack["gateway_messages"]
+   281	        ),
+   282	        timeout=5.0,
+   283	    ), "Gateway did not publish executing navigation state"
+   284	
+   285	    assert wait_until(
+   286	        lambda: any(
+   287	            item.get("action_type") == "navigate_to_pose"
+   288	            and item.get("source") == "nav"
+   289	            and item.get("authorized") is True
+   290	            and item.get("phase") == "executing"
+   291	            for item in stack["protocol_messages"]
+   292	        ),
+   293	        timeout=5.0,
+   294	    ), "Coordinator did not authorize navigation"
+   295	
+   296	    # Authorization can be active before a fresh velocity command arrives.
+   297	    assert wait_until(
+   298	        lambda: any(
+   299	            "active_source=nav" in item
+   300	            and "lease_fresh=true" in item
+   301	            for item in stack["arbiter_status_messages"]
+   302	        ),
+   303	        timeout=5.0,
+   304	    ), "Arbiter did not recognize navigation authority"
+   305	
+   306	    # 3. Publish a fresh test velocity while the action is executing.
+   307	    command = Twist()
+   308	    command.linear.x = 0.08
+   309	
+   310	    publisher_stop = stack["publisher_stop"]
+   311	
+   312	    def publish_test_velocity():
+   313	        while not publisher_stop.is_set():
+   314	            stack["command_pub"].publish(command)
+   315	            time.sleep(0.04)
+   316	
+   317	    publisher_thread = threading.Thread(
+   318	        target=publish_test_velocity,
+   319	        daemon=True,
+   320	    )
+   321	    stack["publisher_thread"] = publisher_thread
+   322	    publisher_thread.start()
+   323	
+   324	    assert wait_until(
+   325	        lambda: any(
+   326	            "active_source=nav" in item
+   327	            and "input_fresh=true" in item
+   328	            and "lease_fresh=true" in item
+   329	            and "output_enabled=true" in item
+   330	            for item in stack["arbiter_status_messages"]
+   331	        ),
+   332	        timeout=3.0,
+   333	    ), "Arbiter did not enable output after receiving fresh navigation velocity"
+   334	
+   335	    assert wait_until(
+   336	        lambda: (
+   337	            len(stack["selected_commands"]) > 0
+   338	            and abs(stack["selected_commands"][-1].linear.x - 0.08) < 1e-6
+   339	        ),
+   340	        timeout=3.0,
+   341	    ), "Arbiter did not output a fresh authorized navigation velocity"
+   342	
+   343	    # 4. Request cancellation, but keep the fake internal action alive.
+   344	    cancel_response = wait_future(
+   345	        goal_handle.cancel_goal_async()
+   346	    )
+   347	
+   348	    assert cancel_response.goals_canceling, (
+   349	        "Gateway did not accept the public cancellation request"
+   350	    )
+   351	
+   352	    assert fake.cancel_received.wait(timeout=5.0), (
+   353	        "Gateway did not forward cancellation to the internal action"
+   354	    )
+   355	
+   356	    # The internal action is deliberately still executing here.
+   357	    assert not fake.release_cancel.is_set()
+   358	
+   359	    # 5. Verify that cancellation revokes authority before action completion.
+   360	    assert wait_until(
+   361	        lambda: any(
+   362	            item.get("authorized") is False
+   363	            and item.get("source") == "none"
+   364	            for item in stack["protocol_messages"]
+   365	        ),
+   366	        timeout=5.0,
+   367	    ), "Coordinator did not revoke authority after cancellation"
+   368	
+   369	    assert wait_until(
+   370	        lambda: any(
+   371	            "active_source=none" in item
+   372	            and "output_enabled=false" in item
+   373	            for item in stack["arbiter_status_messages"]
+   374	        ),
+   375	        timeout=5.0,
+   376	    ), "Arbiter did not revoke navigation output authority"
+   377	
+   378	    assert wait_until(
+   379	        lambda: (
+   380	            len(stack["selected_commands"]) > 0
+   381	            and abs(stack["selected_commands"][-1].linear.x) < 1e-9
+   382	            and abs(stack["selected_commands"][-1].angular.z) < 1e-9
+   383	        ),
+   384	        timeout=3.0,
+   385	    ), "Arbiter output did not return to zero after revocation"
+   386	
+   387	    # Stop publishing only after revocation and zero output are observed.
+   388	    publisher_stop.set()
+   389	    publisher_thread.join(timeout=2.0)
+   390	    assert not publisher_thread.is_alive(), (
+   391	        "Test velocity publisher did not stop"
+   392	    )
+   393	
+   394	    # 6. Only now allow the fake internal action to finish.
+   395	    fake.release_cancel.set()
+   396	
+   397	    wrapped = wait_future(
+   398	        goal_handle.get_result_async(),
+   399	        timeout=8.0,
+   400	    )
+   401	
+   402	    assert wrapped.status == GoalStatus.STATUS_CANCELED
+
+===== 3. DOCKING INTEGRATION TEST =====
+     1	import json
+     2	import threading
+     3	import time
+     4	
+     5	import pytest
+     6	import rclpy
+     7	
+     8	from action_msgs.msg import GoalStatus
+     9	from geometry_msgs.msg import Twist
+    10	from nav2_msgs.action import DockRobot
+    11	from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
+    12	from rclpy.callback_groups import ReentrantCallbackGroup
+    13	from rclpy.executors import MultiThreadedExecutor
+    14	from rclpy.node import Node
+    15	from std_msgs.msg import String
+    16	
+    17	from action_gateway import ActionGateway
+    18	from command_coordinator import CommandCoordinator
+    19	from cmd_vel_arbiter import CmdVelArbiter
+    20	from footprint_test_publisher import FootprintTestPublisher
+    21	
+    22	
+    23	def wait_future(future, timeout=8.0):
+    24	    deadline = time.monotonic() + timeout
+    25	    while not future.done() and time.monotonic() < deadline:
+    26	        time.sleep(0.01)
+    27	
+    28	    assert future.done(), "ROS Future timed out"
+    29	    return future.result()
+    30	
+    31	
+    32	def wait_until(predicate, timeout=8.0):
+    33	    deadline = time.monotonic() + timeout
+    34	    while time.monotonic() < deadline:
+    35	        if predicate():
+    36	            return True
+    37	        time.sleep(0.02)
+    38	    return False
+    39	
+    40	
+    41	class HeldDockingServer(Node):
+    42	    """Fake internal DockRobot server with controllable feedback and cancel."""
+    43	
+    44	    def __init__(self):
+    45	        super().__init__("fake_docking_authority_server")
+    46	
+    47	        self.callback_group = ReentrantCallbackGroup()
+    48	        self.started = threading.Event()
+    49	        self.cancel_received = threading.Event()
+    50	        self.release_cancel = threading.Event()
+    51	        self.stop_execution = threading.Event()
+    52	
+    53	        self._goal_lock = threading.Lock()
+    54	        self._goal_handle = None
+    55	
+    56	        self.server = ActionServer(
+    57	            self,
+    58	            DockRobot,
+    59	            "/docking_server_internal/dock_robot",
+    60	            execute_callback=self.execute,
+    61	            goal_callback=self.accept_goal,
+    62	            cancel_callback=self.cancel,
+    63	            callback_group=self.callback_group,
+    64	        )
+    65	
+    66	    @staticmethod
+    67	    def accept_goal(_request):
+    68	        return GoalResponse.ACCEPT
+    69	
+    70	    def cancel(self, _goal_handle):
+    71	        self.cancel_received.set()
+    72	        return CancelResponse.ACCEPT
+    73	
+    74	    def execute(self, goal_handle):
+    75	        with self._goal_lock:
+    76	            self._goal_handle = goal_handle
+    77	
+    78	        self.started.set()
+    79	
+    80	        while (
+    81	            not goal_handle.is_cancel_requested
+    82	            and not self.stop_execution.is_set()
+    83	        ):
+    84	            time.sleep(0.01)
+    85	
+    86	        if goal_handle.is_cancel_requested:
+    87	            # Keep the internal action alive until the test observes revocation.
+    88	            self.release_cancel.wait(timeout=8.0)
+    89	
+    90	        result = DockRobot.Result()
+    91	        result.success = False
+    92	        result.error_msg = "integration test stopped"
+    93	
+    94	        if goal_handle.is_cancel_requested:
+    95	            goal_handle.canceled()
+    96	        else:
+    97	            goal_handle.abort()
+    98	
+    99	        return result
+   100	
+   101	    def publish_feedback(self, state, num_retries=0):
+   102	        with self._goal_lock:
+   103	            goal_handle = self._goal_handle
+   104	
+   105	        assert goal_handle is not None, "No active DockRobot goal"
+   106	
+   107	        feedback = DockRobot.Feedback()
+   108	        feedback.state = state
+   109	        feedback.num_retries = num_retries
+   110	        goal_handle.publish_feedback(feedback)
+   111	
+   112	
+   113	@pytest.fixture
+   114	def docking_authority_stack():
+   115	    rclpy.init()
+   116	
+   117	    fake = HeldDockingServer()
+   118	    gateway = ActionGateway()
+   119	    coordinator = CommandCoordinator()
+   120	    arbiter = CmdVelArbiter()
+   121	    client_node = Node("docking_authority_integration_client")
+   122	
+   123	    action_client = ActionClient(
+   124	        client_node,
+   125	        DockRobot,
+   126	        "/dock_robot",
+   127	    )
+   128	
+   129	    gateway_messages = []
+   130	    protocol_messages = []
+   131	    arbiter_status_messages = []
+   132	    selected_commands = []
+   133	
+   134	    client_node.create_subscription(
+   135	        String,
+   136	        "/action_gateway/active_operation",
+   137	        lambda msg: gateway_messages.append(json.loads(msg.data)),
+   138	        10,
+   139	    )
+   140	
+   141	    client_node.create_subscription(
+   142	        String,
+   143	        "/command_coordinator/protocol",
+   144	        lambda msg: protocol_messages.append(json.loads(msg.data)),
+   145	        10,
+   146	    )
+   147	
+   148	    client_node.create_subscription(
+   149	        String,
+   150	        "/cmd_vel_arbiter/status",
+   151	        lambda msg: arbiter_status_messages.append(msg.data),
+   152	        10,
+   153	    )
+   154	
+   155	    client_node.create_subscription(
+   156	        Twist,
+   157	        "/cmd_vel_selected",
+   158	        lambda msg: selected_commands.append(msg),
+   159	        10,
+   160	    )
+   161	
+   162	    nav_pub = client_node.create_publisher(
+   163	        Twist,
+   164	        "/cmd_vel_nav",
+   165	        10,
+   166	    )
+   167	
+   168	    docking_pub = client_node.create_publisher(
+   169	        Twist,
+   170	        "/cmd_vel_docking",
+   171	        10,
+   172	    )
+   173	
+   174	    stack = {
+   175	        "fake": fake,
+   176	        "gateway": gateway,
+   177	        "coordinator": coordinator,
+   178	        "arbiter": arbiter,
+   179	        "client_node": client_node,
+   180	        "action_client": action_client,
+   181	        "nav_pub": nav_pub,
+   182	        "docking_pub": docking_pub,
+   183	        "gateway_messages": gateway_messages,
+   184	        "protocol_messages": protocol_messages,
+   185	        "arbiter_status_messages": arbiter_status_messages,
+   186	        "selected_commands": selected_commands,
+   187	        "publisher_stop": threading.Event(),
+   188	        "publisher_thread": None,
+   189	        "executor": None,
+   190	    }
+   191	
+   192	    executor = MultiThreadedExecutor(num_threads=8)
+   193	    stack["executor"] = executor
+   194	
+   195	    for node in (
+   196	        fake,
+   197	        gateway,
+   198	        coordinator,
+   199	        arbiter,
+   200	        client_node,
+   201	    ):
+   202	        executor.add_node(node)
+   203	
+   204	    spin_thread = threading.Thread(
+   205	        target=executor.spin,
+   206	        daemon=True,
+   207	    )
+   208	    spin_thread.start()
+   209	
+   210	    try:
+   211	        footprint_publisher = FootprintTestPublisher(client_node)
+   212	        stack["footprint_publisher"] = footprint_publisher
+   213	        footprint_publisher.start()
+   214	
+   215	        assert action_client.wait_for_server(timeout_sec=8.0), (
+   216	            "Gateway public DockRobot server unavailable"
+   217	        )
+   218	
+   219	        assert wait_until(
+   220	            lambda: any(
+   221	                item.get("authorized") is False
+   222	                and item.get("source") == "none"
+   223	                and item.get("phase") == "idle"
+   224	                for item in protocol_messages
+   225	            ),
+   226	            timeout=8.0,
+   227	        ), "Coordinator idle bootstrap was not observed"
+   228	
+   229	        assert wait_until(
+   230	            lambda: any(
+   231	                "footprint_ready=true" in item
+   232	                for item in arbiter_status_messages
+   233	            ),
+   234	            timeout=5.0,
+   235	        ), "Arbiter Footprint gate did not become ready"
+   236	
+   237	        yield stack
+   238	
+   239	    finally:
+   240	        footprint_publisher = stack.get("footprint_publisher")
+   241	        if footprint_publisher is not None:
+   242	            footprint_publisher.destroy()
+   243	
+   244	        stack["publisher_stop"].set()
+   245	        publisher_thread = stack.get("publisher_thread")
+   246	        if publisher_thread is not None:
+   247	            publisher_thread.join(timeout=2.0)
+   248	
+   249	        fake.stop_execution.set()
+   250	        fake.release_cancel.set()
+   251	
+   252	        try:
+   253	            executor.shutdown(timeout_sec=4.0)
+   254	        finally:
+   255	            spin_thread.join(timeout=4.0)
+   256	
+   257	            try:
+   258	                action_client.destroy()
+   259	            finally:
+   260	                for node in (
+   261	                    client_node,
+   262	                    arbiter,
+   263	                    coordinator,
+   264	                    gateway,
+   265	                    fake,
+   266	                ):
+   267	                    try:
+   268	                        node.destroy_node()
+   269	                    except Exception:
+   270	                        pass
+   271	
+   272	                if rclpy.ok():
+   273	                    rclpy.shutdown()
+   274	
+   275	
+   276	def test_gateway_coordinator_arbiter_docking_authority(
+   277	    docking_authority_stack,
+   278	):
+   279	    stack = docking_authority_stack
+   280	    fake = stack["fake"]
+   281	
+   282	    # 1. Send a public DockRobot goal through the real Gateway.
+   283	    goal = DockRobot.Goal()
+   284	
+   285	    goal_handle = wait_future(
+   286	        stack["action_client"].send_goal_async(goal)
+   287	    )
+   288	
+   289	    assert goal_handle.accepted, "Gateway rejected the DockRobot goal"
+   290	    assert fake.started.wait(timeout=5.0), (
+   291	        "Gateway did not forward DockRobot to the internal server"
+   292	    )
+   293	
+   294	    assert wait_until(
+   295	        lambda: any(
+   296	            item.get("action_type") == "dock_robot"
+   297	            and item.get("phase") == "executing"
+   298	            and item.get("goal_uuid")
+   299	            for item in stack["gateway_messages"]
+   300	        ),
+   301	        timeout=5.0,
+   302	    ), "Gateway did not publish executing DockRobot state"
+   303	
+   304	    # 2. Publish distinct commands on both input topics continuously.
+   305	    nav_command = Twist()
+   306	    nav_command.linear.x = 0.08
+   307	
+   308	    docking_command = Twist()
+   309	    docking_command.linear.x = 0.16
+   310	
+   311	    publisher_stop = stack["publisher_stop"]
+   312	
+   313	    def publish_test_velocities():
+   314	        while not publisher_stop.is_set():
+   315	            stack["nav_pub"].publish(nav_command)
+   316	            stack["docking_pub"].publish(docking_command)
+   317	            time.sleep(0.04)
+   318	
+   319	    publisher_thread = threading.Thread(
+   320	        target=publish_test_velocities,
+   321	        daemon=True,
+   322	    )
+   323	    stack["publisher_thread"] = publisher_thread
+   324	    publisher_thread.start()
+   325	
+   326	    def latest_selected_x():
+   327	        commands = stack["selected_commands"]
+   328	        return commands[-1].linear.x if commands else None
+   329	
+   330	    def wait_for_source(source, start_index=0):
+   331	        def matches(item):
+   332	            if source == "none":
+   333	                # Coordinator emits its canonical idle protocol when revoked.
+   334	                return (
+   335	                    item.get("source") == "none"
+   336	                    and item.get("authorized") is False
+   337	                )
+   338	            return (
+   339	                item.get("action_type") == "dock_robot"
+   340	                and item.get("source") == source
+   341	                and item.get("authorized") is True
+   342	            )
+   343	
+   344	        return wait_until(
+   345	            lambda: any(
+   346	                matches(item)
+   347	                for item in stack["protocol_messages"][start_index:]
+   348	            ),
+   349	            timeout=5.0,
+   350	        )
+   351	
+   352	    def wait_for_arbiter(source, enabled, start_index=0):
+   353	        expected_source = f"active_source={source}"
+   354	        expected_enabled = f"output_enabled={'true' if enabled else 'false'}"
+   355	
+   356	        return wait_until(
+   357	            lambda: any(
+   358	                expected_source in item and expected_enabled in item
+   359	                for item in stack["arbiter_status_messages"][start_index:]
+   360	            ),
+   361	            timeout=5.0,
+   362	        )
+   363	
+   364	    def wait_for_selected_x(value, start_index=0):
+   365	        return wait_until(
+   366	            lambda: any(
+   367	                abs(item.linear.x - value) < 1e-6
+   368	                for item in stack["selected_commands"][start_index:]
+   369	            ),
+   370	            timeout=4.0,
+   371	        )
+   372	
+   373	    def wait_for_zero(protocol_start, status_start, command_start):
+   374	        return (
+   375	            wait_for_source("none", protocol_start)
+   376	            and wait_for_arbiter("none", False, status_start)
+   377	            and wait_for_selected_x(0.0, command_start)
+   378	        )
+   379	
+   380	    # 3. No feedback must not authorize either source.
+   381	    assert wait_for_source("none"), (
+   382	        "DockRobot without feedback unexpectedly authorized motion"
+   383	    )
+   384	
+   385	    # 4. NAV_TO_STAGING_POSE selects only the Nav velocity input.
+   386	    protocol_start = len(stack["protocol_messages"])
+   387	    status_start = len(stack["arbiter_status_messages"])
+   388	    command_start = len(stack["selected_commands"])
+   389	
+   390	    fake.publish_feedback(
+   391	        DockRobot.Feedback.NAV_TO_STAGING_POSE,
+   392	        0,
+   393	    )
+   394	
+   395	    assert wait_for_source("nav", protocol_start), (
+   396	        "Coordinator did not select nav during NAV_TO_STAGING_POSE"
+   397	    )
+   398	    assert wait_for_arbiter("nav", True, status_start), (
+   399	        "Arbiter did not enable nav authority"
+   400	    )
+   401	    assert wait_for_selected_x(0.08, command_start), (
+   402	        "Arbiter did not select the nav velocity command"
+   403	    )
+   404	
+   405	    # 5. First INITIAL_PERCEPTION is stationary and must revoke motion.
+   406	    protocol_start = len(stack["protocol_messages"])
+   407	    status_start = len(stack["arbiter_status_messages"])
+   408	    command_start = len(stack["selected_commands"])
+   409	
+   410	    fake.publish_feedback(
+   411	        DockRobot.Feedback.INITIAL_PERCEPTION,
+   412	        0,
+   413	    )
+   414	
+   415	    assert wait_for_source("none", protocol_start), (
+   416	        "First INITIAL_PERCEPTION unexpectedly authorized motion"
+   417	    )
+   418	    assert wait_for_zero(protocol_start, status_start, command_start), (
+   419	        "Arbiter did not output zero during first INITIAL_PERCEPTION"
+   420	    )
+   421	
+   422	    # 6. CONTROLLING selects only the Docking velocity input.
+   423	    protocol_start = len(stack["protocol_messages"])
+   424	    status_start = len(stack["arbiter_status_messages"])
+   425	    command_start = len(stack["selected_commands"])
+   426	
+   427	    fake.publish_feedback(
+   428	        DockRobot.Feedback.CONTROLLING,
+   429	        0,
+   430	    )
+   431	
+   432	    assert wait_for_source("docking", protocol_start), (
+   433	        "Coordinator did not select docking during CONTROLLING"
+   434	    )
+   435	    assert wait_for_arbiter("docking", True, status_start), (
+   436	        "Arbiter did not enable docking authority"
+   437	    )
+   438	    assert wait_for_selected_x(0.16, command_start), (
+   439	        "Arbiter did not select the docking velocity command"
+   440	    )
+   441	
+   442	    # 7. Cancel publicly, but keep the internal action alive.
+   443	    protocol_start = len(stack["protocol_messages"])
+   444	    status_start = len(stack["arbiter_status_messages"])
+   445	    command_start = len(stack["selected_commands"])
+   446	
+   447	    cancel_response = wait_future(
+   448	        goal_handle.cancel_goal_async()
+   449	    )
+   450	
+   451	    assert cancel_response.goals_canceling, (
+   452	        "Gateway did not accept the public DockRobot cancellation"
+   453	    )
+   454	
+   455	    assert fake.cancel_received.wait(timeout=5.0), (
+   456	        "Gateway did not forward cancellation to the internal DockRobot"
+   457	    )
+   458	    assert not fake.release_cancel.is_set()
+   459	
+   460	    # 8. Authority must be revoked before internal action completion.
+   461	    assert wait_for_zero(protocol_start, status_start, command_start), (
+   462	        "Coordinator/Arbiter did not revoke authority and output zero "
+   463	        "before internal action completion"
+   464	    )
+   465	
+   466	    # Stop publishing after observing zero output.
+   467	    publisher_stop.set()
+   468	    publisher_thread.join(timeout=2.0)
+   469	    assert not publisher_thread.is_alive(), (
+   470	        "Test velocity publisher did not stop"
+   471	    )
+   472	
+   473	    # 9. Only now release the internal action and check public result.
+   474	    fake.release_cancel.set()
+   475	
+   476	    wrapped = wait_future(
+   477	        goal_handle.get_result_async(),
+   478	        timeout=8.0,
+   479	    )
+   480	
+   481	    assert wrapped.status == GoalStatus.STATUS_CANCELED, (
+   482	        f"Expected CANCELED, got status={wrapped.status}"
+   483	    )
+
+===== 4. UNDOCKING INTEGRATION TEST =====
+     1	import json
+     2	import threading
+     3	import time
+     4	
+     5	import pytest
+     6	import rclpy
+     7	
+     8	from action_msgs.msg import GoalStatus
+     9	from geometry_msgs.msg import Twist
+    10	from nav2_msgs.action import UndockRobot
+    11	from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
+    12	from rclpy.callback_groups import ReentrantCallbackGroup
+    13	from rclpy.executors import MultiThreadedExecutor
+    14	from rclpy.node import Node
+    15	from std_msgs.msg import String
+    16	
+    17	from action_gateway import ActionGateway
+    18	from command_coordinator import CommandCoordinator
+    19	from cmd_vel_arbiter import CmdVelArbiter
+    20	from footprint_test_publisher import FootprintTestPublisher
+    21	
+    22	
+    23	def wait_future(future, timeout=8.0):
+    24	    deadline = time.monotonic() + timeout
+    25	    while not future.done() and time.monotonic() < deadline:
+    26	        time.sleep(0.01)
+    27	
+    28	    assert future.done(), "ROS Future timed out"
+    29	    return future.result()
+    30	
+    31	
+    32	def wait_until(predicate, timeout=8.0):
+    33	    deadline = time.monotonic() + timeout
+    34	    while time.monotonic() < deadline:
+    35	        if predicate():
+    36	            return True
+    37	        time.sleep(0.02)
+    38	    return False
+    39	
+    40	
+    41	class HeldUndockingServer(Node):
+    42	    """Fake internal UndockRobot server with controllable cancellation."""
+    43	
+    44	    def __init__(self):
+    45	        super().__init__("fake_undocking_authority_server")
+    46	
+    47	        self.callback_group = ReentrantCallbackGroup()
+    48	        self.started = threading.Event()
+    49	        self.cancel_received = threading.Event()
+    50	        self.release_cancel = threading.Event()
+    51	        self.stop_execution = threading.Event()
+    52	
+    53	        self.server = ActionServer(
+    54	            self,
+    55	            UndockRobot,
+    56	            "/docking_server_internal/undock_robot",
+    57	            execute_callback=self.execute,
+    58	            goal_callback=self.accept_goal,
+    59	            cancel_callback=self.cancel,
+    60	            callback_group=self.callback_group,
+    61	        )
+    62	
+    63	    @staticmethod
+    64	    def accept_goal(_request):
+    65	        return GoalResponse.ACCEPT
+    66	
+    67	    def cancel(self, _goal_handle):
+    68	        self.cancel_received.set()
+    69	        return CancelResponse.ACCEPT
+    70	
+    71	    def execute(self, goal_handle):
+    72	        self.started.set()
+    73	
+    74	        while (
+    75	            not goal_handle.is_cancel_requested
+    76	            and not self.stop_execution.is_set()
+    77	        ):
+    78	            time.sleep(0.01)
+    79	
+    80	        if goal_handle.is_cancel_requested:
+    81	            # Keep the internal action alive until authority revocation
+    82	            # has been observed by the integration test.
+    83	            self.release_cancel.wait(timeout=8.0)
+    84	
+    85	        result = UndockRobot.Result()
+    86	        result.success = False
+    87	        result.error_code = UndockRobot.Result.UNKNOWN
+    88	        result.error_msg = "integration test stopped"
+    89	
+    90	        if goal_handle.is_cancel_requested:
+    91	            goal_handle.canceled()
+    92	        else:
+    93	            goal_handle.abort()
+    94	
+    95	        return result
+    96	
+    97	
+    98	@pytest.fixture
+    99	def undocking_authority_stack():
+   100	    rclpy.init()
+   101	
+   102	    fake = HeldUndockingServer()
+   103	    gateway = ActionGateway()
+   104	    coordinator = CommandCoordinator()
+   105	    arbiter = CmdVelArbiter()
+   106	    client_node = Node("undocking_authority_integration_client")
+   107	
+   108	    action_client = ActionClient(
+   109	        client_node,
+   110	        UndockRobot,
+   111	        "/undock_robot",
+   112	    )
+   113	
+   114	    gateway_messages = []
+   115	    protocol_messages = []
+   116	    arbiter_status_messages = []
+   117	    selected_commands = []
+   118	
+   119	    client_node.create_subscription(
+   120	        String,
+   121	        "/action_gateway/active_operation",
+   122	        lambda msg: gateway_messages.append(json.loads(msg.data)),
+   123	        10,
+   124	    )
+   125	
+   126	    client_node.create_subscription(
+   127	        String,
+   128	        "/command_coordinator/protocol",
+   129	        lambda msg: protocol_messages.append(json.loads(msg.data)),
+   130	        10,
+   131	    )
+   132	
+   133	    client_node.create_subscription(
+   134	        String,
+   135	        "/cmd_vel_arbiter/status",
+   136	        lambda msg: arbiter_status_messages.append(msg.data),
+   137	        10,
+   138	    )
+   139	
+   140	    client_node.create_subscription(
+   141	        Twist,
+   142	        "/cmd_vel_selected",
+   143	        lambda msg: selected_commands.append(msg),
+   144	        10,
+   145	    )
+   146	
+   147	    nav_pub = client_node.create_publisher(
+   148	        Twist,
+   149	        "/cmd_vel_nav",
+   150	        10,
+   151	    )
+   152	
+   153	    docking_pub = client_node.create_publisher(
+   154	        Twist,
+   155	        "/cmd_vel_docking",
+   156	        10,
+   157	    )
+   158	
+   159	    stack = {
+   160	        "fake": fake,
+   161	        "gateway": gateway,
+   162	        "coordinator": coordinator,
+   163	        "arbiter": arbiter,
+   164	        "client_node": client_node,
+   165	        "action_client": action_client,
+   166	        "nav_pub": nav_pub,
+   167	        "docking_pub": docking_pub,
+   168	        "gateway_messages": gateway_messages,
+   169	        "protocol_messages": protocol_messages,
+   170	        "arbiter_status_messages": arbiter_status_messages,
+   171	        "selected_commands": selected_commands,
+   172	        "publisher_stop": threading.Event(),
+   173	        "publisher_thread": None,
+   174	        "executor": None,
+   175	    }
+   176	
+   177	    executor = MultiThreadedExecutor(num_threads=8)
+   178	    stack["executor"] = executor
+   179	
+   180	    for node in (
+   181	        fake,
+   182	        gateway,
+   183	        coordinator,
+   184	        arbiter,
+   185	        client_node,
+   186	    ):
+   187	        executor.add_node(node)
+   188	
+   189	    spin_thread = threading.Thread(
+   190	        target=executor.spin,
+   191	        daemon=True,
+   192	    )
+   193	    spin_thread.start()
+   194	
+   195	    try:
+   196	        footprint_publisher = FootprintTestPublisher(client_node)
+   197	        stack["footprint_publisher"] = footprint_publisher
+   198	        footprint_publisher.start()
+   199	
+   200	        assert action_client.wait_for_server(timeout_sec=8.0), (
+   201	            "Gateway public UndockRobot server unavailable"
+   202	        )
+   203	
+   204	        assert wait_until(
+   205	            lambda: any(
+   206	                item.get("authorized") is False
+   207	                and item.get("source") == "none"
+   208	                and item.get("phase") == "idle"
+   209	                for item in protocol_messages
+   210	            ),
+   211	            timeout=8.0,
+   212	        ), "Coordinator idle bootstrap was not observed"
+   213	
+   214	        assert wait_until(
+   215	            lambda: any(
+   216	                "footprint_ready=true" in item
+   217	                for item in arbiter_status_messages
+   218	            ),
+   219	            timeout=5.0,
+   220	        ), "Arbiter Footprint gate did not become ready"
+   221	
+   222	        yield stack
+   223	
+   224	    finally:
+   225	        footprint_publisher = stack.get("footprint_publisher")
+   226	        if footprint_publisher is not None:
+   227	            footprint_publisher.destroy()
+   228	
+   229	        stack["publisher_stop"].set()
+   230	        publisher_thread = stack.get("publisher_thread")
+   231	        if publisher_thread is not None:
+   232	            publisher_thread.join(timeout=2.0)
+   233	
+   234	        fake.stop_execution.set()
+   235	        fake.release_cancel.set()
+   236	
+   237	        try:
+   238	            executor.shutdown(timeout_sec=4.0)
+   239	        finally:
+   240	            spin_thread.join(timeout=4.0)
+   241	
+   242	            try:
+   243	                action_client.destroy()
+   244	            finally:
+   245	                for node in (
+   246	                    client_node,
+   247	                    arbiter,
+   248	                    coordinator,
+   249	                    gateway,
+   250	                    fake,
+   251	                ):
+   252	                    try:
+   253	                        node.destroy_node()
+   254	                    except Exception:
+   255	                        pass
+   256	
+   257	                if rclpy.ok():
+   258	                    rclpy.shutdown()
+   259	
+   260	
+   261	def test_gateway_coordinator_arbiter_undocking_authority(
+   262	    undocking_authority_stack,
+   263	):
+   264	    stack = undocking_authority_stack
+   265	    fake = stack["fake"]
+   266	
+   267	    # 1. Send a public UndockRobot goal through the real Gateway.
+   268	    goal = UndockRobot.Goal()
+   269	    goal.dock_type = ""
+   270	    goal.max_undocking_time = 30.0
+   271	
+   272	    goal_handle = wait_future(
+   273	        stack["action_client"].send_goal_async(goal)
+   274	    )
+   275	
+   276	    assert goal_handle.accepted, "Gateway rejected the UndockRobot goal"
+   277	    assert fake.started.wait(timeout=5.0), (
+   278	        "Gateway did not forward UndockRobot to the internal server"
+   279	    )
+   280	
+   281	    assert wait_until(
+   282	        lambda: any(
+   283	            item.get("action_type") == "undock_robot"
+   284	            and item.get("phase") == "executing"
+   285	            and item.get("goal_uuid")
+   286	            for item in stack["gateway_messages"]
+   287	        ),
+   288	        timeout=5.0,
+   289	    ), "Gateway did not publish executing UndockRobot state"
+   290	
+   291	    # 2. Publish distinct commands on both input topics continuously.
+   292	    nav_command = Twist()
+   293	    nav_command.linear.x = 0.08
+   294	
+   295	    docking_command = Twist()
+   296	    docking_command.linear.x = 0.16
+   297	
+   298	    publisher_stop = stack["publisher_stop"]
+   299	
+   300	    def publish_test_velocities():
+   301	        while not publisher_stop.is_set():
+   302	            stack["nav_pub"].publish(nav_command)
+   303	            stack["docking_pub"].publish(docking_command)
+   304	            time.sleep(0.04)
+   305	
+   306	    publisher_thread = threading.Thread(
+   307	        target=publish_test_velocities,
+   308	        daemon=True,
+   309	    )
+   310	    stack["publisher_thread"] = publisher_thread
+   311	    publisher_thread.start()
+   312	
+   313	    def wait_for_docking_authority(start_index=0):
+   314	        return wait_until(
+   315	            lambda: any(
+   316	                item.get("action_type") == "undock_robot"
+   317	                and item.get("source") == "docking"
+   318	                and item.get("authorized") is True
+   319	                for item in stack["protocol_messages"][start_index:]
+   320	            ),
+   321	            timeout=5.0,
+   322	        )
+   323	
+   324	    def wait_for_revocation(protocol_start, status_start, command_start):
+   325	        protocol_revoked = wait_until(
+   326	            lambda: any(
+   327	                item.get("source") == "none"
+   328	                and item.get("authorized") is False
+   329	                for item in stack["protocol_messages"][protocol_start:]
+   330	            ),
+   331	            timeout=5.0,
+   332	        )
+   333	
+   334	        arbiter_revoked = wait_until(
+   335	            lambda: any(
+   336	                "active_source=none" in item
+   337	                and "output_enabled=false" in item
+   338	                for item in stack["arbiter_status_messages"][status_start:]
+   339	            ),
+   340	            timeout=5.0,
+   341	        )
+   342	
+   343	        zero_output = wait_until(
+   344	            lambda: any(
+   345	                abs(item.linear.x) < 1e-6
+   346	                and abs(item.linear.y) < 1e-6
+   347	                and abs(item.angular.z) < 1e-6
+   348	                for item in stack["selected_commands"][command_start:]
+   349	            ),
+   350	            timeout=5.0,
+   351	        )
+   352	
+   353	        return protocol_revoked and arbiter_revoked and zero_output
+   354	
+   355	    # 3. UndockRobot has no feedback. EXECUTING itself authorizes docking.
+   356	    assert wait_for_docking_authority(), (
+   357	        "Coordinator did not grant docking authority during UndockRobot"
+   358	    )
+   359	
+   360	    assert wait_until(
+   361	        lambda: any(
+   362	            "active_source=docking" in item
+   363	            and "output_enabled=true" in item
+   364	            for item in stack["arbiter_status_messages"]
+   365	        ),
+   366	        timeout=5.0,
+   367	    ), "Arbiter did not enable docking authority"
+   368	
+   369	    assert wait_until(
+   370	        lambda: any(
+   371	            abs(item.linear.x - 0.16) < 1e-6
+   372	            for item in stack["selected_commands"]
+   373	        ),
+   374	        timeout=4.0,
+   375	    ), "Arbiter did not select the docking velocity command"
+   376	
+   377	    # 4. Cancel publicly, but keep the internal action alive.
+   378	    protocol_start = len(stack["protocol_messages"])
+   379	    status_start = len(stack["arbiter_status_messages"])
+   380	    command_start = len(stack["selected_commands"])
+   381	
+   382	    cancel_response = wait_future(
+   383	        goal_handle.cancel_goal_async()
+   384	    )
+   385	
+   386	    assert cancel_response.goals_canceling, (
+   387	        "Gateway did not accept the public UndockRobot cancellation"
+   388	    )
+   389	
+   390	    assert fake.cancel_received.wait(timeout=5.0), (
+   391	        "Gateway did not forward cancellation to the internal UndockRobot"
+   392	    )
+   393	    assert not fake.release_cancel.is_set()
+   394	
+   395	    # 5. Authority must be revoked before internal action completion.
+   396	    assert wait_for_revocation(
+   397	        protocol_start,
+   398	        status_start,
+   399	        command_start,
+   400	    ), (
+   401	        "Coordinator/Arbiter did not revoke authority and output zero "
+   402	        "before internal UndockRobot completion"
+   403	    )
+   404	
+   405	    publisher_stop.set()
+   406	    publisher_thread.join(timeout=2.0)
+   407	    assert not publisher_thread.is_alive(), (
+   408	        "Test velocity publisher did not stop"
+   409	    )
+   410	
+   411	    # 6. Release the internal action and verify public terminal status.
+   412	    fake.release_cancel.set()
+   413	
+   414	    wrapped = wait_future(
+   415	        goal_handle.get_result_async(),
+   416	        timeout=8.0,
+   417	    )
+   418	
+   419	    assert wrapped.status == GoalStatus.STATUS_CANCELED, (
+   420	        f"Expected CANCELED, got status={wrapped.status}"
+   421	    )
+
+===== 5. FOOTPRINT PUBLISHER INTERRUPTION COVERAGE =====
+grep: src/robodog_bringup/tests/__pycache__/test_navigation_authority_integration.cpython-312-pytest-7.4.4.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_undocking_authority_integration.cpython-312.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_navigation_authority_integration.cpython-312.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_docking_authority_integration.cpython-312-pytest-7.4.4.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/footprint_test_publisher.cpython-312.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_footprint_motion_gate_core.cpython-312.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_docking_authority_integration.cpython-312.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_undocking_authority_integration.cpython-312-pytest-7.4.4.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_footprint_motion_gate_core.cpython-312-pytest-7.4.4.pyc: binary file matches
+src/robodog_bringup/tests/test_navigation_authority_integration.py:20:from footprint_test_publisher import FootprintTestPublisher
+src/robodog_bringup/tests/test_navigation_authority_integration.py:188:        footprint_publisher = FootprintTestPublisher(client_node)
+src/robodog_bringup/tests/test_navigation_authority_integration.py:190:        footprint_publisher.start()
+src/robodog_bringup/tests/test_navigation_authority_integration.py:208:                "footprint_ready=true" in item
+src/robodog_bringup/tests/test_navigation_authority_integration.py:220:            footprint_publisher.destroy()
+src/robodog_bringup/tests/footprint_test_publisher.py:16:class FootprintTestPublisher:
+src/robodog_bringup/tests/test_undocking_authority_integration.py:20:from footprint_test_publisher import FootprintTestPublisher
+src/robodog_bringup/tests/test_undocking_authority_integration.py:196:        footprint_publisher = FootprintTestPublisher(client_node)
+src/robodog_bringup/tests/test_undocking_authority_integration.py:198:        footprint_publisher.start()
+src/robodog_bringup/tests/test_undocking_authority_integration.py:216:                "footprint_ready=true" in item
+src/robodog_bringup/tests/test_undocking_authority_integration.py:227:            footprint_publisher.destroy()
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:74:    assert gate.footprint_ready is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:88:        gate.set_footprint_ready(1)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:116:    assert gate.set_footprint_ready(True) is True
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:141:    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:148:    assert gate.set_footprint_ready(False) is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:157:    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:164:    assert gate.set_footprint_ready(False) is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:168:    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:184:    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:189:    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:198:    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:225:    gate.set_footprint_ready(False)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:226:    gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:248:    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:276:    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:291:    assert status["footprint_ready"] is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:292:    assert status["authorized_after_footprint_ready"] is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:296:    gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:301:    assert status["footprint_ready"] is True
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:302:    assert status["authorized_after_footprint_ready"] is True
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:307:    gate.set_footprint_ready(False)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:316:    gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:323:    assert status["authorized_after_footprint_ready"] is False
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:332:    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_footprint_motion_gate_core.py:361:    assert gate.set_footprint_ready(True)
+src/robodog_bringup/tests/test_docking_authority_integration.py:20:from footprint_test_publisher import FootprintTestPublisher
+src/robodog_bringup/tests/test_docking_authority_integration.py:211:        footprint_publisher = FootprintTestPublisher(client_node)
+src/robodog_bringup/tests/test_docking_authority_integration.py:213:        footprint_publisher.start()
+src/robodog_bringup/tests/test_docking_authority_integration.py:231:                "footprint_ready=true" in item
+src/robodog_bringup/tests/test_docking_authority_integration.py:242:            footprint_publisher.destroy()
+
+===== 6. FINAL VELOCITY PATH TEST COVERAGE =====
+grep: src/robodog_bringup/tests/__pycache__/test_navigation_authority_integration.cpython-312-pytest-7.4.4.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_undocking_authority_integration.cpython-312.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_navigation_authority_integration.cpython-312.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_docking_authority_integration.cpython-312-pytest-7.4.4.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_docking_authority_integration.cpython-312.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_undocking_authority_integration.cpython-312-pytest-7.4.4.pyc: binary file matches
+src/robodog_bringup/tests/test_navigation_authority_integration.py:134:        "/cmd_vel_arbiter/status",
+src/robodog_bringup/tests/test_navigation_authority_integration.py:141:        "/cmd_vel_selected",
+src/robodog_bringup/tests/test_navigation_authority_integration.py:148:        "/cmd_vel_nav",
+src/robodog_bringup/tests/test_undocking_authority_integration.py:135:        "/cmd_vel_arbiter/status",
+src/robodog_bringup/tests/test_undocking_authority_integration.py:142:        "/cmd_vel_selected",
+src/robodog_bringup/tests/test_undocking_authority_integration.py:149:        "/cmd_vel_nav",
+src/robodog_bringup/tests/test_undocking_authority_integration.py:155:        "/cmd_vel_docking",
+src/robodog_bringup/tests/test_docking_authority_integration.py:150:        "/cmd_vel_arbiter/status",
+src/robodog_bringup/tests/test_docking_authority_integration.py:157:        "/cmd_vel_selected",
+src/robodog_bringup/tests/test_docking_authority_integration.py:164:        "/cmd_vel_nav",
+src/robodog_bringup/tests/test_docking_authority_integration.py:170:        "/cmd_vel_docking",
+
+===== 7. CURRENT GIT STATE =====
+nav
+?? frames_2026-12-13_20.40.31.gv
+?? frames_2026-12-13_20.40.31.pdf
