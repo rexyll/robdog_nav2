@@ -2868,3 +2868,63 @@
 - **验证状态：仅已写入 GitHub nav 分支；尚未由用户 VM 拉取、构建或运行 pytest/CTest。** 当前没有实现 Coordinator ROS 节点，也没有修改 Arbiter 的裸字符串解析端；协议 core 尚未接入实际消息链。不得将本次纯逻辑文件提交描述为运行时授权已完成。
 - 安全边界：epoch/sequence 机制用于拒绝延迟、重复和跨会话旧消息，不是发布者身份认证或 DDS 安全策略。ROS graph 权限、QoS/lifespan、节点崩溃与重启时序仍需在 adapter/integration 阶段验证。
 - 下一步先由用户 VM 拉取 nav 分支并运行新测试；通过后再实现 Gateway 状态解析与统一 Coordinator 决策 core，随后才接入 ROS Coordinator Adapter 和 Arbiter 协议端。保持 Arbiter 不加入 Mock Launch，不发送运动目标。
+
+## Nav2 Coordinator、速度授权与 Footprint 门控集成回归通过（2026-12-12）
+
+### 本轮实现
+
+- 新增 ROS-independent `CommandCoordinatorCore`，负责解析 Action Gateway 状态、维护当前操作身份和授权状态，并生成 Coordinator 协议消息。
+- 新增 ROS 节点 `command_coordinator.py`，将 Gateway 操作状态转换为统一的速度授权协议。
+- 新增 `CmdVelProtocolAuthorityCore`，将 Coordinator 协议校验、速度来源授权、输入速度缓存和 lease 状态组合起来。
+- 增加操作身份隔离：操作身份由 `(coordinator_epoch, source, action_type, goal_uuid)` 确定。同一操作的 heartbeat 保留有效速度缓存；新目标、新 Action 或新 epoch 清除旧速度缓存，防止同一 source 下旧目标的速度被新目标复用。
+- 增强 Coordinator 时间输入校验：拒绝非有限时间值和非法 timeout；时间异常时撤销授权。
+- 增加 Footprint 消息校验、连续有效消息计数、freshness 管理和运动门控：
+  - 检查 frame、时间戳、点坐标有限性、顶点数量、边长度、面积和多边形自交。
+  - Footprint 必须连续收到规定数量的有效消息才能 READY。
+  - Footprint 失效或超时后清除速度缓存并关闭运动输出。
+  - Footprint 从未就绪恢复为 READY 后，必须重新取得授权并收到新的速度命令，不能恢复旧缓存速度。
+- `cmd_vel_arbiter.py` 接入 Footprint 门控；默认 Footprint frame 为 `odom`，有效消息数量要求为 2。
+- 三个 Navigation、Docking、Undocking authority integration tests 增加 Footprint 测试发布器，使用独立 ROS Domain 93、94、95。
+- CMake 增加上述 core、节点及测试注册；集成测试 PYTHONPATH 同时包含 `scripts` 和 `tests`，解决测试辅助模块导入路径问题。
+
+### 本轮验证结果
+
+- `py_compile` 和 `git diff --check` 检查通过。
+- Footprint freshness、message validator、stream、motion gate 等核心测试已纳入 CTest。
+- Navigation authority integration：独立运行通过。
+- Docking authority integration：独立运行通过。
+- Undocking authority integration：独立运行通过。
+- Docking Action Proxy 与三个 authority integration tests 联合顺序运行通过。
+- 完整执行：
+
+  `colcon test --packages-select robodog_bringup --executor sequential`
+
+  最终 `colcon test-result --verbose` 报告：
+
+  **595 tests, 0 errors, 0 failures, 0 skipped。**
+
+- 当前 CTest 注册数量为 17 个测试目标；595 是 pytest/CTest 测试结果汇总数量，二者统计层级不同。
+
+### 当前软件验证结论
+
+- Coordinator 协议、操作身份隔离、速度来源授权和 Footprint 门控的核心逻辑已有自动化测试覆盖。
+- Navigation、Docking、Undocking 的授权集成路径已有独立 ROS Domain 软件集成测试。
+- `robodog_bringup` 当前完整软件测试套件通过。
+- 以上结果是 Ubuntu 24.04、ROS 2 Jazzy、VMware 软件环境中的测试证据，不代表真实机器狗运动安全已经验证。
+
+### 尚未完成的验证与风险
+
+- 尚未在真实机器狗上验证 Footprint 来源、几何精度、frame、时间戳和更新频率。
+- 尚未验证真实 LiDAR、RTK、两路普通 2D 摄像头与机器人 TF/里程计之间的时间同步和坐标一致性。
+- 尚未验证真实底层运动控制器、急停、硬件故障响应和实际速度输出链路。
+- 尚未完成真实机器人环境下的导航、避障、制动距离和动态障碍物测试。
+- ROS Domain 隔离的集成测试不能替代真实 DDS 网络、节点重启、进程崩溃和硬件通信故障测试。
+- VMware mock 环境的测试结果不得直接外推为 Orin 或真实机器人上的性能、安全和实时性结论。
+
+### 下一步
+
+1. 对 Coordinator、Arbiter、Action Gateway、Docking Proxy 和 Footprint gate 的实际 ROS topic/action 连接进行一次整体静态审查。
+2. 在隔离 ROS Domain 中补充最终 `/cmd_vel` 输出链路测试，覆盖无授权、授权撤销、Footprint 丢失、输入速度过期和 lease 过期时的零速度输出。
+3. 核对 `nav2_mock_bringup.launch.py` 的节点启动、topic remapping、QoS 和参数，确保 mock launch 与生产授权链路边界清晰。
+4. 更新导航系统总体架构和接口文档，明确真实硬件尚未接入的接口。
+5. 保持 `nav` 分支，不擅自创建分支、合并 main、提交或推送；保护现有未提交代码、日志和审计文件。

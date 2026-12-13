@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Combine Coordinator protocol validation and velocity authority."""
+
+from coordinator_protocol_core import CoordinatorProtocolCore
+from cmd_vel_authority_core import CmdVelAuthorityCore
+
+
+class CmdVelProtocolAuthorityCore:
+    """Fail-closed protocol-to-velocity-authority adapter."""
+
+    def __init__(
+        self,
+        input_timeout_sec=0.25,
+        lease_timeout_sec=0.5,
+    ):
+        self.protocol = CoordinatorProtocolCore()
+        self.authority = CmdVelAuthorityCore(
+            input_timeout_sec=input_timeout_sec,
+            lease_timeout_sec=lease_timeout_sec,
+        )
+
+    @property
+    def active_source(self):
+        return self.authority.active_source
+
+    @property
+    def protocol_source(self):
+        return self.protocol.active_source
+
+    @property
+    def coordinator_epoch(self):
+        return self.protocol.coordinator_epoch
+
+    @property
+    def last_sequence(self):
+        return self.protocol.last_sequence
+
+    def clear_command_cache(self):
+        """Clear velocity commands without changing protocol or lease state."""
+        self.authority.clear_command_cache()
+
+    def revoke(self):
+        """Revoke authority without discarding replay-protection state."""
+        self.protocol.revoke()
+        self.authority.revoke()
+
+    def accept_protocol(self, payload, now):
+        """Validate a protocol message before granting velocity authority.
+
+        Returns:
+            (accepted, source, reason)
+        """
+        accepted, source, reason = self.protocol.accept(payload)
+
+        if not accepted:
+            self.authority.revoke()
+            return False, "none", reason
+
+        if not self.authority.accept_authority(source, now):
+            self.protocol.revoke()
+            self.authority.revoke()
+            return False, "none", "authority_rejected"
+
+        return True, source, reason
+
+    def update_command(self, source, values, now):
+        return self.authority.update_command(source, values, now)
+
+    def output(self, now):
+        values = self.authority.output(now)
+
+        # Keep protocol-side visible authority synchronized with lease expiry.
+        if self.authority.active_source == "none":
+            self.protocol.revoke()
+
+        return values
+
+    def status(self, now):
+        status = self.authority.status(now)
+
+        # status() checks and revokes an expired authority lease.
+        if not status["lease_fresh"]:
+            self.protocol.revoke()
+
+        return status

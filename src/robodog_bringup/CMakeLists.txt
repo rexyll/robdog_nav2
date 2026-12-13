@@ -19,6 +19,7 @@ install(
     scripts/cmd_vel_arbiter.py
     scripts/docking_action_proxy.py
     scripts/action_gateway.py
+    scripts/command_coordinator.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -28,8 +29,14 @@ install(
     scripts/cmd_vel_lease_core.py
     scripts/cmd_vel_authority_core.py
     scripts/docking_coordinator_core.py
+    scripts/command_coordinator_core.py
     scripts/action_gateway_core.py
     scripts/coordinator_protocol_core.py
+    scripts/cmd_vel_protocol_authority_core.py
+    scripts/footprint_freshness_core.py
+    scripts/footprint_message_validator.py
+    scripts/footprint_stream_core.py
+    scripts/footprint_motion_gate_core.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -54,6 +61,34 @@ if(BUILD_TESTING)
   )
 
   ament_add_pytest_test(
+  test_footprint_freshness_core
+  tests/test_footprint_freshness_core.py
+  APPEND_ENV
+    "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_footprint_message_validator
+    tests/test_footprint_message_validator.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_footprint_stream_core
+    tests/test_footprint_stream_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_footprint_motion_gate_core
+    tests/test_footprint_motion_gate_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
     test_cmd_vel_authority_core
     tests/test_cmd_vel_authority_core.py
     APPEND_ENV
@@ -61,8 +96,22 @@ if(BUILD_TESTING)
   )
 
   ament_add_pytest_test(
+    test_cmd_vel_protocol_authority_core
+    tests/test_cmd_vel_protocol_authority_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
     test_docking_coordinator_core
     tests/test_docking_coordinator_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_command_coordinator_core
+    tests/test_command_coordinator_core.py
     APPEND_ENV
       "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
   )
@@ -79,6 +128,33 @@ if(BUILD_TESTING)
     tests/test_action_gateway_core.py
     APPEND_ENV
       "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+  )
+
+  ament_add_pytest_test(
+    test_navigation_authority_integration
+    tests/test_navigation_authority_integration.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts:${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    ENV
+      "ROS_DOMAIN_ID=93"
+  )
+
+  ament_add_pytest_test(
+    test_docking_authority_integration
+    tests/test_docking_authority_integration.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts:${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    ENV
+      "ROS_DOMAIN_ID=94"
+  )
+
+  ament_add_pytest_test(
+    test_undocking_authority_integration
+    tests/test_undocking_authority_integration.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts:${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    ENV
+      "ROS_DOMAIN_ID=95"
   )
 
   # Isolate ROS graph integration tests from a concurrently running Nav2 stack.

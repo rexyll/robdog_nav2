@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Test-only publisher for valid, fresh robot footprints."""
+
+import threading
+import time
+
+from geometry_msgs.msg import Point32, PolygonStamped
+from rclpy.qos import (
+    DurabilityPolicy,
+    HistoryPolicy,
+    QoSProfile,
+    ReliabilityPolicy,
+)
+
+
+class FootprintTestPublisher:
+    """Continuously publish a valid six-vertex footprint."""
+
+    def __init__(
+        self,
+        node,
+        topic="/local_costmap/published_footprint",
+        period_sec=0.1,
+    ):
+        self.node = node
+        self.period_sec = period_sec
+        self.publisher = node.create_publisher(
+            PolygonStamped,
+            topic,
+            QoSProfile(
+                history=HistoryPolicy.KEEP_LAST,
+                depth=10,
+                reliability=ReliabilityPolicy.RELIABLE,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL,
+            ),
+        )
+
+        self._stop = threading.Event()
+        self._thread = None
+        self._last_stamp_ns = 0
+
+        # A simple, non-self-intersecting regular hexagon.
+        self._vertices = (
+            (0.30, 0.0),
+            (0.15, 0.26),
+            (-0.15, 0.26),
+            (-0.30, 0.0),
+            (-0.15, -0.26),
+            (0.15, -0.26),
+        )
+
+    def _make_message(self):
+        msg = PolygonStamped()
+        msg.header.frame_id = "odom"
+
+        stamp_ns = self.node.get_clock().now().nanoseconds
+        stamp_ns = max(stamp_ns, self._last_stamp_ns + 1)
+        self._last_stamp_ns = stamp_ns
+
+        msg.header.stamp.sec = stamp_ns // 1_000_000_000
+        msg.header.stamp.nanosec = stamp_ns % 1_000_000_000
+
+        for x, y in self._vertices:
+            point = Point32()
+            point.x = float(x)
+            point.y = float(y)
+            point.z = 0.0
+            msg.polygon.points.append(point)
+
+        return msg
+
+    def _run(self):
+        while not self._stop.is_set():
+            self.publisher.publish(self._make_message())
+            self._stop.wait(self.period_sec)
+
+    def start(self):
+        if self._thread is not None:
+            return
+
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._run,
+            name="footprint-test-publisher",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+            self._thread = None
+
+    def destroy(self):
+        self.stop()
+        self.node.destroy_publisher(self.publisher)

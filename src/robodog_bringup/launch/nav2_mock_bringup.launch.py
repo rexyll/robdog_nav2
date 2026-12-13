@@ -77,6 +77,7 @@ def generate_launch_description():
                         "update_rate": 50.0,
                         "scan_rate": 10.0,
                         "command_timeout": 0.5,
+                        "enable_motion": False,
                     }
                 ],
             ),
@@ -135,6 +136,41 @@ def generate_launch_description():
                 executable="action_gateway.py",
                 name="action_gateway",
                 output="screen",
+            ),
+
+            Node(
+                package="robodog_bringup",
+                executable="command_coordinator.py",
+                name="command_coordinator",
+                output="screen",
+                parameters=[
+                    {
+                        "gateway_topic": "/action_gateway/active_operation",
+                        "protocol_topic": "/command_coordinator/protocol",
+                        "gateway_timeout_sec": 0.35,
+                        "publish_rate_hz": 20.0,
+                    }
+                ],
+            ),
+
+            Node(
+                package="robodog_bringup",
+                executable="cmd_vel_arbiter.py",
+                name="cmd_vel_arbiter",
+                output="screen",
+                parameters=[
+                    {
+                        "input_timeout_sec": 0.25,
+                        "coordinator_lease_timeout_sec": 0.5,
+                        "publish_rate_hz": 50.0,
+                        "coordinator_protocol_topic": "/command_coordinator/protocol",
+                        "footprint_topic": "/local_costmap/published_footprint",
+                        "footprint_timeout_sec": 0.5,
+                        "footprint_expected_frame_id": "odom",
+                        "footprint_max_future_skew_sec": 0.05,
+                        "footprint_required_messages": 2,
+                    }
+                ],
             ),
         ]
     )

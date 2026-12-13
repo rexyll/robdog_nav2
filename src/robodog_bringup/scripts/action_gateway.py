@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import json
 import math
 import threading
+import time
 import uuid
 from typing import Optional
 
@@ -17,6 +18,7 @@ from rclpy.action import (
 )
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.node import Node
+from rclpy.task import Future
 
 from action_msgs.msg import GoalStatus
 from nav2_msgs.action import (
@@ -298,6 +300,40 @@ class ActionGateway(Node):
             self.get_logger().warning(
                 f"Feedback forwarding failed for {ctx.action_type}: {exc}"
             )
+    async def _wait_for_public_canceling(
+        self,
+        public_handle,
+        timeout_sec=1.0,
+    ):
+        """Wait asynchronously for the public Action Server cancel transition."""
+        future = Future(executor=self.executor)
+        deadline = time.monotonic() + timeout_sec
+
+        def check_public_status():
+            if future.done():
+                return
+
+            status = public_handle.status
+
+            if status == GoalStatus.STATUS_CANCELING:
+                future.set_result(True)
+            elif status != GoalStatus.STATUS_EXECUTING:
+                future.set_result(False)
+            elif time.monotonic() >= deadline:
+                future.set_result(False)
+
+        timer = self.create_timer(
+            0.001,
+            check_public_status,
+            callback_group=self._callback_group,
+        )
+
+        try:
+            check_public_status()
+            return await future
+        finally:
+            timer.cancel()
+            self.destroy_timer(timer)
 
     @staticmethod
     def _failure_result(action_type, message):
@@ -405,7 +441,31 @@ class ActionGateway(Node):
 
             elif status == GoalStatus.STATUS_CANCELED:
                 if internal_canceled:
-                    public_handle.canceled()
+                    canceling_ready = (
+                        await self._wait_for_public_canceling(
+                            public_handle
+                        )
+                    )
+
+                    if canceling_ready:
+                        public_handle.canceled()
+                    elif public_handle.is_active:
+                        current_status = public_handle.status
+
+                        if current_status == GoalStatus.STATUS_CANCELING:
+                            public_handle.canceled()
+                        elif current_status == GoalStatus.STATUS_EXECUTING:
+                            self.get_logger().error(
+                                "Public goal did not enter CANCELING "
+                                "after accepted cancellation; aborting "
+                                f"{action_type}"
+                            )
+                            public_handle.abort()
+                        else:
+                            self.get_logger().error(
+                                "Public goal has unexpected status after "
+                                f"internal cancellation: {current_status}"
+                            )
                 else:
                     public_handle.abort()
 

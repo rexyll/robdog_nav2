@@ -34,6 +34,10 @@ class CmdVelAuthorityCore:
             return False
         return math.isfinite(value)
 
+    def clear_command_cache(self):
+        """Clear NAV and DOCKING commands without revoking authority."""
+        self.arbiter.clear_command_cache()
+
     def revoke(self):
         """Revoke authority and discard every cached velocity command."""
         if self.arbiter.active_source != "none":
