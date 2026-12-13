@@ -274,26 +274,45 @@ def fault_injection_stack():
         if fake.started.is_set():
             fake.finished.wait(timeout=4.0)
 
+        teardown_error = None
         public_goal_handle = stack.get("public_goal_handle")
         if public_goal_handle is not None and public_goal_handle.accepted:
             result_future = public_goal_handle.get_result_async()
-            assert wait_until(
+            if not wait_until(
                 lambda: result_future.done(),
                 timeout=8.0,
-            ), "Gateway did not deliver the public Action result before teardown"
+            ):
+                teardown_error = AssertionError(
+                    "Gateway did not deliver the public Action result "
+                    "before teardown"
+                )
+            else:
+                # Retrieve the result explicitly so an exception on the
+                # public result Future cannot remain unobserved at shutdown.
+                try:
+                    result_future.result()
+                except Exception as exc:
+                    teardown_error = AssertionError(
+                        f"Public Action result Future failed: {exc}"
+                    )
 
-            # Retrieve the result explicitly so an exception on the public
-            # result Future cannot be left pending/unobserved at node shutdown.
-            result_future.result()
+                if teardown_error is None and not wait_until(
+                    lambda: gateway._active is None,
+                    timeout=2.0,
+                ):
+                    teardown_error = AssertionError(
+                        "Gateway execution context remained active "
+                        "after public result"
+                    )
 
-            assert wait_until(
-                lambda: gateway._active is None,
-                timeout=2.0,
-            ), "Gateway execution context remained active after public result"
-
-            assert gateway._core.active_operation() is None, (
-                "Gateway core retained an operation after public result"
-            )
+                if (
+                    teardown_error is None
+                    and gateway._core.active_operation() is not None
+                ):
+                    teardown_error = AssertionError(
+                        "Gateway core retained an operation after "
+                        "public result"
+                    )
 
         try:
             executor.shutdown(timeout_sec=4.0)
@@ -315,6 +334,9 @@ def fault_injection_stack():
                         pass
                 if rclpy.ok():
                     rclpy.shutdown()
+
+        if teardown_error is not None:
+            raise teardown_error
 
 
 def test_footprint_and_velocity_publisher_outages_fail_closed(
