@@ -121,6 +121,7 @@ class HeldNavigationServer(Node):
         self.callback_group = ReentrantCallbackGroup()
         self.started = threading.Event()
         self.stop_execution = threading.Event()
+        self.finished = threading.Event()
 
         self.server = ActionServer(
             self,
@@ -137,17 +138,23 @@ class HeldNavigationServer(Node):
 
     def execute(self, goal_handle):
         self.started.set()
-        while not goal_handle.is_cancel_requested and not self.stop_execution.is_set():
-            time.sleep(0.01)
+        try:
+            while (
+                not goal_handle.is_cancel_requested
+                and not self.stop_execution.is_set()
+            ):
+                time.sleep(0.01)
 
-        result = NavigateToPose.Result()
-        result.error_code = result.NONE
-        result.error_msg = "fault-injection test teardown"
-        if goal_handle.is_cancel_requested:
-            goal_handle.canceled()
-        else:
-            goal_handle.abort()
-        return result
+            result = NavigateToPose.Result()
+            result.error_code = result.NONE
+            result.error_msg = "fault-injection test teardown"
+            if goal_handle.is_cancel_requested:
+                goal_handle.canceled()
+            else:
+                goal_handle.abort()
+            return result
+        finally:
+            self.finished.set()
 
 
 @pytest.fixture
@@ -226,6 +233,7 @@ def fault_injection_stack():
         "spin_thread": spin_thread,
         "footprint_publisher": None,
         "velocity_publisher": None,
+        "public_goal_handle": None,
     }
 
     try:
@@ -260,7 +268,25 @@ def fault_injection_stack():
         if footprint_publisher is not None:
             footprint_publisher.destroy()
 
+        # Let the fake internal ActionServer finish its execute callback,
+        # then let Gateway forward the terminal result before destroying nodes.
         fake.stop_execution.set()
+        if fake.started.is_set():
+            fake.finished.wait(timeout=4.0)
+
+        public_goal_handle = stack.get("public_goal_handle")
+        if public_goal_handle is not None and public_goal_handle.accepted:
+            try:
+                result_future = public_goal_handle.get_result_async()
+                deadline = time.monotonic() + 4.0
+                while (
+                    not result_future.done()
+                    and time.monotonic() < deadline
+                ):
+                    time.sleep(0.01)
+            except Exception:
+                # Teardown remains best-effort if the test already failed.
+                pass
 
         try:
             executor.shutdown(timeout_sec=4.0)
@@ -300,6 +326,7 @@ def test_footprint_and_velocity_publisher_outages_fail_closed(
         stack["action_client"].send_goal_async(goal)
     )
     assert goal_handle.accepted, "Gateway rejected the navigation goal"
+    stack["public_goal_handle"] = goal_handle
     assert fake.started.wait(timeout=5.0), "Fake internal action did not start"
 
     assert wait_until(
