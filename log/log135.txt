@@ -1,0 +1,1144 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ cd ~/workspace/robdog_nav2
+
+echo "===== 1. PYTEST REGISTRATION ====="
+nl -ba src/robodog_bringup/CMakeLists.txt \
+  | sed -n '1,240p'
+
+echo
+echo "===== 2. ARBITER FOOTPRINT HANDLING ====="
+grep -n -A45 -B15 -E \
+  'footprint|_on_.*footprint|footprint_valid|footprint_fresh|output_enabled' \
+  src/robodog_bringup/scripts/cmd_vel_arbiter.py
+
+echo
+echo "===== 3. ARBITER INPUT TIMEOUT HANDLING ====="
+grep -n -A35 -B15 -E \
+  'input_timeout|input_fresh|last.*command|clear.*cache|zero' \
+  src/robodog_bringup/scripts/cmd_vel_arbiter.py \
+  src/robodog_bringup/scripts/cmd_vel_arbiter_core.py
+
+echo
+echo "===== 4. EXISTING TEST REGISTRATION ====="
+grep -R -n -E \
+  'test_(navigation|docking|undocking)_authority_integration|test_cmd_vel' \
+git status --shortcurrent====="s.txt \
+===== 1. PYTEST REGISTRATION =====
+     1	cmake_minimum_required(VERSION 3.8)
+     2	project(robodog_bringup)
+     3	
+     4	find_package(ament_cmake REQUIRED)
+     5	
+     6	install(
+     7	  DIRECTORY launch
+     8	  DESTINATION share/${PROJECT_NAME}
+     9	)
+    10	
+    11	install(
+    12	  DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/../../config/nav2/
+    13	  DESTINATION share/${PROJECT_NAME}/config/nav2
+    14	)
+    15	
+    16	install(
+    17	  PROGRAMS
+    18	    scripts/mock_navigation_simulator.py
+    19	    scripts/cmd_vel_arbiter.py
+    20	    scripts/docking_action_proxy.py
+    21	    scripts/action_gateway.py
+    22	    scripts/command_coordinator.py
+    23	  DESTINATION lib/${PROJECT_NAME}
+    24	)
+    25	
+    26	install(
+    27	  FILES
+    28	    scripts/cmd_vel_arbiter_core.py
+    29	    scripts/cmd_vel_lease_core.py
+    30	    scripts/cmd_vel_authority_core.py
+    31	    scripts/docking_coordinator_core.py
+    32	    scripts/command_coordinator_core.py
+    33	    scripts/action_gateway_core.py
+    34	    scripts/coordinator_protocol_core.py
+    35	    scripts/cmd_vel_protocol_authority_core.py
+    36	    scripts/footprint_freshness_core.py
+    37	    scripts/footprint_message_validator.py
+    38	    scripts/footprint_stream_core.py
+    39	    scripts/footprint_motion_gate_core.py
+    40	  DESTINATION lib/${PROJECT_NAME}
+    41	)
+    42	
+    43	
+    44	if(BUILD_TESTING)
+    45	  find_package(ament_cmake_pytest REQUIRED)
+    46	  ament_add_pytest_test(
+    47	    test_cmd_vel_arbiter_core
+    48	    tests/test_cmd_vel_arbiter_core.py
+    49	  )
+    50	
+    51	  ament_add_pytest_test(
+    52	    test_cmd_vel_lease_core
+    53	    tests/test_cmd_vel_lease_core.py
+    54	  )
+    55	
+    56	  ament_add_pytest_test(
+    57	    test_coordinator_protocol_core
+    58	    tests/test_coordinator_protocol_core.py
+    59	    APPEND_ENV
+    60	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    61	  )
+    62	
+    63	  ament_add_pytest_test(
+    64	  test_footprint_freshness_core
+    65	  tests/test_footprint_freshness_core.py
+    66	  APPEND_ENV
+    67	    "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    68	  )
+    69	
+    70	  ament_add_pytest_test(
+    71	    test_footprint_message_validator
+    72	    tests/test_footprint_message_validator.py
+    73	    APPEND_ENV
+    74	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    75	  )
+    76	
+    77	  ament_add_pytest_test(
+    78	    test_footprint_stream_core
+    79	    tests/test_footprint_stream_core.py
+    80	    APPEND_ENV
+    81	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    82	  )
+    83	
+    84	  ament_add_pytest_test(
+    85	    test_footprint_motion_gate_core
+    86	    tests/test_footprint_motion_gate_core.py
+    87	    APPEND_ENV
+    88	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    89	  )
+    90	
+    91	  ament_add_pytest_test(
+    92	    test_cmd_vel_authority_core
+    93	    tests/test_cmd_vel_authority_core.py
+    94	    APPEND_ENV
+    95	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    96	  )
+    97	
+    98	  ament_add_pytest_test(
+    99	    test_cmd_vel_protocol_authority_core
+   100	    tests/test_cmd_vel_protocol_authority_core.py
+   101	    APPEND_ENV
+   102	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+   103	  )
+   104	
+   105	  ament_add_pytest_test(
+   106	    test_docking_coordinator_core
+   107	    tests/test_docking_coordinator_core.py
+   108	    APPEND_ENV
+   109	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+   110	  )
+   111	
+   112	  ament_add_pytest_test(
+   113	    test_command_coordinator_core
+   114	    tests/test_command_coordinator_core.py
+   115	    APPEND_ENV
+   116	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+   117	  )
+   118	
+   119	  ament_add_pytest_test(
+   120	    test_docking_action_proxy
+   121	    tests/test_docking_action_proxy.py
+   122	    APPEND_ENV
+   123	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+   124	  )
+   125	
+   126	  ament_add_pytest_test(
+   127	    test_action_gateway_core
+   128	    tests/test_action_gateway_core.py
+   129	    APPEND_ENV
+   130	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+   131	  )
+   132	
+   133	  ament_add_pytest_test(
+   134	    test_navigation_authority_integration
+   135	    tests/test_navigation_authority_integration.py
+   136	    APPEND_ENV
+   137	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts:${CMAKE_CURRENT_SOURCE_DIR}/tests"
+   138	    ENV
+   139	      "ROS_DOMAIN_ID=93"
+   140	  )
+   141	
+   142	  ament_add_pytest_test(
+   143	    test_docking_authority_integration
+   144	    tests/test_docking_authority_integration.py
+   145	    APPEND_ENV
+   146	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts:${CMAKE_CURRENT_SOURCE_DIR}/tests"
+   147	    ENV
+   148	      "ROS_DOMAIN_ID=94"
+   149	  )
+   150	
+   151	  ament_add_pytest_test(
+   152	    test_undocking_authority_integration
+   153	    tests/test_undocking_authority_integration.py
+   154	    APPEND_ENV
+   155	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts:${CMAKE_CURRENT_SOURCE_DIR}/tests"
+   156	    ENV
+   157	      "ROS_DOMAIN_ID=95"
+   158	  )
+   159	
+   160	  # Isolate ROS graph integration tests from a concurrently running Nav2 stack.
+   161	  ament_add_pytest_test(
+   162	    test_action_gateway
+   163	    tests/test_action_gateway.py
+   164	    APPEND_ENV
+   165	      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+   166	    ENV
+   167	      "ROS_DOMAIN_ID=91"
+   168	  )
+   169	endif()
+   170	
+   171	ament_package()
+
+===== 2. ARBITER FOOTPRINT HANDLING =====
+5-
+6-import rclpy
+7-from rclpy.node import Node
+8-from rclpy.signals import SignalHandlerOptions
+9-from rclpy.qos import (
+10-    QoSProfile,
+11-    ReliabilityPolicy,
+12-    DurabilityPolicy,
+13-    HistoryPolicy,
+14-)
+15-
+16-from geometry_msgs.msg import Twist, PolygonStamped
+17-from std_msgs.msg import String
+18-
+19-from cmd_vel_protocol_authority_core import CmdVelProtocolAuthorityCore
+20:from footprint_message_validator import FootprintMessageValidator
+21:from footprint_stream_core import FootprintStreamCore
+22:from footprint_motion_gate_core import FootprintMotionGateCore
+23-
+24-
+25-class CmdVelArbiter(Node):
+26-
+27-    def __init__(self):
+28-        super().__init__("cmd_vel_arbiter")
+29-
+30-        self.declare_parameter("input_timeout_sec", 0.25)
+31-        self.declare_parameter("coordinator_lease_timeout_sec", 0.5)
+32-        self.declare_parameter("publish_rate_hz", 50.0)
+33-        self.declare_parameter(
+34-            "coordinator_protocol_topic",
+35-            "/command_coordinator/protocol",
+36-        )
+37-
+38-        self.declare_parameter(
+39:            "footprint_topic",
+40:            "/local_costmap/published_footprint",
+41-        )
+42:        self.declare_parameter("footprint_timeout_sec", 0.5)
+43:        self.declare_parameter("footprint_expected_frame_id", "odom")
+44:        self.declare_parameter("footprint_max_future_skew_sec", 0.05)
+45:        self.declare_parameter("footprint_required_messages", 2)
+46-
+47-        input_timeout = float(
+48-            self.get_parameter("input_timeout_sec").value
+49-        )
+50-        lease_timeout = float(
+51-            self.get_parameter("coordinator_lease_timeout_sec").value
+52-        )
+53-        rate = float(self.get_parameter("publish_rate_hz").value)
+54-        protocol_topic = str(
+55-            self.get_parameter("coordinator_protocol_topic").value
+56-        )
+57-
+58:        footprint_topic = str(
+59:            self.get_parameter("footprint_topic").value
+60-        )
+61:        footprint_timeout = float(
+62:            self.get_parameter("footprint_timeout_sec").value
+63-        )
+64:        footprint_frame = str(
+65:            self.get_parameter("footprint_expected_frame_id").value
+66-        )
+67-        future_skew = float(
+68:            self.get_parameter("footprint_max_future_skew_sec").value
+69-        )
+70-        required_messages = int(
+71:            self.get_parameter("footprint_required_messages").value
+72-        )
+73-
+74-        if not protocol_topic:
+75-            raise ValueError("coordinator_protocol_topic must not be empty")
+76-
+77:        if not footprint_topic:
+78:            raise ValueError("footprint_topic must not be empty")
+79-
+80:        if not footprint_frame:
+81:            raise ValueError("footprint_expected_frame_id must not be empty")
+82-
+83-        if not math.isfinite(rate) or rate <= 0.0:
+84-            raise ValueError(
+85-                "publish_rate_hz must be finite and positive"
+86-            )
+87-
+88:        if not math.isfinite(footprint_timeout) or footprint_timeout <= 0.0:
+89-            raise ValueError(
+90:                "footprint_timeout_sec must be finite and positive"
+91-            )
+92-
+93-        if not math.isfinite(future_skew) or future_skew < 0.0:
+94-            raise ValueError(
+95:                "footprint_max_future_skew_sec must be finite and nonnegative"
+96-            )
+97-
+98-        if required_messages < 2:
+99-            raise ValueError(
+100:                "footprint_required_messages must be >= 2"
+101-            )
+102-
+103-        # Keep the protocol state separate from the Footprint motion gate.
+104-        # A Footprint failure must not reset Coordinator replay protection.
+105-        self.protocol_authority = CmdVelProtocolAuthorityCore(
+106-            input_timeout_sec=input_timeout,
+107-            lease_timeout_sec=lease_timeout,
+108-        )
+109-        self.core = FootprintMotionGateCore(self.protocol_authority)
+110-
+111:        self.footprint_validator = FootprintMessageValidator(
+112:            expected_frame_id=footprint_frame,
+113:            max_stamp_age_sec=footprint_timeout,
+114-            max_future_skew_sec=future_skew,
+115-            min_points=6,
+116-            min_area=1.0e-4,
+117-        )
+118:        self.footprint_stream = FootprintStreamCore(
+119:            timeout_sec=footprint_timeout,
+120-            required_messages=required_messages,
+121-        )
+122-
+123-        self._gate_ready = False
+124-        self._last_ros_now_sec = None
+125:        self._last_footprint_valid = False
+126:        self._last_footprint_reason = "no_footprint_received"
+127:        self._last_footprint_frame_id = ""
+128-        self._last_valid_receive_monotonic = None
+129:        self._last_logged_footprint_reason = None
+130-
+131-        self.nav_sub = self.create_subscription(
+132-            Twist,
+133-            "cmd_vel_nav",
+134-            lambda msg: self._on_command("nav", msg),
+135-            10,
+136-        )
+137-
+138-        self.docking_sub = self.create_subscription(
+139-            Twist,
+140-            "cmd_vel_docking",
+141-            lambda msg: self._on_command("docking", msg),
+142-            10,
+143-        )
+144-
+145-        self.authority_sub = self.create_subscription(
+146-            String,
+147-            protocol_topic,
+148-            self._on_authority,
+149-            10,
+150-        )
+151-
+152-        # Match the local costmap's RELIABLE + TRANSIENT_LOCAL publisher.
+153-        # A latched sample counts as only one observation. StreamCore
+154-        # requires another advancing valid sample before opening the gate.
+155:        footprint_qos = QoSProfile(
+156-            history=HistoryPolicy.KEEP_LAST,
+157-            depth=10,
+158-            reliability=ReliabilityPolicy.RELIABLE,
+159-            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+160-        )
+161-
+162:        self.footprint_sub = self.create_subscription(
+163-            PolygonStamped,
+164:            footprint_topic,
+165:            self._on_footprint,
+166:            footprint_qos,
+167-        )
+168-
+169-        self.output_pub = self.create_publisher(
+170-            Twist,
+171-            "cmd_vel_selected",
+172-            10,
+173-        )
+174-
+175-        self.status_pub = self.create_publisher(
+176-            String,
+177-            "cmd_vel_arbiter/status",
+178-            10,
+179-        )
+180-
+181-        self.timer = self.create_timer(
+182-            1.0 / rate,
+183-            self._on_timer,
+184-        )
+185-
+186-        self.get_logger().info(
+187-            "cmd_vel_arbiter ready: "
+188-            f"input_timeout={input_timeout:.3f}s, "
+189-            f"lease_timeout={lease_timeout:.3f}s, "
+190-            f"rate={rate:.1f}Hz; "
+191-            f"protocol_topic={protocol_topic}; "
+192:            f"footprint_topic={footprint_topic}; "
+193:            f"footprint_timeout={footprint_timeout:.3f}s; "
+194:            f"footprint_frame={footprint_frame}; "
+195:            f"footprint_required_messages={required_messages}; "
+196-            "initial motion gate=CLOSED"
+197-        )
+198-
+199-    @staticmethod
+200-    def _twist_values(msg):
+201-        return (
+202-            msg.linear.x,
+203-            msg.linear.y,
+204-            msg.linear.z,
+205-            msg.angular.x,
+206-            msg.angular.y,
+207-            msg.angular.z,
+208-        )
+209-
+210-    @staticmethod
+211-    def _make_twist(values):
+212-        msg = Twist()
+213-        (
+214-            msg.linear.x,
+215-            msg.linear.y,
+216-            msg.linear.z,
+217-            msg.angular.x,
+218-            msg.angular.y,
+219-            msg.angular.z,
+220-        ) = values
+221-        return msg
+222-
+223-    def _publish_zero(self):
+224-        self.output_pub.publish(Twist())
+225-
+226-    def _set_gate_readiness(self, ready, reason):
+227-        if ready == self._gate_ready:
+228-            return
+229-
+230-        previous = self._gate_ready
+231-        self._gate_ready = ready
+232:        self.core.set_footprint_ready(ready)
+233-
+234-        if previous and not ready:
+235-            # A readiness loss must immediately stop both NAV and DOCKING.
+236-            self._publish_zero()
+237-            self.get_logger().error(
+238-                f"Footprint motion gate CLOSED: {reason}"
+239-            )
+240-        elif ready:
+241-            self.get_logger().info(
+242-                "Footprint motion gate READY; "
+243-                "waiting for fresh Coordinator authorization "
+244-                "and a new velocity command"
+245-            )
+246-
+247:    def _on_footprint(self, msg):
+248-        monotonic_now = time.monotonic()
+249-        ros_now_sec = (
+250-            self.get_clock().now().nanoseconds / 1.0e9
+251-        )
+252-
+253:        self._last_footprint_frame_id = msg.header.frame_id
+254-
+255-        # ROS clock rollback starts a new timestamp validation epoch.
+256-        # Do not count the message that exposed the rollback.
+257-        if (
+258-            self._last_ros_now_sec is not None
+259-            and ros_now_sec < self._last_ros_now_sec - 1.0e-6
+260-        ):
+261:            self.footprint_validator.reset()
+262:            self.footprint_stream.reset()
+263-            self._last_valid_receive_monotonic = None
+264:            self._last_footprint_valid = False
+265:            self._last_footprint_reason = "ros_clock_moved_backwards"
+266-            self._last_ros_now_sec = ros_now_sec
+267-
+268-            self._set_gate_readiness(
+269-                False,
+270-                "ros_clock_moved_backwards",
+271-            )
+272-            self._publish_zero()
+273-            self.get_logger().error(
+274-                "ROS clock moved backwards; Footprint validation "
+275-                "stream reset and motion gate closed"
+276-            )
+277-            return
+278-
+279-        self._last_ros_now_sec = ros_now_sec
+280-
+281:        valid, reason = self.footprint_validator.validate(
+282-            msg,
+283-            ros_now_sec,
+284-        )
+285-
+286:        self._last_footprint_valid = valid
+287-
+288-        if valid:
+289-            self._last_valid_receive_monotonic = monotonic_now
+290:            self._last_footprint_reason = "awaiting_stream_readiness"
+291-
+292:            ready = self.footprint_stream.update(
+293-                True,
+294-                monotonic_now,
+295-            )
+296-
+297-            if ready:
+298:                self._last_footprint_reason = "ok"
+299-                self._set_gate_readiness(True, "ok")
+300-            else:
+301:                self._last_footprint_reason = (
+302:                    "awaiting_additional_valid_footprint"
+303-                )
+304-
+305-        else:
+306:            self._last_footprint_reason = reason
+307-            self._last_valid_receive_monotonic = None
+308-
+309-            # An invalid observation breaks the consecutive-valid streak.
+310:            self.footprint_stream.update(False, monotonic_now)
+311-            self._set_gate_readiness(False, reason)
+312-
+313:            if reason != self._last_logged_footprint_reason:
+314-                self.get_logger().error(
+315-                    f"Footprint message rejected: {reason}"
+316-                )
+317-
+318:        self._last_logged_footprint_reason = (
+319-            None if valid else reason
+320-        )
+321-
+322-    def _on_command(self, source, msg):
+323-        accepted = self.core.update_command(
+324-            source,
+325-            self._twist_values(msg),
+326-            time.monotonic(),
+327-        )
+328-
+329-        if not accepted:
+330-            self.get_logger().warning(
+331-                f"Rejected Twist from {source}: "
+332-                "Footprint gate or authority is not ready"
+333-            )
+334-
+335-    def _on_authority(self, msg):
+336-        now = time.monotonic()
+337-        previous_source = self.protocol_authority.active_source
+338-
+339-        accepted, requested_source, reason = self.core.accept_protocol(
+340-            msg.data,
+341-            now,
+342-        )
+343-
+344-        current_source = self.protocol_authority.active_source
+345-
+346-        if not accepted or previous_source != current_source:
+347-            self._publish_zero()
+348-
+349-        if not accepted:
+350-            self.get_logger().warning(
+351-                f"Coordinator protocol rejected: {reason}; "
+352-                "command authority revoked"
+353-            )
+354-            return
+355-
+356-        if previous_source != current_source:
+357-            self.get_logger().info(
+358-                f"Authority changed: {previous_source} -> "
+359-                f"{current_source}; protocol={reason}"
+360-            )
+361-
+362-    def _on_timer(self):
+363-        monotonic_now = time.monotonic()
+364-
+365-        # Detect publisher interruption even when no invalid callback arrives.
+366:        stream_ready = self.footprint_stream.is_ready(monotonic_now)
+367-
+368-        if not stream_ready:
+369:            last_valid = self.footprint_stream.freshness.last_valid_at
+370-
+371-            if last_valid is None:
+372:                if self._last_footprint_reason == "ok":
+373:                    self._last_footprint_reason = "footprint_not_fresh"
+374-            else:
+375-                age = monotonic_now - last_valid
+376:                if age > self.footprint_stream.freshness.timeout_sec:
+377:                    self._last_footprint_reason = "footprint_timeout"
+378-
+379-        self._set_gate_readiness(
+380-            stream_ready,
+381:            self._last_footprint_reason,
+382-        )
+383-
+384-        status_data = self.core.status(monotonic_now)
+385-        values = self.core.output(monotonic_now)
+386-
+387-        self.output_pub.publish(self._make_twist(values))
+388-
+389:        last_valid = self.footprint_stream.freshness.last_valid_at
+390-        if last_valid is None:
+391:            footprint_age = -1.0
+392:            footprint_fresh = False
+393-        else:
+394:            footprint_age = max(0.0, monotonic_now - last_valid)
+395:            footprint_fresh = (
+396:                footprint_age <= self.footprint_stream.freshness.timeout_sec
+397-            )
+398-
+399-        status = String()
+400-        status.data = (
+401-            f"active_source={status_data['active_source']};"
+402-            f"input_fresh={str(status_data['input_fresh']).lower()};"
+403-            f"lease_fresh={str(status_data['lease_fresh']).lower()};"
+404:            f"output_enabled={str(status_data['output_enabled']).lower()};"
+405:            f"footprint_valid={str(self._last_footprint_valid).lower()};"
+406:            f"footprint_fresh={str(footprint_fresh).lower()};"
+407:            f"footprint_ready={str(status_data['footprint_ready']).lower()};"
+408:            f"authorized_after_footprint_ready="
+409:            f"{str(status_data['authorized_after_footprint_ready']).lower()};"
+410:            f"footprint_age_sec={footprint_age:.3f};"
+411:            f"footprint_frame_id={self._last_footprint_frame_id};"
+412:            f"footprint_rejection_reason={self._last_footprint_reason}"
+413-        )
+414-        self.status_pub.publish(status)
+415-
+416-    def stop(self):
+417-        """Revoke authority and close Footprint gate before final zero."""
+418-        self.protocol_authority.revoke()
+419-        self._set_gate_readiness(False, "node_stopping")
+420-        self._publish_zero()
+421-
+422-
+423-def main(args=None):
+424-    rclpy.init(
+425-        args=args,
+426-        signal_handler_options=SignalHandlerOptions.NO,
+427-    )
+428-    node = None
+429-
+430-    try:
+431-        node = CmdVelArbiter()
+432-        rclpy.spin(node)
+433-
+434-    except KeyboardInterrupt:
+435-        pass
+436-
+437-    finally:
+438-        if node is not None:
+439-            try:
+440-                node.stop()
+441-            finally:
+442-                node.destroy_node()
+443-
+444-        if rclpy.ok():
+445-            rclpy.shutdown()
+446-
+447-
+448-if __name__ == "__main__":
+449-    main()
+
+===== 3. ARBITER INPUT TIMEOUT HANDLING =====
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-15-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-16-from geometry_msgs.msg import Twist, PolygonStamped
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-17-from std_msgs.msg import String
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-18-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-19-from cmd_vel_protocol_authority_core import CmdVelProtocolAuthorityCore
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-20-from footprint_message_validator import FootprintMessageValidator
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-21-from footprint_stream_core import FootprintStreamCore
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-22-from footprint_motion_gate_core import FootprintMotionGateCore
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-23-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-24-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-25-class CmdVelArbiter(Node):
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-26-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-27-    def __init__(self):
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-28-        super().__init__("cmd_vel_arbiter")
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-29-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py:30:        self.declare_parameter("input_timeout_sec", 0.25)
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-31-        self.declare_parameter("coordinator_lease_timeout_sec", 0.5)
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-32-        self.declare_parameter("publish_rate_hz", 50.0)
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-33-        self.declare_parameter(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-34-            "coordinator_protocol_topic",
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-35-            "/command_coordinator/protocol",
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-36-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-37-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-38-        self.declare_parameter(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-39-            "footprint_topic",
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-40-            "/local_costmap/published_footprint",
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-41-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-42-        self.declare_parameter("footprint_timeout_sec", 0.5)
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-43-        self.declare_parameter("footprint_expected_frame_id", "odom")
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-44-        self.declare_parameter("footprint_max_future_skew_sec", 0.05)
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-45-        self.declare_parameter("footprint_required_messages", 2)
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-46-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py:47:        input_timeout = float(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py:48:            self.get_parameter("input_timeout_sec").value
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-49-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-50-        lease_timeout = float(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-51-            self.get_parameter("coordinator_lease_timeout_sec").value
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-52-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-53-        rate = float(self.get_parameter("publish_rate_hz").value)
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-54-        protocol_topic = str(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-55-            self.get_parameter("coordinator_protocol_topic").value
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-56-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-57-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-58-        footprint_topic = str(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-59-            self.get_parameter("footprint_topic").value
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-60-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-61-        footprint_timeout = float(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-62-            self.get_parameter("footprint_timeout_sec").value
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-63-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-64-        footprint_frame = str(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-65-            self.get_parameter("footprint_expected_frame_id").value
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-66-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-67-        future_skew = float(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-68-            self.get_parameter("footprint_max_future_skew_sec").value
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-69-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-70-        required_messages = int(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-71-            self.get_parameter("footprint_required_messages").value
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-72-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-73-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-74-        if not protocol_topic:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-75-            raise ValueError("coordinator_protocol_topic must not be empty")
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-76-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-77-        if not footprint_topic:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-78-            raise ValueError("footprint_topic must not be empty")
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-79-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-80-        if not footprint_frame:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-81-            raise ValueError("footprint_expected_frame_id must not be empty")
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-82-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-83-        if not math.isfinite(rate) or rate <= 0.0:
+--
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-91-            )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-92-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-93-        if not math.isfinite(future_skew) or future_skew < 0.0:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-94-            raise ValueError(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-95-                "footprint_max_future_skew_sec must be finite and nonnegative"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-96-            )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-97-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-98-        if required_messages < 2:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-99-            raise ValueError(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-100-                "footprint_required_messages must be >= 2"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-101-            )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-102-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-103-        # Keep the protocol state separate from the Footprint motion gate.
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-104-        # A Footprint failure must not reset Coordinator replay protection.
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-105-        self.protocol_authority = CmdVelProtocolAuthorityCore(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py:106:            input_timeout_sec=input_timeout,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-107-            lease_timeout_sec=lease_timeout,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-108-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-109-        self.core = FootprintMotionGateCore(self.protocol_authority)
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-110-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-111-        self.footprint_validator = FootprintMessageValidator(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-112-            expected_frame_id=footprint_frame,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-113-            max_stamp_age_sec=footprint_timeout,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-114-            max_future_skew_sec=future_skew,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-115-            min_points=6,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-116-            min_area=1.0e-4,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-117-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-118-        self.footprint_stream = FootprintStreamCore(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-119-            timeout_sec=footprint_timeout,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-120-            required_messages=required_messages,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-121-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-122-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-123-        self._gate_ready = False
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-124-        self._last_ros_now_sec = None
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-125-        self._last_footprint_valid = False
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-126-        self._last_footprint_reason = "no_footprint_received"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-127-        self._last_footprint_frame_id = ""
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-128-        self._last_valid_receive_monotonic = None
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-129-        self._last_logged_footprint_reason = None
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-130-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-131-        self.nav_sub = self.create_subscription(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-132-            Twist,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-133-            "cmd_vel_nav",
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-134-            lambda msg: self._on_command("nav", msg),
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-135-            10,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-136-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-137-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-138-        self.docking_sub = self.create_subscription(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-139-            Twist,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-140-            "cmd_vel_docking",
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-141-            lambda msg: self._on_command("docking", msg),
+--
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-173-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-174-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-175-        self.status_pub = self.create_publisher(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-176-            String,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-177-            "cmd_vel_arbiter/status",
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-178-            10,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-179-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-180-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-181-        self.timer = self.create_timer(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-182-            1.0 / rate,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-183-            self._on_timer,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-184-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-185-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-186-        self.get_logger().info(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-187-            "cmd_vel_arbiter ready: "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py:188:            f"input_timeout={input_timeout:.3f}s, "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-189-            f"lease_timeout={lease_timeout:.3f}s, "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-190-            f"rate={rate:.1f}Hz; "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-191-            f"protocol_topic={protocol_topic}; "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-192-            f"footprint_topic={footprint_topic}; "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-193-            f"footprint_timeout={footprint_timeout:.3f}s; "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-194-            f"footprint_frame={footprint_frame}; "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-195-            f"footprint_required_messages={required_messages}; "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-196-            "initial motion gate=CLOSED"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-197-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-198-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-199-    @staticmethod
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-200-    def _twist_values(msg):
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-201-        return (
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-202-            msg.linear.x,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-203-            msg.linear.y,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-204-            msg.linear.z,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-205-            msg.angular.x,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-206-            msg.angular.y,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-207-            msg.angular.z,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-208-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-209-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-210-    @staticmethod
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-211-    def _make_twist(values):
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-212-        msg = Twist()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-213-        (
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-214-            msg.linear.x,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-215-            msg.linear.y,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-216-            msg.linear.z,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-217-            msg.angular.x,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-218-            msg.angular.y,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-219-            msg.angular.z,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-220-        ) = values
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-221-        return msg
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-222-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py:223:    def _publish_zero(self):
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-224-        self.output_pub.publish(Twist())
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-225-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-226-    def _set_gate_readiness(self, ready, reason):
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-227-        if ready == self._gate_ready:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-228-            return
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-229-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-230-        previous = self._gate_ready
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-231-        self._gate_ready = ready
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-232-        self.core.set_footprint_ready(ready)
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-233-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-234-        if previous and not ready:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-235-            # A readiness loss must immediately stop both NAV and DOCKING.
+src/robodog_bringup/scripts/cmd_vel_arbiter.py:236:            self._publish_zero()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-237-            self.get_logger().error(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-238-                f"Footprint motion gate CLOSED: {reason}"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-239-            )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-240-        elif ready:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-241-            self.get_logger().info(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-242-                "Footprint motion gate READY; "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-243-                "waiting for fresh Coordinator authorization "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-244-                "and a new velocity command"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-245-            )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-246-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-247-    def _on_footprint(self, msg):
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-248-        monotonic_now = time.monotonic()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-249-        ros_now_sec = (
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-250-            self.get_clock().now().nanoseconds / 1.0e9
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-251-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-252-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-253-        self._last_footprint_frame_id = msg.header.frame_id
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-254-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-255-        # ROS clock rollback starts a new timestamp validation epoch.
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-256-        # Do not count the message that exposed the rollback.
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-257-        if (
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-258-            self._last_ros_now_sec is not None
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-259-            and ros_now_sec < self._last_ros_now_sec - 1.0e-6
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-260-        ):
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-261-            self.footprint_validator.reset()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-262-            self.footprint_stream.reset()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-263-            self._last_valid_receive_monotonic = None
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-264-            self._last_footprint_valid = False
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-265-            self._last_footprint_reason = "ros_clock_moved_backwards"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-266-            self._last_ros_now_sec = ros_now_sec
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-267-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-268-            self._set_gate_readiness(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-269-                False,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-270-                "ros_clock_moved_backwards",
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-271-            )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py:272:            self._publish_zero()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-273-            self.get_logger().error(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-274-                "ROS clock moved backwards; Footprint validation "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-275-                "stream reset and motion gate closed"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-276-            )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-277-            return
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-278-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-279-        self._last_ros_now_sec = ros_now_sec
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-280-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-281-        valid, reason = self.footprint_validator.validate(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-282-            msg,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-283-            ros_now_sec,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-284-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-285-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-286-        self._last_footprint_valid = valid
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-287-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-288-        if valid:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-289-            self._last_valid_receive_monotonic = monotonic_now
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-290-            self._last_footprint_reason = "awaiting_stream_readiness"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-291-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-292-            ready = self.footprint_stream.update(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-293-                True,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-294-                monotonic_now,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-295-            )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-296-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-297-            if ready:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-298-                self._last_footprint_reason = "ok"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-299-                self._set_gate_readiness(True, "ok")
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-300-            else:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-301-                self._last_footprint_reason = (
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-302-                    "awaiting_additional_valid_footprint"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-303-                )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-304-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-305-        else:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-306-            self._last_footprint_reason = reason
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-307-            self._last_valid_receive_monotonic = None
+--
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-332-                "Footprint gate or authority is not ready"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-333-            )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-334-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-335-    def _on_authority(self, msg):
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-336-        now = time.monotonic()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-337-        previous_source = self.protocol_authority.active_source
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-338-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-339-        accepted, requested_source, reason = self.core.accept_protocol(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-340-            msg.data,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-341-            now,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-342-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-343-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-344-        current_source = self.protocol_authority.active_source
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-345-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-346-        if not accepted or previous_source != current_source:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py:347:            self._publish_zero()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-348-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-349-        if not accepted:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-350-            self.get_logger().warning(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-351-                f"Coordinator protocol rejected: {reason}; "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-352-                "command authority revoked"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-353-            )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-354-            return
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-355-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-356-        if previous_source != current_source:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-357-            self.get_logger().info(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-358-                f"Authority changed: {previous_source} -> "
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-359-                f"{current_source}; protocol={reason}"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-360-            )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-361-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-362-    def _on_timer(self):
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-363-        monotonic_now = time.monotonic()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-364-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-365-        # Detect publisher interruption even when no invalid callback arrives.
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-366-        stream_ready = self.footprint_stream.is_ready(monotonic_now)
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-367-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-368-        if not stream_ready:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-369-            last_valid = self.footprint_stream.freshness.last_valid_at
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-370-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-371-            if last_valid is None:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-372-                if self._last_footprint_reason == "ok":
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-373-                    self._last_footprint_reason = "footprint_not_fresh"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-374-            else:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-375-                age = monotonic_now - last_valid
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-376-                if age > self.footprint_stream.freshness.timeout_sec:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-377-                    self._last_footprint_reason = "footprint_timeout"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-378-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-379-        self._set_gate_readiness(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-380-            stream_ready,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-381-            self._last_footprint_reason,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-382-        )
+--
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-387-        self.output_pub.publish(self._make_twist(values))
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-388-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-389-        last_valid = self.footprint_stream.freshness.last_valid_at
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-390-        if last_valid is None:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-391-            footprint_age = -1.0
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-392-            footprint_fresh = False
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-393-        else:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-394-            footprint_age = max(0.0, monotonic_now - last_valid)
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-395-            footprint_fresh = (
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-396-                footprint_age <= self.footprint_stream.freshness.timeout_sec
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-397-            )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-398-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-399-        status = String()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-400-        status.data = (
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-401-            f"active_source={status_data['active_source']};"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py:402:            f"input_fresh={str(status_data['input_fresh']).lower()};"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-403-            f"lease_fresh={str(status_data['lease_fresh']).lower()};"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-404-            f"output_enabled={str(status_data['output_enabled']).lower()};"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-405-            f"footprint_valid={str(self._last_footprint_valid).lower()};"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-406-            f"footprint_fresh={str(footprint_fresh).lower()};"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-407-            f"footprint_ready={str(status_data['footprint_ready']).lower()};"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-408-            f"authorized_after_footprint_ready="
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-409-            f"{str(status_data['authorized_after_footprint_ready']).lower()};"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-410-            f"footprint_age_sec={footprint_age:.3f};"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-411-            f"footprint_frame_id={self._last_footprint_frame_id};"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-412-            f"footprint_rejection_reason={self._last_footprint_reason}"
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-413-        )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-414-        self.status_pub.publish(status)
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-415-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-416-    def stop(self):
+src/robodog_bringup/scripts/cmd_vel_arbiter.py:417:        """Revoke authority and close Footprint gate before final zero."""
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-418-        self.protocol_authority.revoke()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-419-        self._set_gate_readiness(False, "node_stopping")
+src/robodog_bringup/scripts/cmd_vel_arbiter.py:420:        self._publish_zero()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-421-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-422-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-423-def main(args=None):
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-424-    rclpy.init(
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-425-        args=args,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-426-        signal_handler_options=SignalHandlerOptions.NO,
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-427-    )
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-428-    node = None
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-429-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-430-    try:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-431-        node = CmdVelArbiter()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-432-        rclpy.spin(node)
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-433-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-434-    except KeyboardInterrupt:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-435-        pass
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-436-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-437-    finally:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-438-        if node is not None:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-439-            try:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-440-                node.stop()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-441-            finally:
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-442-                node.destroy_node()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-443-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-444-        if rclpy.ok():
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-445-            rclpy.shutdown()
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-446-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-447-
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-448-if __name__ == "__main__":
+src/robodog_bringup/scripts/cmd_vel_arbiter.py-449-    main()
+--
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-1-#!/usr/bin/env python3
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-2-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-3-import math
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-4-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-5-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-6-SOURCES = ("none", "nav", "docking")
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-7-ZERO_TWIST = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-8-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-9-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-10-class CmdVelArbiterCore:
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-11-    """ROS-independent command selection and freshness logic."""
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-12-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py:13:    def __init__(self, input_timeout_sec=0.25):
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py:14:        if not math.isfinite(input_timeout_sec) or input_timeout_sec <= 0.0:
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py:15:            raise ValueError("input_timeout_sec must be finite and positive")
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-16-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py:17:        self.input_timeout_sec = float(input_timeout_sec)
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-18-        self.active_source = "none"
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-19-        self._commands = {
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-20-            "nav": None,
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-21-            "docking": None,
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-22-        }
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-23-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-24-    def set_active_source(self, source):
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-25-        if source not in SOURCES:
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-26-            raise ValueError(
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-27-                f"active source must be one of {SOURCES}, got {source!r}"
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-28-            )
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-29-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-30-        if source == self.active_source:
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-31-            return False
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-32-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-33-        self.active_source = source
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-34-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-35-        # Never reuse a command received before a source transition.
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-36-        self._commands["nav"] = None
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-37-        self._commands["docking"] = None
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-38-        return True
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-39-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py:40:    def clear_command_cache(self):
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-41-        """Discard every previously received command."""
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-42-        self._commands["nav"] = None
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-43-        self._commands["docking"] = None
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-44-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-45-    def update_command(self, source, values, now):
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-46-        if source not in ("nav", "docking"):
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-47-            raise ValueError(f"invalid command source: {source!r}")
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-48-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-49-        try:
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-50-            values = tuple(float(value) for value in values)
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-51-        except (TypeError, ValueError, OverflowError):
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-52-            self._commands[source] = None
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-53-            return False
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-54-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-55-        if len(values) != 6 or not all(math.isfinite(v) for v in values):
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-56-            self._commands[source] = None
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-57-            return False
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-58-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-59-        if not math.isfinite(now):
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-60-            self._commands[source] = None
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-61-            return False
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-62-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-63-        self._commands[source] = (values, float(now))
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-64-        return True
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-65-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-66-    def is_fresh(self, now):
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-67-        if self.active_source == "none":
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-68-            return False
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-69-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-70-        entry = self._commands[self.active_source]
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-71-        if entry is None:
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-72-            return False
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-73-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-74-        _, received_at = entry
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-75-        age = now - received_at
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-76-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py:77:        return 0.0 <= age <= self.input_timeout_sec
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-78-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-79-    def output(self, now):
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-80-        if not self.is_fresh(now):
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-81-            return ZERO_TWIST
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-82-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-83-        values, _ = self._commands[self.active_source]
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-84-        return values
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-85-
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-86-    def status(self, now):
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-87-        fresh = self.is_fresh(now)
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-88-        return {
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-89-            "active_source": self.active_source,
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py:90:            "input_fresh": fresh,
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-91-            "output_enabled": fresh,
+src/robodog_bringup/scripts/cmd_vel_arbiter_core.py-92-        }
+
+===== 4. EXISTING TEST REGISTRATION =====
+src/robodog_bringup/CMakeLists.txt:47:    test_cmd_vel_arbiter_core
+src/robodog_bringup/CMakeLists.txt:48:    tests/test_cmd_vel_arbiter_core.py
+src/robodog_bringup/CMakeLists.txt:52:    test_cmd_vel_lease_core
+src/robodog_bringup/CMakeLists.txt:53:    tests/test_cmd_vel_lease_core.py
+src/robodog_bringup/CMakeLists.txt:92:    test_cmd_vel_authority_core
+src/robodog_bringup/CMakeLists.txt:93:    tests/test_cmd_vel_authority_core.py
+src/robodog_bringup/CMakeLists.txt:99:    test_cmd_vel_protocol_authority_core
+src/robodog_bringup/CMakeLists.txt:100:    tests/test_cmd_vel_protocol_authority_core.py
+src/robodog_bringup/CMakeLists.txt:134:    test_navigation_authority_integration
+src/robodog_bringup/CMakeLists.txt:135:    tests/test_navigation_authority_integration.py
+src/robodog_bringup/CMakeLists.txt:143:    test_docking_authority_integration
+src/robodog_bringup/CMakeLists.txt:144:    tests/test_docking_authority_integration.py
+src/robodog_bringup/CMakeLists.txt:152:    test_undocking_authority_integration
+src/robodog_bringup/CMakeLists.txt:153:    tests/test_undocking_authority_integration.py
+grep: src/robodog_bringup/tests/__pycache__/test_navigation_authority_integration.cpython-312-pytest-7.4.4.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_undocking_authority_integration.cpython-312.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_cmd_vel_protocol_authority_core.cpython-312.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_cmd_vel_authority_core.cpython-312-pytest-7.4.4.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_navigation_authority_integration.cpython-312.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_docking_authority_integration.cpython-312-pytest-7.4.4.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_cmd_vel_arbiter_core.cpython-312-pytest-7.4.4.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_cmd_vel_lease_core.cpython-312-pytest-7.4.4.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_docking_authority_integration.cpython-312.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_undocking_authority_integration.cpython-312-pytest-7.4.4.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_cmd_vel_arbiter_core.cpython-312.pyc: binary file matches
+grep: src/robodog_bringup/tests/__pycache__/test_cmd_vel_protocol_authority_core.cpython-312-pytest-7.4.4.pyc: binary file matches
+
+===== 5. GIT STATE =====
+nav
+?? frames_2026-12-13_20.40.31.gv
+?? frames_2026-12-13_20.40.31.pdf
