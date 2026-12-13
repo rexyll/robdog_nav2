@@ -1,0 +1,386 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ cd ~/workspace/robdog_nav2
+
+echo "===== A. STREAM CORE ====="
+sed -n '1,240p' \
+  src/robodog_bringup/scripts/footprint_stream_core.py
+
+echo
+echo "===== B. STREAM CORE TESTS ====="
+sed -n '1,240p' \
+  src/robodog_bringup/tests/test_footprint_stream_core.py
+
+echo
+echo "===== C. FRESHNESS CORE TESTS ====="
+sed -n '1,240p' \
+  src/robodog_bringup/tests/test_footprint_freshness_core.py
+
+echo
+echo "===== D. FRESHNESS CORE IMPLEMENTATION ====="
+sed -n '1,200p' \
+  src/robodog_bringup/scripts/footprint_freshness_core.py
+===== A. STREAM CORE =====
+#!/usr/bin/env python3
+"""Require consecutive valid footprint observations before readiness."""
+
+from footprint_freshness_core import FootprintFreshnessCore
+
+
+class FootprintStreamCore:
+    """Combine valid-message streak and monotonic receive freshness."""
+
+    def __init__(self, timeout_sec=0.5, required_messages=2):
+        if (
+            isinstance(required_messages, bool)
+            or not isinstance(required_messages, int)
+            or required_messages < 2
+        ):
+            raise ValueError("required_messages must be an integer >= 2")
+
+        self.freshness = FootprintFreshnessCore(timeout_sec)
+        self.required_messages = required_messages
+        self._consecutive_valid = 0
+
+    def reset(self):
+        """Return to cold-start state."""
+        self.freshness.reset()
+        self._consecutive_valid = 0
+
+    def update(self, valid, monotonic_now):
+        """Record one validated message and return current readiness."""
+        if valid is not True:
+            self.reset()
+            return False
+
+        if not self.freshness.update(True, monotonic_now):
+            self.reset()
+            return False
+
+        self._consecutive_valid += 1
+        return self._consecutive_valid >= self.required_messages
+
+    def is_ready(self, monotonic_now):
+        """Return readiness only while the latest message remains fresh."""
+        if not self.freshness.is_fresh(monotonic_now):
+            self._consecutive_valid = 0
+            return False
+
+        return self._consecutive_valid >= self.required_messages
+
+    @property
+    def consecutive_valid_count(self):
+        return self._consecutive_valid
+
+===== B. STREAM CORE TESTS =====
+import pytest
+
+from footprint_stream_core import FootprintStreamCore
+
+
+def test_cold_start_is_not_ready():
+    core = FootprintStreamCore()
+    assert not core.is_ready(1.0)
+    assert core.consecutive_valid_count == 0
+
+
+def test_one_valid_message_is_not_ready():
+    core = FootprintStreamCore()
+    assert not core.update(True, 1.0)
+    assert not core.is_ready(1.0)
+    assert core.consecutive_valid_count == 1
+
+
+def test_two_valid_messages_establish_readiness():
+    core = FootprintStreamCore()
+    assert not core.update(True, 1.0)
+    assert core.update(True, 1.2)
+    assert core.is_ready(1.2)
+
+
+def test_invalid_message_revokes_readiness_immediately():
+    core = FootprintStreamCore()
+    core.update(True, 1.0)
+    assert core.update(True, 1.2)
+
+    assert not core.update(False, 1.3)
+    assert not core.is_ready(1.3)
+    assert core.consecutive_valid_count == 0
+
+
+def test_recovery_requires_two_new_valid_messages():
+    core = FootprintStreamCore()
+    core.update(True, 1.0)
+    core.update(True, 1.2)
+    assert core.is_ready(1.2)
+
+    assert not core.update(False, 1.3)
+    assert not core.update(True, 1.4)
+    assert core.update(True, 1.5)
+    assert core.is_ready(1.5)
+
+
+def test_timeout_revokes_readiness():
+    core = FootprintStreamCore(timeout_sec=0.5)
+    core.update(True, 1.0)
+    core.update(True, 1.2)
+
+    assert not core.is_ready(1.71)
+    assert core.consecutive_valid_count == 0
+
+
+def test_timeout_recovery_requires_two_messages():
+    core = FootprintStreamCore(timeout_sec=0.5)
+    core.update(True, 1.0)
+    core.update(True, 1.2)
+    assert not core.is_ready(1.8)
+
+    assert not core.update(True, 1.9)
+    assert core.update(True, 2.0)
+    assert core.is_ready(2.0)
+
+
+def test_time_reversal_revokes_readiness():
+    core = FootprintStreamCore()
+    core.update(True, 2.0)
+    core.update(True, 2.2)
+
+    assert not core.update(True, 2.1)
+    assert not core.is_ready(2.2)
+    assert core.consecutive_valid_count == 0
+
+
+def test_invalid_boolean_like_value_fails_closed():
+    core = FootprintStreamCore()
+    assert not core.update(1, 1.0)
+    assert not core.update("true", 1.1)
+    assert core.consecutive_valid_count == 0
+
+
+def test_custom_required_message_count():
+    core = FootprintStreamCore(required_messages=3)
+    assert not core.update(True, 1.0)
+    assert not core.update(True, 1.1)
+    assert core.update(True, 1.2)
+    assert core.is_ready(1.2)
+
+
+@pytest.mark.parametrize("count", [0, 1, -1, True, 2.5, "2"])
+def test_invalid_required_message_count_rejected(count):
+    with pytest.raises(ValueError):
+        FootprintStreamCore(required_messages=count)
+
+===== C. FRESHNESS CORE TESTS =====
+import math
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+from footprint_freshness_core import FootprintFreshnessCore
+
+
+def make_core():
+    return FootprintFreshnessCore(timeout_sec=0.5)
+
+
+def test_initial_state_is_not_ready():
+    core = make_core()
+
+    assert core.is_fresh(1.0) is False
+    assert core.last_valid_at is None
+
+
+def test_valid_footprint_establishes_readiness():
+    core = make_core()
+
+    assert core.update(True, 1.0) is True
+    assert core.is_fresh(1.0) is True
+    assert core.is_fresh(1.5) is True
+
+
+def test_footprint_expires_after_timeout():
+    core = make_core()
+
+    core.update(True, 1.0)
+
+    assert core.is_fresh(1.500001) is False
+    assert core.last_valid_at is None
+    assert core.is_fresh(1.6) is False
+
+
+def test_invalid_observation_immediately_revokes_readiness():
+    core = make_core()
+
+    core.update(True, 1.0)
+    assert core.is_fresh(1.1)
+
+    assert core.update(False, 1.2) is False
+    assert core.is_fresh(1.2) is False
+
+
+@pytest.mark.parametrize("invalid_value", [
+    None, 0, 1, "true", [], {},
+])
+def test_non_boolean_validity_is_rejected(invalid_value):
+    core = make_core()
+
+    assert core.update(invalid_value, 1.0) is False
+    assert core.is_fresh(1.0) is False
+
+
+@pytest.mark.parametrize("bad_time", [
+    None, True, "invalid", math.nan, math.inf, -math.inf,
+])
+def test_invalid_update_time_fails_closed(bad_time):
+    core = make_core()
+
+    core.update(True, 1.0)
+
+    assert core.update(True, bad_time) is False
+    assert core.is_fresh(1.1) is False
+
+
+def test_time_reversal_during_update_revokes_readiness():
+    core = make_core()
+
+    core.update(True, 10.0)
+
+    assert core.update(True, 9.9) is False
+    assert core.is_fresh(10.1) is False
+
+
+def test_time_reversal_during_freshness_check_revokes_readiness():
+    core = make_core()
+
+    core.update(True, 10.0)
+
+    assert core.is_fresh(9.9) is False
+    assert core.is_fresh(10.1) is False
+
+
+def test_new_valid_footprint_restores_readiness_after_expiry():
+    core = make_core()
+
+    core.update(True, 1.0)
+    assert core.is_fresh(1.6) is False
+
+    assert core.update(True, 1.7) is True
+    assert core.is_fresh(1.8) is True
+
+
+def test_reset_requires_a_new_valid_observation():
+    core = make_core()
+
+    core.update(True, 1.0)
+    core.reset()
+
+    assert core.is_fresh(1.1) is False
+    assert core.last_valid_at is None
+
+
+@pytest.mark.parametrize("timeout", [
+    0.0, -0.1, math.nan, math.inf, -math.inf, None, "invalid",
+])
+def test_invalid_timeout_rejected(timeout):
+    with pytest.raises(ValueError):
+        FootprintFreshnessCore(timeout_sec=timeout)
+
+===== D. FRESHNESS CORE IMPLEMENTATION =====
+#!/usr/bin/env python3
+"""Fail-closed freshness gate for dynamic robot footprints."""
+
+import math
+
+
+class FootprintFreshnessCore:
+    """Track whether a valid footprint has been received recently.
+
+    Time values must come from a monotonic clock.
+    Invalid observations revoke readiness immediately.
+    """
+
+    def __init__(self, timeout_sec=0.5):
+        try:
+            timeout = float(timeout_sec)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("timeout_sec must be finite and positive")
+
+        if not math.isfinite(timeout) or timeout <= 0.0:
+            raise ValueError("timeout_sec must be finite and positive")
+
+        self.timeout_sec = timeout
+        self._last_observation_at = None
+        self._last_valid_at = None
+
+    @staticmethod
+    def _valid_time(now):
+        if isinstance(now, bool):
+            return False
+        try:
+            value = float(now)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        return math.isfinite(value)
+
+    def reset(self):
+        """Return to the startup state: no valid footprint."""
+        self._last_observation_at = None
+        self._last_valid_at = None
+
+    def invalidate(self):
+        """Revoke readiness without accepting any cached footprint."""
+        self._last_valid_at = None
+
+    def update(self, valid, now):
+        """Record one footprint observation.
+
+        `valid` must be the literal bool True. Invalid observations,
+        invalid time, and time reversal fail closed.
+        """
+        if valid is not True or not self._valid_time(now):
+            self.reset()
+            return False
+
+        now = float(now)
+
+        if (
+            self._last_observation_at is not None
+            and now < self._last_observation_at
+        ):
+            self.reset()
+            return False
+
+        self._last_observation_at = now
+        self._last_valid_at = now
+        return True
+
+    def is_fresh(self, now):
+        """Return true only while the latest valid footprint is fresh."""
+        if not self._valid_time(now):
+            self.reset()
+            return False
+
+        now = float(now)
+
+        if (
+            self._last_observation_at is not None
+            and now < self._last_observation_at
+        ):
+            self.reset()
+            return False
+
+        if self._last_valid_at is None:
+            return False
+
+        age = now - self._last_valid_at
+
+        if age > self.timeout_sec:
+            self.invalidate()
+            return False
+
+        return age >= 0.0
+
+    @property
+    def last_valid_at(self):
+        return self._last_valid_at
