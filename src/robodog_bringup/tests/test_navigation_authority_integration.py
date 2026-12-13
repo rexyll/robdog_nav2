@@ -49,6 +49,7 @@ class HeldNavigationServer(Node):
         self.cancel_received = threading.Event()
         self.release_cancel = threading.Event()
         self.stop_execution = threading.Event()
+        self.finished = threading.Event()
 
         self.server = ActionServer(
             self,
@@ -70,28 +71,30 @@ class HeldNavigationServer(Node):
 
     def execute(self, goal_handle):
         self.started.set()
+        try:
+            # Exit either on cancellation or fixture shutdown.
+            while (
+                not goal_handle.is_cancel_requested
+                and not self.stop_execution.is_set()
+            ):
+                time.sleep(0.01)
 
-        # Exit either on cancellation or fixture shutdown.
-        while (
-            not goal_handle.is_cancel_requested
-            and not self.stop_execution.is_set()
-        ):
-            time.sleep(0.01)
+            if goal_handle.is_cancel_requested:
+                # Keep the action alive so authority revocation is observable.
+                self.release_cancel.wait(timeout=8.0)
 
-        if goal_handle.is_cancel_requested:
-            # Keep the action alive so authority revocation is observable.
-            self.release_cancel.wait(timeout=8.0)
+            result = NavigateToPose.Result()
+            result.error_code = result.NONE
+            result.error_msg = "integration test stopped"
 
-        result = NavigateToPose.Result()
-        result.error_code = result.NONE
-        result.error_msg = "integration test stopped"
+            if goal_handle.is_cancel_requested:
+                goal_handle.canceled()
+            else:
+                goal_handle.abort()
 
-        if goal_handle.is_cancel_requested:
-            goal_handle.canceled()
-        else:
-            goal_handle.abort()
-
-        return result
+            return result
+        finally:
+            self.finished.set()
 
 
 @pytest.fixture
@@ -230,6 +233,12 @@ def authority_stack():
         fake.release_cancel.set()
 
         teardown_error = None
+        if fake.started.is_set() and not fake.finished.wait(timeout=8.0):
+            teardown_error = AssertionError(
+                "Fake internal Action execute callback did not finish "
+                "before fixture teardown"
+            )
+
         public_goal_handle = stack.get("public_goal_handle")
         if public_goal_handle is not None and public_goal_handle.accepted:
             result_future = public_goal_handle.get_result_async()
