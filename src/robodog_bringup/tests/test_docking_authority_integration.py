@@ -49,6 +49,7 @@ class HeldDockingServer(Node):
         self.cancel_received = threading.Event()
         self.release_cancel = threading.Event()
         self.stop_execution = threading.Event()
+        self.finished = threading.Event()
 
         self._goal_lock = threading.Lock()
         self._goal_handle = None
@@ -76,27 +77,29 @@ class HeldDockingServer(Node):
             self._goal_handle = goal_handle
 
         self.started.set()
+        try:
+            while (
+                not goal_handle.is_cancel_requested
+                and not self.stop_execution.is_set()
+            ):
+                time.sleep(0.01)
 
-        while (
-            not goal_handle.is_cancel_requested
-            and not self.stop_execution.is_set()
-        ):
-            time.sleep(0.01)
+            if goal_handle.is_cancel_requested:
+                # Keep the internal action alive until the test observes revocation.
+                self.release_cancel.wait(timeout=8.0)
 
-        if goal_handle.is_cancel_requested:
-            # Keep the internal action alive until the test observes revocation.
-            self.release_cancel.wait(timeout=8.0)
+            result = DockRobot.Result()
+            result.success = False
+            result.error_msg = "integration test stopped"
 
-        result = DockRobot.Result()
-        result.success = False
-        result.error_msg = "integration test stopped"
+            if goal_handle.is_cancel_requested:
+                goal_handle.canceled()
+            else:
+                goal_handle.abort()
 
-        if goal_handle.is_cancel_requested:
-            goal_handle.canceled()
-        else:
-            goal_handle.abort()
-
-        return result
+            return result
+        finally:
+            self.finished.set()
 
     def publish_feedback(self, state, num_retries=0):
         with self._goal_lock:
@@ -251,6 +254,12 @@ def docking_authority_stack():
         fake.release_cancel.set()
 
         teardown_error = None
+        if fake.started.is_set() and not fake.finished.wait(timeout=8.0):
+            teardown_error = AssertionError(
+                "Fake internal Action execute callback did not finish "
+                "before fixture teardown"
+            )
+
         public_goal_handle = stack.get("public_goal_handle")
         if public_goal_handle is not None and public_goal_handle.accepted:
             result_future = public_goal_handle.get_result_async()
