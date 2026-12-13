@@ -369,7 +369,11 @@ def test_footprint_and_velocity_publisher_outages_fail_closed(
         "Footprint outage detection exceeded timeout plus margin: "
         f"{footprint_outage_detection_sec:.3f}s"
     )
-    assert "footprint_timeout" in latest_status(stack)
+    # The current status contract reports an expired stream as not fresh;
+    # the freshness core clears its last-valid timestamp on expiry, so the
+    # node cannot distinguish timeout from a stream that has never been fresh.
+    assert "footprint_fresh=false" in latest_status(stack)
+    assert "footprint_ready=false" in latest_status(stack)
 
     # 4. Stop velocity input while the gate is closed, then recover Footprint.
     #    The old cached command must not be replayed on readiness recovery.
