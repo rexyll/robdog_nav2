@@ -191,6 +191,7 @@ def docking_authority_stack():
         "publisher_thread": None,
         "executor": None,
         "public_goal_handle": None,
+        "public_result_future": None,
     }
 
     executor = MultiThreadedExecutor(num_threads=8)
@@ -264,7 +265,10 @@ def docking_authority_stack():
 
         public_goal_handle = stack.get("public_goal_handle")
         if public_goal_handle is not None and public_goal_handle.accepted:
-            result_future = public_goal_handle.get_result_async()
+            result_future = stack.get("public_result_future")
+            if result_future is None:
+                result_future = public_goal_handle.get_result_async()
+                stack["public_result_future"] = result_future
             if not wait_until(
                 lambda: result_future.done(),
                 timeout=8.0,
@@ -529,10 +533,9 @@ def test_gateway_coordinator_arbiter_docking_authority(
     # 9. Only now release the internal action and check public result.
     fake.release_cancel.set()
 
-    wrapped = wait_future(
-        goal_handle.get_result_async(),
-        timeout=8.0,
-    )
+    result_future = goal_handle.get_result_async()
+    stack["public_result_future"] = result_future
+    wrapped = wait_future(result_future, timeout=8.0)
 
     assert wrapped.status == GoalStatus.STATUS_CANCELED, (
         f"Expected CANCELED, got status={wrapped.status}"
