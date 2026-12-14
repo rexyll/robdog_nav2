@@ -29,6 +29,29 @@ def wait_future(future, timeout=8.0):
     return future.result()
 
 
+def shutdown_test_executor(executor, spin_thread):
+    """Do not destroy ROS entities until the executor is fully stopped."""
+    shutdown_complete = executor.shutdown(timeout_sec=4.0)
+    spin_thread.join(timeout=4.0)
+
+    if not shutdown_complete or spin_thread.is_alive():
+        print(
+            "[test teardown] Executor shutdown did not complete within "
+            "the initial timeout; waiting for callback workers and spin "
+            "thread to finish before destroying ROS entities"
+        )
+        # MultiThreadedExecutor may return False while its spin thread is
+        # still exiting. Retry without a timeout so its worker pool is also
+        # shut down before any node or action client is destroyed.
+        shutdown_complete = executor.shutdown(timeout_sec=None)
+        spin_thread.join()
+
+    assert shutdown_complete, "ROS executor did not shut down cleanly"
+    assert not spin_thread.is_alive(), (
+        "ROS executor spin thread remained alive after shutdown"
+    )
+
+
 def wait_until(predicate, timeout=8.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -288,30 +311,27 @@ def undocking_authority_stack():
                         "public Action result"
                     )
 
+        shutdown_test_executor(executor, spin_thread)
+
         try:
-            executor.shutdown(timeout_sec=4.0)
+            if footprint_publisher is not None:
+                footprint_publisher.destroy()
+            action_client.destroy()
         finally:
-            spin_thread.join(timeout=4.0)
+            for node in (
+                client_node,
+                arbiter,
+                coordinator,
+                gateway,
+                fake,
+            ):
+                try:
+                    node.destroy_node()
+                except Exception:
+                    pass
 
-            try:
-                if footprint_publisher is not None:
-                    footprint_publisher.destroy()
-                action_client.destroy()
-            finally:
-                for node in (
-                    client_node,
-                    arbiter,
-                    coordinator,
-                    gateway,
-                    fake,
-                ):
-                    try:
-                        node.destroy_node()
-                    except Exception:
-                        pass
-
-                if rclpy.ok():
-                    rclpy.shutdown()
+            if rclpy.ok():
+                rclpy.shutdown()
 
         if teardown_error is not None:
             raise teardown_error
