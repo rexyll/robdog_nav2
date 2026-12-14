@@ -305,6 +305,9 @@ def undocking_authority_stack():
                 if rclpy.ok():
                     rclpy.shutdown()
 
+        if teardown_error is not None:
+            raise teardown_error
+
 
 def test_gateway_coordinator_arbiter_undocking_authority(
     undocking_authority_stack,
