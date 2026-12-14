@@ -272,11 +272,14 @@ def fault_injection_stack():
 
         # Let the fake internal ActionServer finish its execute callback,
         # then let Gateway forward the terminal result before destroying nodes.
-        fake.stop_execution.set()
-        if fake.started.is_set():
-            fake.finished.wait(timeout=4.0)
-
         teardown_error = None
+        fake.stop_execution.set()
+        if fake.started.is_set() and not fake.finished.wait(timeout=4.0):
+            teardown_error = AssertionError(
+                "Fake internal Action execute callback did not finish "
+                "before fixture teardown"
+            )
+
         public_goal_handle = stack.get("public_goal_handle")
         if public_goal_handle is not None and public_goal_handle.accepted:
             result_future = public_goal_handle.get_result_async()
