@@ -20,6 +20,9 @@ from action_gateway import ActionGateway
 from command_coordinator import CommandCoordinator
 from cmd_vel_arbiter import CmdVelArbiter
 from footprint_test_publisher import FootprintTestPublisher
+from rclpy_future_diagnostics import install_rclpy_future_exception_traceback
+
+install_rclpy_future_exception_traceback()
 
 
 INPUT_TIMEOUT_SEC = 0.25
