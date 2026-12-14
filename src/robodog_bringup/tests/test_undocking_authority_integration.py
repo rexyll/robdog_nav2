@@ -228,7 +228,9 @@ def undocking_authority_stack():
     finally:
         footprint_publisher = stack.get("footprint_publisher")
         if footprint_publisher is not None:
-            footprint_publisher.destroy()
+            # Stop publishing now; defer ROS entity destruction until after
+            # the executor has stopped and its spin thread has joined.
+            footprint_publisher.stop()
 
         stack["publisher_stop"].set()
         publisher_thread = stack.get("publisher_thread")
@@ -288,6 +290,8 @@ def undocking_authority_stack():
             spin_thread.join(timeout=4.0)
 
             try:
+                if footprint_publisher is not None:
+                    footprint_publisher.destroy()
                 action_client.destroy()
             finally:
                 for node in (
