@@ -234,6 +234,7 @@ def fault_injection_stack():
         "footprint_publisher": None,
         "velocity_publisher": None,
         "public_goal_handle": None,
+        "public_result_future": None,
     }
 
     try:
@@ -282,7 +283,10 @@ def fault_injection_stack():
 
         public_goal_handle = stack.get("public_goal_handle")
         if public_goal_handle is not None and public_goal_handle.accepted:
-            result_future = public_goal_handle.get_result_async()
+            result_future = stack.get("public_result_future")
+            if result_future is None:
+                result_future = public_goal_handle.get_result_async()
+                stack["public_result_future"] = result_future
             if not wait_until(
                 lambda: result_future.done(),
                 timeout=8.0,
