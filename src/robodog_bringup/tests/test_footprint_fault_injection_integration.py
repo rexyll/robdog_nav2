@@ -50,21 +50,45 @@ def wait_future(future, timeout=8.0):
 
 
 def shutdown_test_executor(executor, spin_thread):
-    """Do not destroy ROS entities until the executor is fully stopped."""
-    shutdown_complete = executor.shutdown(timeout_sec=4.0)
-    spin_thread.join(timeout=4.0)
+    """Drain scheduled callbacks before destroying the executor guard."""
+    # Jazzy MultiThreadedExecutor destroys its guard condition in the base
+    # shutdown before its spin thread and worker pool have fully exited.
+    # A queued handler can then call gc.trigger() on that destroyed guard.
+    # Stop periodic sources and let the live executor drain all queued tasks
+    # before invoking shutdown.
+    for node in executor.get_nodes():
+        for timer in node.timers:
+            timer.cancel()
 
-    if not shutdown_complete or spin_thread.is_alive():
-        print(
-            "[test teardown] Executor shutdown did not complete within "
-            "the initial timeout; waiting for callback workers and spin "
-            "thread to finish before destroying ROS entities"
+    deadline = time.monotonic() + 8.0
+    quiet_since = None
+    while time.monotonic() < deadline:
+        with executor._tasks_lock:
+            pending = any(
+                not task.done() and not task.cancelled()
+                for task in executor._pending_tasks
+            )
+            ready = any(
+                not task.done() and not task.cancelled()
+                for task in executor._ready_tasks
+            )
+
+        if not pending and not ready:
+            if quiet_since is None:
+                quiet_since = time.monotonic()
+            elif time.monotonic() - quiet_since >= 0.2:
+                break
+        else:
+            quiet_since = None
+
+        time.sleep(0.01)
+    else:
+        raise AssertionError(
+            "ROS executor still had pending callback tasks before shutdown"
         )
-        # MultiThreadedExecutor may return False while its spin thread is
-        # still exiting. Retry without a timeout so its worker pool is also
-        # shut down before any node or action client is destroyed.
-        shutdown_complete = executor.shutdown(timeout_sec=None)
-        spin_thread.join()
+
+    shutdown_complete = executor.shutdown(timeout_sec=None)
+    spin_thread.join()
 
     assert shutdown_complete, "ROS executor did not shut down cleanly"
     assert not spin_thread.is_alive(), (
