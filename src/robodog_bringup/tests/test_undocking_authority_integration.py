@@ -49,6 +49,7 @@ class HeldUndockingServer(Node):
         self.cancel_received = threading.Event()
         self.release_cancel = threading.Event()
         self.stop_execution = threading.Event()
+        self.finished = threading.Event()
 
         self.server = ActionServer(
             self,
@@ -70,29 +71,31 @@ class HeldUndockingServer(Node):
 
     def execute(self, goal_handle):
         self.started.set()
+        try:
+            while (
+                not goal_handle.is_cancel_requested
+                and not self.stop_execution.is_set()
+            ):
+                time.sleep(0.01)
 
-        while (
-            not goal_handle.is_cancel_requested
-            and not self.stop_execution.is_set()
-        ):
-            time.sleep(0.01)
+            if goal_handle.is_cancel_requested:
+                # Keep the internal action alive until authority revocation
+                # has been observed by the integration test.
+                self.release_cancel.wait(timeout=8.0)
 
-        if goal_handle.is_cancel_requested:
-            # Keep the internal action alive until authority revocation
-            # has been observed by the integration test.
-            self.release_cancel.wait(timeout=8.0)
+            result = UndockRobot.Result()
+            result.success = False
+            result.error_code = UndockRobot.Result.UNKNOWN
+            result.error_msg = "integration test stopped"
 
-        result = UndockRobot.Result()
-        result.success = False
-        result.error_code = UndockRobot.Result.UNKNOWN
-        result.error_msg = "integration test stopped"
+            if goal_handle.is_cancel_requested:
+                goal_handle.canceled()
+            else:
+                goal_handle.abort()
 
-        if goal_handle.is_cancel_requested:
-            goal_handle.canceled()
-        else:
-            goal_handle.abort()
-
-        return result
+            return result
+        finally:
+            self.finished.set()
 
 
 @pytest.fixture
@@ -172,6 +175,7 @@ def undocking_authority_stack():
         "publisher_stop": threading.Event(),
         "publisher_thread": None,
         "executor": None,
+        "public_goal_handle": None,
     }
 
     executor = MultiThreadedExecutor(num_threads=8)
@@ -234,6 +238,50 @@ def undocking_authority_stack():
         fake.stop_execution.set()
         fake.release_cancel.set()
 
+        teardown_error = None
+        if fake.started.is_set() and not fake.finished.wait(timeout=8.0):
+            teardown_error = AssertionError(
+                "Fake internal Action execute callback did not finish "
+                "before fixture teardown"
+            )
+
+        public_goal_handle = stack.get("public_goal_handle")
+        if public_goal_handle is not None and public_goal_handle.accepted:
+            result_future = public_goal_handle.get_result_async()
+            if not wait_until(
+                lambda: result_future.done(),
+                timeout=8.0,
+            ):
+                teardown_error = AssertionError(
+                    "Gateway did not deliver the public Action result "
+                    "before fixture teardown"
+                )
+            else:
+                try:
+                    result_future.result()
+                except Exception as exc:
+                    teardown_error = AssertionError(
+                        f"Public Action result Future failed: {exc}"
+                    )
+
+                if teardown_error is None and not wait_until(
+                    lambda: gateway._active is None,
+                    timeout=2.0,
+                ):
+                    teardown_error = AssertionError(
+                        "Gateway execution context remained active "
+                        "after public Action result"
+                    )
+
+                if (
+                    teardown_error is None
+                    and gateway._core.active_operation() is not None
+                ):
+                    teardown_error = AssertionError(
+                        "Gateway core retained an operation after "
+                        "public Action result"
+                    )
+
         try:
             executor.shutdown(timeout_sec=4.0)
         finally:
@@ -274,6 +322,7 @@ def test_gateway_coordinator_arbiter_undocking_authority(
     )
 
     assert goal_handle.accepted, "Gateway rejected the UndockRobot goal"
+    stack["public_goal_handle"] = goal_handle
     assert fake.started.wait(timeout=5.0), (
         "Gateway did not forward UndockRobot to the internal server"
     )
