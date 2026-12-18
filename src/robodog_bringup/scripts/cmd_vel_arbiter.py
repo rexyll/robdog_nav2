@@ -126,6 +126,7 @@ class CmdVelArbiter(Node):
         self._last_footprint_reason = "no_footprint_received"
         self._last_footprint_frame_id = ""
         self._last_valid_receive_monotonic = None
+        self._last_footprint_receive_monotonic = None
         self._last_logged_footprint_reason = None
 
         self.nav_sub = self.create_subscription(
@@ -246,6 +247,16 @@ class CmdVelArbiter(Node):
 
     def _on_footprint(self, msg):
         monotonic_now = time.monotonic()
+
+        previous_receive = self._last_footprint_receive_monotonic
+        self._last_footprint_receive_monotonic = monotonic_now
+
+        receive_interval_ms = (
+            None
+            if previous_receive is None
+            else (monotonic_now - previous_receive) * 1000.0
+        )
+
         ros_now_sec = (
             self.get_clock().now().nanoseconds / 1.0e9
         )
@@ -311,9 +322,43 @@ class CmdVelArbiter(Node):
             self._set_gate_readiness(False, reason)
 
             if reason != self._last_logged_footprint_reason:
-                self.get_logger().error(
-                    f"Footprint message rejected: {reason}"
-                )
+                if reason == "non_increasing_stamp":
+                    current_stamp = (
+                        self.footprint_validator._stamp_to_sec(
+                            msg.header.stamp
+                        )
+                    )
+                    last_stamp = (
+                        self.footprint_validator.last_accepted_stamp
+                    )
+
+                    stamp_delta_ms = (
+                        None
+                        if current_stamp is None or last_stamp is None
+                        else (current_stamp - last_stamp) * 1000.0
+                    )
+                    stamp_age_ms = (
+                        None
+                        if current_stamp is None
+                        else (ros_now_sec - current_stamp) * 1000.0
+                    )
+
+                    self.get_logger().error(
+                        "FOOTPRINT_STAMP_DIAGNOSTIC "
+                        f"frame={msg.header.frame_id!r} "
+                        f"current_sec={msg.header.stamp.sec} "
+                        f"current_nanosec={msg.header.stamp.nanosec} "
+                        f"current_stamp={current_stamp!r} "
+                        f"last_accepted_stamp={last_stamp!r} "
+                        f"stamp_delta_ms={stamp_delta_ms!r} "
+                        f"ros_now={ros_now_sec:.9f} "
+                        f"stamp_age_ms={stamp_age_ms!r} "
+                        f"receive_interval_ms={receive_interval_ms!r}"
+                    )
+                else:
+                    self.get_logger().error(
+                        f"Footprint message rejected: {reason}"
+                    )
 
         self._last_logged_footprint_reason = (
             None if valid else reason
