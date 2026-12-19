@@ -141,7 +141,8 @@ class MockNavigationSimulator(Node):
         # Record GC start/stop timing per native thread. The callback does not
         # log or publish; UPDATE_TIMING reports only events overlapping update().
         self._gc_active_by_tid = {}
-        self._gc_events_by_tid = {}
+        self._gc_events = []
+        self._gc_report_cursor_ns = time.monotonic_ns()
         self._gc_callback = self._record_gc_event
         self._gc_callback_registered = False
         gc.callbacks.append(self._gc_callback)
@@ -168,6 +169,7 @@ class MockNavigationSimulator(Node):
         end_wall_ns = time.monotonic_ns()
         end_cpu_ns = time.thread_time_ns()
         event = (
+            tid,
             started[0],
             end_wall_ns,
             (end_wall_ns - started[0]) / 1e6,
@@ -177,10 +179,9 @@ class MockNavigationSimulator(Node):
             int(info.get("uncollectable", 0)),
         )
 
-        events = self._gc_events_by_tid.setdefault(tid, [])
-        events.append(event)
-        if len(events) > 32:
-            del events[:-32]
+        self._gc_events.append(event)
+        if len(self._gc_events) > 128:
+            del self._gc_events[:-128]
 
     def stop_gc_diagnostics(self):
         if not self._gc_callback_registered:
@@ -310,38 +311,47 @@ class MockNavigationSimulator(Node):
             time.thread_time_ns() - callback_cpu_start
         ) / 1e6
 
-        # GC callbacks are synchronous on the collecting thread. Match their
-        # monotonic intervals to this update callback and the narrower TF build.
-        thread_gc_events = self._gc_events_by_tid.get(native_tid, [])
-        callback_gc_events = [
-            event for event in thread_gc_events
-            if event[0] < callback_end_ns and event[1] > callback_start_ns
+        # GC may run on any Executor worker and hold the GIL while update()
+        # waits. Correlate all GC events since the previous update report, and
+        # separately identify events whose wall-time overlaps TF construction.
+        recent_gc_events = [
+            event for event in self._gc_events
+            if event[2] > self._gc_report_cursor_ns
+            and event[2] <= callback_end_ns
         ]
         tf_build_gc_events = [
-            event for event in callback_gc_events
-            if event[0] < tf_build_end_ns and event[1] > tf_build_start_ns
+            event for event in recent_gc_events
+            if event[1] < tf_build_end_ns and event[2] > tf_build_start_ns
+        ]
+        self._gc_report_cursor_ns = callback_end_ns
+        self._gc_events = [
+            event for event in self._gc_events
+            if event[2] > callback_end_ns
         ]
 
-        # Consume completed events for this worker so later callbacks cannot
-        # accidentally report an earlier collection as part of a new update.
-        remaining_gc_events = [
-            event for event in thread_gc_events
-            if event[1] > callback_end_ns
-        ]
-        if remaining_gc_events:
-            self._gc_events_by_tid[native_tid] = remaining_gc_events
-        else:
-            self._gc_events_by_tid.pop(native_tid, None)
-
-        callback_gc_wall_ms = sum(event[2] for event in callback_gc_events)
-        callback_gc_cpu_ms = sum(event[3] for event in callback_gc_events)
-        callback_gc_collected = sum(event[5] for event in callback_gc_events)
-        tf_build_gc_wall_ms = sum(event[2] for event in tf_build_gc_events)
-        tf_build_gc_cpu_ms = sum(event[3] for event in tf_build_gc_events)
-        tf_build_gc_generations = ",".join(
-            str(event[4]) for event in tf_build_gc_events
+        gc_events_since_update_wall_ms = sum(
+            event[3] for event in recent_gc_events
+        )
+        gc_events_since_update_cpu_ms = sum(
+            event[4] for event in recent_gc_events
+        )
+        gc_events_since_update_collected = sum(
+            event[6] for event in recent_gc_events
+        )
+        gc_events_since_update_tids = ",".join(
+            str(tid) for tid in sorted({event[0] for event in recent_gc_events})
         ) or "none"
-        slow_gc_event = any(event[2] >= 1.0 for event in callback_gc_events)
+        tf_build_gc_wall_ms = sum(event[3] for event in tf_build_gc_events)
+        tf_build_gc_cpu_ms = sum(event[4] for event in tf_build_gc_events)
+        tf_build_gc_generations = ",".join(
+            str(event[5]) for event in tf_build_gc_events
+        ) or "none"
+        tf_build_gc_tids = ",".join(
+            str(tid) for tid in sorted({event[0] for event in tf_build_gc_events})
+        ) or "none"
+        slow_gc_event = any(
+            event[3] >= 1.0 for event in recent_gc_events
+        )
 
         slow_stage = max(
             clock_ms,
@@ -369,14 +379,16 @@ class MockNavigationSimulator(Node):
                 f"odom_publish_thread_cpu_ms={odom_publish_thread_cpu_ms:.2f} "
                 f"tf_build_ms={tf_build_ms:.2f} "
                 f"tf_build_thread_cpu_ms={tf_build_thread_cpu_ms:.2f} "
-                f"callback_gc_count={len(callback_gc_events)} "
-                f"callback_gc_wall_ms={callback_gc_wall_ms:.2f} "
-                f"callback_gc_thread_cpu_ms={callback_gc_cpu_ms:.2f} "
-                f"callback_gc_collected={callback_gc_collected} "
+                f"gc_events_since_update_count={len(recent_gc_events)} "
+                f"gc_events_since_update_wall_ms={gc_events_since_update_wall_ms:.2f} "
+                f"gc_events_since_update_thread_cpu_ms={gc_events_since_update_cpu_ms:.2f} "
+                f"gc_events_since_update_collected={gc_events_since_update_collected} "
+                f"gc_events_since_update_tids={gc_events_since_update_tids} "
                 f"tf_build_gc_count={len(tf_build_gc_events)} "
                 f"tf_build_gc_wall_ms={tf_build_gc_wall_ms:.2f} "
                 f"tf_build_gc_thread_cpu_ms={tf_build_gc_cpu_ms:.2f} "
                 f"tf_build_gc_generations={tf_build_gc_generations} "
+                f"tf_build_gc_tids={tf_build_gc_tids} "
                 f"tf_publish_ms={tf_publish_ms:.2f} "
                 f"tf_publish_thread_cpu_ms={tf_publish_thread_cpu_ms:.2f} "
                 f"callback_thread_cpu_ms={callback_thread_cpu_ms:.2f}"
