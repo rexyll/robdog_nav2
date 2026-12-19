@@ -148,6 +148,25 @@ class MockNavigationSimulator(Node):
         gc.callbacks.append(self._gc_callback)
         self._gc_callback_registered = True
 
+        # Keep low-overhead rolling samples and emit one summary per 10 seconds.
+        self._update_stats_period_ns = 10_000_000_000
+        self._update_stats_window_start_ns = time.monotonic_ns()
+        self._update_stats_samples = {
+            "interval_ms": [],
+            "callback_ms": [],
+            "tf_build_wall_ms": [],
+            "tf_build_cpu_ms": [],
+        }
+        self._update_stats_gc_count = 0
+        self._update_stats_gc_wall_ms = 0.0
+        self._update_stats_gc_cpu_ms = 0.0
+        self._update_stats_gc_max_ms = 0.0
+        self._update_stats_gc_collected = 0
+        self._update_stats_gc_uncollectable = 0
+        self._update_stats_gc_tf_overlap_count = 0
+        self._update_stats_gc_tf_overlap_wall_ms = 0.0
+        self._update_stats_gc_tf_overlap_event_cpu_ms = 0.0
+
     def _record_gc_event(self, phase, info):
         tid = threading.get_native_id()
 
@@ -193,6 +212,104 @@ class MockNavigationSimulator(Node):
             pass
 
         self._gc_callback_registered = False
+
+    @staticmethod
+    def _percentile_ms(samples, percentile):
+        if not samples:
+            return 0.0
+
+        ordered = sorted(samples)
+        index = max(
+            0,
+            min(len(ordered) - 1, math.ceil(percentile * len(ordered)) - 1),
+        )
+        return ordered[index]
+
+    def _record_update_stats(
+        self,
+        now_ns,
+        interval_ms,
+        callback_ms,
+        tf_build_wall_ms,
+        tf_build_cpu_ms,
+        recent_gc_events,
+        tf_build_gc_events,
+        tf_build_start_ns,
+        tf_build_end_ns,
+    ):
+        samples = self._update_stats_samples
+        samples["interval_ms"].append(interval_ms * 1000.0)
+        samples["callback_ms"].append(callback_ms * 1000.0)
+        samples["tf_build_wall_ms"].append(tf_build_wall_ms)
+        samples["tf_build_cpu_ms"].append(tf_build_cpu_ms)
+
+        for event in recent_gc_events:
+            self._update_stats_gc_count += 1
+            self._update_stats_gc_wall_ms += event[3]
+            self._update_stats_gc_cpu_ms += event[4]
+            self._update_stats_gc_max_ms = max(
+                self._update_stats_gc_max_ms, event[3]
+            )
+            self._update_stats_gc_collected += event[6]
+            self._update_stats_gc_uncollectable += event[7]
+
+        for event in tf_build_gc_events:
+            overlap_start_ns = max(event[1], tf_build_start_ns)
+            overlap_end_ns = min(event[2], tf_build_end_ns)
+            overlap_ns = max(0, overlap_end_ns - overlap_start_ns)
+            if overlap_ns > 0:
+                self._update_stats_gc_tf_overlap_count += 1
+                self._update_stats_gc_tf_overlap_wall_ms += overlap_ns / 1e6
+                # This is the full GC thread CPU time for each overlapping
+                # event, not an estimate restricted to the overlap interval.
+                self._update_stats_gc_tf_overlap_event_cpu_ms += event[4]
+
+        window_ns = now_ns - self._update_stats_window_start_ns
+        if window_ns < self._update_stats_period_ns:
+            return
+
+        window_s = window_ns / 1e9
+        sample_count = len(samples["interval_ms"])
+
+        def stats_line(name, values):
+            return (
+                f"{name}_p50={self._percentile_ms(values, 0.50):.4f} "
+                f"{name}_p95={self._percentile_ms(values, 0.95):.4f} "
+                f"{name}_max={max(values) if values else 0.0:.4f} "
+            )
+
+        self.get_logger().info(
+            "UPDATE_STATS "
+            f"window_s={window_s:.2f} "
+            f"samples={sample_count} "
+            + stats_line("interval_ms", samples["interval_ms"])
+            + stats_line("callback_ms", samples["callback_ms"])
+            + stats_line("tf_build_wall_ms", samples["tf_build_wall_ms"])
+            + stats_line("tf_build_cpu_ms", samples["tf_build_cpu_ms"])
+            + f"gc_events={self._update_stats_gc_count} "
+            + f"gc_wall_ms_total={self._update_stats_gc_wall_ms:.4f} "
+            + f"gc_wall_ms_max={self._update_stats_gc_max_ms:.4f} "
+            + f"gc_thread_cpu_ms_total={self._update_stats_gc_cpu_ms:.4f} "
+            + f"gc_collected={self._update_stats_gc_collected} "
+            + f"gc_uncollectable={self._update_stats_gc_uncollectable} "
+            + f"gc_tf_overlap_events={self._update_stats_gc_tf_overlap_count} "
+            + f"gc_tf_overlap_wall_ms={self._update_stats_gc_tf_overlap_wall_ms:.4f} "
+            + "gc_tf_overlap_event_thread_cpu_ms="
+            + f"{self._update_stats_gc_tf_overlap_event_cpu_ms:.4f}"
+        )
+
+        self._update_stats_window_start_ns = now_ns
+        for values in samples.values():
+            values.clear()
+        self._update_stats_gc_count = 0
+        self._update_stats_gc_wall_ms = 0.0
+        self._update_stats_gc_cpu_ms = 0.0
+        self._update_stats_gc_max_ms = 0.0
+        self._update_stats_gc_collected = 0
+        self._update_stats_gc_uncollectable = 0
+        self._update_stats_gc_tf_overlap_count = 0
+        self._update_stats_gc_tf_overlap_wall_ms = 0.0
+        self._update_stats_gc_tf_overlap_event_cpu_ms = 0.0
 
     def command_callback(self, msg):
         values = (
@@ -341,7 +458,13 @@ class MockNavigationSimulator(Node):
         gc_events_since_update_tids = ",".join(
             str(tid) for tid in sorted({event[0] for event in recent_gc_events})
         ) or "none"
-        tf_build_gc_wall_ms = sum(event[3] for event in tf_build_gc_events)
+        tf_build_gc_wall_ms = sum(
+            max(
+                0,
+                min(event[2], tf_build_end_ns) - max(event[1], tf_build_start_ns),
+            ) / 1e6
+            for event in tf_build_gc_events
+        )
         tf_build_gc_cpu_ms = sum(event[4] for event in tf_build_gc_events)
         tf_build_gc_generations = ",".join(
             str(event[5]) for event in tf_build_gc_events
@@ -351,6 +474,18 @@ class MockNavigationSimulator(Node):
         ) or "none"
         slow_gc_event = any(
             event[3] >= 1.0 for event in recent_gc_events
+        )
+
+        self._record_update_stats(
+            callback_end_ns,
+            interval,
+            callback_duration,
+            tf_build_ms,
+            tf_build_thread_cpu_ms,
+            recent_gc_events,
+            tf_build_gc_events,
+            tf_build_start_ns,
+            tf_build_end_ns,
         )
 
         slow_stage = max(
