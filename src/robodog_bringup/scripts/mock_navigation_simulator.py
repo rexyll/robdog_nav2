@@ -139,7 +139,7 @@ class MockNavigationSimulator(Node):
         )
 
         # Record GC start/stop timing per native thread. The callback does not
-        # log or publish; UPDATE_TIMING reports only events overlapping update().
+        # log or publish; update() drains recent events and correlates TF overlap.
         self._gc_active_by_tid = {}
         self._gc_events = []
         self._gc_report_cursor_ns = time.monotonic_ns()
