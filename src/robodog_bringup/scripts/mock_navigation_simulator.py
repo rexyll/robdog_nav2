@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import gc
 import math
 import threading
 import time
@@ -137,6 +138,61 @@ class MockNavigationSimulator(Node):
             "frames=odom->base_link, scan=/scan"
         )
 
+        # Record GC start/stop timing per native thread. The callback does not
+        # log or publish; UPDATE_TIMING reports only events overlapping update().
+        self._gc_active_by_tid = {}
+        self._gc_events_by_tid = {}
+        self._gc_callback = self._record_gc_event
+        self._gc_callback_registered = False
+        gc.callbacks.append(self._gc_callback)
+        self._gc_callback_registered = True
+
+    def _record_gc_event(self, phase, info):
+        tid = threading.get_native_id()
+
+        if phase == "start":
+            self._gc_active_by_tid[tid] = (
+                time.monotonic_ns(),
+                time.thread_time_ns(),
+                int(info.get("generation", -1)),
+            )
+            return
+
+        if phase != "stop":
+            return
+
+        started = self._gc_active_by_tid.pop(tid, None)
+        if started is None:
+            return
+
+        end_wall_ns = time.monotonic_ns()
+        end_cpu_ns = time.thread_time_ns()
+        event = (
+            started[0],
+            end_wall_ns,
+            (end_wall_ns - started[0]) / 1e6,
+            (end_cpu_ns - started[1]) / 1e6,
+            started[2],
+            int(info.get("collected", 0)),
+            int(info.get("uncollectable", 0)),
+        )
+
+        events = self._gc_events_by_tid.setdefault(tid, [])
+        events.append(event)
+        if len(events) > 32:
+            del events[:-32]
+
+    def stop_gc_diagnostics(self):
+        if not self._gc_callback_registered:
+            return
+
+        try:
+            gc.callbacks.remove(self._gc_callback)
+        except ValueError:
+            pass
+
+        self._gc_callback_registered = False
+
     def command_callback(self, msg):
         values = (
             msg.linear.x,
@@ -160,8 +216,10 @@ class MockNavigationSimulator(Node):
             self.w = max(-self.max_w, min(self.max_w, msg.angular.z))
 
     def update(self):
-        callback_start = time.monotonic()
+        callback_start_ns = time.monotonic_ns()
+        callback_start = callback_start_ns / 1e9
         callback_cpu_start = time.thread_time_ns()
+        native_tid = threading.get_native_id()
         with self._state_lock:
             interval = callback_start - self.last_update
             now = callback_start
@@ -221,7 +279,8 @@ class MockNavigationSimulator(Node):
             time.thread_time_ns() - odom_publish_cpu_start
         ) / 1e6
 
-        tf_build_start = time.monotonic()
+        tf_build_start_ns = time.monotonic_ns()
+        tf_build_cpu_start_ns = time.thread_time_ns()
         tf = TransformStamped()
         tf.header.stamp = stamp
         tf.header.frame_id = "odom"
@@ -230,7 +289,12 @@ class MockNavigationSimulator(Node):
         tf.transform.translation.y = y
         tf.transform.rotation.z = math.sin(yaw / 2.0)
         tf.transform.rotation.w = math.cos(yaw / 2.0)
-        tf_build_ms = (time.monotonic() - tf_build_start) * 1000.0
+        tf_build_cpu_end_ns = time.thread_time_ns()
+        tf_build_end_ns = time.monotonic_ns()
+        tf_build_ms = (tf_build_end_ns - tf_build_start_ns) / 1e6
+        tf_build_thread_cpu_ms = (
+            tf_build_cpu_end_ns - tf_build_cpu_start_ns
+        ) / 1e6
 
         tf_publish_start = time.monotonic()
         tf_publish_cpu_start = time.thread_time_ns()
@@ -241,9 +305,44 @@ class MockNavigationSimulator(Node):
         ) / 1e6
 
         callback_duration = time.monotonic() - callback_start
+        callback_end_ns = time.monotonic_ns()
         callback_thread_cpu_ms = (
             time.thread_time_ns() - callback_cpu_start
         ) / 1e6
+
+        # GC callbacks are synchronous on the collecting thread. Match their
+        # monotonic intervals to this update callback and the narrower TF build.
+        thread_gc_events = self._gc_events_by_tid.get(native_tid, [])
+        callback_gc_events = [
+            event for event in thread_gc_events
+            if event[0] < callback_end_ns and event[1] > callback_start_ns
+        ]
+        tf_build_gc_events = [
+            event for event in callback_gc_events
+            if event[0] < tf_build_end_ns and event[1] > tf_build_start_ns
+        ]
+
+        # Consume completed events for this worker so later callbacks cannot
+        # accidentally report an earlier collection as part of a new update.
+        remaining_gc_events = [
+            event for event in thread_gc_events
+            if event[1] > callback_end_ns
+        ]
+        if remaining_gc_events:
+            self._gc_events_by_tid[native_tid] = remaining_gc_events
+        else:
+            self._gc_events_by_tid.pop(native_tid, None)
+
+        callback_gc_wall_ms = sum(event[2] for event in callback_gc_events)
+        callback_gc_cpu_ms = sum(event[3] for event in callback_gc_events)
+        callback_gc_collected = sum(event[5] for event in callback_gc_events)
+        tf_build_gc_wall_ms = sum(event[2] for event in tf_build_gc_events)
+        tf_build_gc_cpu_ms = sum(event[3] for event in tf_build_gc_events)
+        tf_build_gc_generations = ",".join(
+            str(event[4]) for event in tf_build_gc_events
+        ) or "none"
+        slow_gc_event = any(event[2] >= 1.0 for event in callback_gc_events)
+
         slow_stage = max(
             clock_ms,
             odom_build_ms,
@@ -251,11 +350,17 @@ class MockNavigationSimulator(Node):
             tf_build_ms,
             tf_publish_ms,
         )
-        if interval > 0.1 or callback_duration > 0.05 or slow_stage > 10.0:
+        if (
+            interval > 0.1
+            or callback_duration > 0.05
+            or slow_stage > 10.0
+            or slow_gc_event
+        ):
             ros_time = self.get_clock().now().nanoseconds / 1e9
             self.get_logger().warning(
                 "UPDATE_TIMING "
                 f"ros_time={ros_time:.6f} "
+                f"native_tid={native_tid} "
                 f"interval_ms={interval * 1000.0:.2f} "
                 f"total_ms={callback_duration * 1000.0:.2f} "
                 f"clock_ms={clock_ms:.2f} "
@@ -263,6 +368,15 @@ class MockNavigationSimulator(Node):
                 f"odom_publish_ms={odom_publish_ms:.2f} "
                 f"odom_publish_thread_cpu_ms={odom_publish_thread_cpu_ms:.2f} "
                 f"tf_build_ms={tf_build_ms:.2f} "
+                f"tf_build_thread_cpu_ms={tf_build_thread_cpu_ms:.2f} "
+                f"callback_gc_count={len(callback_gc_events)} "
+                f"callback_gc_wall_ms={callback_gc_wall_ms:.2f} "
+                f"callback_gc_thread_cpu_ms={callback_gc_cpu_ms:.2f} "
+                f"callback_gc_collected={callback_gc_collected} "
+                f"tf_build_gc_count={len(tf_build_gc_events)} "
+                f"tf_build_gc_wall_ms={tf_build_gc_wall_ms:.2f} "
+                f"tf_build_gc_thread_cpu_ms={tf_build_gc_cpu_ms:.2f} "
+                f"tf_build_gc_generations={tf_build_gc_generations} "
                 f"tf_publish_ms={tf_publish_ms:.2f} "
                 f"tf_publish_thread_cpu_ms={tf_publish_thread_cpu_ms:.2f} "
                 f"callback_thread_cpu_ms={callback_thread_cpu_ms:.2f}"
@@ -351,6 +465,7 @@ def main(args=None):
     except KeyboardInterrupt:
         pass
     finally:
+        node.stop_gc_diagnostics()
         with node._state_lock:
             node.v = 0.0
             node.w = 0.0
