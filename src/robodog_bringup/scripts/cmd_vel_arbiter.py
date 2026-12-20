@@ -14,7 +14,9 @@ from rclpy.qos import (
 )
 
 from geometry_msgs.msg import Twist, PolygonStamped
+from rclpy.time import Time
 from std_msgs.msg import String
+from tf2_ros import Buffer, TransformException, TransformListener
 
 from cmd_vel_protocol_authority_core import CmdVelProtocolAuthorityCore
 from footprint_message_validator import FootprintMessageValidator
@@ -41,6 +43,7 @@ class CmdVelArbiter(Node):
         )
         self.declare_parameter("footprint_timeout_sec", 0.5)
         self.declare_parameter("footprint_expected_frame_id", "odom")
+        self.declare_parameter("footprint_base_frame_id", "base_link")
         self.declare_parameter("footprint_max_future_skew_sec", 0.05)
         self.declare_parameter("footprint_required_messages", 2)
 
@@ -64,6 +67,9 @@ class CmdVelArbiter(Node):
         footprint_frame = str(
             self.get_parameter("footprint_expected_frame_id").value
         )
+        footprint_base_frame = str(
+            self.get_parameter("footprint_base_frame_id").value
+        )
         future_skew = float(
             self.get_parameter("footprint_max_future_skew_sec").value
         )
@@ -79,6 +85,9 @@ class CmdVelArbiter(Node):
 
         if not footprint_frame:
             raise ValueError("footprint_expected_frame_id must not be empty")
+
+        if not footprint_base_frame:
+            raise ValueError("footprint_base_frame_id must not be empty")
 
         if not math.isfinite(rate) or rate <= 0.0:
             raise ValueError(
@@ -119,6 +128,14 @@ class CmdVelArbiter(Node):
             timeout_sec=footprint_timeout,
             required_messages=required_messages,
         )
+
+        # Validate the transform at the Footprint message timestamp before
+        # admitting that geometry into the motion gate. The lookup below uses
+        # the zero-timeout API in the subscription callback: waiting here
+        # would block this node's executor from processing incoming /tf data.
+        self.footprint_base_frame_id = footprint_base_frame
+        self.tf_buffer = Buffer(node=self)
+        self.tf_listener = TransformListener(self.tf_buffer, self)
 
         self._gate_ready = False
         self._last_ros_now_sec = None
@@ -245,6 +262,18 @@ class CmdVelArbiter(Node):
                 "and a new velocity command"
             )
 
+    def _validate_footprint_transform(self, msg):
+        """Require the source-to-base transform at this exact ROS timestamp."""
+        stamp = Time.from_msg(
+            msg.header.stamp,
+            clock_type=self.get_clock().clock_type,
+        )
+        self.tf_buffer.lookup_transform(
+            self.footprint_base_frame_id,
+            msg.header.frame_id,
+            stamp,
+        )
+
     def _on_footprint(self, msg):
         monotonic_now = time.monotonic()
 
@@ -293,6 +322,21 @@ class CmdVelArbiter(Node):
             msg,
             ros_now_sec,
         )
+
+        if valid:
+            try:
+                self._validate_footprint_transform(msg)
+            except TransformException as exc:
+                valid = False
+                reason = "footprint_transform_unavailable"
+                if reason != self._last_logged_footprint_reason:
+                    self.get_logger().error(
+                        "Footprint transform unavailable at message stamp: "
+                        f"source={msg.header.frame_id!r}, "
+                        f"target={self.footprint_base_frame_id!r}, "
+                        f"stamp={msg.header.stamp.sec}."
+                        f"{msg.header.stamp.nanosec:09d}; error={exc}"
+                    )
 
         self._last_footprint_valid = valid
 
@@ -454,6 +498,7 @@ class CmdVelArbiter(Node):
             f"{str(status_data['authorized_after_footprint_ready']).lower()};"
             f"footprint_age_sec={footprint_age:.3f};"
             f"footprint_frame_id={self._last_footprint_frame_id};"
+            f"footprint_base_frame_id={self.footprint_base_frame_id};"
             f"footprint_rejection_reason={self._last_footprint_reason}"
         )
         self.status_pub.publish(status)
