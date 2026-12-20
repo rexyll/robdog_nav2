@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.389
+- 文档版本：v0.3.390
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3086,3 +3086,17 @@
 - 证据边界：GitHub Jazzy/Noble 专用 CI 完整包测试 19/19 CTest targets 通过；当前 VM 完成构建 4 包及该端到端 CTest target 1/1。**本轮 VM 未运行 robodog_bringup 全部 19 个 CTest targets**，不应把 CI 的全包结果表述为本地全包验证。
 - 安全边界：仅当前 VMware VM 和隔离 ROS Domain 98 软件行为；未连接 Lite3、Orin、真实传感器或底盘控制器，未发送 Navigate/Dock/Undock Action Goal；长期 Domain 92 未重启或执行 lifecycle transition。不能据此宣称真机避障、制动距离或硬件安全通过。
 - 当前结论：Arbiter→Smoother→Collision Monitor 合成消息最终速度安全链路的 **GitHub CI 与 VM Domain 98 单项端到端软件验证均通过**。后续应转向真实系统集成前仍缺失的分层验证，包括生产 FootprintApproach 与 Arbiter Gate 的联合异常路径、TF 时间偏差/动态运动情形，以及完整 Mock Navigation E2E；真机验证需待硬件和受控场地条件具备。
+
+
+## 将生产 FootprintApproach 纳入末端速度链路集成测试（2026-12-20 / v0.3.390）
+
+- 当前代码基线为 `nav` 分支；上一阶段 VM Domain 98 的静态 PolygonStop / Arbiter→Velocity Smoother→Collision Monitor 测试已通过（v0.3.389 记录）。
+- 新提交 `38be456300d5280aaba9026afd8b626c34fa199c` 修改 `src/robodog_bringup/tests/test_velocity_safety_pipeline_integration.py`，不改生产运行时代码或生产参数。
+- 测试 Collision Monitor 配置现同时包含静态 PipelineStopZone（PolygonStop）和生产形态 FootprintApproach：`action_type=approach`、动态 footprint topic、`time_before_collision=1.2s`、`simulation_time_step=0.1s`、`base_shift_correction=true`。测试驱动发布静态 identity `odom→base_link` TF，避免把 TF 缺失混入正常 FootprintApproach 动态几何验证。
+- 动态 Footprint 测试使用合成 LaserScan 前方障碍约 0.42m，比较 Footprint 前缘 0.22m、扩展至 0.34m、再恢复至 0.22m 时的最终线速度：要求 FootprintApproach 使最终速度低于 Smoother 输出，扩大 Footprint 后进一步减速，恢复较小 Footprint 后速度回升。
+- 新增未映射 Footprint frame（`unmapped_footprint_frame`）故障注入：Arbiter 应报告 `unexpected_frame_id`、关闭 Footprint Gate，且零速度应传递至最终 `/cmd_vel`；frame 恢复为 `odom` 后，必须重新满足有效 Footprint、授权及新速度条件。
+- 保留既有 PolygonStop 停止/恢复、Footprint publisher outage、Arbiter velocity timeout、Collision Monitor LaserScan timeout、Coordinator revoke 和 lease expiry 场景。
+- 专用 Bringup CI run **50615454065**（Jazzy/Noble）已因上述提交触发；当前状态仍为 `in_progress`，未得到最终结论。该 run 对应 job 156181106407；最近检查时容器初始化进行中，Build/Test 尚未开始。
+- **当前 Gate：不要让 VM 拉取此新测试提交，也不要重复执行 Domain 98。** 等专用 Bringup CI 结束并复核日志后，若通过，再安排用户 VM 快进拉取及 Domain 98 重测；若失败，按完整日志修复。
+- 说明：本用例的“未映射 frame”测试验证 Arbiter 按严格 frame contract 拒绝消息；它不是对“frame_id=odom 但 odom→base_link TF 在运行中丢失”的完整验证。后者仍需单独做 TF dropout / extrapolation characterization，不可将本用例描述为已经证明所有 TF 故障均可 fail-closed。
+- 安全边界不变：隔离 ROS Domain、合成协议/Footprint/Scan、最终 `/cmd_vel` 无底盘消费者；不触碰长期 Domain 92，不发送真实运动 Goal，VM/CI 结果不代表真机安全。
