@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.422
+- 文档版本：v0.3.423
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3410,3 +3410,11 @@
 - 因此，monitor 在同一运行周期内对合成 odometry、scan、动态 TF 的丢失与恢复能正确执行 **FRESH -> STALE -> FRESH** 转换，静态 map -> odom 在整个动态输入中断期间保持 FRESH。未启动 Nav2 bringup、未发送任何导航/Dock/Undock Goal；Domain 92 未触碰。
 - 下一步：在 Domain 99 单独注入 LaserScan expected frame mismatch（仅把 monitor 的 scan_frame 参数设为非匹配测试值），要求 odometry 与两条 TF 保持 FRESH、LaserScan 变 INVALID 且 reason 为 unexpected_scan_frame，summary 变 INVALID；之后可再单独对 Odometry 的 child_frame_id 做 mismatch 测试。保持只读，不接入运动 gate。
 - 证据边界：VM 合成消息/TF 测试不证明真实传感器数据、状态估计质量、实际机器人运动控制或真机安全。
+
+## Navigation Input Monitor LaserScan Frame Contract Fault Injection 通过（2026-12-20 / v0.3.423）
+
+- 用户在隔离 Domain 99 进行正常 mock simulator + 静态 map -> odom + monitor 运行；monitor 参数仅将 `scan_frame` 设置为 `intentional_mismatch`，没有修改 simulator 发布的原始消息或仓库生产参数。
+- DiagnosticArray 精确显示：Odometry=FRESH；LaserScan=INVALID、reason/message=`unexpected_scan_frame`；tf_map_to_odom=FRESH；tf_odom_to_base=FRESH；summary=INVALID、`one_or_more_navigation_inputs_invalid`。因此 scan frame 合同错误被独立识别，没有连带误判 Odometry 或 TF。
+- 三个临时进程退出码均为 0，monitor/simulator 日志无 Python traceback，Domain 99 postcheck node list 为空且退出码 0。
+- 进一步审查发现 monitor 的 `base_frame` 参数同时作为 Odometry.child_frame_id 的预期值和 `odom -> base` TF lookup 的 source frame；直接改该参数会同时影响两类诊断，不能用来单独验证 Odometry child frame mismatch。
+- 下一步将使用隔离测试话题 `/odom_fault`：订阅正常 mock `/odom` 并转发一份只修改 `child_frame_id=intentional_mismatch` 的消息；monitor 仅将 `odom_topic` 指向 `/odom_fault`，保持 `base_frame=base_link`、原始 /scan 和两条 TF 正常。预期 odometry=INVALID、reason=`unexpected_base_frame`，scan 与两条 TF 仍为 FRESH，summary=INVALID。该测试只在 Domain 99，不触碰 Domain 92，也不接入 motion gate。
