@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.423
+- 文档版本：v0.3.424
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3418,3 +3418,12 @@
 - 三个临时进程退出码均为 0，monitor/simulator 日志无 Python traceback，Domain 99 postcheck node list 为空且退出码 0。
 - 进一步审查发现 monitor 的 `base_frame` 参数同时作为 Odometry.child_frame_id 的预期值和 `odom -> base` TF lookup 的 source frame；直接改该参数会同时影响两类诊断，不能用来单独验证 Odometry child frame mismatch。
 - 下一步将使用隔离测试话题 `/odom_fault`：订阅正常 mock `/odom` 并转发一份只修改 `child_frame_id=intentional_mismatch` 的消息；monitor 仅将 `odom_topic` 指向 `/odom_fault`，保持 `base_frame=base_link`、原始 /scan 和两条 TF 正常。预期 odometry=INVALID、reason=`unexpected_base_frame`，scan 与两条 TF 仍为 FRESH，summary=INVALID。该测试只在 Domain 99，不触碰 Domain 92，也不接入 motion gate。
+
+## Navigation Input Monitor Domain 99 Odometry Child Frame Contract Fault Injection 通过（2026-12-20 / v0.3.424）
+
+- 用户在 Domain 99 确认初始 graph 为空后，启动静态 map -> odom TF、enable_motion=false mock simulator、临时 Python Odometry fault relay 与 navigation_input_monitor。relay 订阅正常 /odom，将消息深拷贝到 /odom_fault，且只修改 child_frame_id 为 intentional_mismatch；header.frame_id 保持 odom。monitor 仅将 odom_topic 参数指向 /odom_fault，预期 base_frame 保持 base_link。
+- DiagnosticArray 精确显示：odometry=INVALID，reason/message 为 unexpected_base_frame；LaserScan=FRESH；tf_map_to_odom=FRESH；tf_odom_to_base=FRESH；summary=INVALID / one_or_more_navigation_inputs_invalid。relay 持续转发（日志计数达到 650），说明 INVALID 来源是 frame contract mismatch，而不是 receive timeout。
+- 临时 TF、simulator、relay、monitor 四个进程退出码均为 0；日志无异常 traceback；Domain 99 postcheck node list 为空且退出码 0。relay 是仅用于本次验证的内存脚本，没有写入仓库。
+- 因此 Odometry child_frame_id 与预期 base_frame 不一致时，monitor 能独立判为 INVALID，而不误判 LaserScan 或 TF。与先前 LaserScan expected-frame mismatch 注入结果结合，已验证两类输入 frame contract fault 的独立诊断。
+- 下一步建议对 Odometry.header.frame_id 做同样的独立 fault injection（保持 child_frame_id=base_link），确认 reason 为 unexpected_odom_frame；之后收束 Navigation Input Contract Monitor 首轮验收，并评估把 monitor 纳入可选 bringup/diagnostics 启动配置（仍保持 read-only，不接入 Arbiter motion gate）。
+- 测试仅在 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 的 Domain 99 合成话题执行；不证明真实传感器、状态估计质量、真实底盘控制或真机安全。
