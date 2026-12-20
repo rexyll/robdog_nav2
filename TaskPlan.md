@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.425
+- 文档版本：v0.3.426
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3437,3 +3437,13 @@
 - 至此，Navigation Input Monitor 已在 VM Domain 99 的合成数据路径上分别验证正常 FRESH、输入丢失 STALE、恢复 FRESH -> STALE -> FRESH、LaserScan frame mismatch、Odometry child_frame mismatch、Odometry header_frame mismatch；故障注入均能独立定位对应字段，其他输入诊断保持健康。Monitor 仍为只读节点，仅发布 diagnostics，不接入 Arbiter/motion gate。
 - 验证边界：测试在 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 的合成消息与 TF 上执行；不证明真实传感器、定位估计质量、时间同步精度、Lite3 底盘控制或真机安全。全程未启动 Nav2 Bringup、未发送 Navigate/Dock/Undock Goal，未触碰长期运行的 Domain 92。
 - 下一步：在关闭修复后的当前代码上重跑一次 `ctest --test-dir build/robodog_bringup --output-on-failure`，确认完整包级回归仍为 20/20；该命令使用已有 build，不清理历史测试 XML 或日志。通过后再收束 monitor 首轮验收，并评估以显式参数 opt-in 的方式纳入独立 diagnostics Launch（保持默认不启动、read-only、不连接 motion gate），随后回到完整导航链剩余集成工作。
+
+
+## Navigation Input Monitor 关闭修复后全包 CTest 回归通过（2026-12-20 / v0.3.426）
+
+- 用户在 Ubuntu 24.04 / ROS 2 Jazzy VM 的 `~/workspace/robdog_nav2` 工作区，对现有 `build/robodog_bringup` 执行完整 `ctest --output-on-failure`。结果为 **100% tests passed，20/20 passed，0 failed，退出码 0**；总耗时约 43.45s（pytest label 汇总约 43.44s*proc）。
+- 本次回归覆盖 cmd_vel arbiter/lease、coordinator protocol、footprint freshness/validator/stream/motion gate、command/docking coordinator、action gateway、navigation/docking/undocking authority integration、footprint fault injection、velocity safety pipeline，以及 navigation input contract core。此前 20 项全包回归通过是在 monitor/simulator 幂等关闭修复之前；本轮结果补齐了修复后完整套件回归证据。
+- 用户命令首行的 `cd ~/workspace/robodog_nav2` 多写了一个 `o`，该次 `cd` 报路径不存在；但 shell 未启用 `set -e`，保留在命令执行前已位于的正确工作目录。CTest 实际使用路径 `/home/earl/workspace/robdog_nav2/build/robodog_bringup`，所以测试确实在项目工作区运行。命令最后的 `exit "$CTEST_RC"` 在退出码为 0 后主动结束 shell，导致 SSH/终端显示 logout / connection closed；这不是 CTest 失败或 ROS 节点崩溃。
+- 本轮没有清理历史 CTest XML、构建产物或日志；没有触碰 VM 未提交日志软链接。Domain 92 长期 Mock Bringup 未重启或转换生命周期；未发送 Navigate/Dock/Undock Goal。Domain 99 故障注入与退出码证据保持见 v0.3.420–v0.3.425。
+- **当前 Navigation Input Contract Monitor 首轮软件验收证据**：纯逻辑测试纳入全包 CTest；Domain 99 中正常输入 FRESH、数据中断 STALE、恢复 FRESH、LaserScan frame mismatch、Odometry child_frame mismatch 与 header.frame_id mismatch 均已逐项验证；monitor/simulator SIGINT 幂等关闭通过；关闭修复后的全包 CTest 再次 20/20 通过。该结论仍仅限 x86_64 VM 与合成消息/TF 软件验证，不等同真实传感器、状态估计精度、机器人运动链或真机安全验收。
+- 下一步：收束 monitor 首轮验收审查，并评估通过显式 opt-in 参数接入独立 diagnostics Launch（默认不启动、只读、不连接 Arbiter/motion gate）；之后回到完整导航链剩余集成，不继续无目标地扩展重复故障注入。Domain 92 继续保持不动；只操作 `nav`，不创建分支、不合并 `main`。
