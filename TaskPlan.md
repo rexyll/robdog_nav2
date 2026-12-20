@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.407
+- 文档版本：v0.3.408
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3275,3 +3275,12 @@
 - 生产修正：新增独立的 `MutuallyExclusiveCallbackGroup` 专供 Footprint subscription 使用。这样 Footprint callback 在最多 50ms 的 exact-stamp TF lookup 中等待时，默认组仍可处理 Coordinator protocol、velocity commands 和 Arbiter timer；Footprint callback 自身仍保持串行，避免 validator / stream 状态被并发修改。TF Listener 继续使用自身 Reentrant callback group。没有改动任何 timeout、时间戳规则或 fail-closed 行为。
 - 测试修正：TF dropout 专项断言失败时，同时输出 TF broadcaster/Footprint publisher counters、sample window 和线程状态，以及 Arbiter、Velocity Smoother、Collision Monitor、Lifecycle Manager 子进程日志，避免只看到一条 status 字符串。
 - 新生产/测试改动需要新的专用 Bringup CI 完整验证：19/19 CTest、TF dropout 必须观察到 `footprint_transform_unavailable`，同时 `input_fresh=true`、`lease_fresh=true`，并确认 Arbiter-selected 与最终 `/cmd_vel` 均为零，恢复后重新通过 Footprint readiness 与新授权/新速度输入。**VM Gate 继续关闭**：CI 成功前不 pull、不运行 VM Domain 98；Domain 92 不重启、不 transition、不发送导航/Dock/Undock Goal。
+
+
+## Arbiter Executor worker capacity 与三类 callback group 并发（2026-12-20 / v0.3.408）
+
+- 专用 Bringup CI run **50622927445**（测试 SHA `6701fed29ea631ce34a94cfe3cf334b962244414`）完成 `failure`：仍为 18/19 CTest 通过，唯一失败在速度链路启动等待 Footprint-ready/authorized 阶段。
+- 新增诊断显示 TF broadcaster 发布 670 次、TF subscriber 数持续为 2、sample window 更新 612 次且无 TF publisher exception；Footprint publisher 成功发布 60 次、最大相邻发布间隔约 109.5ms，发布线程存活且无异常。当前状态为 `footprint_valid=true`、`footprint_fresh=true`、`awaiting_additional_valid_footprint`，但 `active_source=none`、`input_fresh=false`。
+- 上一提交已把 Footprint subscription 隔离到独立的 MutuallyExclusive callback group；但 Arbiter executor 仍只有 2 个 worker，而当前有三类需要同时推进的 callback group：Footprint admission（可能阻塞等待最多 50ms 的 exact-stamp TF）、Reentrant TF listener（接收 transform）、默认组（Coordinator protocol、NAV/DOCK Twist 和 timer）。只有 2 个 worker 时，前两类同时运行即可耗尽 worker slot，默认组虽已不与 Footprint 共享互斥锁，仍可能因没有执行线程而饥饿。
+- 本次将 Arbiter 的 MultiThreadedExecutor worker 数从 2 增至 **3**，并在入口注释记录三类并发需求。Footprint callback 仍是独立 MutuallyExclusive group，TF Listener 仍为 Reentrant group，默认组逻辑不变。所有 TF lookup、Footprint、lease 和 velocity timeout 与 fail-closed 规则保持不变。
+- 下一轮专用 CI 必须证明 startup 能达到 Footprint-ready + Coordinator NAV grant + fresh NAV command；并跑完 PolygonStop、FootprintApproach、未映射 frame、真实 TF dropout（要求 input/lease fresh 且 footprint_transform_unavailable）以及 Arbiter-selected/final zero 与恢复断言。**VM Gate 保持关闭**，CI 全绿并检查日志前不 pull、不运行 Domain 98；Domain 92 不受影响。

@@ -559,7 +559,12 @@ def main(args=None):
 
     try:
         node = CmdVelArbiter()
-        executor = MultiThreadedExecutor(num_threads=2)
+        # Three callback groups may need to make progress concurrently:
+        # (1) Footprint admission can wait up to 50ms for exact-stamp TF,
+        # (2) the Reentrant TF listener must populate the buffer, and
+        # (3) the default group must keep Coordinator, velocity, and timer
+        # callbacks responsive. Two workers can leave the third group starved.
+        executor = MultiThreadedExecutor(num_threads=3)
         executor.add_node(node)
         executor.spin()
 
