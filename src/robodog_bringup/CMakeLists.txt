@@ -167,6 +167,15 @@ if(BUILD_TESTING)
       "ROS_DOMAIN_ID=96"
   )
 
+  # Exercise the real Arbiter -> Velocity Smoother -> Collision Monitor chain.
+  # The test launches its nodes in an isolated ROS Domain and has no base consumer.
+  ament_add_pytest_test(
+    test_velocity_safety_pipeline_integration
+    tests/test_velocity_safety_pipeline_integration.py
+    ENV
+      "ROS_DOMAIN_ID=98"
+  )
+
   # Isolate ROS graph integration tests from a concurrently running Nav2 stack.
   ament_add_pytest_test(
     test_action_gateway
