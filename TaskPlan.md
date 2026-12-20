@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.412
+- 文档版本：v0.3.413
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3324,3 +3324,13 @@
 - 本次仅修正集成测试语义：TF dropout 状态要求 `active_source=nav`、`lease_fresh=true`、`input_fresh=false`、Footprint invalid/not-ready、`output_enabled=false` 和 `footprint_transform_unavailable`；另外明确要求故障期间测试驱动的协议与 NAV 发布计数继续增长且无 publisher exception，再检查 Arbiter-selected 与最终输出为零。生产 Arbiter、callback groups、Executor、0.25s input timeout、0.5s Footprint timeout、0.5s lease timeout、50ms exact-stamp TF lookup 及所有 fail-closed 规则均不修改。
 - 下一次用户虚拟机验证应重新运行同一 Domain 98 单项 CTest，确认 TF dropout 断言后继续执行恢复、Footprint outage、input timeout、scan timeout、Coordinator revoke 和 lease timeout 场景；编译/测试由用户本地虚拟机执行并反馈。
 - **VM/真机结论边界不变**：此测试为 Domain 98 合成输入、无底盘消费者；不代表真实 Lite3/Orin 运动安全。Domain 92 长期 Mock Bringup 保持不动。
+
+
+## robodog_bringup 完整 CTest 套件 VM 回归（2026-12-20 / v0.3.413）
+
+- 用户 VM 在 `nav` 分支、提交 `02fdc8ff08dd4391308ae59492f5cc2432b2515d` 上完成验证。此前 `colcon build --packages-up-to robodog_bringup` 成功，4 个包完成，退出码 0。
+- 完整包测试前，用户检查 Domain 98 ROS graph 为空（命令退出码 0）。随后执行 `colcon test --packages-select robodog_bringup --event-handlers console_direct+ --ctest-args --output-on-failure`，CTest **19/19 passed、0 failed**，总测试时间约 39.96 秒，包测试退出码 0。
+- 本轮各集成 CTest 均通过：Navigation Authority（Domain 93）、Docking Authority（Domain 94）、Undocking Authority（Domain 95）、Footprint Fault Injection（Domain 96）、Velocity Safety Pipeline（Domain 98）及 Action Gateway（Domain 91）。Core 单元测试及 Docking Action Proxy 测试也通过。Velocity Safety Pipeline 在完整套件中再次通过（pytest 1 passed，约 12.30 秒），此前独立单项运行也已通过。
+- `colcon test-result --verbose` 汇总 **600 tests, 0 errors, 0 failures, 0 skipped**。该数字是当前工作区测试结果目录的汇总；本轮明确的全包执行范围以 CTest 19/19 为准，不将 600 误写为本轮单独启动的 CTest 数。
+- 本轮没有启动、重启或转换 Domain 92 的长期 Mock Bringup，也没有发送 Navigate/Dock/Undock Goal。VM 的 mock/合成测试只证明对应软件测试路径通过，不代表真实 Lite3、Orin、LiDAR、相机、RTK、底盘控制或真机安全已验证。
+- **当前阶段结论**：`robodog_bringup` 包在用户 VM 的构建与完整 CTest 回归通过；此前 TF dropout 断言修正纳入通过结果。后续转入全系统 bringup 的只读接口/数据流核查及剩余定位、感知、规划与硬件适配工作；任何会启动长期 Mock Bringup、切换生命周期或产生运动命令的验证仍需单独制定隔离步骤与安全边界。
