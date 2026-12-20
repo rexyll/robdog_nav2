@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.415
+- 文档版本：v0.3.416
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3346,3 +3346,13 @@
 - CMake 注册新的纯逻辑 CTest，包新增 `diagnostic_msgs` runtime dependency。静态审查文档同步更新至 `docs/implementation/nav2_end_to_end_input_chain_audit_20261220.md`。
 - **本提交尚未在 VM 编译或测试**。下一步用户先拉取后执行 `colcon build --packages-up-to robodog_bringup`、目标 `test_navigation_input_contract_core` 与全包 CTest；再在隔离 Domain 99 使用合成 simulator/静态 map transform/monitor 做 ROS graph smoke，确认各 DiagnosticStatus 从初始 NOT_RECEIVED 到 FRESH，并注入 stale/frame/TF fault 检查状态变化。
 - 不触碰 Domain 92；不发送 Navigate/Dock/Undock Goal；该 monitor 不是生产 safety interlock，也不代表真实 odometry/scan/TF 质量已验证。仅在 `nav` 分支工作，不创建分支、不合并 `main`。
+
+
+## Navigation Input Contract Monitor executable/QoS 核验（2026-12-20 / v0.3.416）
+
+- 首轮实现提交 `c01110430cd5f8a4061d7b77b562a5748566680b` 新增只读 monitor、纯逻辑 validator、单元测试、CMake 注册与 `diagnostic_msgs` runtime dependency。
+- 随后检查 Git tree 发现 monitor 可执行入口 mode 被首轮 Tree 写入设为 `100644`；修复提交 `2480b78b33b1048aec7f3e88ca5808b1a7688965` 将 `src/robodog_bringup/scripts/navigation_input_monitor.py` 恢复为 `100755`。其余新增/修改的 core、test、CMake、package.xml、审查文档和 TaskPlan 均核验为 `100644`。
+- 代码复核另将 Odometry/LaserScan subscription 改为 `qos_profile_sensor_data`，避免 monitor 使用 reliable subscriber 时无法匹配 best-effort 传感器 publisher；节点仍然只创建 diagnostics publisher，不创建 TF 或 cmd_vel publisher。
+- 当前 `nav` HEAD 为 `2480b78b33b1048aec7f3e88ca5808b1a7688965`。**尚未在用户 VM 编译、运行纯逻辑测试或执行 ROS Domain 99 graph smoke**；本记录仅证明 GitHub 内容与文件 mode 核验通过。
+- 下一步用户 VM 安全快进拉取后，构建 `robodog_bringup`，运行 `test_navigation_input_contract_core` 和全包 CTest；随后在隔离 Domain 99 启动合成 simulator、静态 `map -> odom` 和 monitor，检查 Odometry/LaserScan/TF 诊断由 NOT_RECEIVED 转为 FRESH。另对 frame mismatch、stale header/receive timeout 和 TF dropout 做只读诊断注入。
+- 不将 diagnostics 作为 Arbiter motion gate；不改变现有速度链、timeout 或 production params。Domain 92 不重启、不 transition、不发送导航/Dock/Undock Goal。只操作 `nav`，不创建分支、不合并 `main`。
