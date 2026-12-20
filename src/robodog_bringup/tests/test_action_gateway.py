@@ -443,8 +443,17 @@ def test_gateway_releases_global_gate_after_internal_goal_finishes(
     first_result = wait_future(first.get_result_async())
     assert first_result.status == GoalStatus.STATUS_SUCCEEDED
 
-    second = wait_future(
-        clients["undock_robot"].send_goal_async(
+    # Reconfirm the Gateway's own internal Action client is connected after
+    # the preceding goal completed. Public Action readiness alone is not
+    # sufficient to prove that this downstream server remains discoverable.
+    internal_undock_client = gateway_stack["gateway"]._action_clients[
+        "undock_robot"
+    ]
+    assert internal_undock_client.wait_for_server(timeout_sec=5.0), (
+        "Gateway internal Undock Action server became unavailable"
+    )
+
+    second = wait_future(        clients["undock_robot"].send_goal_async(
             make_goal("undock_robot")
         )
     )
