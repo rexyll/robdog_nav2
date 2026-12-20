@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.400
+- 文档版本：v0.3.401
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3209,3 +3209,13 @@
 - 初始 motion gate 条件断言失败时，诊断现在同时输出 Arbiter 最新 status、Footprint publisher subscription count、dynamic TF subscription count，再附四个 ROS 子进程日志。该改动把 discovery failure、没有 Footprint callback、TF transform rejected 三种情形区分开。
 - 新提交触发的专用 Bringup CI run id 将在 Actions 列表中确认；之前 run 50617179319 不覆盖此次握手修正。**Gate 仍关闭，不要求 VM pull。**
 - 不改变生产 Arbiter 代码/timeout，亦不改变 Domain 98 安全隔离或测试合成速度值。TF dropout 的安全断言仍要求 Coordinator/速度输入健康时 Gate 单独关闭并令最终输出为零。
+
+
+## Domain 98 初始 Footprint 显式交付握手与 publisher 计数（2026-12-20 / v0.3.401）
+
+- run **50617704646**（测试 SHA `22a4fa43...`）失败；明确证据：Footprint pub 与 TF pub 均发现 2 个订阅端，但 Arbiter 最终状态 `footprint_rejection_reason=no_footprint_received` 且 `footprint_frame_id` 为空；说明消息未到达 Footprint callback，而不是 callback 内已产生 TF rejection。Coordinator NAV grant 和 Twist 输入有活动记录。
+- 测试源提交 `4d4a94dbc87214e1127d06312384de6eb0444c95` 先在 TF listeners subscription discovery 完成、接收若干动态样本后，由 pytest 主线程直接发送一条 stamp 与已广播 Transform 对齐的初始 Footprint，等待 Arbiter status 确认 `footprint_valid=true` 且 `footprint_frame_id=odom`；确认首条真的进入 validator/TF admission callback 后，再启动 10Hz 周期 Footprint publisher，且周期 publisher 的 stamp 基准从初始 stamp 继续递增。
+- 新增 publisher counters：protocol / Footprint / command / LaserScan 发布次数，以及后台发布线程异常（异常会被记录并继续传播）；初始 gate 失败的诊断中带出 counters，区分线程未发布、没有 Footprint 时间戳进展和 DDS 未投递。
+- 后续修复提交 `d8d83bcfdb41e92ed319ed1ca6df5e3d517f5aa0` 修正测试线程的 try/except 保护和缩进；该提交只修复 test publisher loop 结构，尚待 CI 验证。
+- 当前最新测试源码提交为 `d8d83bcfdb41e92ed319ed1ca6df5e3d517f5aa0`。需确认其后自动触发的专用 Bringup CI run；**当前 CI Gate 关闭，不能 VM pull**。
+- 生产 Arbiter TF Gate 保持不变：精确消息 stamp、base_link target、50ms 有界查找、2-worker executor、失败关闭 Gate。此次改动只提高测试启动交付确定性和诊断能力。
