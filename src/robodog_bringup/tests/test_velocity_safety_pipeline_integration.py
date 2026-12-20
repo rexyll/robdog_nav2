@@ -736,25 +736,37 @@ def test_real_arbiter_smoother_collision_monitor_chain():
 
         assert wait_until(
             lambda: protocol_pub.get_subscription_count() > 0,
-            timeout=5.0,
-        ), "CmdVel Arbiter did not discover the protocol publisher"
+            timeout=10.0,
+        ), (
+            "CmdVel Arbiter did not discover the protocol subscription; "
+            f"subscription_count={protocol_pub.get_subscription_count()}; "
+            "process_exit_codes="
+            f"{ {name: process.poll() for name, process in processes.items()} }\n"
+            + process_diagnostics(processes, log_paths)
+        )
 
         assert wait_until(
             lambda: footprint_pub.get_subscription_count() >= 2,
-            timeout=5.0,
+            timeout=10.0,
         ), (
             "Footprint publisher did not discover both Arbiter and "
             "Collision Monitor subscriptions; "
-            f"subscription_count={footprint_pub.get_subscription_count()}"
+            f"subscription_count={footprint_pub.get_subscription_count()}; "
+            "process_exit_codes="
+            f"{ {name: process.poll() for name, process in processes.items()} }\n"
+            + process_diagnostics(processes, log_paths)
         )
 
         assert wait_until(
             lambda: tf_broadcaster.pub_tf.get_subscription_count() >= 2,
-            timeout=5.0,
+            timeout=10.0,
         ), (
             "Dynamic /tf publisher did not discover both Arbiter and "
             "Collision Monitor listeners; "
-            f"subscription_count={tf_broadcaster.pub_tf.get_subscription_count()}"
+            f"subscription_count={tf_broadcaster.pub_tf.get_subscription_count()}; "
+            "process_exit_codes="
+            f"{ {name: process.poll() for name, process in processes.items()} }\n"
+            + process_diagnostics(processes, log_paths)
         )
 
         # Let both TF listeners process several dynamic samples before the

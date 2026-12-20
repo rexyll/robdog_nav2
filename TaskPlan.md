@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.402
+- 文档版本：v0.3.403
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3229,3 +3229,12 @@
 - 生产诊断增强：Arbiter 对 `stale_stamp`、`future_stamp` 与 `non_increasing_stamp` 统一输出 reason、当前/上次接受 stamp、stamp age、stamp delta 和接收间隔，便于区分时钟偏移、消息排队和时间戳不递增；不改变 validator 的 freshness/future-skew 阈值或 fail-closed 行为。
 - Action Gateway 测试修正：发送首个 NavigateToPose Goal 前显式等待 Gateway 自身 internal NavigateToPose Action client ready；保留 Undock internal client 等待并修复其调用格式。只改测试握手，不改生产 Gateway。
 - 本提交为以上修改的首个组合验证，新的专用 Bringup CI 完成且日志复核前仍不得 VM pull。Domain 92 保持不动，不发送导航/Dock/Undock Goal；验证仍只在隔离 Domain 98 合成消息、无底盘消费者环境。
+
+
+## Domain 98 protocol subscription handshake 诊断增强（2026-12-20 / v0.3.403）
+
+- 专用 Bringup CI run **50619198156**（测试 SHA `7dfb8c26ccd87cf118a91b359c0310cc5dc8447e`）最终 `failure`。完整 Job 结果为 18/19 CTest 通过；唯一 CTest target `test_velocity_safety_pipeline_integration` 失败，精确失败点为启动阶段等待 Coordinator protocol publisher subscription 5s 未发现 Arbiter subscription，尚未进入 Footprint/TF 初始化与 dropout 场景。
+- 同一 Job 的 `test_action_gateway` **10/10 passed**，证明首个 Navigate internal Action server readiness wait 修正已覆盖此前竞态。不能把本轮作为 TF dropout 验证证据。
+- 该次 protocol-discovery 断言仅输出固定错误文本，没有输出 Arbiter 子进程 exit code 或日志，无法判断是进程启动延迟、提前退出、或 ROS graph discovery 延迟。
+- 新测试提交将 protocol、Footprint、动态 TF 三类 endpoint discovery bounded wait 统一延长到 10s；失败信息附 publisher subscription count、所有 ROS 子进程 exit code 和各节点诊断日志。此改动不改变生产节点参数或状态机行为，只提高启动等待容忍度与故障归因信息。
+- 当前新的专用 Bringup CI 应针对本提交重新构建；只有实际运行成功、进入 TF dropout 场景并确认 `footprint_transform_unavailable` / Arbiter-selected zero / final zero，才能关闭 TF dropout 软件验证 Gate。VM 暂不 pull；Domain 92 不重启、不 transition、不发送导航/Dock/Undock Goal。
