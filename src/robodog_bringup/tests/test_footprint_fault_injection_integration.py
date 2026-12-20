@@ -8,7 +8,7 @@ import time
 import pytest
 import rclpy
 
-from geometry_msgs.msg import PoseStamped, Twist
+from geometry_msgs.msg import Point32, PolygonStamped, PoseStamped, Twist
 from nav2_msgs.action import NavigateToPose
 from rclpy.action import ActionClient, ActionServer, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
@@ -118,6 +118,82 @@ def twist_values(message):
 
 def is_zero_twist(message):
     return all(abs(value) <= ZERO_EPSILON for value in twist_values(message))
+
+
+def is_test_velocity(message):
+    return (
+        message is not None
+        and all(
+            abs(actual - expected) < 1.0e-6
+            for actual, expected in zip(
+                twist_values(message),
+                TEST_VELOCITY,
+            )
+        )
+    )
+
+
+def make_footprint_fault(node, fault):
+    """Build malformed PolygonStamped messages for ROS fault injection."""
+    now_ns = node.get_clock().now().nanoseconds
+
+    msg = PolygonStamped()
+    msg.header.frame_id = (
+        "base_link" if fault == "wrong_frame" else "odom"
+    )
+
+    if fault == "stale_stamp":
+        stamp_ns = now_ns - 2_000_000_000
+    elif fault == "future_stamp":
+        stamp_ns = now_ns + 1_000_000_000
+    else:
+        stamp_ns = now_ns
+
+    msg.header.stamp.sec = int(stamp_ns // 1_000_000_000)
+    msg.header.stamp.nanosec = int(stamp_ns % 1_000_000_000)
+
+    points = [
+        (-1.0, -0.2),
+        (-0.5, -0.3),
+        (0.5, -0.3),
+        (1.0, -0.2),
+        (1.0, 0.2),
+        (0.5, 0.3),
+        (-0.5, 0.3),
+        (-1.0, 0.2),
+    ]
+
+    if fault == "too_few_points":
+        points = [
+            (0.0, 0.0),
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+        ]
+    elif fault == "self_intersecting":
+        points = [
+            (-1.0, -1.0),
+            (1.0, 1.0),
+            (1.0, -1.0),
+            (-1.0, 1.0),
+            (-0.5, 1.5),
+            (-1.5, 0.0),
+        ]
+    elif fault not in (
+        "wrong_frame",
+        "stale_stamp",
+        "future_stamp",
+    ):
+        raise ValueError(f"Unknown Footprint fault: {fault}")
+
+    for x, y in points:
+        point = Point32()
+        point.x = float(x)
+        point.y = float(y)
+        point.z = 0.0
+        msg.polygon.points.append(point)
+
+    return msg
 
 
 def latest_status(stack):
@@ -571,3 +647,126 @@ def test_footprint_and_velocity_publisher_outages_fail_closed(
     final_output = latest_selected(stack)
     assert final_output is not None
     assert twist_values(final_output) == (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+def test_invalid_footprint_messages_fail_closed(fault_injection_stack):
+    """Verify invalid ROS Footprints revoke motion and require recovery."""
+    stack = fault_injection_stack
+    fake = stack["fake"]
+
+    goal = NavigateToPose.Goal()
+    goal.pose = PoseStamped()
+    goal.pose.header.frame_id = "map"
+    goal.pose.pose.orientation.w = 1.0
+
+    goal_handle = wait_future(
+        stack["action_client"].send_goal_async(goal)
+    )
+    assert goal_handle.accepted, "Gateway rejected navigation goal"
+    stack["public_goal_handle"] = goal_handle
+    assert fake.started.wait(timeout=5.0)
+
+    assert wait_until(
+        lambda: any(
+            item.get("source") == "nav"
+            and item.get("authorized") is True
+            and item.get("phase") == "executing"
+            for item in stack["protocol_messages"]
+        ),
+        timeout=5.0,
+    ), "Coordinator did not authorize navigation"
+
+    def wait_for_authorized_motion():
+        return wait_until(
+            lambda: (
+                is_test_velocity(latest_selected(stack))
+                and "output_enabled=true" in latest_status(stack)
+                and "footprint_ready=true" in latest_status(stack)
+            ),
+            timeout=4.0,
+        )
+
+    velocity_publisher = start_velocity_publisher(stack)
+    stack["velocity_publisher"] = velocity_publisher
+
+    assert wait_for_authorized_motion(), (
+        "Could not establish authorized nonzero output"
+    )
+
+    fault_cases = (
+        ("wrong_frame", "unexpected_frame_id"),
+        ("stale_stamp", "stale_stamp"),
+        ("future_stamp", "future_stamp"),
+        ("too_few_points", "too_few_points"),
+        ("self_intersecting", "self_intersecting_polygon"),
+    )
+
+    for fault, expected_reason in fault_cases:
+        assert wait_for_authorized_motion(), (
+            f"{fault}: no authorized motion before injection"
+        )
+
+        footprint_publisher = stack["footprint_publisher"]
+        footprint_publisher.stop()
+
+        invalid_msg = make_footprint_fault(
+            stack["client_node"],
+            fault,
+        )
+        footprint_publisher.publisher.publish(invalid_msg)
+
+        assert wait_until(
+            lambda: (
+                "footprint_valid=false" in latest_status(stack)
+                and "footprint_ready=false" in latest_status(stack)
+                and (
+                    "footprint_rejection_reason="
+                    f"{expected_reason}" in latest_status(stack)
+                )
+                and latest_selected(stack) is not None
+                and is_zero_twist(latest_selected(stack))
+            ),
+            timeout=3.0,
+        ), (
+            f"{fault}: Arbiter did not reject the message and "
+            f"zero output; status={latest_status(stack)!r}"
+        )
+
+        stop_velocity_publisher(velocity_publisher)
+        stack["velocity_publisher"] = None
+
+        # Restore a stream of valid Footprints.
+        footprint_publisher.start()
+
+        assert wait_until(
+            lambda: (
+                "footprint_ready=true" in latest_status(stack)
+                and "footprint_fresh=true" in latest_status(stack)
+            ),
+            timeout=5.0,
+        ), f"{fault}: Footprint stream did not recover"
+
+        assert wait_until(
+            lambda: (
+                "authorized_after_footprint_ready=true"
+                in latest_status(stack)
+            ),
+            timeout=3.0,
+        ), f"{fault}: Coordinator did not reauthorize"
+
+        # Do not allow the previous velocity command to be replayed.
+        time.sleep(INPUT_TIMEOUT_SEC + 0.15)
+        assert latest_selected(stack) is not None
+        assert is_zero_twist(latest_selected(stack)), (
+            f"{fault}: old command replayed after recovery"
+        )
+
+        velocity_publisher = start_velocity_publisher(stack)
+        stack["velocity_publisher"] = velocity_publisher
+
+        assert wait_for_authorized_motion(), (
+            f"{fault}: fresh velocity did not restore output"
+        )
+
+    stop_velocity_publisher(velocity_publisher)
+    stack["velocity_publisher"] = None

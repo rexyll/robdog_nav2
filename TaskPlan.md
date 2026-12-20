@@ -1,7 +1,7 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.375
-- 更新日期：2026-12-09
+- 文档版本：v0.3.379
+- 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
 - 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
@@ -2928,3 +2928,66 @@
 3. 核对 `nav2_mock_bringup.launch.py` 的节点启动、topic remapping、QoS 和参数，确保 mock launch 与生产授权链路边界清晰。
 4. 更新导航系统总体架构和接口文档，明确真实硬件尚未接入的接口。
 5. 保持 `nav` 分支，不擅自创建分支、合并 main、提交或推送；保护现有未提交代码、日志和审计文件。
+
+
+## VMware 虚拟机下偶发 ROS 2 发布延迟：降级为待真机验证（2026-12-20 / v0.3.376）
+
+- 用户决策：当前项目优先完成完整导航软件的设计、开发、集成和分层验证。不得因 VMware 虚拟机中极个别、非严重且短时间无法解释的异常数据，长期中断导航主线。
+- 现象记录：模拟器 `/odom` 发布曾出现约 317–329 ms wall-time 异常，线程 CPU 时间约 0.22–0.25 ms；后续专项追踪捕获过一次约 8.131 ms 的 RMW 发布调用；另一次 600 s 采样中捕获的 1.25–1.30 ms 长尾，约 1.15 ms 为 Linux guest off-CPU 时间。
+- 已确认范围：`/odom` 对应的 DataWriterImpl 已映射；部分普通 Fast DDS 锁及 History 子阶段没有显示出足以解释上述长尾的持续耗时。调度采样显示部分较小长尾与 guest 内线程切出重叠。
+- 未确认事项：尚未证明 317–329 ms、8.131 ms 异常的具体根因；不能据此认定 Fast DDS 缺陷、VMware vCPU 暂停或真实机器人环境存在同样问题。
+- 证据边界：以上仅为 Ubuntu 24.04、ROS 2 Jazzy、VMware x86_64 虚拟机环境的软件观察，不作为真实 ARM64/Orin、传感器、底盘实时性或安全验证证据。
+- 处理策略：暂缓继续扩大 bpftrace/perf/反汇编调查，不修改 Linux 调度、DDS 或 Nav2 参数。此类异常列为低优先级待验证问题；只有在频繁复现、影响导航功能或安全，或在真机上再次出现时，才重新开展专项根因分析。
+- 主线恢复：优先完成 Coordinator、Action Gateway、CmdVel Arbiter、Footprint Gate、Velocity Smoother、Collision Monitor 的实际运行时连接核验；补齐从授权速度输入到最终 `/cmd_vel` 的端到端集成测试，再推进完整 Mock Navigation E2E 验证。
+- 状态：低优先级，待真机验证；不得阻塞导航软件开发。
+
+
+## Nav2 Mock Lifecycle Manager Bond 自动恢复卡滞：降级为待受控复现/真机验证（2026-12-20 / v0.3.377）
+
+- 运行事件：Mock Bringup 首次启动时 Lifecycle Manager 曾成功激活全部 managed nodes，日志明确出现 `Server bt_navigator connected with bond` 和 `Managed nodes are active`。运行约 47 分钟后，Lifecycle Manager 检测到 `bt_navigator` heartbeat 丢失，执行全体节点 reset，并进入自动恢复。
+- 恢复日志：自动恢复重新配置节点并开始激活；日志到达 `Activating bt_navigator`、BT Navigator 输出 `Activating` 和 `Creating bond`。后续日志未出现 `Server bt_navigator connected with bond`、`Activating docking_server` 或 `Managed nodes are active`。当前观察到 docking_server 为 inactive。
+- Lifecycle Manager GDB：恢复线程 TID 12313 的调用栈为 `checkBondRespawnConnection()` → `startup()` → `changeStateForAllNodes()` → `changeStateForNode()` → `LifecycleServiceClient::change_state()` → `spin_until_future_complete_impl()`。确认恢复流程阻塞在生命周期 change_state 客户端等待 future 的阶段。
+- 节点身份边界：当前安装的 Nav2 二进制没有可用调试符号，`node_name` 无法从 GDB 局部变量读取；尝试读取调用寄存器也未得到有效字符串。因此不能仅凭调用栈断言阻塞对象就是 bt_navigator。根据恢复日志顺序，bt_navigator 是优先怀疑对象，但具体等待哪个节点仍未证实。
+- BT Navigator GDB：采样时 executor 线程位于 `rmw_wait()` / `Executor::wait_for_work()`，未发现正在执行的生命周期激活回调。该采样不能证明先前 change_state 请求是否送达，也不能证明服务端响应是否成功返回。
+- 服务图核验：`/bt_navigator/change_state` 与 `/bt_navigator/get_state` 均发现 1 个客户端和 1 个服务端。`ros2 node info` 确认 Lifecycle Manager 持有这两个服务的客户端，BT Navigator 提供相应服务端。服务端点存在只证明 ROS Graph 发现关系，不证明具体请求/响应成功。
+- 服务状态核验：对 `/lifecycle_manager_navigation/is_active` 的有界调用已提交请求但 6 秒超时（exit 124）；`/bt_navigator/get_state` 成功返回 `active [3]`。这说明管理器服务响应异常与 BT Navigator 生命周期状态查询正常可以同时存在。
+- 故障定性：Ubuntu 24.04、ROS 2 Jazzy、VMware x86_64 Mock 环境中的 Lifecycle Manager Bond 自动恢复异常；恢复线程长期等待某个生命周期 change_state 服务请求完成，后续节点激活未完成。具体请求目标、请求是否送达、服务端是否处理及响应为何未完成，均未确认。
+- Docking 边界：首次启动曾成功激活 docking_server；本次恢复后观察到其 inactive。当前证据支持把它作为恢复流程未完成的后续现象，不应归因于 dock database warning，也不能据此判断 Docking Server 本身存在配置缺陷。
+- 处理策略：停止本轮 VMware 底层排查，不再扩大 GDB、寄存器、反汇编、bpftrace、perf 或 DDS 内部调查。该问题列为 VM-only、低优先级待受控复现/真机验证项；不得将其归因为 Fast DDS 缺陷，不得外推为 Orin 或真机故障。
+- 运行安全边界：未发送 Navigate/Dock/Undock goal；不对现有 Domain 92 执行 lifecycle transition 或重启；保持 `enable_motion=False`。后续如需复现，应在用户授权后使用独立 ROS Domain 和受控启动流程。
+- 主线恢复：优先完成 Coordinator、Action Gateway、CmdVel Arbiter、Footprint Gate、Velocity Smoother、Collision Monitor 的实际连接与安全行为验证；随后完成 Docking/Undocking 独立验证和分层 Mock Navigation E2E。当前生命周期自动恢复异常不得被标记为通过，也不阻塞其他可独立验证的软件工作。
+
+
+## Collision Monitor 独立 PolygonStop 与传感器超时测试通过（2026-12-20 / v0.3.378）
+
+- 测试环境：Ubuntu 24.04、ROS 2 Jazzy、VMware x86_64；使用独立 `ROS_DOMAIN_ID=97` 和 namespace `/cm_stop_test`，未连接 Mock 底盘或真实运动控制器。
+- 测试配置：独立 Collision Monitor + Lifecycle Manager，`use_composition=False`、`use_sim_time=False`、`base_frame_id=base_link`、合成 LaserScan frame 为 `base_link`、`base_shift_correction=false`；速度输入 `cmd_vel_in`，输出 `cmd_vel_out`；PolygonStop 为前方矩形区域，`min_points=4`；`source_timeout=1.0s`、`stop_pub_timeout=2.0s`。
+- CLEAR_PATH：无障碍输入，末端采样 5 条，5 条均输出非零速度，线速度 0.10 m/s，PASS。
+- OBSTACLE_STOP：合成障碍物进入 PolygonStop，末端采样 5 条，5 条均输出零速度，PASS。Launch log 明确记录 `Robot to stop due to PolygonStop polygon`。
+- OBSTACLE_CLEAR：移除障碍物，末端采样 5 条，5 条均恢复非零速度 0.10 m/s，PASS。Launch log 记录 `Robot to continue normal operation`。
+- SCAN_TIMEOUT：停止 LaserScan 发布并超过 source timeout，末端采样 3 条，3 条均为零速度，PASS。Launch log 明确记录 `Robot to stop due to invalid source`。
+- SCAN_RECOVERY：恢复 LaserScan 发布，末端采样 5 条，5 条均恢复非零速度 0.10 m/s，PASS。
+- 本轮汇总：**5/5 PASS，测试脚本退出码 0**。独立 Lifecycle Manager 成功建立 Collision Monitor Bond 并报告 managed nodes active。
+- 清理确认：重新连接 VM 后，Domain 97 ROS Graph 为空；进程列表中不再存在独立测试 Collision Monitor/Lifecycle Manager。原 Domain 92 的 Collision Monitor PID 12032 保留，未终止、未修改。
+- 验收边界：本轮只验证独立 PolygonStop 的基本几何停止、障碍清除恢复、LaserScan source timeout 和数据恢复；未测试生产配置中的 FootprintApproach、动态 footprint、预测碰撞、TF 时间偏差、制动距离或真实机器人响应。测试窗口没有覆盖 stop_pub_timeout 到期后的长期停止发布行为。
+- 文件边界：测试 YAML、Python 驱动脚本及 Launch log 均位于 `/tmp`；未修改生产 `nav2_mock_params.yaml`，未增加仓库测试文件。本轮没有发送 Navigate/Dock/Undock goal，也没有连接任何底盘运动输出。
+- 下一步：在独立 ROS Domain 中测试生产配置所用的 FootprintApproach，覆盖动态 Footprint、LaserScan、TF/odom 时间戳、预测碰撞触发和解除；与本轮 PolygonStop 测试分开验收。仅 `nav` 分支，不擅自提交或推送，不覆盖现有未跟踪文件。
+
+
+## Collision Monitor FootprintApproach 动态预测测试通过及 Footprint 失效安全边界（2026-12-20 / v0.3.379）
+
+- 测试环境：Ubuntu 24.04、ROS 2 Jazzy、VMware x86_64；独立 ROS_DOMAIN_ID=97，namespace=/cm_approach_test。独立 Collision Monitor + Lifecycle Manager，未连接 Mock 底盘或真实运动控制器。
+- 配置：FootprintApproach action_type=approach，time_before_collision=1.2s，simulation_time_step=0.1s，min_points=6，base_shift_correction=true，source_timeout=1.0s；使用动态 Footprint、合成 LaserScan、odom->base_link TF 和 0.25m/s 输入。
+- CLEAR_PATH：无障碍，输出 0.25m/s，PASS。
+- NORMAL_FOOTPRINT_APPROACH：正常 Footprint 前缘 0.22m，障碍物在预测路径内，输出降低至 0.166667m/s，PASS。
+- EXPANDED_FOOTPRINT_APPROACH：扩大 Footprint 前缘至 0.34m，输出进一步降低至 0.0625m/s，PASS。证明动态 Footprint 更新影响预测避障结果。
+- APPROACH_RECOVERY：障碍物清除，输出恢复至 0.25m/s，PASS。
+- SCAN_TIMEOUT：LaserScan 超过 1.0s 未更新，输出变为零，PASS。
+- SCAN_RECOVERY：LaserScan 恢复，输出恢复至 0.25m/s，PASS。
+- 本轮功能测试汇总：**6/6 PASS，FUNCTIONAL_RESULT=PASS，测试程序退出码 0**。CollisionMonitorState 观察到 FootprintApproach action_type=3，以及正常状态和 invalid source 状态。
+- Footprint staleness characterization：停止发布新 Footprint 约 1.5s，输出仍为 0.166667m/s，没有自动归零。
+- Footprint TF failure characterization：发布无法转换的 frame，日志反复报告 No Transform available；观察窗口内输出仍为 0.166667m/s，没有因 Footprint TF 失败独立触发停止。可能仍使用先前有效 Footprint；本测试不能证明旧几何会永久保留。
+- 安全结论：独立 Collision Monitor 的 FootprintApproach 功能测试通过，但 Footprint 不刷新或 TF 无效时不应依赖 Collision Monitor 独立 fail-safe。必须验证 CmdVel Arbiter Footprint Gate 能够识别 Footprint freshness/validity 故障，并阻止最终速度输出。
+- 验收边界：本轮是合成输入和静止 TF 条件下的 VM 软件测试；未覆盖真实传感器时间同步、运动中 TF、真机 Footprint 几何、预测制动距离及硬件安全。
+- 文件边界：测试配置、驱动脚本与 Launch log 位于 /tmp；未修改生产 nav2_mock_params.yaml 或仓库运行时代码；Domain 92 未修改，未发送 Navigate/Dock/Undock goal。
+- 下一步：在独立 ROS Domain 中联合验证 Footprint Gate、CmdVel Arbiter 和 Collision Monitor：Footprint 正常时允许授权速度；Footprint 超时、无效几何、TF/输入数据失效时撤销运动输出；Footprint 恢复后必须重新满足有效消息门控并重新获取速度命令。随后继续最终 /cmd_vel 安全链路验收。
