@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.384
+- 文档版本：v0.3.385
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3035,3 +3035,10 @@
 - 下一步：用户先检查 VM 当前分支、工作树及与远端重叠的 `TaskPlan.md`、Footprint 集成测试等本地修改，确认可安全快进后拉取 `nav`；随后运行新 CTest target。若失败，根据节点日志和三个速度观测点定位问题。VM 验证通过后再补充 Collision Monitor FootprintApproach/TF 失效与最终输出的联合链路验证。
 - 安全边界：仅合成输入、独立 ROS Domain、软件节点；最终 `/cmd_vel` 无底盘订阅者。不触碰长期运行 Domain 92，不发送任何真实运动命令，也不把 VM 软件结果外推为真机安全结论。
 
+## Bringup CI 首轮失败原因与修正（2026-12-20 / v0.3.385）
+
+- 首轮专用 CI（run 50611944418）成功完成容器初始化及构建，但 test_velocity_safety_pipeline_integration 未能启动子节点：CI ROS 环境未安装 ros2 run 命令扩展，进程以 invalid choice: 'run' 退出。此为测试运行依赖缺失，不是 Arbiter/Smoother/Collision Monitor 行为失败。
+- package.xml 新增 ros2run 执行依赖，使 rosdep/CI 环境安装对应 CLI 扩展；新测试仍使用真实 ROS 节点启动方式。
+- 同次完整包测试中，旧 test_action_gateway 的 global gate 测试在首个 Navigation goal 成功后，第二个 Undock goal 因 Gateway 内部 Action server 瞬时未发现而被拒绝。测试增加第二个 goal 发送前对 Gateway 自身 internal Undock Action client 的有界 wait_for_server(5s)，用于同步服务端可用性，不更改 Gateway 的 fail-closed 运行逻辑。
+- 本轮准确 CTest 结果为 19 项中 2 项失败（新速度链路测试启动依赖、Action Gateway 发现时序）；colcon test-result --all 另显示历史累计 XML 共 330 项及 4 项失败，包含之前运行留下的历史结果，不应误读为本次执行 330 项。
+- 当前状态：依赖和 Action 测试同步修正已提交 nav；需等待后续专用 Jazzy CI 结果。尚未通过新端到端测试，不要求用户 VM 拉取。
