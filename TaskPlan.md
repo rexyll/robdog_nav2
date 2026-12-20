@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.398
+- 文档版本：v0.3.399
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3190,3 +3190,12 @@
 - 这样避免主线程在多线程 executor 仍有 callback 执行时直接调用 `node.stop()`，与 Footprint readiness/Coordinator protocol callback 发生状态竞争。
 - 修正提交：`06ab0d37b7c8e4fa9676a98e0d52ac9c13296752`。当前最新专用 CI 将覆盖最终 teardown 顺序；先前 CI 不覆盖该提交。
 - Gate 仍关闭：等待针对最新源代码提交的 `RobDog bringup CI` 最终通过及日志审查；未通过前不让用户 VM pull。
+
+
+## Domain 98 TF 等待调度隔离：Footprint 测试发布频率设为 10Hz（2026-12-20 / v0.3.399）
+
+- 测试驱动原先在单一 20Hz publisher loop 同时发布 Coordinator protocol、NAV command、LaserScan 与 Footprint；TF dropout 时 Arbiter 的每条 Footprint callback 最多等待 50ms，可能挤压同一 mutually-exclusive default callback group 中的 protocol/command 处理，形成与目标故障无关的 lease/input starvation。
+- 为避免测试把这种人工调度拥塞误判为生产 Gate 失败，将 Domain 98 合成 Footprint 发布周期单独设为 **0.10s（10Hz）**，其余 protocol、velocity 和 LaserScan 仍保持 20Hz；动态 TF broadcaster 仍保持 100Hz。每条 Footprint 使用已经发布的变换样本时间戳；TF dropout 时继续使用前进的当前时间戳。
+- 此变更只调整测试驱动频率，不改变 Arbiter 生产 timeout 或安全逻辑。生产本身 Footprint publisher 频率取决于 Local Costmap 更新/发布配置；10Hz 测试频率仍足以测试两条连续消息 admission 和 publisher timeout。
+- 测试代码提交：`ce60361c0165b72fc454d0c17edbdc3041dd375d`。最新提交触发新的专用 Bringup CI，须以其 19 CTest 完整结果为准。
+- Gate 仍关闭：最新 commit 的 dedicated CI 和完整日志未通过前，不要求用户 VM pull，不运行 Domain 98。
