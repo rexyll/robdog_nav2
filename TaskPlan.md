@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.379
+- 文档版本：v0.3.382
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -10,6 +10,20 @@
 - **机载计算预选：NVIDIA Jetson AGX Orin Developer Kit。**
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
+
+
+## Guide：GitHub-first 协作与 VM 验证工作流（长期执行约定 / v0.3.380）
+
+- **GitHub 是代码与文档修改的主工作区**：固定仓库为 https://github.com/rexyll/robdog_nav2/tree/nav。后续代码、配置、测试和文档修改由协作方直接在 GitHub 仓库完成，不要求用户在 VM 中手工编辑文件或粘贴补丁。
+- **只允许操作 `nav` 分支**：所有 GitHub 文件读取、创建提交和更新均明确指定 `nav`；不得创建新分支，不得切换、更新、提交、合并或推送到 `main` 或其他分支。未经用户明确要求，不发起 PR、合并或其他分支操作。
+- **VM 仅作为按需验证环境**：只有当某项改动需要 Ubuntu/ROS 2 本地构建、pytest/CTest、Launch、ROS Graph 或运行时行为验证时，才通知用户从 GitHub 的 `nav` 分支拉取代码并执行指定验证命令。无需本地验证的文档整理、静态代码修改和其他仓库工作，直接在 GitHub 完成，不要求用户额外操作 VM。
+- **拉取前保护用户工作树**：要求用户先检查 `git status --short`、当前分支和相关目标文件差异。只有确认可以安全快进且不会覆盖本地未提交修改时，才使用 `git pull --ff-only origin nav`。若工作树存在冲突风险、分支不符或本地修改与远端变更重叠，先停止拉取并制定保留、备份和协调方案；禁止使用 `reset --hard`、强制覆盖、无确认的 stash、`clean` 或其他破坏性清理命令。
+- **验证闭环**：每次需要 VM 验证时，提供明确的提交/变更范围、精确命令、测试目标、隔离 ROS Domain 和预期结果；用户执行后回传完整输出。根据实际结果在 GitHub 的 `nav` 分支修复或推进，并更新本台账。未在用户环境实际执行的测试不得标记为通过；静态审查、CI、VM 软件测试和真机测试必须区分证据边界。
+- **GitHub 连接异常重试规则**：如 GitHub 连接、读取或写入发生异常，先等待 30 秒再重试；总尝试次数最多 5 次（包含首次尝试）。每次重试前重新读取目标分支和文件状态并核对 SHA，避免重复提交或覆盖并发更新。达到上限仍失败时，停止写入并报告错误，不转而要求用户在 VM 手动编辑。
+- **保护用户本地资料**：不得擅自清理、覆盖或提交 VM 中的未提交代码、日志、构建产物、审计资料和其他未跟踪文件。除非用户明确要求，不上传本地日志、截图、审计文件或临时产物到 GitHub。
+- **台账同步**：每次实质代码、配置、测试或架构工作完成后，在 GitHub 的 `nav` 分支更新 `TaskPlan.md`，记录版本、日期、修改内容、实际验证结果、未验证事项、风险和下一步。只记录有证据支持的结果，不把 VM 或 mock 结果表述为真机安全结论。
+- **默认安全边界**：Mock/仿真验证与真实底盘控制隔离；未经用户明确授权，不向真实机器人发送运动命令，不启动可能导致底盘运动的 Goal，不擅自重启用户长期运行的 ROS Domain。
+
 
 
 ## Nav2 Action Gateway 首轮 Launch 接线与 Dock feedback 状态快照（2026-12-09 / v0.3.373）
@@ -2991,3 +3005,21 @@
 - 验收边界：本轮是合成输入和静止 TF 条件下的 VM 软件测试；未覆盖真实传感器时间同步、运动中 TF、真机 Footprint 几何、预测制动距离及硬件安全。
 - 文件边界：测试配置、驱动脚本与 Launch log 位于 /tmp；未修改生产 nav2_mock_params.yaml 或仓库运行时代码；Domain 92 未修改，未发送 Navigate/Dock/Undock goal。
 - 下一步：在独立 ROS Domain 中联合验证 Footprint Gate、CmdVel Arbiter 和 Collision Monitor：Footprint 正常时允许授权速度；Footprint 超时、无效几何、TF/输入数据失效时撤销运动输出；Footprint 恢复后必须重新满足有效消息门控并重新获取速度命令。随后继续最终 /cmd_vel 安全链路验收。
+
+## Footprint Gate ROS 无效消息故障注入与 Core 回归通过（2026-12-20 / v0.3.381）
+
+- Core 回归：用户 VM 在 ROS 2 Jazzy / Ubuntu 24.04 环境运行 FootprintMessageValidator、FootprintFreshnessCore、FootprintStreamCore、FootprintMotionGateCore 四组测试，**76/76 passed，0.09s**。
+- ROS 集成：独立 Domain 96，复用 ActionGateway、CommandCoordinator、CmdVelArbiter 和 fake internal navigation action server；未连接 Mock 底盘或真实运动控制器。
+- 原有 publisher outage 测试与新增 `test_invalid_footprint_messages_fail_closed` 均通过：pytest **2/2 passed，5.99s**；CTest **1/1 passed，6.69s**；退出码 0。测试结果目录累计 311 tests、0 errors/failures/skipped（累计计数，不代表本次运行了 311 项）。
+- 五种无效 ROS PolygonStamped 注入均通过：错误 frame（unexpected_frame_id）、过期时间戳（stale_stamp）、未来时间戳（future_stamp）、点数不足（too_few_points）、自相交几何（self_intersecting_polygon）。在授权和速度输入保持有效时，Arbiter 报告拒绝原因、关闭 Footprint Gate 并将 `/cmd_vel_selected` 六个分量置零。
+- 每次故障恢复均重新收到两条有效 Footprint、收到 READY 后的 Coordinator 授权，并重新发送速度命令；旧速度缓存没有被重放。Domain 96 测试后 ROS Graph 为空。
+- 验证范围：Footprint ROS 订阅回调的消息校验、Arbiter motion gate 和最终选定速度输出。**尚未验证**经过 Velocity Smoother 和 Collision Monitor 后最终 `/cmd_vel` 的端到端行为；该项继续作为下一阶段。
+- 边界：仅 VM 软件、隔离 Domain、fake Action server 和合成消息；不代表真机传感器、底盘、制动距离或硬件安全。
+
+## Nav2 Velocity Smoother / Collision Monitor 速度链路静态接线审查（2026-12-20 / v0.3.382）
+
+- 已只读审查 `navigation_launch_robodog.py` 的非组合与组合分支：Velocity Smoother 均将默认 `cmd_vel` 输入 remap 到 `cmd_vel_selected`；Collision Monitor 使用生产参数文件中的 topic 配置。
+- `nav2_mock_params.yaml` 中 Velocity Smoother：20 Hz、OPEN_LOOP、max_velocity=[0.25, 0.0, 0.8]、max_accel=[0.5, 0.0, 1.5]、velocity_timeout=1.0s；Collision Monitor：输入 `cmd_vel_smoothed`、输出 `cmd_vel`、FootprintApproach、time_before_collision=1.2s、LaserScan source_timeout=1.0s。
+- 已确认 VM 安装 `nav2_velocity_smoother` 的 `velocity_smoother` executable，以及 `nav2_collision_monitor` 的 `collision_monitor` executable 和对应 Launch/config 资源。
+- 该项仅为 Launch/参数静态审查；尚未在独立 Domain 运行实际 Smoother→Collision Monitor 链路，亦未证明最终 `/cmd_vel` 在 Arbiter Footprint Gate 关闭时停止旧速度。下一步建立隔离的最小节点级端到端测试，不对 Domain 92 执行重启或发送 Goal。
+
