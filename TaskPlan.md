@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.421
+- 文档版本：v0.3.422
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3401,3 +3401,12 @@
 - 三个限时进程退出码均为 0；simulator/monitor 日志没有 traceback；Domain 99 postcheck 的 node list 为空且退出码 0。未启动 Nav2 bringup、未发送任何导航/Dock/Undock Goal，Domain 92 未触碰。
 - 因此，monitor 对合成数据流中断、动态 TF 过期和静态 TF 不应过期的区分已在用户 VM 隔离 Domain 99 运行验证通过。此结论只适用于测试中的 ROS 消息和 TF 时间戳行为，不代表真实传感器、状态估计或运动安全。
 - 下一步：先恢复 simulator 并确认 odometry、scan、动态 TF 的诊断从 STALE 回到 FRESH，静态 TF 继续 FRESH；之后再单独做 expected frame mismatch 注入，核对 INVALID reason 与 summary。保持 Domain 99 隔离，不接入 Arbiter / motion gate，不碰 Domain 92。
+
+## Navigation Input Monitor Domain 99 数据中断恢复测试通过（2026-12-20 / v0.3.422）
+
+- 用户在 Domain 99 确认初始 graph 为空后，启动一个持续 28s 的只读 monitor 和静态 map -> odom TF；先启动 8s 的 mock simulator（enable_motion=false），停止后再启动第二个 10s simulator 实例。全程 monitor 与静态 TF 保持运行。
+- 同一个 monitor 的三次 DiagnosticArray 快照依次显示：正常输入 **FRESH**（odometry receive age 18.520ms、LaserScan 17.523ms、动态 TF stamp age 19.750ms）；首个 simulator 停止后 **STALE**（odometry/scan 分别为 receive_timeout，age 5.478710s/5.517891s；odom -> base 为 transform_stale，age 5.480026s；静态 map -> odom 仍 FRESH）；第二个 simulator 启动后恢复为 **FRESH**，odometry/scan receive age 约 19ms，动态 TF stamp age 20.954ms，summary 回到 all_navigation_inputs_fresh。
+- 三个临时进程（第二个 simulator、静态 TF、monitor）退出码均为 0；日志无 shutdown traceback；Domain 99 postcheck node list 为空且退出码 0。
+- 因此，monitor 在同一运行周期内对合成 odometry、scan、动态 TF 的丢失与恢复能正确执行 **FRESH -> STALE -> FRESH** 转换，静态 map -> odom 在整个动态输入中断期间保持 FRESH。未启动 Nav2 bringup、未发送任何导航/Dock/Undock Goal；Domain 92 未触碰。
+- 下一步：在 Domain 99 单独注入 LaserScan expected frame mismatch（仅把 monitor 的 scan_frame 参数设为非匹配测试值），要求 odometry 与两条 TF 保持 FRESH、LaserScan 变 INVALID 且 reason 为 unexpected_scan_frame，summary 变 INVALID；之后可再单独对 Odometry 的 child_frame_id 做 mismatch 测试。保持只读，不接入运动 gate。
+- 证据边界：VM 合成消息/TF 测试不证明真实传感器数据、状态估计质量、实际机器人运动控制或真机安全。
