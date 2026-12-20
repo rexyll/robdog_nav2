@@ -142,6 +142,7 @@ class CmdVelArbiter(Node):
         self._last_footprint_valid = False
         self._last_footprint_reason = "no_footprint_received"
         self._last_footprint_frame_id = ""
+        self._last_footprint_tf_error = ""
         self._last_valid_receive_monotonic = None
         self._last_footprint_receive_monotonic = None
         self._last_logged_footprint_reason = None
@@ -326,17 +327,11 @@ class CmdVelArbiter(Node):
         if valid:
             try:
                 self._validate_footprint_transform(msg)
+                self._last_footprint_tf_error = ""
             except TransformException as exc:
                 valid = False
                 reason = "footprint_transform_unavailable"
-                if reason != self._last_logged_footprint_reason:
-                    self.get_logger().error(
-                        "Footprint transform unavailable at message stamp: "
-                        f"source={msg.header.frame_id!r}, "
-                        f"target={self.footprint_base_frame_id!r}, "
-                        f"stamp={msg.header.stamp.sec}."
-                        f"{msg.header.stamp.nanosec:09d}; error={exc}"
-                    )
+                self._last_footprint_tf_error = str(exc)
 
         self._last_footprint_valid = valid
 
@@ -398,6 +393,15 @@ class CmdVelArbiter(Node):
                         f"ros_now={ros_now_sec:.9f} "
                         f"stamp_age_ms={stamp_age_ms!r} "
                         f"receive_interval_ms={receive_interval_ms!r}"
+                    )
+                elif reason == "footprint_transform_unavailable":
+                    self.get_logger().error(
+                        "Footprint message rejected: "
+                        f"{reason}; source={msg.header.frame_id!r}; "
+                        f"target={self.footprint_base_frame_id!r}; "
+                        f"stamp={msg.header.stamp.sec}."
+                        f"{msg.header.stamp.nanosec:09d}; "
+                        f"error={self._last_footprint_tf_error}"
                     )
                 else:
                     self.get_logger().error(
