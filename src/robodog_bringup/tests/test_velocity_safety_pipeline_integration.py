@@ -813,27 +813,44 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         # transform publication stops. The advancing Footprint stamp is now
         # newer than every transform retained in the Arbiter TF buffer.
         after = len(snapshot_samples()["final"])
-        set_controls(tf_enabled=False)
+        set_controls(
+            tf_enabled=False,
+            obstacle=True,
+            obstacle_distance=0.42,
+        )
         assert wait_for_status_fragments(
             (
+                "active_source=nav",
+                "input_fresh=true",
+                "lease_fresh=true",
                 "footprint_valid=false",
                 "footprint_ready=false",
+                "output_enabled=false",
                 "footprint_rejection_reason=footprint_transform_unavailable",
             ),
             timeout=2.0,
         ), (
-            "TF dropout did not invalidate an otherwise valid Footprint: "
+            "TF dropout did not invalidate an otherwise valid Footprint "
+            "while Coordinator and velocity inputs remained healthy: "
             f"{latest_status()!r}"
         )
+        assert wait_until(
+            lambda: (
+                bool(snapshot_samples()["selected"])
+                and is_zero(snapshot_samples()["selected"][-1])
+            ),
+            timeout=2.0,
+        ), "TF dropout did not zero Arbiter-selected velocity"
         assert wait_for_final_zero(after, timeout=2.0), (
             "TF dropout did not stop final /cmd_vel"
         )
 
-        # Resume dynamic TF. Recovery must pass the existing two-message
-        # stream gate, post-readiness Coordinator authorization, and fresh
-        # velocity admission before the final command becomes nonzero.
+        # Resume dynamic TF and clear the synthetic obstacle. Recovery must
+        # pass the existing two-message stream gate, post-readiness
+        # Coordinator authorization, and fresh velocity admission before
+        # the final command becomes nonzero.
         after = len(snapshot_samples()["final"])
-        set_controls(tf_enabled=True)
+        set_controls(tf_enabled=True, obstacle=False)
         assert wait_for_status_fragments(
             (
                 "footprint_valid=true",
