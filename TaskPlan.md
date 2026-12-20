@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.405
+- 文档版本：v0.3.406
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3256,3 +3256,12 @@
 - `FootprintTestPublisher` 现在等待 Arbiter `/tf_static` endpoint 匹配后重新广播静态变换，并保留 publish count、last publish monotonic、publisher exception。Docking Authority 失败信息增加最新 Arbiter status 与上述发布器健康数据；不放宽 0.5s Footprint freshness 或 50ms TF lookup timeout。
 - Domain 94 Docking test 在 run `50620490585` 的失败日志显示 Footprint receive interval `6090.63ms`，当前消息 stamp age `2723.98ms`，相对上次接受 stamp 增长 `3383.03ms`，因此 Arbiter 正确按 `stale_stamp` 拒绝并保持 Gate closed；尚无证据证明这是 Arbiter 误关 Gate。新增发布器统计用于下一轮区分发布线程停顿、DDS backlog 与 callback starvation。
 - 当前专用 CI Gate 保持关闭。需在新 run 中确认所有 CTest 通过，并特别复核动态 TF initial admission、真实 TF dropout rejection 和最终 zero output。VM 不 pull；Domain 92 不重启、不 transition、不发送导航/Dock/Undock Goal。
+
+
+## Domain 98 动态 TF / Footprint publisher 停更诊断（2026-12-20 / v0.3.406）
+
+- 专用 Bringup CI run **50621303879**（测试 SHA `b0025dedc5683aa8ca9851dce3d4cf050c0fc0a0`）完成 `failure`：19 项 CTest 中 18 项通过，唯一失败为 `test_velocity_safety_pipeline_integration`；同一 SHA 的 ROS 2 package CI run **50621303987** 在 Jazzy/Noble、Humble/Jammy 两项均通过。
+- 新一轮 Domain 98 日志证实：Arbiter executable 正常启动，Footprint 与动态 TF publisher 均发现 2 个订阅端；初始消息成功进入 validator，并最终出现 `Footprint motion gate READY`。之后 gate 因 `footprint_not_fresh` 关闭。最终失败状态为 `footprint_valid=true` 但 `footprint_fresh=false` / `footprint_ready=false`；一次 `stale_stamp` 诊断记录接收间隔 **1253.64ms**、stamp age **1423.08ms**。合成 publisher 的异常字段为空，但旧诊断尚未记录动态 TF sample window 是否停更、订阅数是否波动或后台线程是否存活。
+- 测试驱动当前仅当 `latest_tf_stamp_ns` 严格前进时才发周期 Footprint；当 TF window 无新样本时会静默跳过 Footprint，Arbiter 随后按 0.5s freshness timeout 正确关闭 Gate。下一轮仅为测试诊断增加 TF broadcaster heartbeat、最后 TF stamp、订阅数、sample-window reset/update 计数、线程异常/存活状态，以及 Footprint 最大发布间隔、最后 stamp age 和无新 stamp 跳过次数。失败断言会输出这些状态，定位 publisher 停顿究竟发生在 TF broadcaster、窗口握手还是 Footprint publisher 层。
+- 本次只增加测试夹具可观测性，不更改 Arbiter 生产代码、50ms exact-stamp TF lookup、0.5s Footprint timeout、输入/租约 timeout 或 fail-closed 行为；不通过延长 timeout 或改用 latest-TF 来绕过问题。
+- Domain 98 测试继续使用合成输入和无底盘消费者；Domain 92 长期 Mock Bringup 保持不动。**CI Gate 仍关闭：不要求 VM pull，不运行 VM Domain 98**，直到新专用 Bringup CI 通过并检查最终零输出断言。

@@ -403,6 +403,24 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         "command": 0,
         "scan": 0,
         "exception": "",
+        "last_loop_monotonic": 0.0,
+        "footprint_last_stamp_ns": 0,
+        "footprint_last_publish_monotonic": 0.0,
+        "footprint_max_publish_gap_ms": 0.0,
+        "footprint_last_stamp_age_ms": None,
+        "footprint_no_advance_cycles": 0,
+    }
+    tf_publisher_stats_lock = threading.Lock()
+    tf_publisher_stats = {
+        "publish_count": 0,
+        "last_loop_monotonic": 0.0,
+        "last_publish_monotonic": 0.0,
+        "last_stamp_ns": 0,
+        "subscription_count": 0,
+        "window_reset_count": 0,
+        "window_update_count": 0,
+        "last_window_update_monotonic": 0.0,
+        "exception": "",
     }
     stop_publishers = threading.Event()
     stop_tf_publisher = threading.Event()
@@ -421,6 +439,30 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         with samples_lock:
             return {key: list(value) for key, value in samples.items()}
 
+    def publisher_diagnostics():
+        with controls_lock:
+            control_state = dict(controls)
+        with publisher_stats_lock:
+            publisher_state = dict(publisher_stats)
+        with tf_publisher_stats_lock:
+            tf_state = dict(tf_publisher_stats)
+        now_ns = driver.get_clock().now().nanoseconds
+        latest_tf_stamp_ns = control_state["latest_tf_stamp_ns"]
+        latest_tf_age_ms = (
+            None
+            if latest_tf_stamp_ns <= 0
+            else (now_ns - latest_tf_stamp_ns) / 1.0e6
+        )
+        return (
+            f"controls={control_state!r}; "
+            f"publisher_stats={publisher_state!r}; "
+            f"tf_publisher_stats={tf_state!r}; "
+            f"latest_tf_age_ms={latest_tf_age_ms!r}; "
+            f"publisher_thread_alive="
+            f"{publisher_thread.is_alive() if publisher_thread else None}; "
+            f"tf_thread_alive={tf_thread.is_alive() if tf_thread else None}"
+        )
+
     def latest_status():
         status = snapshot_samples()["status"]
         return status[-1] if status else ""
@@ -431,52 +473,82 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         def publish_loop():
             recent_tf_stamps_ns = []
             subscribers_were_ready = False
-            while not stop_tf_publisher.is_set():
-                with controls_lock:
-                    enabled = controls["tf_enabled"]
-
-                if enabled:
-                    stamp_ns = driver.get_clock().now().nanoseconds
-                    transform = TransformStamped()
-                    transform.header.stamp.sec = (
-                        stamp_ns // 1_000_000_000
-                    )
-                    transform.header.stamp.nanosec = (
-                        stamp_ns % 1_000_000_000
-                    )
-                    transform.header.frame_id = "odom"
-                    transform.child_frame_id = "base_link"
-                    transform.transform.rotation.w = 1.0
-                    tf_broadcaster.sendTransform(transform)
-
-                    subscription_ready = (
-                        tf_broadcaster.pub_tf.get_subscription_count() >= 2
-                    )
+            try:
+                while not stop_tf_publisher.is_set():
+                    loop_monotonic = time.monotonic()
                     with controls_lock:
-                        controls["tf_broadcast_count"] += 1
+                        enabled = controls["tf_enabled"]
 
-                    if subscription_ready:
-                        if not subscribers_were_ready:
-                            # Never use a transform published before both
-                            # listeners matched the broadcaster.
-                            recent_tf_stamps_ns.clear()
-                            subscribers_were_ready = True
+                    if enabled:
+                        stamp_ns = driver.get_clock().now().nanoseconds
+                        transform = TransformStamped()
+                        transform.header.stamp.sec = (
+                            stamp_ns // 1_000_000_000
+                        )
+                        transform.header.stamp.nanosec = (
+                            stamp_ns % 1_000_000_000
+                        )
+                        transform.header.frame_id = "odom"
+                        transform.child_frame_id = "base_link"
+                        transform.transform.rotation.w = 1.0
+                        tf_broadcaster.sendTransform(transform)
 
-                        recent_tf_stamps_ns.append(stamp_ns)
-                        if len(recent_tf_stamps_ns) > 11:
-                            del recent_tf_stamps_ns[0]
-                        if len(recent_tf_stamps_ns) == 11:
-                            with controls_lock:
-                                controls["latest_tf_stamp_ns"] = (
-                                    recent_tf_stamps_ns[0]
-                                )
-                    else:
-                        recent_tf_stamps_ns.clear()
-                        subscribers_were_ready = False
+                        subscription_count = (
+                            tf_broadcaster.pub_tf.get_subscription_count()
+                        )
+                        subscription_ready = subscription_count >= 2
                         with controls_lock:
-                            controls["latest_tf_stamp_ns"] = 0
+                            controls["tf_broadcast_count"] += 1
 
-                stop_tf_publisher.wait(0.01)
+                        with tf_publisher_stats_lock:
+                            tf_publisher_stats["publish_count"] += 1
+                            tf_publisher_stats["last_publish_monotonic"] = (
+                                loop_monotonic
+                            )
+                            tf_publisher_stats["last_stamp_ns"] = stamp_ns
+                            tf_publisher_stats["subscription_count"] = (
+                                subscription_count
+                            )
+
+                        if subscription_ready:
+                            if not subscribers_were_ready:
+                                # Never use a transform published before both
+                                # listeners matched the broadcaster.
+                                recent_tf_stamps_ns.clear()
+                                subscribers_were_ready = True
+                                with tf_publisher_stats_lock:
+                                    tf_publisher_stats["window_reset_count"] += 1
+
+                            recent_tf_stamps_ns.append(stamp_ns)
+                            if len(recent_tf_stamps_ns) > 11:
+                                del recent_tf_stamps_ns[0]
+                            if len(recent_tf_stamps_ns) == 11:
+                                safe_stamp_ns = recent_tf_stamps_ns[0]
+                                with controls_lock:
+                                    controls["latest_tf_stamp_ns"] = safe_stamp_ns
+                                with tf_publisher_stats_lock:
+                                    tf_publisher_stats["window_update_count"] += 1
+                                    tf_publisher_stats[
+                                        "last_window_update_monotonic"
+                                    ] = loop_monotonic
+                        else:
+                            if subscribers_were_ready:
+                                with tf_publisher_stats_lock:
+                                    tf_publisher_stats["window_reset_count"] += 1
+                            recent_tf_stamps_ns.clear()
+                            subscribers_were_ready = False
+                            with controls_lock:
+                                controls["latest_tf_stamp_ns"] = 0
+
+                    with tf_publisher_stats_lock:
+                        tf_publisher_stats["last_loop_monotonic"] = (
+                            loop_monotonic
+                        )
+                    stop_tf_publisher.wait(0.01)
+            except Exception as exc:
+                with tf_publisher_stats_lock:
+                    tf_publisher_stats["exception"] = repr(exc)
+                raise
 
         tf_thread = threading.Thread(
             target=publish_loop,
@@ -531,6 +603,9 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                             )
 
                         if stamp_ns > last_footprint_stamp_ns:
+                            previous_publish_monotonic = (
+                                last_footprint_publish_monotonic
+                            )
                             last_footprint_stamp_ns = stamp_ns
                             last_footprint_publish_monotonic = (
                                 publish_monotonic
@@ -544,6 +619,33 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                             )
                             with publisher_stats_lock:
                                 publisher_stats["footprint"] += 1
+                                publisher_stats["footprint_last_stamp_ns"] = (
+                                    stamp_ns
+                                )
+                                publisher_stats[
+                                    "footprint_last_publish_monotonic"
+                                ] = publish_monotonic
+                                publisher_stats[
+                                    "footprint_last_stamp_age_ms"
+                                ] = (now_ns - stamp_ns) / 1.0e6
+                                if previous_publish_monotonic > 0.0:
+                                    gap_ms = (
+                                        publish_monotonic
+                                        - previous_publish_monotonic
+                                    ) * 1000.0
+                                    publisher_stats[
+                                        "footprint_max_publish_gap_ms"
+                                    ] = max(
+                                        publisher_stats[
+                                            "footprint_max_publish_gap_ms"
+                                        ],
+                                        gap_ms,
+                                    )
+                        elif state["footprint_enabled"] and state["tf_enabled"]:
+                            with publisher_stats_lock:
+                                publisher_stats[
+                                    "footprint_no_advance_cycles"
+                                ] += 1
 
                     if state["command_enabled"]:
                         command = Twist()
@@ -570,6 +672,10 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                         with publisher_stats_lock:
                             publisher_stats["scan"] += 1
 
+                    with publisher_stats_lock:
+                        publisher_stats["last_loop_monotonic"] = (
+                            time.monotonic()
+                        )
                     stop_publishers.wait(0.05)
             except Exception as exc:
                 with publisher_stats_lock:
@@ -837,7 +943,7 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             f"status={latest_status()!r}; "
             f"footprint_subscriptions={footprint_pub.get_subscription_count()}; "
             f"tf_subscriptions={tf_broadcaster.pub_tf.get_subscription_count()}; "
-            f"publisher_stats={publisher_stats!r}\n"
+            f"{publisher_diagnostics()}\n"
             + process_diagnostics(processes, log_paths)
         )
 
