@@ -3365,3 +3365,13 @@
 - 已将该断言改为分别检查状态 `FRESH` 与 `assertAlmostEqual(age, 0.2)`；不修改 `classify_receive_age` 实现或任何 monitor 行为。修复尚未经过用户 VM 重测，不能记录为通过。
 - 本次 `colcon test` 输出的 shell `input_contract_core_test_exit_code=0` 与 CTest 的 `1/1 Failed` 不一致；以 CTest/JUnit 明确的失败结果为准。`colcon test-result --verbose` 的 `598 tests, 2 failures` 是当前工作区结果目录累计汇总，不等同于本轮单项测试数量。
 - 下一步：用户安全快进拉取修复提交后重跑 `test_navigation_input_contract_core`；目标测试通过后再运行 `robodog_bringup` 全包 CTest，之后才进行隔离 Domain 99 的只读 ROS graph smoke。Domain 92 不重启、不 transition、不发送 Navigate/Dock/Undock Goal；不操作真机。
+
+## Navigation Input Contract Monitor VM 构建与完整包级 CTest 回归（2026-12-20 / v0.3.418）
+
+- 用户 VM 从 `nav` 拉取修复提交 `ad9524016c8908248b2023be71bcd19bfc0d6932`，本地日志软链接修改继续保留。此前在父提交 `ff7f0d9cca0bcaf4c314fd6dd29ce2ab6250873d` 上执行 `colcon build --packages-up-to robodog_bringup` 成功，4 个包完成、退出码 0；输出确认 `navigation_input_monitor.py` 与 `navigation_input_contract_core.py` 已安装。修复提交只调整纯 Python 测试中的浮点断言与 TaskPlan，不改生产逻辑。
+- 修复前目标测试曾为 **15 passed、1 failed**，唯一问题是用 tuple 精确比较浮点 age `0.20000000000000018` 与 `0.2`。修复将该测试改为单独断言 `FRESH` 状态，并用 `assertAlmostEqual(age, 0.2)` 比较数值；不修改接收新鲜度算法。
+- 修复提交后用户 VM 直接运行目标 CTest：`test_navigation_input_contract_core` **1/1 passed**；pytest 明确为 **16/16 passed**，耗时约 0.27s，CTest 退出码 0。
+- 随后用户运行 `ctest --test-dir build/robodog_bringup --output-on-failure`：**20/20 CTest passed、0 failed**，总耗时约 40.72s，退出码 0。原有 Navigation Authority、Docking Authority、Undocking Authority、Footprint Fault Injection、Velocity Safety Pipeline、Action Gateway 集成测试，以及新增输入契约测试均通过。
+- `colcon test-result --verbose` 仍报告 `build/robodog_bringup/Testing/20261220-1320/Test.xml` 中 1 条失败；该记录是修复前首次运行生成的历史 XML。当前 CTest 完整套件独立明确为 20/20 passed。没有清理 build/test-results/log 目录，也没有为消除历史记录执行破坏性操作。
+- 本轮未启动、重启或转换 Domain 92 的长期 Mock Bringup，没有发送 Navigate/Dock/Undock Goal。以上是用户 VM 的软件构建与合成/隔离测试证据，不代表真实 Lite3、Orin、LiDAR、双目相机、RTK、底盘运动控制或真机安全已验证。
+- 下一步：在隔离 **ROS_DOMAIN_ID=99** 做 Navigation Input Monitor 只读 ROS graph smoke，使用 mock simulator 与静态 `map -> odom`，观察 Odometry、LaserScan 和两条 TF edge 的 diagnostics 进入 FRESH；然后再单独验证 stale/frame/TF fault 诊断。Domain 92 继续保持不动，暂不把 diagnostics 接入运动 gate。
