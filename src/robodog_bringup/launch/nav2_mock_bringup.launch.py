@@ -168,6 +168,7 @@ def generate_launch_description():
                         "footprint_timeout_sec": 0.5,
                         "footprint_expected_frame_id": "odom",
                         "footprint_base_frame_id": "base_link",
+                        "footprint_tf_lookup_timeout_sec": 0.05,
                         "footprint_max_future_skew_sec": 0.05,
                         "footprint_required_messages": 2,
                     }
