@@ -418,6 +418,7 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         nonlocal tf_thread
 
         def publish_loop():
+            last_sent_stamp_ns = 0
             while not stop_tf_publisher.is_set():
                 with controls_lock:
                     enabled = controls["tf_enabled"]
@@ -436,8 +437,14 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                     transform.transform.rotation.w = 1.0
                     tf_broadcaster.sendTransform(transform)
 
+                    # Expose the preceding sample to the Footprint publisher.
+                    # This gives the Arbiter executor time to receive /tf
+                    # before a message stamped at that exact transform time.
                     with controls_lock:
-                        controls["latest_tf_stamp_ns"] = stamp_ns
+                        controls["latest_tf_stamp_ns"] = (
+                            last_sent_stamp_ns or stamp_ns
+                        )
+                    last_sent_stamp_ns = stamp_ns
 
                 stop_tf_publisher.wait(0.01)
 
