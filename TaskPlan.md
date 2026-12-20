@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.395
+- 文档版本：v0.3.396
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3163,3 +3163,14 @@
 - 相关最新源代码提交顺序：bounded lookup + MultiThreadedExecutor `1ea6525772f2d8b98f872f7b7028de522a3aa245`；生产 Launch timeout 配置 `f45bbc54870ea76a61ed1cd6540ecc6781450593`；测试显式参数 `6c834996cb391b4daaf336cf71550b0d1299e2c2`。这些代码提交在当前 HEAD 上；此前 run 50616713580 只测试提交 `6d81b69...`，不覆盖本次 bounded wait / executor 改动。
 - 当前 Gate：等待包含全部上述改动的最新专用 Bringup CI；需查看完整日志确认旧 authority 集成测试、动态 FootprintApproach 和 TF dropout test 都通过。通过前不安排 VM pull。
 - 安全边界：等待只限单条 Footprint 的 TF 检查，最大 50ms；失败后 Gate 会关闭。TF 节点并发接收只处理 transform 缓冲，不向机器人发送运动命令。所有验证继续使用隔离 ROS Domain 和无底盘消费者；不触碰长期 Domain 92。
+
+
+## 首版动态 TF dropout 集成测试通过；有界等待加强版仍待 CI（2026-12-20 / v0.3.396）
+
+- 专用 Bringup CI run **50616409522**（job 156184145081，测试提交 `dc62c11ad2b46b4d30df5ecb782fff68b653cbdc`）已完成 `success`。
+- 该提交包括 Arbiter 精确 Footprint stamp TF admission gate、测试夹具静态 TF、Domain 98 动态 TF dropout 注入（首版断言）和跨 topic TF stamp race 规避；尚未包含后续 50ms bounded lookup / MultiThreadedExecutor 和强化后的 health/selected-zero assertions。
+- 完整日志：`robodog_bringup` **19/19 CTest targets passed**；`test_velocity_safety_pipeline_integration` **1 passed in 10.97s**（CTest 11.41s）；`test_footprint_fault_injection_integration` **2 passed in 5.66s**；`colcon test-result --all` **330 tests, 0 errors, 0 failures, 0 skipped**。
+- 完整日志复核：未再出现之前归档内核源码 `tools/perf/util` 的 `CC not set` package-identification 错误（0 次）；本 run 不再有 colcon 扫描噪声。
+- 此结果证明零等待 TF gate + 动态 TF dropout 的首版集成路径能够通过 Jazzy/Noble CI；**不能**当作后续 bounded wait 与强化断言的验证。当前最新源/测试提交 `6c834996cb391b4daaf336cf71550b0d1299e2c2` 的专用 Bringup CI run **50616941488** 最近状态为 `queued`；父提交 `1ea6525...`（run 50616923246）和 `f45bbc5...`（run 50616937277）分别在运行，尚未得到最终结论。
+- 当前 `nav` HEAD 为本次台账提交前的 `045480b5396881ab7547ed9e646a07298f561cb2`；其后只有 TaskPlan 文档更新。最新代码/测试提交仍需对应的 dedicated Bringup CI run 完成。
+- **VM Gate 保持关闭：不要求用户 pull，不运行 Domain 98**，直到专用 CI 对最新代码提交 `6c834996...` 最终成功并检查日志。
