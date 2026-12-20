@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.413
+- 文档版本：v0.3.415
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3334,3 +3334,15 @@
 - `colcon test-result --verbose` 汇总 **600 tests, 0 errors, 0 failures, 0 skipped**。该数字是当前工作区测试结果目录的汇总；本轮明确的全包执行范围以 CTest 19/19 为准，不将 600 误写为本轮单独启动的 CTest 数。
 - 本轮没有启动、重启或转换 Domain 92 的长期 Mock Bringup，也没有发送 Navigate/Dock/Undock Goal。VM 的 mock/合成测试只证明对应软件测试路径通过，不代表真实 Lite3、Orin、LiDAR、相机、RTK、底盘控制或真机安全已验证。
 - **当前阶段结论**：`robodog_bringup` 包在用户 VM 的构建与完整 CTest 回归通过；此前 TF dropout 断言修正纳入通过结果。后续转入全系统 bringup 的只读接口/数据流核查及剩余定位、感知、规划与硬件适配工作；任何会启动长期 Mock Bringup、切换生命周期或产生运动命令的验证仍需单独制定隔离步骤与安全边界。
+
+
+## 只读 Navigation Input Contract Monitor 首轮实现（2026-12-20 / v0.3.415）
+
+- 在 `nav` 基线 `e8cec3b0ce327ff4ba07de36a9a7c6857ca13ef0` 上新增纯逻辑输入契约模块 `navigation_input_contract_core.py`、ROS 2 只读节点 `navigation_input_monitor.py` 和单元测试 `test_navigation_input_contract_core.py`。
+- Odometry 检查 expected `odom` / `base_link` frame、header stamp age/future skew、pose/twist finite values、非退化 quaternion，以及 pose/twist 6×6 covariance 的长度、有限性、对称性和 PSD。
+- LaserScan 检查 expected frame、header stamp、角度/时间/距离参数、ranges/intensities 结构；遵循 LaserScan 语义允许正无穷 no-return，拒绝 NaN 与负无穷。
+- TF monitor 检查 `map -> odom` 可查询性与未来 stamp，及 `odom -> base_link` 可查询性、动态 stamp age 和 transform 数值有效性。Mock 静态 map edge 的 `map_to_odom_max_age_sec=0` 默认只禁用 age limit，不禁用可查询/未来 stamp 检查；生产动态 map edge 必须设置正的年龄门限。
+- 新节点只发布 `/diagnostics/navigation_input`（可参数化），不发布 TF、不改写输入、不创建 `cmd_vel` publisher、不改变 Arbiter motion gate。默认监测 `/odom`、`/scan`、frames `odom`/`base_link`/`base_link`。
+- CMake 注册新的纯逻辑 CTest，包新增 `diagnostic_msgs` runtime dependency。静态审查文档同步更新至 `docs/implementation/nav2_end_to_end_input_chain_audit_20261220.md`。
+- **本提交尚未在 VM 编译或测试**。下一步用户先拉取后执行 `colcon build --packages-up-to robodog_bringup`、目标 `test_navigation_input_contract_core` 与全包 CTest；再在隔离 Domain 99 使用合成 simulator/静态 map transform/monitor 做 ROS graph smoke，确认各 DiagnosticStatus 从初始 NOT_RECEIVED 到 FRESH，并注入 stale/frame/TF fault 检查状态变化。
+- 不触碰 Domain 92；不发送 Navigate/Dock/Undock Goal；该 monitor 不是生产 safety interlock，也不代表真实 odometry/scan/TF 质量已验证。仅在 `nav` 分支工作，不创建分支、不合并 `main`。

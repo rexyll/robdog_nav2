@@ -20,6 +20,7 @@ install(
     scripts/docking_action_proxy.py
     scripts/action_gateway.py
     scripts/command_coordinator.py
+    scripts/navigation_input_monitor.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -37,6 +38,7 @@ install(
     scripts/footprint_message_validator.py
     scripts/footprint_stream_core.py
     scripts/footprint_motion_gate_core.py
+    scripts/navigation_input_contract_core.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -184,6 +186,13 @@ if(BUILD_TESTING)
       "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
     ENV
       "ROS_DOMAIN_ID=91"
+  )
+
+  ament_add_pytest_test(
+    test_navigation_input_contract_core
+    tests/test_navigation_input_contract_core.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
   )
 endif()
 
