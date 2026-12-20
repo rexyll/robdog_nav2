@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.408
+- 文档版本：v0.3.409
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3284,3 +3284,12 @@
 - 上一提交已把 Footprint subscription 隔离到独立的 MutuallyExclusive callback group；但 Arbiter executor 仍只有 2 个 worker，而当前有三类需要同时推进的 callback group：Footprint admission（可能阻塞等待最多 50ms 的 exact-stamp TF）、Reentrant TF listener（接收 transform）、默认组（Coordinator protocol、NAV/DOCK Twist 和 timer）。只有 2 个 worker 时，前两类同时运行即可耗尽 worker slot，默认组虽已不与 Footprint 共享互斥锁，仍可能因没有执行线程而饥饿。
 - 本次将 Arbiter 的 MultiThreadedExecutor worker 数从 2 增至 **3**，并在入口注释记录三类并发需求。Footprint callback 仍是独立 MutuallyExclusive group，TF Listener 仍为 Reentrant group，默认组逻辑不变。所有 TF lookup、Footprint、lease 和 velocity timeout 与 fail-closed 规则保持不变。
 - 下一轮专用 CI 必须证明 startup 能达到 Footprint-ready + Coordinator NAV grant + fresh NAV command；并跑完 PolygonStop、FootprintApproach、未映射 frame、真实 TF dropout（要求 input/lease fresh 且 footprint_transform_unavailable）以及 Arbiter-selected/final zero 与恢复断言。**VM Gate 保持关闭**，CI 全绿并检查日志前不 pull、不运行 Domain 98；Domain 92 不受影响。
+
+
+## PolygonStop 集成失败诊断与 LaserScan / Collision Monitor 状态握手（2026-12-20 / v0.3.409）
+
+- 专用 Bringup CI run **50623600115**（提交 `4e3997305c3801c9a57247794f45f0b86a68e768`）失败，目标 `test_velocity_safety_pipeline_integration` 已越过 Arbiter Footprint-ready 授权和完整速度链启动断言；失败发生在首次 PolygonStop 场景：上游 selected/smoothed 仍在运动时，3 秒内未观察到最终 `/cmd_vel` 连续零值。同一提交的 ROS 2 package CI run **50623600105** 在 Jazzy/Noble、Humble/Jammy 均通过。
+- 这轮证据只证明 PolygonStop 最终零输出断言失败；旧断言没有附 Collision Monitor 节点日志，也没有订阅并记录 `/collision_monitor_state`，因此尚不能区分 LaserScan 未交付、数据变换失败、有效点未进入 polygon、Stop polygon 未触发或动作未传到输出端。不得将失败未经证据归因于 Arbiter Executor。
+- 测试专项增加 `CollisionMonitorState` 订阅并记录 polygon/action 状态；显式等待 `/scan` publisher 与 Collision Monitor source subscriber 匹配；记录真实发布的 obstacle scan 次数、最后一帧 ranges/stamp。PolygonStop 断言先要求收到 `PipelineStopZone + STOP` 状态，再确认最终 `/cmd_vel` 为零且上游仍运动；失败信息输出 Arbiter status、scan subscription、selected/smoothed/final 与 collision state 样本尾部、publisher/TF diagnostics，以及 Arbiter、Smoother、Collision Monitor、Lifecycle Manager 子进程日志。
+- 本次仅增强 Domain 98 合成集成测试的握手、状态观测和失败诊断，不修改 Arbiter、Velocity Smoother 或 Collision Monitor 生产参数/行为；不放宽 source timeout、TF tolerance、Footprint freshness、lease/input timeout，不以跳过 PolygonStop 断言或把 stop 改成 slowdown 来规避失败。
+- **VM Gate 继续关闭**：新专用 Bringup CI 必须重新通过并确认 PolygonStop 实际状态与最终 zero output，再继续审核 FootprintApproach、未映射 frame、TF dropout、Footprint/input/source timeout 与恢复测试。不得 VM pull 或运行 Domain 98；Domain 92 不重启、不做 lifecycle transition、不发送 Navigate/Dock/Undock Goal。

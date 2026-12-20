@@ -19,6 +19,7 @@ from pathlib import Path
 
 import rclpy
 from geometry_msgs.msg import Point32, PolygonStamped, TransformStamped, Twist
+from nav2_msgs.msg import CollisionMonitorState
 from lifecycle_msgs.srv import GetState
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
@@ -339,6 +340,7 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         "smoothed": [],
         "final": [],
         "status": [],
+        "collision_state": [],
     }
 
     def append_sample(key, value):
@@ -369,6 +371,15 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         String,
         f"{NAMESPACE}/cmd_vel_arbiter/status",
         lambda message: append_sample("status", message.data),
+        20,
+    )
+    driver.create_subscription(
+        CollisionMonitorState,
+        f"{NAMESPACE}/collision_monitor_state",
+        lambda message: append_sample(
+            "collision_state",
+            (message.polygon_name, int(message.action_type)),
+        ),
         20,
     )
 
@@ -402,6 +413,9 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         "footprint": 0,
         "command": 0,
         "scan": 0,
+        "obstacle_scan": 0,
+        "last_obstacle_scan_ranges": [],
+        "last_obstacle_scan_stamp_ns": 0,
         "exception": "",
         "last_loop_monotonic": 0.0,
         "footprint_last_stamp_ns": 0,
@@ -461,6 +475,20 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             f"publisher_thread_alive="
             f"{publisher_thread.is_alive() if publisher_thread else None}; "
             f"tf_thread_alive={tf_thread.is_alive() if tf_thread else None}"
+        )
+
+    def pipeline_diagnostics():
+        current = snapshot_samples()
+        sample_tail = {
+            key: values[-8:]
+            for key, values in current.items()
+        }
+        return (
+            f"latest_arbiter_status={latest_status()!r}; "
+            f"scan_subscription_count={scan_pub.get_subscription_count()}; "
+            f"sample_tail={sample_tail!r}; "
+            f"{publisher_diagnostics()}\\n"
+            + process_diagnostics(processes, log_paths)
         )
 
     def latest_status():
@@ -662,15 +690,23 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                             publisher_stats["command"] += 1
 
                     if state["scan_enabled"]:
-                        scan_pub.publish(
-                            make_scan(
-                                driver,
-                                state["obstacle"],
-                                state["obstacle_distance"],
-                            )
+                        scan_message = make_scan(
+                            driver,
+                            state["obstacle"],
+                            state["obstacle_distance"],
                         )
+                        scan_pub.publish(scan_message)
                         with publisher_stats_lock:
                             publisher_stats["scan"] += 1
+                            if state["obstacle"]:
+                                publisher_stats["obstacle_scan"] += 1
+                                publisher_stats["last_obstacle_scan_ranges"] = list(
+                                    scan_message.ranges
+                                )
+                                publisher_stats["last_obstacle_scan_stamp_ns"] = (
+                                    scan_message.header.stamp.sec * 1_000_000_000
+                                    + scan_message.header.stamp.nanosec
+                                )
 
                     with publisher_stats_lock:
                         publisher_stats["last_loop_monotonic"] = (
@@ -880,6 +916,15 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         )
 
         assert wait_until(
+            lambda: scan_pub.get_subscription_count() > 0,
+            timeout=10.0,
+        ), (
+            "LaserScan publisher did not discover the Collision Monitor source; "
+            f"subscription_count={scan_pub.get_subscription_count()}\\n"
+            + process_diagnostics(processes, log_paths)
+        )
+
+        assert wait_until(
             lambda: tf_broadcaster.pub_tf.get_subscription_count() >= 2,
             timeout=10.0,
         ), (
@@ -957,9 +1002,30 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         # PolygonStop: upstream velocities remain nonzero while the final
         # command is stopped by the Collision Monitor.
         after = len(snapshot_samples()["final"])
+        with publisher_stats_lock:
+            obstacle_scan_baseline = publisher_stats["obstacle_scan"]
         set_controls(obstacle=True, obstacle_distance=0.20)
+        assert wait_until(
+            lambda: publisher_stats["obstacle_scan"] >= obstacle_scan_baseline + 3,
+            timeout=1.0,
+        ), (
+            "Synthetic obstacle LaserScan was not published; "
+            + pipeline_diagnostics()
+        )
+        assert wait_until(
+            lambda: any(
+                polygon_name == "PipelineStopZone"
+                and action_type == CollisionMonitorState.STOP
+                for polygon_name, action_type in snapshot_samples()["collision_state"]
+            ),
+            timeout=3.0,
+        ), (
+            "Collision Monitor did not report PipelineStopZone STOP; "
+            + pipeline_diagnostics()
+        )
         assert wait_for_final_zero(after, timeout=3.0, upstream_motion=True), (
-            "PolygonStop did not zero final /cmd_vel while upstream remained moving"
+            "PolygonStop did not zero final /cmd_vel while upstream remained moving; "
+            + pipeline_diagnostics()
         )
 
         after = len(snapshot_samples()["final"])
