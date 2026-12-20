@@ -1125,7 +1125,19 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         # and in the expected "odom" frame while only odom->base_link
         # transform publication stops. The advancing Footprint stamp is now
         # newer than every transform retained in the Arbiter TF buffer.
+        #
+        # Closing the Footprint gate intentionally clears the cached velocity
+        # command. Therefore status.input_fresh becomes false even while the
+        # external NAV publisher continues publishing and the Coordinator
+        # lease remains fresh. Assert those separate conditions explicitly;
+        # do not mistake the expected cache clear for an upstream publisher
+        # outage.
         after = len(snapshot_samples()["final"])
+        selected_before_dropout = len(snapshot_samples()["selected"])
+        with publisher_stats_lock:
+            protocol_before_dropout = publisher_stats["protocol"]
+            command_before_dropout = publisher_stats["command"]
+
         set_controls(
             tf_enabled=False,
             obstacle=True,
@@ -1134,7 +1146,7 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         assert wait_for_status_fragments(
             (
                 "active_source=nav",
-                "input_fresh=true",
+                "input_fresh=false",
                 "lease_fresh=true",
                 "footprint_valid=false",
                 "footprint_ready=false",
@@ -1143,18 +1155,35 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             ),
             timeout=2.0,
         ), (
-            "TF dropout did not invalidate an otherwise valid Footprint "
-            "while Coordinator and velocity inputs remained healthy: "
-            f"{latest_status()!r}; {publisher_diagnostics()}\n"
+            "TF dropout did not close the Footprint gate while retaining "
+            "Coordinator authority and lease: "
+            f"{latest_status()!r}; {publisher_diagnostics()}\\n"
             + process_diagnostics(processes, log_paths)
         )
+
+        def driver_inputs_continue_during_tf_dropout():
+            with publisher_stats_lock:
+                return (
+                    publisher_stats["protocol"] >= protocol_before_dropout + 3
+                    and publisher_stats["command"] >= command_before_dropout + 3
+                    and publisher_stats["exception"] == ""
+                )
+
+        assert wait_until(
+            driver_inputs_continue_during_tf_dropout,
+            timeout=1.0,
+        ), (
+            "External protocol/NAV publishers stopped during TF dropout; "
+            + publisher_diagnostics()
+        )
+
         assert wait_until(
             lambda: (
-                bool(snapshot_samples()["selected"])
+                len(snapshot_samples()["selected"]) > selected_before_dropout
                 and is_zero(snapshot_samples()["selected"][-1])
             ),
             timeout=2.0,
-        ), "TF dropout did not zero Arbiter-selected velocity"
+        ), "TF dropout did not publish a new zero Arbiter-selected velocity"
         assert wait_for_final_zero(after, timeout=2.0), (
             "TF dropout did not stop final /cmd_vel"
         )

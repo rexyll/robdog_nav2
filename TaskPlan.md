@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.411
+- 文档版本：v0.3.412
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3313,3 +3313,14 @@
 - 将合成动态 TF broadcaster 调整为 **25Hz**，保留 5 个已广播样本并使用其中最旧 stamp（约 160ms 前），以减少 TF listener callback backlog，同时维持 stamp 在 0.5s Footprint freshness 窗口内。继续保留 10Hz 周期 Footprint、精确消息时间戳、TF dropout 时向前推进 stamp、50ms exact-stamp lookup 和全部 fail-closed 生产规则。
 - 本次仅改变 Domain 98 测试夹具 TF 合成发布速率/样本窗口，不改生产 Executor 线程数、callback groups、Footprint/TF/lease/input timeout、validator 规则或 Nav2 参数。后续 Bringup CI 必须重新证明初始 admission 稳定，并实际进入 PolygonStop 与 TF dropout/恢复断言；否则不因通用 CI 通过而放行。
 - **VM Gate 保持关闭**：不得 VM pull 或运行 Domain 98；Domain 92 不重启、不做 lifecycle transition、不发送 Navigate/Dock/Undock Goal。
+
+
+## Domain 98 TF dropout assertion and fail-closed command-cache semantics（2026-12-20 / v0.3.412）
+
+- 用户虚拟机在提交 d3d8ae3a9de0c144c16e1364fcb06f21dcf51d9c 上确认 `colcon build --packages-up-to robodog_bringup` 成功（4 个包，退出码 0），Domain 98 测试前 graph 为空，目标 CTest #18 实际运行。
+- 本地集成测试已经越过 Footprint-ready/NAV 授权、完整速度链、PolygonStop（收到 `PipelineStopZone + STOP` 且最终 `/cmd_vel` 连续归零、上游仍运动）、PolygonStop 清障恢复、FootprintApproach 正常/扩大/还原 Footprint 响应、未映射 Footprint frame fail-closed 和有效 frame 恢复。Collision Monitor 日志分别确认 PolygonStop stop/continue 与 approach 减速。
+- 唯一已确认的本次目标测试失败位于 TF dropout 断言：状态为 `active_source=nav`、`lease_fresh=true`、`footprint_rejection_reason=footprint_transform_unavailable`、`output_enabled=false`，但 `input_fresh=false`，而旧断言错误要求 `input_fresh=true`。
+- 该状态符合现有生产安全语义：`FootprintMotionGateCore.set_footprint_ready(False)` 会调用 `authority.clear_command_cache()`，有意清除旧 NAV/DOCK 速度命令，避免 Footprint/TF 恢复后重放故障前命令。因此 gate 因 TF 失效而关闭时，内部 `input_fresh=false` 是预期结果；它不代表外部测试输入停止。此时 Coordinator 仍持续心跳，`active_source=nav` 且 `lease_fresh=true`，测试驱动的协议和 NAV 消息发布计数也继续增长。
+- 本次仅修正集成测试语义：TF dropout 状态要求 `active_source=nav`、`lease_fresh=true`、`input_fresh=false`、Footprint invalid/not-ready、`output_enabled=false` 和 `footprint_transform_unavailable`；另外明确要求故障期间测试驱动的协议与 NAV 发布计数继续增长且无 publisher exception，再检查 Arbiter-selected 与最终输出为零。生产 Arbiter、callback groups、Executor、0.25s input timeout、0.5s Footprint timeout、0.5s lease timeout、50ms exact-stamp TF lookup 及所有 fail-closed 规则均不修改。
+- 下一次用户虚拟机验证应重新运行同一 Domain 98 单项 CTest，确认 TF dropout 断言后继续执行恢复、Footprint outage、input timeout、scan timeout、Coordinator revoke 和 lease timeout 场景；编译/测试由用户本地虚拟机执行并反馈。
+- **VM/真机结论边界不变**：此测试为 Domain 98 合成输入、无底盘消费者；不代表真实 Lite3/Orin 运动安全。Domain 92 长期 Mock Bringup 保持不动。
