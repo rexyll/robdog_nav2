@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.382
+- 文档版本：v0.3.383
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3022,4 +3022,15 @@
 - `nav2_mock_params.yaml` 中 Velocity Smoother：20 Hz、OPEN_LOOP、max_velocity=[0.25, 0.0, 0.8]、max_accel=[0.5, 0.0, 1.5]、velocity_timeout=1.0s；Collision Monitor：输入 `cmd_vel_smoothed`、输出 `cmd_vel`、FootprintApproach、time_before_collision=1.2s、LaserScan source_timeout=1.0s。
 - 已确认 VM 安装 `nav2_velocity_smoother` 的 `velocity_smoother` executable，以及 `nav2_collision_monitor` 的 `collision_monitor` executable 和对应 Launch/config 资源。
 - 该项仅为 Launch/参数静态审查；尚未在独立 Domain 运行实际 Smoother→Collision Monitor 链路，亦未证明最终 `/cmd_vel` 在 Arbiter Footprint Gate 关闭时停止旧速度。下一步建立隔离的最小节点级端到端测试，不对 Domain 92 执行重启或发送 Goal。
+
+## Nav2 最终速度安全链路端到端测试实现（2026-12-20 / v0.3.383）
+
+- 新增 `test_velocity_safety_pipeline_integration.py`：通过隔离 ROS Domain 98 启动实际 `cmd_vel_arbiter.py`、Nav2 Jazzy Velocity Smoother、Collision Monitor 和 Lifecycle Manager。测试驱动只合成 Coordinator 协议、Footprint、NAV Twist、LaserScan；没有任何底盘或硬件速度消费者。
+- 实际链路：`/cmd_vel_nav → cmd_vel_arbiter → /cmd_vel_selected → velocity_smoother → /cmd_vel_smoothed → collision_monitor → /cmd_vel`。测试同时订阅 selected、smoothed、最终 cmd_vel 和 Arbiter status，以区分上游授权输出、Smoother 输出和 Collision Monitor 最终结果。
+- Velocity Smoother 测试参数沿用生产配置中的 20 Hz、OPEN_LOOP、速度/加速度/减速度限制、1.0 s velocity_timeout，并显式使用未加时间戳的 `geometry_msgs/Twist`。Collision Monitor 使用生产链路 topic 方向、1.0 s source_timeout、2.0 s stop_pub_timeout；为保证端到端 PolygonStop 触发可重复，本测试使用静态前方 PolygonStop 区域，FootprintApproach 动态预测功能已有独立 Domain 97 测试记录。
+- 测试场景包括：有效授权速度端到端通过；Obstacle PolygonStop 时 selected 与 smoothed 保持非零而最终 `/cmd_vel` 为零；障碍清除后恢复；Footprint 流超时导致真实 Arbiter Gate 关闭并经 Smoother/Collision Monitor 传递到最终零速度；Footprint 恢复后重新满足 READY、授权和新速度条件；Arbiter 输入速度超时；LaserScan source timeout（同时确认上游仍有非零输入）；Coordinator 显式撤销授权；Coordinator lease 心跳过期。
+- 新增 CTest target `test_velocity_safety_pipeline_integration`，固定 `ROS_DOMAIN_ID=98`；`package.xml` 显式声明 `nav2_velocity_smoother`、`nav2_collision_monitor` 和 `lifecycle_msgs` 运行依赖。Lifecycle Manager 只管理测试启动的 Smoother 与 Collision Monitor；Arbiter 独立启动并由测试协议驱动。
+- **当前状态：代码、CTest 注册和依赖声明已写入 GitHub `nav` 分支；尚未在用户 VM 执行 py_compile、构建或测试。不得标记该整链路测试通过。**
+- 下一步：用户先检查 VM 当前分支、工作树及与远端重叠的 `TaskPlan.md`、Footprint 集成测试等本地修改，确认可安全快进后拉取 `nav`；随后运行新 CTest target。若失败，根据节点日志和三个速度观测点定位问题。VM 验证通过后再补充 Collision Monitor FootprintApproach/TF 失效与最终输出的联合链路验证。
+- 安全边界：仅合成输入、独立 ROS Domain、软件节点；最终 `/cmd_vel` 无底盘订阅者。不触碰长期运行 Domain 92，不发送任何真实运动命令，也不把 VM 软件结果外推为真机安全结论。
 
