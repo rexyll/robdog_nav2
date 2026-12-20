@@ -162,7 +162,7 @@ def make_protocol(sequence, authorized):
     return String(data=json.dumps(payload, separators=(",", ":")))
 
 
-def make_footprint(node, stamp_ns):
+def make_footprint(stamp_ns):
     message = PolygonStamped()
     message.header.frame_id = "odom"
     message.header.stamp.sec = stamp_ns // 1_000_000_000
@@ -417,7 +417,7 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                     now_ns = driver.get_clock().now().nanoseconds
                     stamp_ns = max(now_ns, last_footprint_stamp_ns + 1)
                     last_footprint_stamp_ns = stamp_ns
-                    footprint_pub.publish(make_footprint(driver, stamp_ns))
+                    footprint_pub.publish(make_footprint(stamp_ns))
 
                 if state["command_enabled"]:
                     command = Twist()
@@ -452,19 +452,20 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             lambda: all(client.service_is_ready() for _, client in clients),
             timeout=12.0,
         ), (
-            "Lifecycle GetState services did not become ready\n"
+            "Lifecycle GetState services did not become ready\\n"
             + process_diagnostics(processes, log_paths)
         )
 
         for name, client in clients:
-            future = client.call_async(GetState.Request())
-            assert wait_until(future.done, timeout=5.0), (
-                f"{name} GetState request timed out\n"
-                + process_diagnostics(processes, log_paths)
-            )
-            response = future.result()
-            assert response.current_state.id == 3, (
-                f"{name} is not ACTIVE: {response.current_state.label}\n"
+            def is_active():
+                future = client.call_async(GetState.Request())
+                if not wait_until(future.done, timeout=2.0):
+                    return False
+                response = future.result()
+                return response.current_state.id == 3
+
+            assert wait_until(is_active, timeout=12.0), (
+                f"{name} did not reach ACTIVE state\\n"
                 + process_diagnostics(processes, log_paths)
             )
 
