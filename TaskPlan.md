@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.396
+- 文档版本：v0.3.397
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3174,3 +3174,11 @@
 - 此结果证明零等待 TF gate + 动态 TF dropout 的首版集成路径能够通过 Jazzy/Noble CI；**不能**当作后续 bounded wait 与强化断言的验证。当前最新源/测试提交 `6c834996cb391b4daaf336cf71550b0d1299e2c2` 的专用 Bringup CI run **50616941488** 最近状态为 `queued`；父提交 `1ea6525...`（run 50616923246）和 `f45bbc5...`（run 50616937277）分别在运行，尚未得到最终结论。
 - 当前 `nav` HEAD 为本次台账提交前的 `045480b5396881ab7547ed9e646a07298f561cb2`；其后只有 TaskPlan 文档更新。最新代码/测试提交仍需对应的 dedicated Bringup CI run 完成。
 - **VM Gate 保持关闭：不要求用户 pull，不运行 Domain 98**，直到专用 CI 对最新代码提交 `6c834996...` 最终成功并检查日志。
+
+
+## Arbiter MultiThreadedExecutor 退出顺序修正（2026-12-20 / v0.3.397）
+
+- 在 TF bounded lookup 版本的 shutdown review 中，将 Arbiter main teardown 顺序调整为：先 `node.stop()` 撤销授权并发布最终零速度；再 `executor.shutdown(timeout_sec=5.0)` 等待正在执行的 TF/Footprint callbacks 退出；最后 `node.destroy_node()` 销毁 ROS entities，避免 executor worker 仍在回调中时提前销毁订阅和 TF Listener。
+- 该修正提交：`a35cf8455999fe00663ed66b4a57feaf212afc14`。只涉及 Arbiter 生命周期 teardown 顺序；当前最新专用 Bringup CI 应包含该提交后的完整代码。
+- bounded TF lookup 参数默认 0.05s、不可超过 Footprint timeout；当前主测试/Launch 均显式配置 0.05s；2-thread MultiThreadedExecutor 为 TF Listener 的 Reentrant callback 提供并发 worker。
+- 当前 Gate 继续关闭：等待新提交触发的最新专用 Bringup CI 结束后，检查完整 19 CTest 与 Domain 98 TF dropout 用例日志；通过后才安排 VM 安全快进和 Domain 98 重测。
