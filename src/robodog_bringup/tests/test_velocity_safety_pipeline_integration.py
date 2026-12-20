@@ -1060,7 +1060,8 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         ), (
             "TF dropout did not invalidate an otherwise valid Footprint "
             "while Coordinator and velocity inputs remained healthy: "
-            f"{latest_status()!r}"
+            f"{latest_status()!r}; {publisher_diagnostics()}\n"
+            + process_diagnostics(processes, log_paths)
         )
         assert wait_until(
             lambda: (

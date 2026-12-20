@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.406
+- 文档版本：v0.3.407
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3265,3 +3265,13 @@
 - 测试驱动当前仅当 `latest_tf_stamp_ns` 严格前进时才发周期 Footprint；当 TF window 无新样本时会静默跳过 Footprint，Arbiter 随后按 0.5s freshness timeout 正确关闭 Gate。下一轮仅为测试诊断增加 TF broadcaster heartbeat、最后 TF stamp、订阅数、sample-window reset/update 计数、线程异常/存活状态，以及 Footprint 最大发布间隔、最后 stamp age 和无新 stamp 跳过次数。失败断言会输出这些状态，定位 publisher 停顿究竟发生在 TF broadcaster、窗口握手还是 Footprint publisher 层。
 - 本次只增加测试夹具可观测性，不更改 Arbiter 生产代码、50ms exact-stamp TF lookup、0.5s Footprint timeout、输入/租约 timeout 或 fail-closed 行为；不通过延长 timeout 或改用 latest-TF 来绕过问题。
 - Domain 98 测试继续使用合成输入和无底盘消费者；Domain 92 长期 Mock Bringup 保持不动。**CI Gate 仍关闭：不要求 VM pull，不运行 VM Domain 98**，直到新专用 Bringup CI 通过并检查最终零输出断言。
+
+
+## Arbiter Footprint TF 等待与速度/授权 callback group 隔离（2026-12-20 / v0.3.407）
+
+- 专用 Bringup CI run **50622163885**（测试 SHA `552cf5e9579560de0bc34ca4729a5da91af3ca32`）完成 `failure`：19 项 CTest 中 18 项通过；唯一失败为 `test_velocity_safety_pipeline_integration` 的动态 TF dropout 断言。同一提交的 ROS 2 package CI run **50622163914` 已通过 Jazzy/Noble 与 Humble/Jammy 两项。
+- 本轮失败状态明确包含 `active_source=nav`、`lease_fresh=true`，但 `input_fresh=false`，Footprint rejection reason 为 `stale_stamp`，而断言预期为 `footprint_transform_unavailable`。测试中的协议、NAV Twist、scan publisher 持续运行；Arbiter 的 Footprint exact-stamp TF lookup 最长阻塞 50ms。
+- 根因定位为 callback-group 互斥范围：Footprint subscription 原来与 Coordinator、NAV/DOCK Twist 订阅以及状态 timer 共用默认 MutuallyExclusive callback group。MultiThreadedExecutor 的多个 worker 无法绕过同一 callback group 的互斥锁；Footprint callback 等待 TF 时，其他默认组 callback 无法及时处理，导致 NAV input freshness 超时。仅增加 worker 数无法消除该组内串行约束。
+- 生产修正：新增独立的 `MutuallyExclusiveCallbackGroup` 专供 Footprint subscription 使用。这样 Footprint callback 在最多 50ms 的 exact-stamp TF lookup 中等待时，默认组仍可处理 Coordinator protocol、velocity commands 和 Arbiter timer；Footprint callback 自身仍保持串行，避免 validator / stream 状态被并发修改。TF Listener 继续使用自身 Reentrant callback group。没有改动任何 timeout、时间戳规则或 fail-closed 行为。
+- 测试修正：TF dropout 专项断言失败时，同时输出 TF broadcaster/Footprint publisher counters、sample window 和线程状态，以及 Arbiter、Velocity Smoother、Collision Monitor、Lifecycle Manager 子进程日志，避免只看到一条 status 字符串。
+- 新生产/测试改动需要新的专用 Bringup CI 完整验证：19/19 CTest、TF dropout 必须观察到 `footprint_transform_unavailable`，同时 `input_fresh=true`、`lease_fresh=true`，并确认 Arbiter-selected 与最终 `/cmd_vel` 均为零，恢复后重新通过 Footprint readiness 与新授权/新速度输入。**VM Gate 继续关闭**：CI 成功前不 pull、不运行 VM Domain 98；Domain 92 不重启、不 transition、不发送导航/Dock/Undock Goal。

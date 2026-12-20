@@ -4,6 +4,7 @@ import math
 import time
 
 import rclpy
+from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.duration import Duration
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
@@ -188,6 +189,13 @@ class CmdVelArbiter(Node):
             10,
         )
 
+        # Keep potentially blocking exact-stamp TF lookups out of the
+        # default callback group. A lookup may wait up to 50ms; isolating this
+        # subscription lets Coordinator, velocity, and timer callbacks remain
+        # serviceable while Footprint admission is waiting for TF. The
+        # mutually-exclusive group preserves ordered Footprint stream updates.
+        self.footprint_callback_group = MutuallyExclusiveCallbackGroup()
+
         # Match the local costmap's RELIABLE + TRANSIENT_LOCAL publisher.
         # A latched sample counts as only one observation. StreamCore
         # requires another advancing valid sample before opening the gate.
@@ -203,6 +211,7 @@ class CmdVelArbiter(Node):
             footprint_topic,
             self._on_footprint,
             footprint_qos,
+            callback_group=self.footprint_callback_group,
         )
 
         self.output_pub = self.create_publisher(
