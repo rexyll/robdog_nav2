@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.385
+- 文档版本：v0.3.386
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3042,3 +3042,12 @@
 - 同次完整包测试中，旧 test_action_gateway 的 global gate 测试在首个 Navigation goal 成功后，第二个 Undock goal 因 Gateway 内部 Action server 瞬时未发现而被拒绝。测试增加第二个 goal 发送前对 Gateway 自身 internal Undock Action client 的有界 wait_for_server(5s)，用于同步服务端可用性，不更改 Gateway 的 fail-closed 运行逻辑。
 - 本轮准确 CTest 结果为 19 项中 2 项失败（新速度链路测试启动依赖、Action Gateway 发现时序）；colcon test-result --all 另显示历史累计 XML 共 330 项及 4 项失败，包含之前运行留下的历史结果，不应误读为本次执行 330 项。
 - 当前状态：依赖和 Action 测试同步修正已提交 nav；需等待后续专用 Jazzy CI 结果。尚未通过新端到端测试，不要求用户 VM 拉取。
+
+## Bringup CI 后续状态与证据范围澄清（2026-12-20 / v0.3.386）
+
+- 通用 `ROS 2 package CI` run 782（GitHub Actions run 50612677250）已在 commit `6d6da9a9fd12038898df2ca6a72a036b9070819a` 完成 `success`；Humble/Jammy 与 Jazzy/Noble 两个 job 均成功。
+- 证据范围：仓库 `.github/workflows/ros2-package-ci.yml` 明确配置 `package-name: robodog_lite3_bridge`。该成功结果只证明 Lite3 Bridge 包在对应 CI 环境的构建/测试通过，不能作为 `robodog_bringup` 或新速度安全链路测试通过的证据。
+- 专用 `RobDog bringup CI` run 3（GitHub Actions run 50612677281）目标为 `robodog_bringup`、ROS 2 Jazzy/Noble，测试 SHA 为 `6d6da9a9fd12038898df2ca6a72a036b9070819a`。最近检查时容器初始化已成功，但唯一的 Build and test 步骤仍为 `in_progress`，没有最终结论。
+- 当前 `nav` 分支 HEAD 为 `c6a19f29396b14b32e1f135b5f2d16ba2272bd28`，是上述测试 SHA 的直接子提交；该提交只更新本 TaskPlan 状态记录，没有改变被 CI 验证的运行时代码或测试代码。
+- 当前 Gate：专用 bringup CI 未得到最终成功结论前，不要求用户 VM pull，不标记端到端测试通过。CI 完成后再按实际结果定位问题；通过后才安排用户 VM 的快进拉取与 ROS_DOMAIN_ID=98 本地验证。
+
