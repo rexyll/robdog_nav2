@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 import rclpy
-from geometry_msgs.msg import Point32, PolygonStamped, Twist
+from geometry_msgs.msg import Point32, PolygonStamped, TransformStamped, Twist
 from lifecycle_msgs.srv import GetState
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
@@ -31,21 +31,14 @@ from rclpy.qos import (
 )
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
+from tf2_ros import StaticTransformBroadcaster
 
 
 NAMESPACE = "/robodog_velocity_pipeline"
 ROS_DOMAIN = "98"
 COORDINATOR_EPOCH = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 GOAL_UUID = "11111111-1111-4111-8111-111111111111"
-TEST_COMMAND = (0.10, 0.0, 0.0, 0.0, 0.0, 0.10)
-FOOTPRINT_VERTICES = (
-    (0.30, 0.0),
-    (0.15, 0.26),
-    (-0.15, 0.26),
-    (-0.30, 0.0),
-    (-0.15, -0.26),
-    (0.15, -0.26),
-)
+TEST_COMMAND = (0.25, 0.0, 0.0, 0.0, 0.0, 0.0)
 ZERO_EPSILON = 1.0e-5
 
 PARAMETERS_YAML = """/robodog_velocity_pipeline/cmd_vel_arbiter:
@@ -81,15 +74,24 @@ PARAMETERS_YAML = """/robodog_velocity_pipeline/cmd_vel_arbiter:
     state_topic: /robodog_velocity_pipeline/collision_monitor_state
     transform_tolerance: 0.2
     source_timeout: 1.0
-    base_shift_correction: false
+    base_shift_correction: true
     stop_pub_timeout: 2.0
     enable_stamped_cmd_vel: false
-    polygons: [PipelineStopZone]
+    polygons: [PipelineStopZone, FootprintApproach]
     PipelineStopZone:
       type: polygon
       points: "[[0.0, 0.30], [0.0, -0.30], [0.30, -0.30], [0.30, 0.30]]"
       action_type: stop
       min_points: 4
+      enabled: true
+    FootprintApproach:
+      type: polygon
+      action_type: approach
+      footprint_topic: /robodog_velocity_pipeline/published_footprint
+      time_before_collision: 1.2
+      simulation_time_step: 0.1
+      min_points: 6
+      visualize: false
       enabled: true
     observation_sources: [scan]
     scan:
@@ -133,7 +135,7 @@ def is_zero(values):
 
 
 def is_motion(values):
-    return abs(values[0]) >= 0.05 and abs(values[5]) >= 0.03
+    return abs(values[0]) >= 0.05
 
 
 def make_protocol(sequence, authorized):
@@ -162,13 +164,21 @@ def make_protocol(sequence, authorized):
     return String(data=json.dumps(payload, separators=(",", ":")))
 
 
-def make_footprint(stamp_ns):
+def make_footprint(stamp_ns, front_x=0.22, frame_id="odom"):
     message = PolygonStamped()
-    message.header.frame_id = "odom"
+    message.header.frame_id = frame_id
     message.header.stamp.sec = stamp_ns // 1_000_000_000
     message.header.stamp.nanosec = stamp_ns % 1_000_000_000
 
-    for x, y in FOOTPRINT_VERTICES:
+    vertices = (
+        (front_x, 0.0),
+        (0.12, 0.20),
+        (-0.18, 0.20),
+        (-0.22, 0.0),
+        (-0.18, -0.20),
+        (0.12, -0.20),
+    )
+    for x, y in vertices:
         point = Point32()
         point.x = float(x)
         point.y = float(y)
@@ -178,7 +188,7 @@ def make_footprint(stamp_ns):
     return message
 
 
-def make_scan(node, obstacle):
+def make_scan(node, obstacle, obstacle_distance=0.42):
     message = LaserScan()
     message.header.stamp = node.get_clock().now().to_msg()
     message.header.frame_id = "base_link"
@@ -189,7 +199,7 @@ def make_scan(node, obstacle):
     message.scan_time = 0.05
     message.range_min = 0.05
     message.range_max = 10.0
-    distance = 0.20 if obstacle else 5.0
+    distance = obstacle_distance if obstacle else 5.0
     message.ranges = [distance] * 11
     message.intensities = []
     return message
@@ -285,6 +295,14 @@ def test_real_arbiter_smoother_collision_monitor_chain():
 
     rclpy.init()
     driver = Node("velocity_safety_pipeline_test_driver")
+    static_tf_broadcaster = StaticTransformBroadcaster(driver)
+    odom_to_base = TransformStamped()
+    odom_to_base.header.stamp = driver.get_clock().now().to_msg()
+    odom_to_base.header.frame_id = "odom"
+    odom_to_base.child_frame_id = "base_link"
+    odom_to_base.transform.rotation.w = 1.0
+    static_tf_broadcaster.sendTransform(odom_to_base)
+
     executor = MultiThreadedExecutor(num_threads=4)
     executor.add_node(driver)
     spin_thread = threading.Thread(target=executor.spin, daemon=True)
@@ -369,9 +387,12 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         "protocol_enabled": True,
         "authorized": True,
         "footprint_enabled": True,
+        "footprint_front_x": 0.22,
+        "footprint_frame_id": "odom",
         "command_enabled": True,
         "scan_enabled": True,
         "obstacle": False,
+        "obstacle_distance": 0.42,
     }
     stop_publishers = threading.Event()
     publisher_thread = None
@@ -417,7 +438,13 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                     now_ns = driver.get_clock().now().nanoseconds
                     stamp_ns = max(now_ns, last_footprint_stamp_ns + 1)
                     last_footprint_stamp_ns = stamp_ns
-                    footprint_pub.publish(make_footprint(stamp_ns))
+                    footprint_pub.publish(
+                        make_footprint(
+                            stamp_ns,
+                            state["footprint_front_x"],
+                            state["footprint_frame_id"],
+                        )
+                    )
 
                 if state["command_enabled"]:
                     command = Twist()
@@ -432,7 +459,13 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                     command_pub.publish(command)
 
                 if state["scan_enabled"]:
-                    scan_pub.publish(make_scan(driver, state["obstacle"]))
+                    scan_pub.publish(
+                        make_scan(
+                            driver,
+                            state["obstacle"],
+                            state["obstacle_distance"],
+                        )
+                    )
 
                 stop_publishers.wait(0.05)
 
@@ -474,6 +507,42 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             lambda: all(item in latest_status() for item in fragments),
             timeout=timeout,
         )
+
+    def recent_forward_speed(messages):
+        if len(messages) < 5:
+            return None
+        return sum(item[0] for item in messages[-5:]) / 5.0
+
+    def wait_for_approach(
+        after_final,
+        timeout=5.0,
+        slower_than=None,
+        faster_than=None,
+    ):
+        def approach_active():
+            current = snapshot_samples()
+            final_samples = current["final"][after_final:]
+            final_speed = recent_forward_speed(final_samples)
+            smoothed_speed = recent_forward_speed(current["smoothed"])
+            if final_speed is None or smoothed_speed is None:
+                return False
+            if final_speed <= ZERO_EPSILON:
+                return False
+            if final_speed >= smoothed_speed - 0.005:
+                return False
+            if (
+                slower_than is not None
+                and final_speed >= slower_than - 0.005
+            ):
+                return False
+            if (
+                faster_than is not None
+                and final_speed <= faster_than + 0.005
+            ):
+                return False
+            return True
+
+        return wait_until(approach_active, timeout=timeout)
 
     def wait_for_motion(after_final, timeout=5.0):
         def ready():
@@ -597,10 +666,10 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             + process_diagnostics(processes, log_paths)
         )
 
-        # Collision Monitor PolygonStop: selected and smoothed velocities
-        # remain nonzero, but the final /cmd_vel must be zero.
+        # PolygonStop: upstream velocities remain nonzero while the final
+        # command is stopped by the Collision Monitor.
         after = len(snapshot_samples()["final"])
-        set_controls(obstacle=True)
+        set_controls(obstacle=True, obstacle_distance=0.20)
         assert wait_for_final_zero(after, timeout=3.0, upstream_motion=True), (
             "PolygonStop did not zero final /cmd_vel while upstream remained moving"
         )
@@ -608,7 +677,75 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         after = len(snapshot_samples()["final"])
         set_controls(obstacle=False)
         assert wait_for_motion(after), (
-            "Final /cmd_vel did not recover after the obstacle cleared"
+            "Final /cmd_vel did not recover after the PolygonStop obstacle cleared"
+        )
+
+        # Production FootprintApproach: a forward obstacle slows the final
+        # command, and enlarging the live Footprint must reduce it further.
+        after = len(snapshot_samples()["final"])
+        set_controls(
+            obstacle=True,
+            obstacle_distance=0.42,
+            footprint_front_x=0.22,
+        )
+        assert wait_for_approach(after), (
+            "FootprintApproach did not reduce final /cmd_vel below smoothed velocity"
+        )
+        normal_approach_speed = recent_forward_speed(
+            snapshot_samples()["final"][after:]
+        )
+
+        after = len(snapshot_samples()["final"])
+        set_controls(footprint_front_x=0.34)
+        assert wait_for_approach(
+            after,
+            slower_than=normal_approach_speed,
+        ), (
+            "Expanded dynamic Footprint did not further reduce final /cmd_vel"
+        )
+        expanded_approach_speed = recent_forward_speed(
+            snapshot_samples()["final"][after:]
+        )
+
+        after = len(snapshot_samples()["final"])
+        set_controls(footprint_front_x=0.22)
+        assert wait_for_approach(
+            after,
+            faster_than=expanded_approach_speed,
+        ), (
+            "Restoring the smaller Footprint did not increase approach velocity"
+        )
+
+        after = len(snapshot_samples()["final"])
+        set_controls(obstacle=False)
+        assert wait_for_motion(after), (
+            "Final /cmd_vel did not recover after the FootprintApproach obstacle cleared"
+        )
+
+        # An unconnected Footprint frame is rejected by the Arbiter before
+        # the invalid geometry can authorize motion through the TF-dependent
+        # Collision Monitor path. The downstream command must become zero.
+        after = len(snapshot_samples()["final"])
+        set_controls(footprint_frame_id="unmapped_footprint_frame")
+        assert wait_for_status_fragments(
+            (
+                "footprint_valid=false",
+                "footprint_ready=false",
+                "footprint_rejection_reason=unexpected_frame_id",
+            ),
+            timeout=2.0,
+        ), (
+            "Unmapped Footprint frame did not close the Arbiter gate: "
+            f"{latest_status()!r}"
+        )
+        assert wait_for_final_zero(after, timeout=2.0), (
+            "Unmapped Footprint frame rejection did not reach final /cmd_vel"
+        )
+
+        after = len(snapshot_samples()["final"])
+        set_controls(footprint_frame_id="odom")
+        assert wait_for_motion(after), (
+            "Velocity chain did not recover after valid Footprint TF frame returned"
         )
 
         # Footprint outage closes the real Arbiter gate. Its zero command
