@@ -35,3 +35,28 @@ ros2 launch robodog_bringup mock_bringup.launch.py start_mock_tf:=true
 - Do not use this launch as a real robot bringup or infer physical geometry, dynamics, navigation performance, or safety from it.
 
 Real hardware adapters remain blocked on verified hardware SKU, vendor interface documentation, and measured sensor extrinsics.
+
+
+## Navigation input diagnostics (explicit opt-in)
+
+The navigation input monitor has a separate launch file. It is not included by
+`mock_bringup.launch.py` or `nav2_mock_bringup.launch.py`, and its
+`enabled` argument defaults to `false`.
+
+Start it explicitly alongside the real or test navigation input publishers:
+
+```bash
+ros2 launch robodog_bringup navigation_input_diagnostics.launch.py enabled:=true
+```
+
+The launch accepts topic and frame overrides (for example
+`odom_topic`, `scan_topic`, `map_frame`, `odom_frame`, `base_frame`,
+and `scan_frame`), freshness limits, and `use_sim_time`. Defaults match the
+monitor's current contract: `/odom`, `/scan`, `map -> odom -> base_link`,
+and `/diagnostics/navigation_input`.
+
+This launch starts only the read-only monitor. It does not start mock sensors,
+publish TF, send velocity commands, start Nav2, or connect diagnostics to the
+Arbiter/motion gate. When the observed topics or TF are absent, NOT_RECEIVED,
+STALE, or transform-unavailable diagnostics are expected; this launch does not
+manufacture substitute inputs.

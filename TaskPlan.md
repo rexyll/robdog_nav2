@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.426
+- 文档版本：v0.3.427
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3447,3 +3447,13 @@
 - 本轮没有清理历史 CTest XML、构建产物或日志；没有触碰 VM 未提交日志软链接。Domain 92 长期 Mock Bringup 未重启或转换生命周期；未发送 Navigate/Dock/Undock Goal。Domain 99 故障注入与退出码证据保持见 v0.3.420–v0.3.425。
 - **当前 Navigation Input Contract Monitor 首轮软件验收证据**：纯逻辑测试纳入全包 CTest；Domain 99 中正常输入 FRESH、数据中断 STALE、恢复 FRESH、LaserScan frame mismatch、Odometry child_frame mismatch 与 header.frame_id mismatch 均已逐项验证；monitor/simulator SIGINT 幂等关闭通过；关闭修复后的全包 CTest 再次 20/20 通过。该结论仍仅限 x86_64 VM 与合成消息/TF 软件验证，不等同真实传感器、状态估计精度、机器人运动链或真机安全验收。
 - 下一步：收束 monitor 首轮验收审查，并评估通过显式 opt-in 参数接入独立 diagnostics Launch（默认不启动、只读、不连接 Arbiter/motion gate）；之后回到完整导航链剩余集成，不继续无目标地扩展重复故障注入。Domain 92 继续保持不动；只操作 `nav`，不创建分支、不合并 `main`。
+
+
+## Navigation Input Monitor 独立 Opt-in Diagnostics Launch 首版接线（2026-12-20 / v0.3.427）
+
+- 新增 `src/robodog_bringup/launch/navigation_input_diagnostics.launch.py`，通过现有 CMake `install(DIRECTORY launch ...)` 自动安装，不改 CMakeLists 或 package.xml；monitor executable 已由现有 `install(PROGRAMS ...)` 提供，`launch` / `launch_ros` / `diagnostic_msgs` runtime dependencies 已声明。
+- 新 Launch 仅启动 `navigation_input_monitor.py`，`enabled` 默认 `false`，只有显式传入 `enabled:=true` 才创建 monitor Node。它未被包含进 `mock_bringup.launch.py` 或 `nav2_mock_bringup.launch.py`，因此现有 bringup 默认行为和主 Nav2 Launch 图不变。
+- 提供可覆盖的 topics、frames、use_sim_time、receive/stamp/TF timeout、future tolerance 和 diagnostics publish rate；所有数值与布尔参数显式类型化。Launch 不启动模拟传感器、静态 TF、Nav2、运动控制或生命周期管理器；不发布 TF/cmd_vel，也不连接 Arbiter/motion gate。
+- README 增加独立启动用法及安全边界。该次仅为 GitHub 源码/文档提交，**尚未在用户 VM 构建、安装或运行 Launch 验证**；不得将其描述为 Launch smoke 已通过。
+- 下一步：用户安全快进拉取后在隔离 ROS_DOMAIN_ID=99 先确认 graph 空，构建 `robodog_bringup`；运行 Launch 默认 `enabled:=false` 验证不创建 monitor，再运行 `enabled:=true` 验证出现 `/navigation_input_monitor` 且只发布 `/diagnostics/navigation_input`、只订阅 Odometry/LaserScan/TF。两次均验证退出码与 Domain 99 postcheck；不得触碰长期 Domain 92。
+- 证据边界保持不变：此前 Domain 99 合成输入诊断和 20/20 CTest 通过不代表真实传感器、定位质量、Lite3 运动控制或真机安全。
