@@ -1157,7 +1157,7 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         ), (
             "TF dropout did not close the Footprint gate while retaining "
             "Coordinator authority and lease: "
-            f"{latest_status()!r}; {publisher_diagnostics()}\\n"
+            f"{latest_status()!r}; {publisher_diagnostics()}\n"
             + process_diagnostics(processes, log_paths)
         )
 
