@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.417
+- 文档版本：v0.3.419
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3375,3 +3375,12 @@
 - `colcon test-result --verbose` 仍报告 `build/robodog_bringup/Testing/20261220-1320/Test.xml` 中 1 条失败；该记录是修复前首次运行生成的历史 XML。当前 CTest 完整套件独立明确为 20/20 passed。没有清理 build/test-results/log 目录，也没有为消除历史记录执行破坏性操作。
 - 本轮未启动、重启或转换 Domain 92 的长期 Mock Bringup，没有发送 Navigate/Dock/Undock Goal。以上是用户 VM 的软件构建与合成/隔离测试证据，不代表真实 Lite3、Orin、LiDAR、双目相机、RTK、底盘运动控制或真机安全已验证。
 - 下一步：在隔离 **ROS_DOMAIN_ID=99** 做 Navigation Input Monitor 只读 ROS graph smoke，使用 mock simulator 与静态 `map -> odom`，观察 Odometry、LaserScan 和两条 TF edge 的 diagnostics 进入 FRESH；然后再单独验证 stale/frame/TF fault 诊断。Domain 92 继续保持不动，暂不把 diagnostics 接入运动 gate。
+
+## Navigation Input Monitor 首次 Domain 99 Runtime Smoke 与优雅关闭修复（2026-12-20 / v0.3.419）
+
+- 用户在隔离 ROS_DOMAIN_ID=99 完成 graph precheck，节点列表为空（退出码 0）。随后仅启动临时 static_transform_publisher（map -> odom）、mock_navigation_simulator（enable_motion=false）和只读 navigation_input_monitor；三个进程均由 14s timeout 限时运行。未触碰 Domain 92，未启动 Nav2 bringup 或发送任何 Goal。
+- 通过 /diagnostics/navigation_input 收到完整 DiagnosticArray：odometry=FRESH（receive age 14.743ms）、laser_scan=FRESH（54.467ms）、tf_map_to_odom=FRESH、tf_odom_to_base=FRESH（stamp age 16.564ms），summary 为 FRESH / all_navigation_inputs_fresh。因此首次 runtime smoke 已证明 monitor 可接收模拟 Odometry、LaserScan、静态 map-to-odom 和动态 odom-to-base TF，并给出一致健康诊断。
+- 临时进程收到 timeout SIGINT 后，monitor 与 mock simulator 均记录 RCLError: failed to shutdown: rcl_shutdown already called on the given context。原因是 Jazzy 的 rclpy signal handler 已自动关闭 context，而两个入口的 finally 又无条件调用 rclpy.shutdown()；spin 也需要显式处理 ExternalShutdownException。这不影响已经捕获的 FRESH 数据，但说明退出路径尚未通过。
+- 已在 navigation_input_monitor.py 与 mock_navigation_simulator.py 中统一捕获 KeyboardInterrupt 和 ExternalShutdownException，并在 finally 中改用幂等的 rclpy.try_shutdown()；simulator 原有 GC diagnostics stop、速度归零、executor remove/shutdown 和 node destroy 顺序保持不变。监测节点仍只发布 diagnostics，不新增 TF/cmd_vel publisher；simulator 仍通过 enable_motion=false 运行。
+- 本次关闭修复尚未在用户 VM 编译或验证。下一步用户先安全快进拉取，再构建 robodog_bringup，之后在 Domain 99 使用 timeout --preserve-status -s INT 重跑 smoke；要求完整 diagnostics 保持 FRESH，三个临时节点正常退出且日志无重复 shutdown traceback。Domain 92 继续保持不动。
+- timeout 的普通返回码 124 是命令达到时限的默认表现；重测使用 --preserve-status，以观察被 SIGINT 清理后的实际进程退出码。该 VM 合成测试不代表真实 Lite3、Orin、LiDAR、相机、RTK、定位精度、底盘控制或真机安全已验证。
