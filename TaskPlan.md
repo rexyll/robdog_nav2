@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.394
+- 文档版本：v0.3.395
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3152,3 +3152,14 @@
 - 恢复 TF 时清除合成障碍，但保留授权和速度 publishers；仍要求 Footprint 连续有效 readiness、ready 之后的新 Coordinator protocol snapshot 和新的 velocity command 恢复最终运动。
 - 新专用 CI 将测试当前最新代码提交 `6d81b69ade82f4488ef3b29af09bc723819d6899`；运行开始后再记录准确 Actions run id。此前 run 50616426053 测试父版本 `d4afb008...`，不能作为此次增强断言的验证证据。
 - 当前 Gate 保持关闭：不安排用户 VM 拉取或运行 Domain 98，直到当前最新代码提交的专用 Bringup CI 完成并复核测试日志。
+
+
+## Footprint TF 查找改为有界等待并保持 Listener 并发接收（2026-12-20 / v0.3.395）
+
+- 对精确 stamp TF Gate 的时序审查发现：Footprint stamp 可能比当前 TF Buffer 最新样本领先数毫秒到数十毫秒；VM 既有 Collision Monitor 日志曾出现约 8–48ms future extrapolation。若在 Footprint callback 内仅做零等待 lookup，可能把正常 TF 发布/DDS 延迟误判为持续 TF 故障，导致 Gate 无法稳定 ready。
+- 生产 Arbiter 现在增加参数 `footprint_tf_lookup_timeout_sec`，默认 0.05s，必须为有限正数且不得大于 `footprint_timeout_sec`。TF 仍用消息原始 stamp 查询 `base_link ← source_frame`；等待只在 TF listener 可独立接收数据时进行。
+- `cmd_vel_arbiter.py` 的运行入口从 `rclpy.spin(node)` 改为 `MultiThreadedExecutor(num_threads=2)`。TF Listener 使用 Jazzy 默认的 Reentrant callback group；Footprint callback 使用节点默认 callback group。等待期间另一 worker 可执行 TF listener callback，避免单线程 executor self-starvation。查询 timeout 到期仍抛出 `TransformException` 并 fail-closed；没有改为 latest-TF 或跳过时间戳验证。
+- `nav2_mock_bringup.launch.py` 显式配置 `footprint_tf_lookup_timeout_sec: 0.05`；Domain 98 集成测试参数 YAML 同步显式配置 base frame 与 50ms timeout。
+- 相关最新源代码提交顺序：bounded lookup + MultiThreadedExecutor `1ea6525772f2d8b98f872f7b7028de522a3aa245`；生产 Launch timeout 配置 `f45bbc54870ea76a61ed1cd6540ecc6781450593`；测试显式参数 `6c834996cb391b4daaf336cf71550b0d1299e2c2`。这些代码提交在当前 HEAD 上；此前 run 50616713580 只测试提交 `6d81b69...`，不覆盖本次 bounded wait / executor 改动。
+- 当前 Gate：等待包含全部上述改动的最新专用 Bringup CI；需查看完整日志确认旧 authority 集成测试、动态 FootprintApproach 和 TF dropout test 都通过。通过前不安排 VM pull。
+- 安全边界：等待只限单条 Footprint 的 TF 检查，最大 50ms；失败后 Gate 会关闭。TF 节点并发接收只处理 transform 缓冲，不向机器人发送运动命令。所有验证继续使用隔离 ROS Domain 和无底盘消费者；不触碰长期 Domain 92。
