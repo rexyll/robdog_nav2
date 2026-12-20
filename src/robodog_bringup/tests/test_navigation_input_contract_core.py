@@ -50,7 +50,9 @@ class TestReceiveFreshness(unittest.TestCase):
         )
 
     def test_fresh_and_stale(self):
-        self.assertEqual(classify_receive_age(3.8, 4.0, 0.5), (FRESH, 0.2))
+        state, age = classify_receive_age(3.8, 4.0, 0.5)
+        self.assertEqual(state, FRESH)
+        self.assertAlmostEqual(age, 0.2)
         state, age = classify_receive_age(3.0, 4.0, 0.5)
         self.assertEqual(state, STALE)
         self.assertAlmostEqual(age, 1.0)

@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.416
+- 文档版本：v0.3.417
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3356,3 +3356,12 @@
 - 当前 `nav` HEAD 为 `2480b78b33b1048aec7f3e88ca5808b1a7688965`。**尚未在用户 VM 编译、运行纯逻辑测试或执行 ROS Domain 99 graph smoke**；本记录仅证明 GitHub 内容与文件 mode 核验通过。
 - 下一步用户 VM 安全快进拉取后，构建 `robodog_bringup`，运行 `test_navigation_input_contract_core` 和全包 CTest；随后在隔离 Domain 99 启动合成 simulator、静态 `map -> odom` 和 monitor，检查 Odometry/LaserScan/TF 诊断由 NOT_RECEIVED 转为 FRESH。另对 frame mismatch、stale header/receive timeout 和 TF dropout 做只读诊断注入。
 - 不将 diagnostics 作为 Arbiter motion gate；不改变现有速度链、timeout 或 production params。Domain 92 不重启、不 transition、不发送导航/Dock/Undock Goal。只操作 `nav`，不创建分支、不合并 `main`。
+
+
+## Navigation Input Contract Core 浮点断言修正与 VM 首轮验证结果（2026-12-20 / v0.3.417）
+
+- 用户 VM 已从 `nav` 拉取提交 `ff7f0d9cca0bcaf4c314fd6dd29ce2ab6250873d`；`colcon build --packages-up-to robodog_bringup` 成功，4 个包完成，退出码 0。构建输出确认 `navigation_input_monitor.py` 与 `navigation_input_contract_core.py` 已安装。
+- 首次执行新增目标 CTest `test_navigation_input_contract_core` 时，pytest 收集 16 项，**15 passed、1 failed**。唯一失败位于 `TestReceiveFreshness.test_fresh_and_stale`：测试对 `(FRESH, 0.2)` 使用 tuple 精确相等比较，而实现实际返回年龄 `0.20000000000000018`；状态仍为 `FRESH`，差异仅为二进制浮点表示误差。现有证据不表明 freshness 分类逻辑有误。
+- 已将该断言改为分别检查状态 `FRESH` 与 `assertAlmostEqual(age, 0.2)`；不修改 `classify_receive_age` 实现或任何 monitor 行为。修复尚未经过用户 VM 重测，不能记录为通过。
+- 本次 `colcon test` 输出的 shell `input_contract_core_test_exit_code=0` 与 CTest 的 `1/1 Failed` 不一致；以 CTest/JUnit 明确的失败结果为准。`colcon test-result --verbose` 的 `598 tests, 2 failures` 是当前工作区结果目录累计汇总，不等同于本轮单项测试数量。
+- 下一步：用户安全快进拉取修复提交后重跑 `test_navigation_input_contract_core`；目标测试通过后再运行 `robodog_bringup` 全包 CTest，之后才进行隔离 Domain 99 的只读 ROS graph smoke。Domain 92 不重启、不 transition、不发送 Navigate/Dock/Undock Goal；不操作真机。
