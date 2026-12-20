@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.390
+- 文档版本：v0.3.391
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3100,3 +3100,17 @@
 - **当前 Gate：不要让 VM 拉取此新测试提交，也不要重复执行 Domain 98。** 等专用 Bringup CI 结束并复核日志后，若通过，再安排用户 VM 快进拉取及 Domain 98 重测；若失败，按完整日志修复。
 - 说明：本用例的“未映射 frame”测试验证 Arbiter 按严格 frame contract 拒绝消息；它不是对“frame_id=odom 但 odom→base_link TF 在运行中丢失”的完整验证。后者仍需单独做 TF dropout / extrapolation characterization，不可将本用例描述为已经证明所有 TF 故障均可 fail-closed。
 - 安全边界不变：隔离 ROS Domain、合成协议/Footprint/Scan、最终 `/cmd_vel` 无底盘消费者；不触碰长期 Domain 92，不发送真实运动 Goal，VM/CI 结果不代表真机安全。
+
+
+## FootprintApproach TF 失效路径源码审查与独立安全 Gate（2026-12-20 / v0.3.391）
+
+- 审查对象：当前 nav 分支 Arbiter `cmd_vel_arbiter.py`、`FootprintMessageValidator`、Footprint Gate，以及 ROS 2 Jazzy / Nav2 Collision Monitor 与 Costmap FootprintSubscriber 源码。
+- 当前 Arbiter Footprint 接纳路径只验证 frame_id、ROS 时间戳、时间单调性与 polygon 几何；没有对 footprint 消息时间戳执行 `odom → base_link` TF 查询，也没有独立 TF freshness 状态。因此 `frame_id=odom` 且消息时间戳/几何有效，并不证明 Collision Monitor 在相同时间点能够把 footprint 变换到 base frame。
+- Nav2 Jazzy `FootprintSubscriber::getFootprintInRobotFrame()`：先通过 `getFootprintRaw()` 将收到的点写入输出 vector，再调用 `nav2_util::getCurrentPose(..., footprint_header.stamp)`；TF 查询失败时返回 false（Jazzy API source: https://api.nav2.org/nav2-jazzy/html/footprint__subscriber_8cpp_source.html）。
+- Nav2 Jazzy `Polygon::updatePolygon()` 在存在 footprint subscriber 时调用 `getFootprintInRobotFrame(footprint_vec, footprint_header)`，没有检查 bool 返回值，随后按 `footprint_vec.size()` 更新 polygon。结合上游 TF 失败时保留 raw footprint vector 的实现，不能依赖 Collision Monitor 独立 TF 查询失败实现可靠停止（source: https://api.nav2.org/nav2-jazzy/html/polygon_8cpp_source.html）。这与此前 VM FootprintApproach TF 错误但最终输出仍保持非零的实测观察一致。
+- 当前专用 CI run **50615454065** 对应测试 SHA `38be456300d5280aaba9026afd8b626c34fa199c`，最近状态仍为 `in_progress`；该运行测试动态 FootprintApproach 几何变化和 unmapped frame gate，尚未得到最终结论。
+- 本轮新增动态 Approach 测试中的 `unmapped_footprint_frame` 只验证 `unexpected_frame_id` 路径；不能代替 `frame_id=odom` 不变、但 `odom→base_link` TF 在运行中丢失/过期/外推失败的故障注入。
+- 后续生产修复方向：在 CmdVel Arbiter Footprint Gate 增加对每条 Footprint 消息时间戳的目标 base-frame TF 可用性检查；TF 失败时视为无效 Footprint、立即关闭 Gate、清空命令缓存，恢复时仍要求连续有效 Footprint、重新授权及新速度命令。TF 查询应使用独立可运行的 TF listener/executor 或其它非阻塞结构，避免在单线程 Arbiter callback 内等待 TF、造成 TF subscription 自身无法处理的死锁/超时；必须对消息 stamp 查询而不是仅查询 latest transform。
+- 测试方向：将 Domain 98 测试驱动的静态 `odom→base_link` TF 改为动态时间戳广播；确认正常时 FootprintApproach 几何减速；停止 TF 发布但继续发送时间戳前进的、frame_id 仍为 `odom` 的有效 Footprint，断言 Arbiter 给出明确 TF rejection、关闭 Gate、最终 `/cmd_vel` 归零；恢复 TF 后验证连续 Footprint、后续授权和新速度共同恢复。独立测试 Domain，绝不连接底盘。
+- 实施顺序：先等待当前动态 FootprintApproach CI run 50615454065 得到最终结果并审查日志；再实现生产 TF gate + Core/ROS fault injection，更新 CI 并完成 CI 与 VM 隔离验证。未完成前不宣称 TF failure path fail-closed。
+- 安全边界：Domain 92 不重启、不 transition；本轮未修改生产运行时代码；不发送 Navigate/Dock/Undock Goal；软件/VM 行为不替代真机 TF 时序、安全制动或硬件安全验证。
