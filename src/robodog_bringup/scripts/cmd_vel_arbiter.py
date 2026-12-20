@@ -4,6 +4,8 @@ import math
 import time
 
 import rclpy
+from rclpy.duration import Duration
+from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
 from rclpy.qos import (
@@ -44,6 +46,7 @@ class CmdVelArbiter(Node):
         self.declare_parameter("footprint_timeout_sec", 0.5)
         self.declare_parameter("footprint_expected_frame_id", "odom")
         self.declare_parameter("footprint_base_frame_id", "base_link")
+        self.declare_parameter("footprint_tf_lookup_timeout_sec", 0.05)
         self.declare_parameter("footprint_max_future_skew_sec", 0.05)
         self.declare_parameter("footprint_required_messages", 2)
 
@@ -70,6 +73,9 @@ class CmdVelArbiter(Node):
         footprint_base_frame = str(
             self.get_parameter("footprint_base_frame_id").value
         )
+        tf_lookup_timeout = float(
+            self.get_parameter("footprint_tf_lookup_timeout_sec").value
+        )
         future_skew = float(
             self.get_parameter("footprint_max_future_skew_sec").value
         )
@@ -88,6 +94,16 @@ class CmdVelArbiter(Node):
 
         if not footprint_base_frame:
             raise ValueError("footprint_base_frame_id must not be empty")
+
+        if (
+            not math.isfinite(tf_lookup_timeout)
+            or tf_lookup_timeout <= 0.0
+            or tf_lookup_timeout > footprint_timeout
+        ):
+            raise ValueError(
+                "footprint_tf_lookup_timeout_sec must be finite, positive, "
+                "and no greater than footprint_timeout_sec"
+            )
 
         if not math.isfinite(rate) or rate <= 0.0:
             raise ValueError(
@@ -131,9 +147,13 @@ class CmdVelArbiter(Node):
 
         # Validate the transform at the Footprint message timestamp before
         # admitting that geometry into the motion gate. The lookup below uses
-        # the zero-timeout API in the subscription callback: waiting here
-        # would block this node's executor from processing incoming /tf data.
+        # a bounded timeout. The node runs with multiple executor workers so
+        # the Reentrant TF listener callback can still process /tf while the
+        # Footprint subscription callback waits for a short propagation delay.
         self.footprint_base_frame_id = footprint_base_frame
+        self.footprint_tf_lookup_timeout = Duration(
+            seconds=tf_lookup_timeout
+        )
         self.tf_buffer = Buffer(node=self)
         self.tf_listener = TransformListener(self.tf_buffer, self)
 
@@ -273,6 +293,7 @@ class CmdVelArbiter(Node):
             self.footprint_base_frame_id,
             msg.header.frame_id,
             stamp,
+            timeout=self.footprint_tf_lookup_timeout,
         )
 
     def _on_footprint(self, msg):
@@ -520,10 +541,13 @@ def main(args=None):
         signal_handler_options=SignalHandlerOptions.NO,
     )
     node = None
+    executor = None
 
     try:
         node = CmdVelArbiter()
-        rclpy.spin(node)
+        executor = MultiThreadedExecutor(num_threads=2)
+        executor.add_node(node)
+        executor.spin()
 
     except KeyboardInterrupt:
         pass
@@ -534,6 +558,9 @@ def main(args=None):
                 node.stop()
             finally:
                 node.destroy_node()
+
+        if executor is not None:
+            executor.shutdown(timeout_sec=5.0)
 
         if rclpy.ok():
             rclpy.shutdown()
