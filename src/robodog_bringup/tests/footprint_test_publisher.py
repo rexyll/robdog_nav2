@@ -4,7 +4,9 @@
 import threading
 import time
 
-from geometry_msgs.msg import Point32, PolygonStamped
+from geometry_msgs.msg import Point32, PolygonStamped, TransformStamped
+from tf2_ros import StaticTransformBroadcaster
+
 from rclpy.qos import (
     DurabilityPolicy,
     HistoryPolicy,
@@ -34,6 +36,16 @@ class FootprintTestPublisher:
                 durability=DurabilityPolicy.TRANSIENT_LOCAL,
             ),
         )
+
+        # Existing authority integration tests now exercise the Arbiter's
+        # exact-stamp TF admission check as well as Footprint message checks.
+        self.tf_broadcaster = StaticTransformBroadcaster(node)
+        transform = TransformStamped()
+        transform.header.stamp = node.get_clock().now().to_msg()
+        transform.header.frame_id = "odom"
+        transform.child_frame_id = "base_link"
+        transform.transform.rotation.w = 1.0
+        self.tf_broadcaster.sendTransform(transform)
 
         self._stop = threading.Event()
         self._thread = None
@@ -96,3 +108,4 @@ class FootprintTestPublisher:
     def destroy(self):
         self.stop()
         self.node.destroy_publisher(self.publisher)
+        self.node.destroy_publisher(self.tf_broadcaster.pub_tf)
