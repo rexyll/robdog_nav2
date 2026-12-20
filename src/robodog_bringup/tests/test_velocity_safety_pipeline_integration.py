@@ -478,76 +478,77 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             nonlocal last_footprint_publish_monotonic
             try:
                 while not stop_publishers.is_set():
-                with controls_lock:
-                    state = dict(controls)
+                    with controls_lock:
+                        state = dict(controls)
 
-                if state["protocol_enabled"]:
-                    protocol_sequence += 1
-                    protocol_pub.publish(
-                        make_protocol(
-                            protocol_sequence,
-                            state["authorized"],
-                        )
-                    )
-                    with publisher_stats_lock:
-                        publisher_stats["protocol"] += 1
-
-                publish_monotonic = time.monotonic()
-                if (
-                    state["footprint_enabled"]
-                    and publish_monotonic
-                    - last_footprint_publish_monotonic >= 0.10
-                ):
-                    now_ns = driver.get_clock().now().nanoseconds
-                    if state["tf_enabled"]:
-                        # Use a transform timestamp that has already been
-                        # sent on /tf, not a newer wall-clock timestamp.
-                        stamp_ns = state["latest_tf_stamp_ns"]
-                    else:
-                        # Keep the Footprint valid and fresh while moving its
-                        # stamp beyond the last available TF sample.
-                        stamp_ns = max(
-                            now_ns,
-                            last_footprint_stamp_ns + 1,
-                        )
-
-                    if stamp_ns > last_footprint_stamp_ns:
-                        last_footprint_stamp_ns = stamp_ns
-                        last_footprint_publish_monotonic = publish_monotonic
-                        footprint_pub.publish(
-                            make_footprint(
-                                stamp_ns,
-                                state["footprint_front_x"],
-                                state["footprint_frame_id"],
+                    if state["protocol_enabled"]:
+                        protocol_sequence += 1
+                        protocol_pub.publish(
+                            make_protocol(
+                                protocol_sequence,
+                                state["authorized"],
                             )
                         )
                         with publisher_stats_lock:
-                            publisher_stats["footprint"] += 1
+                            publisher_stats["protocol"] += 1
 
-                if state["command_enabled"]:
-                    command = Twist()
-                    (
-                        command.linear.x,
-                        command.linear.y,
-                        command.linear.z,
-                        command.angular.x,
-                        command.angular.y,
-                        command.angular.z,
-                    ) = TEST_COMMAND
-                    command_pub.publish(command)
-                    with publisher_stats_lock:
-                        publisher_stats["command"] += 1
+                    publish_monotonic = time.monotonic()
+                    if (
+                        state["footprint_enabled"]
+                        and publish_monotonic
+                        - last_footprint_publish_monotonic >= 0.10
+                    ):
+                        now_ns = driver.get_clock().now().nanoseconds
+                        if state["tf_enabled"]:
+                            # Use a transform timestamp already sent on /tf.
+                            stamp_ns = state["latest_tf_stamp_ns"]
+                        else:
+                            # Keep Footprint fresh while moving its stamp
+                            # beyond every retained transform sample.
+                            stamp_ns = max(
+                                now_ns,
+                                last_footprint_stamp_ns + 1,
+                            )
 
-                if state["scan_enabled"]:
-                    scan_pub.publish(
-                        make_scan(
-                            driver,
-                            state["obstacle"],
-                            state["obstacle_distance"],
+                        if stamp_ns > last_footprint_stamp_ns:
+                            last_footprint_stamp_ns = stamp_ns
+                            last_footprint_publish_monotonic = (
+                                publish_monotonic
+                            )
+                            footprint_pub.publish(
+                                make_footprint(
+                                    stamp_ns,
+                                    state["footprint_front_x"],
+                                    state["footprint_frame_id"],
+                                )
+                            )
+                            with publisher_stats_lock:
+                                publisher_stats["footprint"] += 1
+
+                    if state["command_enabled"]:
+                        command = Twist()
+                        (
+                            command.linear.x,
+                            command.linear.y,
+                            command.linear.z,
+                            command.angular.x,
+                            command.angular.y,
+                            command.angular.z,
+                        ) = TEST_COMMAND
+                        command_pub.publish(command)
+                        with publisher_stats_lock:
+                            publisher_stats["command"] += 1
+
+                    if state["scan_enabled"]:
+                        scan_pub.publish(
+                            make_scan(
+                                driver,
+                                state["obstacle"],
+                                state["obstacle_distance"],
+                            )
                         )
-                    )
-                    with publisher_stats_lock:
-                        publisher_stats["scan"] += 1
+                        with publisher_stats_lock:
+                            publisher_stats["scan"] += 1
 
                     stop_publishers.wait(0.05)
             except Exception as exc:
