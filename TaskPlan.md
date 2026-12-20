@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.420
+- 文档版本：v0.3.421
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3393,3 +3393,11 @@
 - 因此，navigation input monitor 的首次只读 ROS runtime smoke、四类输入 FRESH 判定，以及 monitor/simulator 幂等关闭路径均已在用户 VM 的隔离 Domain 99 验证通过。未启动 Nav2 bringup，未发送任何导航、Dock 或 Undock Goal；Domain 92 未受影响。
 - 下一步：继续在 Domain 99 做输入丢失故障注入：先确认正常 FRESH，再只终止合成 simulator 并保持 monitor + 静态 map -> odom 运行，观察 odometry/scan 由 FRESH 转 STALE、动态 odom -> base TF 转为 stale/invalid，而静态 map -> odom 仍可查询；恢复 simulator 后确认诊断恢复。随后再单独检查预期 frame mismatch。不要把诊断节点接入运动 gate。
 - 证据边界：以上仅是 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 中的模拟软件输入测试，不代表真实 Lite3、Orin、MID-360、相机、RTK、实际状态估计精度或底盘安全已验证。历史 `colcon test-result` XML 未清理；全包当前 CTest 的 20/20 通过结果仍有效。
+
+## Navigation Input Monitor Domain 99 输入中断 / STALE 故障注入通过（2026-12-20 / v0.3.421）
+
+- 用户在 Domain 99 graph precheck 确认节点列表为空后，启动静态 map -> odom TF（17s）、合成 simulator（8s，enable_motion=false）和只读 monitor（17s）。正常阶段捕获的 diagnostics 中 odometry、laser_scan、tf_map_to_odom、tf_odom_to_base 均为 FRESH，summary 为 all_navigation_inputs_fresh。
+- simulator 自动停止后继续由 monitor 与静态 TF 发布器运行；第二次 diagnostics 明确观察到 odometry=STALE（reason=receive_timeout，receive age 4.657162s）、laser_scan=STALE（receive_timeout，4.716398s）、tf_odom_to_base=STALE（transform_stale，stamp age 4.658727s），而静态 tf_map_to_odom 仍为 FRESH。summary 正确变为 STALE / one_or_more_navigation_inputs_stale。
+- 三个限时进程退出码均为 0；simulator/monitor 日志没有 traceback；Domain 99 postcheck 的 node list 为空且退出码 0。未启动 Nav2 bringup、未发送任何导航/Dock/Undock Goal，Domain 92 未触碰。
+- 因此，monitor 对合成数据流中断、动态 TF 过期和静态 TF 不应过期的区分已在用户 VM 隔离 Domain 99 运行验证通过。此结论只适用于测试中的 ROS 消息和 TF 时间戳行为，不代表真实传感器、状态估计或运动安全。
+- 下一步：先恢复 simulator 并确认 odometry、scan、动态 TF 的诊断从 STALE 回到 FRESH，静态 TF 继续 FRESH；之后再单独做 expected frame mismatch 注入，核对 INVALID reason 与 summary。保持 Domain 99 隔离，不接入 Arbiter / motion gate，不碰 Domain 92。
