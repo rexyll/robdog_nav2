@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.429
+- 文档版本：v0.3.430
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3477,3 +3477,12 @@
 - 结合 v0.3.428 的默认关闭（不创建节点）、显式启用只读 graph inspection、构建/安装与参数检查，以及本次全 FRESH 输入联调，**Navigation Input Contract Monitor 首轮软件验收已收束**。它可作为独立 opt-in diagnostics 使用；不得接入 Arbiter/motion gate，除非未来另行设计、审查并验证安全闭环。
 - 本轮证据仅来自 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 的合成 Odometry、LaserScan 与 TF；不证明真实传感器噪声/时钟同步、实际 estimator covariance 质量、定位精度、Lite3 底盘控制或真机安全。Domain 92 长期 Mock Bringup 未触碰；未发送 Navigate/Dock/Undock Goal；四个本地日志软链接未清理或覆盖。
 - 下一阶段不继续重复 monitor fault injection，回到完整导航系统剩余集成。优先检查并处理既有 velocity safety pipeline 中的 **Footprint 精确时间戳 TF Gate / 真正动态 TF dropout fail-closed 验证 Gate**（TaskPlan 的先前记录仍标注 VM Gate 关闭，除非后续提交/CI 记录已明确解除）；之后继续真实状态估计/传感器适配接口、感知/可通行性与完整 Nav2 链路。所有生产运动链测试仍须使用隔离 ROS Domain 和无真实底盘消费者。
+
+
+## Navigation Input Diagnostics 首轮验收收束与下一阶段顺序校正（2026-12-20 / v0.3.430）
+
+- v0.3.429 的联合测试已经确认：新独立 Diagnostics Launch 与合成 Odometry、LaserScan、动态 `odom -> base_link` TF、静态 `map -> odom` 同时运行时，五项 diagnostics 全部 FRESH / `all_navigation_inputs_fresh`；三进程退出码均为 0，Domain 99 最终为空。结合 v0.3.428 默认关闭/显式启用检查，Navigation Input Monitor 首轮软件验收正式结束。
+- **更正 v0.3.429 对 Footprint TF Gate 状态的表述**：不应再把该 Gate 描述为仍待 VM 首次验证。TaskPlan v0.3.412 记录了 TF dropout 断言语义修正；v0.3.413 随后明确记录用户 VM 在提交 `02fdc8ff08dd4391308ae59492f5cc2432b2515d` 完成 `robodog_bringup` **19/19 CTest passed**，并明确 Velocity Safety Pipeline（Domain 98）集成测试通过、TF dropout 断言修正纳入通过结果。更近的本轮关闭修复后 20/20 全包 CTest 也再次执行并通过同一 `test_velocity_safety_pipeline_integration`。因此按已有 VM 证据，不需要重复 Domain 98 TF dropout 测试；其证据边界仍是隔离 VM 合成消息/无底盘消费者，不代表真机安全。
+- v0.3.429 中“优先检查并处理既有 velocity safety pipeline 的 Footprint 精确时间戳 TF Gate / 真正动态 TF dropout 验证 Gate”的下一步措辞作废。正确的下一阶段是沿 v0.3.413 已列出的方向推进：**全系统 Mock Navigation Bringup 的只读 ROS Graph、Action endpoint owner、关键 topic publisher/subscriber 和 lifecycle 状态核查**，随后按实际缺口推进 localization/state-estimation、perception/traversability、planning 与硬件适配接口。
+- 首轮全系统 Graph 核查只允许在空的隔离 Domain 99 执行；可启动 `nav2_mock_bringup.launch.py` 的软件模拟栈，但不发送任何 Navigate/Dock/Undock Goal，不发布人工速度命令，不执行 lifecycle transition，不连接真实底盘。检查完成必须确认 Domain 99 清空；Domain 92 长期 Mock Bringup 不触碰。
+- 只读 Graph 核查通过不代表完整导航行为/闭环 E2E 已通过。后续 Navigation Goal、动态避障行为、四足运动接口及实物验证要按独立测试设计与安全 Gate 分步开展。
