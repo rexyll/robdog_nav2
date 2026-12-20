@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.387
+- 文档版本：v0.3.388
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3060,3 +3060,15 @@
 - 当前 `nav` HEAD 为 `c868e49028f9517a1884d4484ba021d80e0fdd46`；它是测试提交 `6d6da9a9...` 的直接后继，仅更新 TaskPlan，不改变上述 CI 已测试的代码与测试内容。
 - 当前 Gate 保持未通过/待确认：专用 Bringup CI 得到最终成功结论前，不要求用户 VM pull，不安排 Domain 98 本地测试，也不将最终速度安全链路标记为已验证。
 
+
+
+## 专用 Bringup CI 最终通过与本地 Domain 98 验证 Gate 开放（2026-12-20 / v0.3.388）
+
+- 专用 GitHub Actions run **50612677281**（workflow: RobDog bringup CI；job: `robodog_bringup on Jazzy / Noble`）已完成，最终 `conclusion=success`。实际测试代码 SHA：`6d6da9a9fd12038898df2ca6a72a036b9070819a`。
+- 已检查该 Job 完整日志：`colcon build --packages-up-to robodog_bringup` 成功；包内 19/19 CTest targets 通过，0 failed；新增 `test_velocity_safety_pipeline_integration` 为 **1 passed in 15.01s**（CTest 15.50s）；`test_footprint_fault_injection_integration` 为 2 passed；`test_action_gateway` 为 10 passed。最终 `colcon test-result --all` 汇总 **330 tests, 0 errors, 0 failures, 0 skipped**。Job 的 Setup、container initialization、build/test、container cleanup 均成功。
+- 证据解释：19 是本次构建的 CTest target 数量；330 是 CI 工作区中 pytest/xUnit 汇总用例数。此次工作流明确构建并测试 `robodog_bringup`，不同于只覆盖 `robodog_lite3_bridge` 的通用 CI。
+- 已比较测试 SHA `6d6da9a9...` 与当前 `nav` HEAD `2942930faf14d5f08811ea41d16a5f41fa6a23a7`：其间有 3 个提交，比较结果仅涉及 `TaskPlan.md`，没有运行时代码或测试代码改动。因此该 CI 结果覆盖当前 `nav` HEAD 上相同的代码和测试内容。
+- **Gate 更新：允许进入用户 VM 的独立 Domain 98 本地验证；此项仍未在用户 VM 实际执行，不能标记 VM E2E 通过。** 用户拉取前必须先检查当前分支、HEAD 和 `git status --short`，保护现有未提交/未跟踪资料；仅在确认安全快进后执行 `git pull --ff-only origin nav`。不要使用 reset、clean、强制覆盖或无确认 stash。
+- Domain 98 验证范围：实际 Arbiter → Velocity Smoother → Collision Monitor 节点链；只发布合成 Coordinator 协议、Footprint、NAV Twist 和 LaserScan；观察 `/cmd_vel_selected`、`/cmd_vel_smoothed`、最终 `/cmd_vel` 与 Arbiter status。该测试无底盘速度消费者，不发送 Navigate/Dock/Undock Action Goal，不启用运动授权到真实底盘。
+- 运行约束：不得重启或对长期运行的 Domain 92 执行 lifecycle transition；测试前、后确认 Domain 98 隔离并清理测试子进程。测试通过后记录准确 CTest 与 xUnit 结果；若失败，保留完整日志并按三处速度观测点定位。
+- 验证边界：CI 的 Jazzy/Noble 容器通过只证明该 CI 环境中的构建与软件集成测试通过；后续 VM Domain 98 通过也只证明该 VM 环境的合成消息软件行为，不替代 Lite3/Orin 真机、真实传感器时间同步、运动学制动距离或硬件安全验证。
