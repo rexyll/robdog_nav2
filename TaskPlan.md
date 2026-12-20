@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.397
+- 文档版本：v0.3.398
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3182,3 +3182,11 @@
 - 该修正提交：`a35cf8455999fe00663ed66b4a57feaf212afc14`。只涉及 Arbiter 生命周期 teardown 顺序；当前最新专用 Bringup CI 应包含该提交后的完整代码。
 - bounded TF lookup 参数默认 0.05s、不可超过 Footprint timeout；当前主测试/Launch 均显式配置 0.05s；2-thread MultiThreadedExecutor 为 TF Listener 的 Reentrant callback 提供并发 worker。
 - 当前 Gate 继续关闭：等待新提交触发的最新专用 Bringup CI 结束后，检查完整 19 CTest 与 Domain 98 TF dropout 用例日志；通过后才安排 VM 安全快进和 Domain 98 重测。
+
+
+## Arbiter 退出时先 quiesce executor 再 revoke（2026-12-20 / v0.3.398）
+
+- 进一步收紧 MultiThreadedExecutor teardown 顺序：先 `executor.shutdown(timeout_sec=5.0)` 停止接收 callback 并等待在途 TF/Footprint/Coordinator callback 结束；随后调用 `node.stop()` 撤销协议授权、关闭 Footprint gate 并发布最终零速度；最后 `node.destroy_node()`。
+- 这样避免主线程在多线程 executor 仍有 callback 执行时直接调用 `node.stop()`，与 Footprint readiness/Coordinator protocol callback 发生状态竞争。
+- 修正提交：`06ab0d37b7c8e4fa9676a98e0d52ac9c13296752`。当前最新专用 CI 将覆盖最终 teardown 顺序；先前 CI 不覆盖该提交。
+- Gate 仍关闭：等待针对最新源代码提交的 `RobDog bringup CI` 最终通过及日志审查；未通过前不让用户 VM pull。
