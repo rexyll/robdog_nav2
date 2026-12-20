@@ -50,6 +50,8 @@ PARAMETERS_YAML = """/robodog_velocity_pipeline/cmd_vel_arbiter:
     footprint_topic: /robodog_velocity_pipeline/published_footprint
     footprint_timeout_sec: 0.5
     footprint_expected_frame_id: odom
+    footprint_base_frame_id: base_link
+    footprint_tf_lookup_timeout_sec: 0.05
     footprint_max_future_skew_sec: 0.05
     footprint_required_messages: 2
 /robodog_velocity_pipeline/velocity_smoother:
