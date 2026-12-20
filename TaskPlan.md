@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.427
+- 文档版本：v0.3.428
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3457,3 +3457,13 @@
 - README 增加独立启动用法及安全边界。该次仅为 GitHub 源码/文档提交，**尚未在用户 VM 构建、安装或运行 Launch 验证**；不得将其描述为 Launch smoke 已通过。
 - 下一步：用户安全快进拉取后在隔离 ROS_DOMAIN_ID=99 先确认 graph 空，构建 `robodog_bringup`；运行 Launch 默认 `enabled:=false` 验证不创建 monitor，再运行 `enabled:=true` 验证出现 `/navigation_input_monitor` 且只发布 `/diagnostics/navigation_input`、只订阅 Odometry/LaserScan/TF。两次均验证退出码与 Domain 99 postcheck；不得触碰长期 Domain 92。
 - 证据边界保持不变：此前 Domain 99 合成输入诊断和 20/20 CTest 通过不代表真实传感器、定位质量、Lite3 运动控制或真机安全。
+
+
+## Navigation Input Diagnostics Launch 默认关闭 / 显式启用 VM 验证通过（2026-12-20 / v0.3.428）
+
+- 用户从 `nav` 拉取提交 `d3e2df06245aae8b8e47702235a8a244158b60f9`；`colcon build --packages-up-to robodog_bringup` 成功，4 个包完成，退出码 0。Launch `--show-args` 正常，`enabled` 默认值为 `false`，其余 use_sim_time、topic/frame、freshness/TF/future timeout 和 publish rate 参数均可见。通过 `ros2 pkg prefix` 和 `find` 确认 Launch 文件已安装到 `share/robodog_bringup/launch`；当前 symlink install 指向仓库 source 文件。
+- Domain 99 默认关闭测试：precheck node list 空、退出码 0；不传 `enabled` 启动 Launch，运行至 SIGINT 限时结束，Launch 退出码 0；日志只有 launch 初始化信息，无 monitor process started；postcheck 仍为空、退出码 0。证实默认参数下不会创建 monitor 或改变 ROS graph。
+- Domain 99 显式启用测试：precheck 为空；显式传入 `enabled:=true` 后出现唯一业务节点 `/navigation_input_monitor`。Node info 显示 subscriptions 为 `/odom`（Odometry）、`/scan`（LaserScan）、`/tf`、`/tf_static`；业务 publisher 仅为 `/diagnostics/navigation_input`，另有 rclpy 标准 `/parameter_events` 与 `/rosout`。无 TF 或 cmd_vel publisher，无 Action server/client。Diagnostics topic verbose info 确认唯一 publisher 为 monitor；当时 subscription count=0 是因为未启动 echo consumer，不表示无 publisher。进程经 SIGINT cleanly finished，Launch 退出码 0，Domain 99 postcheck 空且退出码 0。
+- 由此，独立 Diagnostics Launch 的源码构建、安装、参数暴露、默认关闭、显式 opt-in、只读接口形态与优雅关闭均在用户 VM / Domain 99 验证通过。尚未通过本 Launch 加合成输入源的同一轮测试观察全 FRESH DiagnosticArray；该项作为接下来最后一项 Launch 输入集成 smoke。
+- 下一步：在 Domain 99 precheck 空后，只启动 `static_transform_publisher map->odom`、`mock_navigation_simulator.py(enable_motion=false)` 和新 Diagnostics Launch（`enabled:=true`），通过 `ros2 topic echo /diagnostics/navigation_input` 确认 Odometry、LaserScan、map->odom、odom->base 全部 FRESH；全程不启动 Nav2、不连接 motion gate、不触碰 Domain 92。通过后收束 monitor 首轮验收，回到导航链剩余集成。
+- 证据边界：VM 运行的是合成消息与静态 TF；本结果不证明真实传感器质量、状态估计精度、时间同步、Lite3 运动控制或真机安全。
