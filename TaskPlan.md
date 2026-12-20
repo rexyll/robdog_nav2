@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.404
+- 文档版本：v0.3.405
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3246,3 +3246,13 @@
 - 根因已通过 Git tree mode 核实：此前通过 GitHub Git Tree API 提交 `cmd_vel_arbiter.py` 内容诊断改动时误将文件 mode 设为 `100644`，而其它由 `CMakeLists.txt install(PROGRAMS)` 安装的入口仍为 `100755`。CI 使用 colcon symlink-install 时保留源文件权限，导致 ROS 2 run 无法识别 Arbiter executable。此为提交文件 mode 错误，不是 ROS graph discovery、DDS 或生产运行逻辑故障。
 - 本次仅将 `src/robodog_bringup/scripts/cmd_vel_arbiter.py` 恢复为 Git mode `100755`，保持脚本内容不变；重新核验同目录其它入口 `action_gateway.py`、`command_coordinator.py`、`docking_action_proxy.py`、`mock_navigation_simulator.py` 均为 `100755`。
 - 新提交的专用 Bringup CI 必须首先证明 `ros2 run robodog_bringup cmd_vel_arbiter.py` 能成功启动，再核验全包 CTest 与精确 TF dropout 场景；CI 通过且日志确认最终 `/cmd_vel` 零输出后才开放 VM pull。Domain 92 不重启、不 transition、不发送任何 Navigate/Dock/Undock Goal。
+
+
+## Domain 98 TF subscription post-match sample handshake 与 Footprint static publisher 诊断（2026-12-20 / v0.3.405）
+
+- 专用 Bringup CI run **50620490585**（测试 SHA `73fc160a490dd3db783980f3a3129c7ad9aaca28`）已确认 Arbiter executable permission 恢复有效：Pipeline 测试能启动真实 Arbiter 进程并发现 Footprint/TF subscribers；不再出现 `No executable found`。
+- 同一轮仍有 2 个集成测试失败。Domain 98 速度链路首条 Footprint 被状态明确拒绝为 `footprint_transform_unavailable`，但原断言没有附 child process log，故 TF2 具体 exception 尚未从 CI 输出确认。
+- 新 TF publisher 握手：启动时仅计数已广播 TF；当且仅当 Arbiter 与 Collision Monitor 两个 `/tf` subscriber 均匹配后，清空旧样本窗口并重新累计 11 条 post-match TF，只有该窗口形成后才允许 Footprint publisher 使用约 100ms 前的样本。此修正避免将 listener discovery 之前发出的 TF 样本误作可查询样本。初始 Footprint 失败时现在同时附 Arbiter、Smoother、Collision Monitor 和 Lifecycle Manager 日志，以输出真实 TF2 exception。
+- `FootprintTestPublisher` 现在等待 Arbiter `/tf_static` endpoint 匹配后重新广播静态变换，并保留 publish count、last publish monotonic、publisher exception。Docking Authority 失败信息增加最新 Arbiter status 与上述发布器健康数据；不放宽 0.5s Footprint freshness 或 50ms TF lookup timeout。
+- Domain 94 Docking test 在 run `50620490585` 的失败日志显示 Footprint receive interval `6090.63ms`，当前消息 stamp age `2723.98ms`，相对上次接受 stamp 增长 `3383.03ms`，因此 Arbiter 正确按 `stale_stamp` 拒绝并保持 Gate closed；尚无证据证明这是 Arbiter 误关 Gate。新增发布器统计用于下一轮区分发布线程停顿、DDS backlog 与 callback starvation。
+- 当前专用 CI Gate 保持关闭。需在新 run 中确认所有 CTest 通过，并特别复核动态 TF initial admission、真实 TF dropout rejection 和最终 zero output。VM 不 pull；Domain 92 不重启、不 transition、不发送导航/Dock/Undock Goal。

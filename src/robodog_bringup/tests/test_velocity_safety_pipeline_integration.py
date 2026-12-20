@@ -390,6 +390,7 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         "footprint_frame_id": "odom",
         "tf_enabled": True,
         "latest_tf_stamp_ns": 0,
+        "tf_broadcast_count": 0,
         "command_enabled": True,
         "scan_enabled": True,
         "obstacle": False,
@@ -429,6 +430,7 @@ def test_real_arbiter_smoother_collision_monitor_chain():
 
         def publish_loop():
             recent_tf_stamps_ns = []
+            subscribers_were_ready = False
             while not stop_tf_publisher.is_set():
                 with controls_lock:
                     enabled = controls["tf_enabled"]
@@ -447,18 +449,32 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                     transform.transform.rotation.w = 1.0
                     tf_broadcaster.sendTransform(transform)
 
-                    # Publish Footprints against a transform roughly 100ms
-                    # behind the live TF stream. This leaves time for the
-                    # other process's TF listener to cache the sample while
-                    # staying well inside the Arbiter's 500ms freshness bound.
-                    recent_tf_stamps_ns.append(stamp_ns)
-                    if len(recent_tf_stamps_ns) > 11:
-                        del recent_tf_stamps_ns[0]
-                    if len(recent_tf_stamps_ns) == 11:
+                    subscription_ready = (
+                        tf_broadcaster.pub_tf.get_subscription_count() >= 2
+                    )
+                    with controls_lock:
+                        controls["tf_broadcast_count"] += 1
+
+                    if subscription_ready:
+                        if not subscribers_were_ready:
+                            # Never use a transform published before both
+                            # listeners matched the broadcaster.
+                            recent_tf_stamps_ns.clear()
+                            subscribers_were_ready = True
+
+                        recent_tf_stamps_ns.append(stamp_ns)
+                        if len(recent_tf_stamps_ns) > 11:
+                            del recent_tf_stamps_ns[0]
+                        if len(recent_tf_stamps_ns) == 11:
+                            with controls_lock:
+                                controls["latest_tf_stamp_ns"] = (
+                                    recent_tf_stamps_ns[0]
+                                )
+                    else:
+                        recent_tf_stamps_ns.clear()
+                        subscribers_were_ready = False
                         with controls_lock:
-                            controls["latest_tf_stamp_ns"] = (
-                                recent_tf_stamps_ns[0]
-                            )
+                            controls["latest_tf_stamp_ns"] = 0
 
                 stop_tf_publisher.wait(0.01)
 
@@ -673,9 +689,9 @@ def test_real_arbiter_smoother_collision_monitor_chain():
     try:
         start_tf_publisher()
         assert wait_until(
-            lambda: controls["latest_tf_stamp_ns"] > 0,
+            lambda: controls["tf_broadcast_count"] > 0,
             timeout=2.0,
-        ), "Dynamic odom->base_link TF publisher did not start"
+        ), "Dynamic odom->base_link TF broadcaster did not start"
 
         parameter_file = Path(temp_dir.name) / "pipeline_params.yaml"
         parameter_file.write_text(PARAMETERS_YAML, encoding="utf-8")
@@ -769,6 +785,14 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             + process_diagnostics(processes, log_paths)
         )
 
+        assert wait_until(
+            lambda: controls["latest_tf_stamp_ns"] > 0,
+            timeout=3.0,
+        ), (
+            "No post-discovery TF samples reached the broadcaster window; "
+            f"tf_broadcast_count={controls['tf_broadcast_count']}"
+        )
+
         # Let both TF listeners process several dynamic samples before the
         # first Footprint is stamped against the stream.
         time.sleep(0.10)
@@ -792,7 +816,8 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             "Arbiter did not receive the initial valid Footprint; "
             f"status={latest_status()!r}; "
             f"footprint_subscriptions={footprint_pub.get_subscription_count()}; "
-            f"tf_subscriptions={tf_broadcaster.pub_tf.get_subscription_count()}"
+            f"tf_subscriptions={tf_broadcaster.pub_tf.get_subscription_count()}\n"
+            + process_diagnostics(processes, log_paths)
         )
 
         # Bootstrap the protocol epoch before sending the first NAV grant.

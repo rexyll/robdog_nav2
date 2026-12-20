@@ -540,7 +540,14 @@ def test_gateway_coordinator_arbiter_docking_authority(
         "Coordinator did not select docking during CONTROLLING"
     )
     assert wait_for_arbiter("docking", True, status_start), (
-        "Arbiter did not enable docking authority"
+        "Arbiter did not enable docking authority; "
+        f"latest_status={stack['arbiter_status_messages'][-1] if stack['arbiter_status_messages'] else '<none>'!r}; "
+        "footprint_publish_count="
+        f"{stack['footprint_publisher'].publish_count}; "
+        "footprint_last_publish_monotonic="
+        f"{stack['footprint_publisher'].last_publish_monotonic!r}; "
+        "footprint_thread_exception="
+        f"{stack['footprint_publisher'].thread_exception!r}"
     )
     assert wait_for_selected_x(0.16, command_start), (
         "Arbiter did not select the docking velocity command"

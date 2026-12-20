@@ -46,10 +46,27 @@ class FootprintTestPublisher:
         transform.child_frame_id = "base_link"
         transform.transform.rotation.w = 1.0
         self.tf_broadcaster.sendTransform(transform)
+        deadline = time.monotonic() + 2.0
+        while (
+            self.tf_broadcaster.pub_tf.get_subscription_count() < 1
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.01)
+        if self.tf_broadcaster.pub_tf.get_subscription_count() < 1:
+            raise RuntimeError(
+                "Arbiter did not discover the test StaticTransformBroadcaster"
+            )
+        # Re-send after endpoint matching, then allow the static TF callback
+        # to populate the Arbiter buffer before starting Footprint messages.
+        self.tf_broadcaster.sendTransform(transform)
+        time.sleep(0.05)
 
         self._stop = threading.Event()
         self._thread = None
         self._last_stamp_ns = 0
+        self.publish_count = 0
+        self.last_publish_monotonic = None
+        self.thread_exception = ""
 
         # A simple, non-self-intersecting regular hexagon.
         self._vertices = (
@@ -82,9 +99,15 @@ class FootprintTestPublisher:
         return msg
 
     def _run(self):
-        while not self._stop.is_set():
-            self.publisher.publish(self._make_message())
-            self._stop.wait(self.period_sec)
+        try:
+            while not self._stop.is_set():
+                self.publisher.publish(self._make_message())
+                self.publish_count += 1
+                self.last_publish_monotonic = time.monotonic()
+                self._stop.wait(self.period_sec)
+        except Exception as exc:
+            self.thread_exception = repr(exc)
+            raise
 
     def start(self):
         if self._thread is not None:
