@@ -1,0 +1,39 @@
+name: RobDog bringup CI
+
+on:
+  push:
+    branches:
+      - nav
+    paths:
+      - "src/robodog_bringup/**"
+      - "src/robodog_description/**"
+      - "src/robodog_lite3_bridge/**"
+      - "src/robodog_tf_fixture/**"
+      - "config/nav2/**"
+      - ".github/workflows/robodog-bringup-ci.yml"
+  pull_request:
+    branches:
+      - nav
+    paths:
+      - "src/robodog_bringup/**"
+      - "src/robodog_description/**"
+      - "src/robodog_lite3_bridge/**"
+      - "src/robodog_tf_fixture/**"
+      - "config/nav2/**"
+      - ".github/workflows/robodog-bringup-ci.yml"
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: robodog_bringup on Jazzy / Noble
+    runs-on: ubuntu-latest
+    container:
+      image: rostooling/setup-ros-docker:ubuntu-noble-latest
+
+    steps:
+      - name: Build and test robodog_bringup
+        uses: ros-tooling/action-ros-ci@v0.4
+        with:
+          package-name: robodog_bringup
+          target-ros2-distro: jazzy
+          coverage-result: false
