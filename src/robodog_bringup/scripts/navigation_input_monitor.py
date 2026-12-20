@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only monitor for Nav2 odometry, LaserScan, and TF input contracts."""
 
+import math
 import time
 from typing import Dict, Optional, Tuple
 
@@ -9,6 +10,7 @@ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.time import Time
+from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 from tf2_ros import Buffer, TransformException, TransformListener
 
@@ -74,15 +76,25 @@ class NavigationInputMonitor(Node):
             self._tf_timeout,
             publish_rate,
         )
-        if any(value <= 0.0 for value in positive_values):
-            raise ValueError("timeouts and publish_rate_hz must be positive")
-        if any(not (value == value and abs(value) != float("inf")) for value in (
+        if any(not math.isfinite(value) or value <= 0.0 for value in positive_values):
+            raise ValueError("timeouts and publish_rate_hz must be finite and positive")
+        stamp_values = (
             self._odom_stamp_max_age,
             self._scan_stamp_max_age,
             self._map_odom_max_age,
             self._future_tolerance,
-        )):
+        )
+        if any(not math.isfinite(value) for value in stamp_values):
             raise ValueError("stamp ages and tolerances must be finite")
+        if any(not value.strip() for value in (
+            self._map_frame,
+            self._odom_frame,
+            self._base_frame,
+            self._scan_frame,
+            self._odom_topic,
+            self._scan_topic,
+        )):
+            raise ValueError("topic and frame parameters must be non-empty")
         if min(
             self._odom_stamp_max_age,
             self._scan_stamp_max_age,
@@ -104,10 +116,16 @@ class NavigationInputMonitor(Node):
             10,
         )
         self._odom_sub = self.create_subscription(
-            Odometry, self._odom_topic, self._on_odometry, 10
+            Odometry,
+            self._odom_topic,
+            self._on_odometry,
+            qos_profile_sensor_data,
         )
         self._scan_sub = self.create_subscription(
-            LaserScan, self._scan_topic, self._on_scan, 10
+            LaserScan,
+            self._scan_topic,
+            self._on_scan,
+            qos_profile_sensor_data,
         )
         self._timer = self.create_timer(1.0 / publish_rate, self._publish_diagnostics)
 
