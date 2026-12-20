@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.428
+- 文档版本：v0.3.429
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3467,3 +3467,13 @@
 - 由此，独立 Diagnostics Launch 的源码构建、安装、参数暴露、默认关闭、显式 opt-in、只读接口形态与优雅关闭均在用户 VM / Domain 99 验证通过。尚未通过本 Launch 加合成输入源的同一轮测试观察全 FRESH DiagnosticArray；该项作为接下来最后一项 Launch 输入集成 smoke。
 - 下一步：在 Domain 99 precheck 空后，只启动 `static_transform_publisher map->odom`、`mock_navigation_simulator.py(enable_motion=false)` 和新 Diagnostics Launch（`enabled:=true`），通过 `ros2 topic echo /diagnostics/navigation_input` 确认 Odometry、LaserScan、map->odom、odom->base 全部 FRESH；全程不启动 Nav2、不连接 motion gate、不触碰 Domain 92。通过后收束 monitor 首轮验收，回到导航链剩余集成。
 - 证据边界：VM 运行的是合成消息与静态 TF；本结果不证明真实传感器质量、状态估计精度、时间同步、Lite3 运动控制或真机安全。
+
+
+## Navigation Input Diagnostics Launch + Synthetic Inputs 全 FRESH 联合验证通过（2026-12-20 / v0.3.429）
+
+- 用户在 ROS_DOMAIN_ID=99 完成空 graph precheck 后，同时启动 static `map -> odom` TF publisher、`mock_navigation_simulator.py(enable_motion=false)` 与独立 `navigation_input_diagnostics.launch.py enabled:=true use_sim_time:=false`；没有启动 Nav2 或 Arbiter/motion gate。
+- 用户通过 `ros2 topic echo --once /diagnostics/navigation_input` 收到 DiagnosticArray，五项状态全部为 FRESH：Odometry（reason=`odometry_contract_valid`，receive age 0.011001s、stamp age 0.001548s）；LaserScan（reason=`laser_scan_contract_valid`，receive age 0.050180s、stamp age 0.001717s）；`map -> odom` transform_available；`odom -> base_link` transform_available（stamp age 0.013065s）；summary=`all_navigation_inputs_fresh`。Echo 退出码 0，证明该 Launch 下 monitor 与合成输入的真实运行数据路径端到端连通。
+- static TF publisher、mock simulator、diagnostics Launch 三个进程在 timeout SIGINT 后退出码均为 0；monitor launch log 显示节点 process started，read-only ready 日志明确声明不创建 TF/cmd_vel publisher，随后 process finished cleanly。Domain 99 postcheck node list 为空、退出码 0。
+- 结合 v0.3.428 的默认关闭（不创建节点）、显式启用只读 graph inspection、构建/安装与参数检查，以及本次全 FRESH 输入联调，**Navigation Input Contract Monitor 首轮软件验收已收束**。它可作为独立 opt-in diagnostics 使用；不得接入 Arbiter/motion gate，除非未来另行设计、审查并验证安全闭环。
+- 本轮证据仅来自 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 的合成 Odometry、LaserScan 与 TF；不证明真实传感器噪声/时钟同步、实际 estimator covariance 质量、定位精度、Lite3 底盘控制或真机安全。Domain 92 长期 Mock Bringup 未触碰；未发送 Navigate/Dock/Undock Goal；四个本地日志软链接未清理或覆盖。
+- 下一阶段不继续重复 monitor fault injection，回到完整导航系统剩余集成。优先检查并处理既有 velocity safety pipeline 中的 **Footprint 精确时间戳 TF Gate / 真正动态 TF dropout fail-closed 验证 Gate**（TaskPlan 的先前记录仍标注 VM Gate 关闭，除非后续提交/CI 记录已明确解除）；之后继续真实状态估计/传感器适配接口、感知/可通行性与完整 Nav2 链路。所有生产运动链测试仍须使用隔离 ROS Domain 和无真实底盘消费者。
