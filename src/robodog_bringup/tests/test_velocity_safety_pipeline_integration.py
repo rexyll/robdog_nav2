@@ -464,7 +464,7 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                 response = future.result()
                 return response.current_state.id == 3
 
-            assert wait_until(is_active, timeout=12.0), (
+            assert wait_until(is_active, timeout=12.0, period=0.2), (
                 f"{name} did not reach ACTIVE state\\n"
                 + process_diagnostics(processes, log_paths)
             )
