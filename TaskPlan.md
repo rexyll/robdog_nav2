@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.403
+- 文档版本：v0.3.404
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3238,3 +3238,11 @@
 - 该次 protocol-discovery 断言仅输出固定错误文本，没有输出 Arbiter 子进程 exit code 或日志，无法判断是进程启动延迟、提前退出、或 ROS graph discovery 延迟。
 - 新测试提交将 protocol、Footprint、动态 TF 三类 endpoint discovery bounded wait 统一延长到 10s；失败信息附 publisher subscription count、所有 ROS 子进程 exit code 和各节点诊断日志。此改动不改变生产节点参数或状态机行为，只提高启动等待容忍度与故障归因信息。
 - 当前新的专用 Bringup CI 应针对本提交重新构建；只有实际运行成功、进入 TF dropout 场景并确认 `footprint_transform_unavailable` / Arbiter-selected zero / final zero，才能关闭 TF dropout 软件验证 Gate。VM 暂不 pull；Domain 92 不重启、不 transition、不发送导航/Dock/Undock Goal。
+
+
+## 修复 Arbiter ROS 2 可执行入口权限（2026-12-20 / v0.3.404）
+
+- 专用 Bringup CI run **50619903812**（测试 SHA `22f6336f348513909a9780520a71a6382463d8aa`）失败。新增的 endpoint 诊断明确显示 `cmd_vel_arbiter` 进程退出码 1，`ros2 run robodog_bringup cmd_vel_arbiter.py` 输出 `No executable found`；因此 protocol subscription count=0 是可执行入口未启动的后果，测试尚未进入 TF 测试阶段。
+- 根因已通过 Git tree mode 核实：此前通过 GitHub Git Tree API 提交 `cmd_vel_arbiter.py` 内容诊断改动时误将文件 mode 设为 `100644`，而其它由 `CMakeLists.txt install(PROGRAMS)` 安装的入口仍为 `100755`。CI 使用 colcon symlink-install 时保留源文件权限，导致 ROS 2 run 无法识别 Arbiter executable。此为提交文件 mode 错误，不是 ROS graph discovery、DDS 或生产运行逻辑故障。
+- 本次仅将 `src/robodog_bringup/scripts/cmd_vel_arbiter.py` 恢复为 Git mode `100755`，保持脚本内容不变；重新核验同目录其它入口 `action_gateway.py`、`command_coordinator.py`、`docking_action_proxy.py`、`mock_navigation_simulator.py` 均为 `100755`。
+- 新提交的专用 Bringup CI 必须首先证明 `ros2 run robodog_bringup cmd_vel_arbiter.py` 能成功启动，再核验全包 CTest 与精确 TF dropout 场景；CI 通过且日志确认最终 `/cmd_vel` 零输出后才开放 VM pull。Domain 92 不重启、不 transition、不发送任何 Navigate/Dock/Undock Goal。
