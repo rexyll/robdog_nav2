@@ -944,30 +944,47 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             f"tf_broadcast_count={controls['tf_broadcast_count']}"
         )
 
-        # Let both TF listeners process several dynamic samples before the
-        # first Footprint is stamped against the stream.
-        time.sleep(0.10)
+        # Keep retrying with newer, already-broadcast TF stamps until the
+        # Arbiter confirms admission. A one-shot Footprint can age beyond the
+        # 0.5s production freshness bound while DDS/executor startup settles.
+        initial_footprint_deadline = time.monotonic() + 3.0
+        initial_footprint_stamp_ns = 0
+        last_initial_footprint_stamp_ns = 0
+        initial_footprint_publish_count = 0
+        initial_footprint_accepted = False
 
-        with controls_lock:
-            initial_footprint_stamp_ns = controls["latest_tf_stamp_ns"]
-        assert initial_footprint_stamp_ns > 0, (
-            "No previously broadcast TF timestamp is available for the "
-            "initial Footprint"
-        )
-        footprint_pub.publish(
-            make_footprint(initial_footprint_stamp_ns, 0.22, "odom")
-        )
-        assert wait_until(
-            lambda: (
-                "footprint_valid=true" in latest_status()
-                and "footprint_frame_id=odom" in latest_status()
-            ),
-            timeout=3.0,
-        ), (
-            "Arbiter did not receive the initial valid Footprint; "
+        while time.monotonic() < initial_footprint_deadline:
+            with controls_lock:
+                candidate_stamp_ns = controls["latest_tf_stamp_ns"]
+
+            if candidate_stamp_ns > last_initial_footprint_stamp_ns:
+                footprint_pub.publish(
+                    make_footprint(candidate_stamp_ns, 0.22, "odom")
+                )
+                last_initial_footprint_stamp_ns = candidate_stamp_ns
+                initial_footprint_publish_count += 1
+
+            current_status = latest_status()
+            if (
+                "footprint_valid=true" in current_status
+                and "footprint_frame_id=odom" in current_status
+            ):
+                initial_footprint_stamp_ns = last_initial_footprint_stamp_ns
+                initial_footprint_accepted = True
+                break
+
+            time.sleep(0.05)
+
+        assert initial_footprint_accepted, (
+            "Arbiter did not admit a fresh initial Footprint within 3s; "
             f"status={latest_status()!r}; "
+            f"initial_footprint_publish_count={initial_footprint_publish_count}; "
+            f"last_initial_footprint_stamp_ns={last_initial_footprint_stamp_ns}; "
+            f"last_initial_footprint_age_ms="
+            f"{(driver.get_clock().now().nanoseconds - last_initial_footprint_stamp_ns) / 1.0e6 if last_initial_footprint_stamp_ns > 0 else None}; "
             f"footprint_subscriptions={footprint_pub.get_subscription_count()}; "
-            f"tf_subscriptions={tf_broadcaster.pub_tf.get_subscription_count()}\n"
+            f"tf_subscriptions={tf_broadcaster.pub_tf.get_subscription_count()}\\n"
+            + publisher_diagnostics() + "\\n"
             + process_diagnostics(processes, log_paths)
         )
 

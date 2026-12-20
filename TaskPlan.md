@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.409
+- 文档版本：v0.3.410
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3293,3 +3293,13 @@
 - 测试专项增加 `CollisionMonitorState` 订阅并记录 polygon/action 状态；显式等待 `/scan` publisher 与 Collision Monitor source subscriber 匹配；记录真实发布的 obstacle scan 次数、最后一帧 ranges/stamp。PolygonStop 断言先要求收到 `PipelineStopZone + STOP` 状态，再确认最终 `/cmd_vel` 为零且上游仍运动；失败信息输出 Arbiter status、scan subscription、selected/smoothed/final 与 collision state 样本尾部、publisher/TF diagnostics，以及 Arbiter、Smoother、Collision Monitor、Lifecycle Manager 子进程日志。
 - 本次仅增强 Domain 98 合成集成测试的握手、状态观测和失败诊断，不修改 Arbiter、Velocity Smoother 或 Collision Monitor 生产参数/行为；不放宽 source timeout、TF tolerance、Footprint freshness、lease/input timeout，不以跳过 PolygonStop 断言或把 stop 改成 slowdown 来规避失败。
 - **VM Gate 继续关闭**：新专用 Bringup CI 必须重新通过并确认 PolygonStop 实际状态与最终 zero output，再继续审核 FootprintApproach、未映射 frame、TF dropout、Footprint/input/source timeout 与恢复测试。不得 VM pull 或运行 Domain 98；Domain 92 不重启、不做 lifecycle transition、不发送 Navigate/Dock/Undock Goal。
+
+
+## Domain 98 初始 Footprint 有界重发与 freshness 握手（2026-12-20 / v0.3.410）
+
+- 专用 Bringup CI run **50624557041**（提交 `76ef7eb509efd2958ca5fbeb64972439b5b2364b`）失败：19 项 CTest 中 18 项通过；速度链集成测试在 PolygonStop 之前的初始 Footprint admission 失败。同一提交的 ROS 2 package CI run **50624557107** 在 Jazzy/Noble、Humble/Jammy 均通过。
+- 日志明确显示 Arbiter 收到唯一初始 Footprint 时 stamp age 为 **507.66ms**，超过生产 `footprint_timeout_sec=0.5` 的 freshness 窗口；状态为 `footprint_rejection_reason=stale_stamp`、`footprint_valid=false`。Footprint publisher 已匹配 2 个订阅端，动态 TF publisher 也匹配 2 个 listener。Lifecycle Manager 随后进入 ACTIVE；Nav2 Collision Monitor 因没有有效观测源而执行 `invalid source` stop。这一轮尚未到达 PolygonStop/FootprintApproach 断言，不能据此评价多边形避障触发情况。
+- 根因是测试只发送一次初始 Footprint；在多进程 DDS discovery、Lifecycle activation 和 executor 调度期间，该样本可能在 Arbiter callback admission 前超过 0.5s。单次消息被正确拒绝后，测试只等待状态而没有发送新 stamp，故无法自恢复。
+- 测试改为最多 3s 的有界初始握手循环：每 50ms 取 broadcaster 已发送且留有 TF buffer 余量的递增 stamp，发布新的 Footprint，直到 Arbiter 明确报告 `footprint_valid=true` 且 frame 为 `odom`；失败时输出尝试次数、最后 stamp age、publisher/TF 统计及子进程日志。确认初始 admission 后，再按原顺序 bootstrap Coordinator epoch 并启动既有 10Hz Footprint stream，以维持两条连续有效消息门槛。
+- 仅修改 Domain 98 集成测试与本任务台账；**不**改变生产 0.5s Footprint freshness、50ms exact-stamp TF lookup、2-message readiness、input/lease timeout 或任何 fail-closed 规则。新专用 Bringup CI 必须从该提交重新完整验证，且通过启动门槛后确认 PolygonStop 状态/最终零输出、FootprintApproach、TF dropout、恢复和其它故障注入。
+- **VM Gate 保持关闭**：不得 pull 或运行 Domain 98；Domain 92 不重启、不做 lifecycle transition、不发送 Navigate/Dock/Undock Goal。VM 仅在专用 Bringup 全部 19/19 通过、通用 ROS 2 CI 通过并审核最终零输出日志后才考虑更新。
