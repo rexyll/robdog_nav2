@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.430
+- 文档版本：v0.3.431
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3486,3 +3486,14 @@
 - v0.3.429 中“优先检查并处理既有 velocity safety pipeline 的 Footprint 精确时间戳 TF Gate / 真正动态 TF dropout 验证 Gate”的下一步措辞作废。正确的下一阶段是沿 v0.3.413 已列出的方向推进：**全系统 Mock Navigation Bringup 的只读 ROS Graph、Action endpoint owner、关键 topic publisher/subscriber 和 lifecycle 状态核查**，随后按实际缺口推进 localization/state-estimation、perception/traversability、planning 与硬件适配接口。
 - 首轮全系统 Graph 核查只允许在空的隔离 Domain 99 执行；可启动 `nav2_mock_bringup.launch.py` 的软件模拟栈，但不发送任何 Navigate/Dock/Undock Goal，不发布人工速度命令，不执行 lifecycle transition，不连接真实底盘。检查完成必须确认 Domain 99 清空；Domain 92 长期 Mock Bringup 不触碰。
 - 只读 Graph 核查通过不代表完整导航行为/闭环 E2E 已通过。后续 Navigation Goal、动态避障行为、四足运动接口及实物验证要按独立测试设计与安全 Gate 分步开展。
+
+
+## Full Mock Navigation Bringup 首轮只读 Action Graph 检查（2026-12-20 / v0.3.431）
+
+- 用户在隔离 ROS_DOMAIN_ID=99 确认初始 graph 为空后，以 50s SIGINT timeout 启动 `nav2_mock_bringup.launch.py`；10s 后进行只读 Action discovery。未发送 Navigate/Dock/Undock Goal，未发布人工速度命令，未执行生命周期转换。
+- `ros2 action list -t` 成功列出 Nav2 planner/controller/behavior Action，以及 public/internal Navigate、Dock、Undock endpoint。公共 `/navigate_to_pose` 的 Action Server 数量为 1，owner 为 `/action_gateway`；内部 `/nav2_internal/navigate_to_pose` Server 数量为 1，owner 为 `/bt_navigator`，clients 为 `/bt_navigator`、`/docking_server`、`/action_gateway`。这与 Gateway 外部入口、Nav2 BT Navigator 内部执行者的预期拓扑一致。
+- 同一时刻 `ros2 node list --no-daemon` 返回空字符串但退出码 0，而 Action list/info 已成功发现 endpoints；因此本轮不将 Node List discovery 判定为通过，也不据此推断节点不存在。后续检查使用 node-specific lifecycle service、topic endpoint 与其他 discovery 信息继续核对，并保留这一 CLI/graph 发现不一致待解释。
+- Launch 退出码 0；日志 tail 显示 controller/planner/route/behavior/smoother/BT navigator/map server/collision monitor/docking server、Gateway、Coordinator、Arbiter 等子进程均 cleanly finished。关闭阶段 Arbiter 输出 `Footprint motion gate CLOSED: node_stopping`，属于节点停止路径，不是本轮运行时故障断言。Domain 99 postcheck 空、退出码 0。
+- 当前只确认公共与内部 NavigateToPose owner；public/internal DockRobot、UndockRobot owner、Lifecycle active states、速度/footprint/scan/protocol topic publisher/subscriber，以及 Node List discovery 空结果仍待进一步只读核对。
+- 下一步仍在 Domain 99、仅启动 Mock Bringup：检查 `/dock_robot`、`/undock_robot` 与 `/docking_server_internal/*` Action owner；调用各 LifecycleNode 的 `ros2 lifecycle get` 只读服务；使用 `ros2 topic info --verbose` 检查 `/odom`、`/scan`、`/local_costmap/published_footprint`、`/cmd_vel_nav`、`/cmd_vel_docking`、`/cmd_vel_selected`、`/cmd_vel_smoothed`、`/cmd_vel`、Gateway/coordinator status topics。不得发布 Goal/Twist 或执行 lifecycle transition。检查后确认 Domain 99 清空。
+- 证据边界：当前是 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 的合成导航堆栈 graph/discovery 检查；不代表 Navigate/Dock 行为、全局/局部规划成功、物理避障、底盘控制或真机安全已验证。Domain 92 未触碰。
