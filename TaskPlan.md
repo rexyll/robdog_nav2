@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.424
+- 文档版本：v0.3.425
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3427,3 +3427,13 @@
 - 因此 Odometry child_frame_id 与预期 base_frame 不一致时，monitor 能独立判为 INVALID，而不误判 LaserScan 或 TF。与先前 LaserScan expected-frame mismatch 注入结果结合，已验证两类输入 frame contract fault 的独立诊断。
 - 下一步建议对 Odometry.header.frame_id 做同样的独立 fault injection（保持 child_frame_id=base_link），确认 reason 为 unexpected_odom_frame；之后收束 Navigation Input Contract Monitor 首轮验收，并评估把 monitor 纳入可选 bringup/diagnostics 启动配置（仍保持 read-only，不接入 Arbiter motion gate）。
 - 测试仅在 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 的 Domain 99 合成话题执行；不证明真实传感器、状态估计质量、真实底盘控制或真机安全。
+
+
+## Navigation Input Monitor Domain 99 Odometry Header Frame Contract Fault Injection 通过（2026-12-20 / v0.3.425）
+
+- 用户在 ROS_DOMAIN_ID=99 完成初始 graph precheck，节点列表为空；随后启动静态 map -> odom TF、enable_motion=false mock simulator、临时 Python Odometry fault relay 与只读 navigation_input_monitor。relay 订阅正常 /odom，深拷贝后只将 header.frame_id 改为 intentional_mismatch，保留 child_frame_id=base_link，并发布 /odom_fault；monitor 仅将 odom_topic 指向 /odom_fault。
+- DiagnosticArray 显示：odometry=INVALID，reason/message 为 unexpected_odom_frame；LaserScan=FRESH；tf_map_to_odom=FRESH；tf_odom_to_base=FRESH；summary=INVALID / one_or_more_navigation_inputs_invalid。relay 日志反复确认 header_frame=intentional_mismatch、child_frame=base_link，计数超过 600，说明该 INVALID 来自 header frame contract，而非消息中断或 child frame 连带错误。
+- 静态 TF、mock simulator、fault relay、monitor 四个进程退出码均为 0；monitor/simulator/relay 日志未见异常 traceback；Domain 99 postcheck node list 为空且命令退出码 0。临时 relay 只在本次 shell 内运行，没有写入仓库。
+- 至此，Navigation Input Monitor 已在 VM Domain 99 的合成数据路径上分别验证正常 FRESH、输入丢失 STALE、恢复 FRESH -> STALE -> FRESH、LaserScan frame mismatch、Odometry child_frame mismatch、Odometry header_frame mismatch；故障注入均能独立定位对应字段，其他输入诊断保持健康。Monitor 仍为只读节点，仅发布 diagnostics，不接入 Arbiter/motion gate。
+- 验证边界：测试在 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 的合成消息与 TF 上执行；不证明真实传感器、定位估计质量、时间同步精度、Lite3 底盘控制或真机安全。全程未启动 Nav2 Bringup、未发送 Navigate/Dock/Undock Goal，未触碰长期运行的 Domain 92。
+- 下一步：在关闭修复后的当前代码上重跑一次 `ctest --test-dir build/robodog_bringup --output-on-failure`，确认完整包级回归仍为 20/20；该命令使用已有 build，不清理历史测试 XML 或日志。通过后再收束 monitor 首轮验收，并评估以显式参数 opt-in 的方式纳入独立 diagnostics Launch（保持默认不启动、read-only、不连接 motion gate），随后回到完整导航链剩余集成工作。
