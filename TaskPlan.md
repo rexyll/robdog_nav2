@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.386
+- 文档版本：v0.3.387
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3050,4 +3050,13 @@
 - 专用 `RobDog bringup CI` run 3（GitHub Actions run 50612677281）目标为 `robodog_bringup`、ROS 2 Jazzy/Noble，测试 SHA 为 `6d6da9a9fd12038898df2ca6a72a036b9070819a`。最近检查时容器初始化已成功，但唯一的 Build and test 步骤仍为 `in_progress`，没有最终结论。
 - 当前 `nav` 分支 HEAD 为 `c6a19f29396b14b32e1f135b5f2d16ba2272bd28`，是上述测试 SHA 的直接子提交；该提交只更新本 TaskPlan 状态记录，没有改变被 CI 验证的运行时代码或测试代码。
 - 当前 Gate：专用 bringup CI 未得到最终成功结论前，不要求用户 VM pull，不标记端到端测试通过。CI 完成后再按实际结果定位问题；通过后才安排用户 VM 的快进拉取与 ROS_DOMAIN_ID=98 本地验证。
+
+## Bringup CI 首轮失败日志复核与修正提交状态（2026-12-20 / v0.3.387）
+
+- 已读取首轮专用 Bringup CI run 50611944418 的完整 Job 日志。该运行在准确的 19 项 CTest 中有 2 项失败：其一，`test_velocity_safety_pipeline_integration` 启动四个子节点时，CI 的 `ros2` CLI 未注册 `run` 子命令（invalid choice: run），因此 Lifecycle GetState 服务不可用；其二，`test_action_gateway` 的第二个 Undock Goal 被 Gateway 以 internal Action server unavailable 拒绝。
+- 对应修正已包含在后续测试提交 `6d6da9a9fd12038898df2ca6a72a036b9070819a`：`robodog_bringup/package.xml` 增加 `ros2run` exec dependency；Action 测试在发送第二个 Undock Goal 前，对 Gateway 自身 internal Undock Action client 执行有界 `wait_for_server(timeout_sec=5.0)`。后者只同步测试前置条件，不改变生产 Gateway 的 fail-closed 拒绝策略。
+- 专用 Bringup CI run 50612677281 正在测试上述提交。最近一次状态读取显示容器初始化成功，`Build and test robodog_bringup` 仍为 `in_progress`，无最终 conclusion；运行期间 Job logs 下载端点返回 BlobNotFound，因此暂时没有后续逐项结果可审查。
+- 通用 ROS 2 Package CI run 50612677250 已成功，但 workflow 实际目标包为 `robodog_lite3_bridge`，不覆盖 `robodog_bringup`，不得作为专用 Bringup CI 的替代证据。
+- 当前 `nav` HEAD 为 `c868e49028f9517a1884d4484ba021d80e0fdd46`；它是测试提交 `6d6da9a9...` 的直接后继，仅更新 TaskPlan，不改变上述 CI 已测试的代码与测试内容。
+- 当前 Gate 保持未通过/待确认：专用 Bringup CI 得到最终成功结论前，不要求用户 VM pull，不安排 Domain 98 本地测试，也不将最终速度安全链路标记为已验证。
 
