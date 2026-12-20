@@ -31,7 +31,7 @@ from rclpy.qos import (
 )
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
-from tf2_ros import StaticTransformBroadcaster
+from tf2_ros import TransformBroadcaster
 
 
 NAMESPACE = "/robodog_velocity_pipeline"
@@ -294,14 +294,11 @@ def test_real_arbiter_smoother_collision_monitor_chain():
     assert ros2 is not None, "ros2 executable not found in test environment"
 
     rclpy.init()
-    driver = Node("velocity_safety_pipeline_test_driver")
-    static_tf_broadcaster = StaticTransformBroadcaster(driver)
-    odom_to_base = TransformStamped()
-    odom_to_base.header.stamp = driver.get_clock().now().to_msg()
-    odom_to_base.header.frame_id = "odom"
-    odom_to_base.child_frame_id = "base_link"
-    odom_to_base.transform.rotation.w = 1.0
-    static_tf_broadcaster.sendTransform(odom_to_base)
+    driver = Node(
+        "velocity_safety_pipeline_test_driver",
+        namespace=NAMESPACE,
+    )
+    tf_broadcaster = TransformBroadcaster(driver)
 
     executor = MultiThreadedExecutor(num_threads=4)
     executor.add_node(driver)
@@ -389,13 +386,17 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         "footprint_enabled": True,
         "footprint_front_x": 0.22,
         "footprint_frame_id": "odom",
+        "tf_enabled": True,
+        "latest_tf_stamp_ns": 0,
         "command_enabled": True,
         "scan_enabled": True,
         "obstacle": False,
         "obstacle_distance": 0.42,
     }
     stop_publishers = threading.Event()
+    stop_tf_publisher = threading.Event()
     publisher_thread = None
+    tf_thread = None
     processes = {}
     log_handles = []
     log_paths = {}
@@ -412,6 +413,40 @@ def test_real_arbiter_smoother_collision_monitor_chain():
     def latest_status():
         status = snapshot_samples()["status"]
         return status[-1] if status else ""
+
+    def start_tf_publisher():
+        nonlocal tf_thread
+
+        def publish_loop():
+            while not stop_tf_publisher.is_set():
+                with controls_lock:
+                    enabled = controls["tf_enabled"]
+
+                if enabled:
+                    stamp_ns = driver.get_clock().now().nanoseconds
+                    transform = TransformStamped()
+                    transform.header.stamp.sec = (
+                        stamp_ns // 1_000_000_000
+                    )
+                    transform.header.stamp.nanosec = (
+                        stamp_ns % 1_000_000_000
+                    )
+                    transform.header.frame_id = "odom"
+                    transform.child_frame_id = "base_link"
+                    transform.transform.rotation.w = 1.0
+                    tf_broadcaster.sendTransform(transform)
+
+                    with controls_lock:
+                        controls["latest_tf_stamp_ns"] = stamp_ns
+
+                stop_tf_publisher.wait(0.01)
+
+        tf_thread = threading.Thread(
+            target=publish_loop,
+            name="velocity-safety-test-tf-publisher",
+            daemon=True,
+        )
+        tf_thread.start()
 
     def start_test_publishers():
         nonlocal publisher_thread
@@ -436,15 +471,27 @@ def test_real_arbiter_smoother_collision_monitor_chain():
 
                 if state["footprint_enabled"]:
                     now_ns = driver.get_clock().now().nanoseconds
-                    stamp_ns = max(now_ns, last_footprint_stamp_ns + 1)
-                    last_footprint_stamp_ns = stamp_ns
-                    footprint_pub.publish(
-                        make_footprint(
-                            stamp_ns,
-                            state["footprint_front_x"],
-                            state["footprint_frame_id"],
+                    if state["tf_enabled"]:
+                        # Use a transform timestamp that has already been
+                        # sent on /tf, not a newer wall-clock timestamp.
+                        stamp_ns = state["latest_tf_stamp_ns"]
+                    else:
+                        # Keep the Footprint valid and fresh while moving its
+                        # stamp beyond the last available TF sample.
+                        stamp_ns = max(
+                            now_ns,
+                            last_footprint_stamp_ns + 1,
                         )
-                    )
+
+                    if stamp_ns > last_footprint_stamp_ns:
+                        last_footprint_stamp_ns = stamp_ns
+                        footprint_pub.publish(
+                            make_footprint(
+                                stamp_ns,
+                                state["footprint_front_x"],
+                                state["footprint_frame_id"],
+                            )
+                        )
 
                 if state["command_enabled"]:
                     command = Twist()
@@ -580,6 +627,12 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         return wait_until(stopped, timeout=timeout)
 
     try:
+        start_tf_publisher()
+        assert wait_until(
+            lambda: controls["latest_tf_stamp_ns"] > 0,
+            timeout=2.0,
+        ), "Dynamic odom->base_link TF publisher did not start"
+
         parameter_file = Path(temp_dir.name) / "pipeline_params.yaml"
         parameter_file.write_text(PARAMETERS_YAML, encoding="utf-8")
 
@@ -748,6 +801,48 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             "Velocity chain did not recover after valid Footprint TF frame returned"
         )
 
+        # A real TF dropout: Footprint remains fresh, geometrically valid,
+        # and in the expected "odom" frame while only odom->base_link
+        # transform publication stops. The advancing Footprint stamp is now
+        # newer than every transform retained in the Arbiter TF buffer.
+        after = len(snapshot_samples()["final"])
+        set_controls(tf_enabled=False)
+        assert wait_for_status_fragments(
+            (
+                "footprint_valid=false",
+                "footprint_ready=false",
+                "footprint_rejection_reason=footprint_transform_unavailable",
+            ),
+            timeout=2.0,
+        ), (
+            "TF dropout did not invalidate an otherwise valid Footprint: "
+            f"{latest_status()!r}"
+        )
+        assert wait_for_final_zero(after, timeout=2.0), (
+            "TF dropout did not stop final /cmd_vel"
+        )
+
+        # Resume dynamic TF. Recovery must pass the existing two-message
+        # stream gate, post-readiness Coordinator authorization, and fresh
+        # velocity admission before the final command becomes nonzero.
+        after = len(snapshot_samples()["final"])
+        set_controls(tf_enabled=True)
+        assert wait_for_status_fragments(
+            (
+                "footprint_valid=true",
+                "footprint_ready=true",
+                "authorized_after_footprint_ready=true",
+                "output_enabled=true",
+            ),
+            timeout=5.0,
+        ), (
+            "Arbiter did not recover Footprint readiness and authorization "
+            "after TF returned"
+        )
+        assert wait_for_motion(after), (
+            "Final /cmd_vel did not recover after dynamic TF returned"
+        )
+
         # Footprint outage closes the real Arbiter gate. Its zero command
         # must propagate through the smoother and Collision Monitor.
         after = len(snapshot_samples()["final"])
@@ -848,8 +943,11 @@ def test_real_arbiter_smoother_collision_monitor_chain():
 
     finally:
         stop_publishers.set()
+        stop_tf_publisher.set()
         if publisher_thread is not None:
             publisher_thread.join(timeout=2.0)
+        if tf_thread is not None:
+            tf_thread.join(timeout=2.0)
 
         stop_ros_processes(processes)
         executor.shutdown(timeout_sec=5.0)
