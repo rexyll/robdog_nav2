@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.399
+- 文档版本：v0.3.400
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3199,3 +3199,13 @@
 - 此变更只调整测试驱动频率，不改变 Arbiter 生产 timeout 或安全逻辑。生产本身 Footprint publisher 频率取决于 Local Costmap 更新/发布配置；10Hz 测试频率仍足以测试两条连续消息 admission 和 publisher timeout。
 - 测试代码提交：`ce60361c0165b72fc454d0c17edbdc3041dd375d`。最新提交触发新的专用 Bringup CI，须以其 19 CTest 完整结果为准。
 - Gate 仍关闭：最新 commit 的 dedicated CI 和完整日志未通过前，不要求用户 VM pull，不运行 Domain 98。
+
+
+## Domain 98 TF/Footprint 订阅握手和启动诊断增强（2026-12-20 / v0.3.400）
+
+- 专用 Bringup CI run 50617179319（测试 SHA `ce60361c...`）完成 `failure`：19 项 CTest 中 18 项通过，只有 `test_velocity_safety_pipeline_integration` 失败；失败点在初始启动阶段，Arbiter 未达到 Footprint-ready / authorized 状态。Footprint 故障注入、Navigation/Docking/Undocking authority、Action Gateway 均通过。
+- 失败日志中 Arbiter 没有出现 `Footprint message rejected` 或 `footprint_transform_unavailable` 诊断；只观察到 Coordinator `none → nav` 被接受和后续 Twist 因 Gate 未 ready 被拒绝。因此当时不能据此归因为 TF 查询失败；更可能是启动阶段 Footprint/TF 消息是否已被订阅/处理尚未有明确握手证据。
+- 新测试提交 `22a4fa43eb82ecfaca0060b739560723dcef9ec5` 在发送初始化 protocol / 启动 synthetic publishers 前，分别有界等待 Footprint publisher 发现至少两个订阅端（Arbiter + Collision Monitor），以及动态 `/tf` publisher 发现至少两个 listener；随后额外允许 100ms 接收初始 TF 样本。
+- 初始 motion gate 条件断言失败时，诊断现在同时输出 Arbiter 最新 status、Footprint publisher subscription count、dynamic TF subscription count，再附四个 ROS 子进程日志。该改动把 discovery failure、没有 Footprint callback、TF transform rejected 三种情形区分开。
+- 新提交触发的专用 Bringup CI run id 将在 Actions 列表中确认；之前 run 50617179319 不覆盖此次握手修正。**Gate 仍关闭，不要求 VM pull。**
+- 不改变生产 Arbiter 代码/timeout，亦不改变 Domain 98 安全隔离或测试合成速度值。TF dropout 的安全断言仍要求 Coordinator/速度输入健康时 Gate 单独关闭并令最终输出为零。
