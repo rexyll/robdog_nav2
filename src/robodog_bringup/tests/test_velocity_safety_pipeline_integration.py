@@ -462,9 +462,12 @@ def test_real_arbiter_smoother_collision_monitor_chain():
 
         protocol_sequence = 0
         last_footprint_stamp_ns = 0
+        last_footprint_publish_monotonic = 0.0
 
         def publish_loop():
-            nonlocal protocol_sequence, last_footprint_stamp_ns
+            nonlocal protocol_sequence
+            nonlocal last_footprint_stamp_ns
+            nonlocal last_footprint_publish_monotonic
             while not stop_publishers.is_set():
                 with controls_lock:
                     state = dict(controls)
@@ -478,7 +481,12 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                         )
                     )
 
-                if state["footprint_enabled"]:
+                publish_monotonic = time.monotonic()
+                if (
+                    state["footprint_enabled"]
+                    and publish_monotonic
+                    - last_footprint_publish_monotonic >= 0.10
+                ):
                     now_ns = driver.get_clock().now().nanoseconds
                     if state["tf_enabled"]:
                         # Use a transform timestamp that has already been
@@ -494,6 +502,7 @@ def test_real_arbiter_smoother_collision_monitor_chain():
 
                     if stamp_ns > last_footprint_stamp_ns:
                         last_footprint_stamp_ns = stamp_ns
+                        last_footprint_publish_monotonic = publish_monotonic
                         footprint_pub.publish(
                             make_footprint(
                                 stamp_ns,
