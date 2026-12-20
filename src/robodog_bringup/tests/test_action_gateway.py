@@ -433,6 +433,13 @@ def test_gateway_releases_global_gate_after_internal_goal_finishes(
     clients = gateway_stack["clients"]
     fake = gateway_stack["fake"]
 
+    internal_navigate_client = gateway_stack["gateway"]._action_clients[
+        "navigate_to_pose"
+    ]
+    assert internal_navigate_client.wait_for_server(timeout_sec=5.0), (
+        "Gateway internal NavigateToPose Action server became unavailable"
+    )
+
     first = wait_future(
         clients["navigate_to_pose"].send_goal_async(
             make_goal("navigate_to_pose")
@@ -453,7 +460,8 @@ def test_gateway_releases_global_gate_after_internal_goal_finishes(
         "Gateway internal Undock Action server became unavailable"
     )
 
-    second = wait_future(        clients["undock_robot"].send_goal_async(
+    second = wait_future(
+        clients["undock_robot"].send_goal_async(
             make_goal("undock_robot")
         )
     )

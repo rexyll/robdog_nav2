@@ -382,7 +382,11 @@ class CmdVelArbiter(Node):
             self._set_gate_readiness(False, reason)
 
             if reason != self._last_logged_footprint_reason:
-                if reason == "non_increasing_stamp":
+                if reason in (
+                    "non_increasing_stamp",
+                    "stale_stamp",
+                    "future_stamp",
+                ):
                     current_stamp = (
                         self.footprint_validator._stamp_to_sec(
                             msg.header.stamp
@@ -405,6 +409,7 @@ class CmdVelArbiter(Node):
 
                     self.get_logger().error(
                         "FOOTPRINT_STAMP_DIAGNOSTIC "
+                        f"reason={reason} "
                         f"frame={msg.header.frame_id!r} "
                         f"current_sec={msg.header.stamp.sec} "
                         f"current_nanosec={msg.header.stamp.nanosec} "

@@ -428,7 +428,7 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         nonlocal tf_thread
 
         def publish_loop():
-            last_sent_stamp_ns = 0
+            recent_tf_stamps_ns = []
             while not stop_tf_publisher.is_set():
                 with controls_lock:
                     enabled = controls["tf_enabled"]
@@ -447,14 +447,18 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                     transform.transform.rotation.w = 1.0
                     tf_broadcaster.sendTransform(transform)
 
-                    # Expose the preceding sample to the Footprint publisher.
-                    # This gives the Arbiter executor time to receive /tf
-                    # before a message stamped at that exact transform time.
-                    with controls_lock:
-                        controls["latest_tf_stamp_ns"] = (
-                            last_sent_stamp_ns or stamp_ns
-                        )
-                    last_sent_stamp_ns = stamp_ns
+                    # Publish Footprints against a transform roughly 100ms
+                    # behind the live TF stream. This leaves time for the
+                    # other process's TF listener to cache the sample while
+                    # staying well inside the Arbiter's 500ms freshness bound.
+                    recent_tf_stamps_ns.append(stamp_ns)
+                    if len(recent_tf_stamps_ns) > 11:
+                        del recent_tf_stamps_ns[0]
+                    if len(recent_tf_stamps_ns) == 11:
+                        with controls_lock:
+                            controls["latest_tf_stamp_ns"] = (
+                                recent_tf_stamps_ns[0]
+                            )
 
                 stop_tf_publisher.wait(0.01)
 
@@ -757,7 +761,8 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         # first Footprint is stamped against the stream.
         time.sleep(0.10)
 
-        initial_footprint_stamp_ns = controls["latest_tf_stamp_ns"]
+        with controls_lock:
+            initial_footprint_stamp_ns = controls["latest_tf_stamp_ns"]
         assert initial_footprint_stamp_ns > 0, (
             "No previously broadcast TF timestamp is available for the "
             "initial Footprint"

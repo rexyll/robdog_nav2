@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.401
+- 文档版本：v0.3.402
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3219,3 +3219,13 @@
 - 后续修复提交 `d8d83bcfdb41e92ed319ed1ca6df5e3d517f5aa0` 修正测试线程的 try/except 保护和缩进；该提交只修复 test publisher loop 结构，尚待 CI 验证。
 - 当前最新测试源码提交为 `d8d83bcfdb41e92ed319ed1ca6df5e3d517f5aa0`。需确认其后自动触发的专用 Bringup CI run；**当前 CI Gate 关闭，不能 VM pull**。
 - 生产 Arbiter TF Gate 保持不变：精确消息 stamp、base_link target、50ms 有界查找、2-worker executor、失败关闭 Gate。此次改动只提高测试启动交付确定性和诊断能力。
+
+
+## TF 测试时间戳缓冲窗口与 Gateway 启动握手修正（2026-12-20 / v0.3.402）
+
+- 专用 Bringup CI run **50618503839**（测试 SHA `d8d83bcfdb41e92ed319ed1ca6df5e3d517f5aa0`）最终 `failure`。除 publisher loop 修复已验证运行外，日志显示 Domain 98 集成测试曾进入 Footprint gate READY，但约 0.5s 后因 `footprint_not_fresh` 关闭；最终 rejection reason 为 `stale_stamp`。publisher counters 为 protocol=105、Footprint=53、command=105、scan=105、exception 为空，说明周期线程持续发布，但不证明 stamp 可被 Arbiter 接受。此前只对最近一个（约 10ms 前）TF 样本打戳，不能充分保证异进程 TF Buffer 已缓存该样本。
+- 同一 run 的 `test_gateway_releases_global_gate_after_internal_goal_finishes` 有一次首个 Navigate Goal 被拒绝，Gateway 日志明确为 `internal Action server is unavailable`；这是测试在 public action readiness 后没有在该 Goal 前再次等待对应 Gateway internal client 的启动竞态，不应通过放宽生产 Gateway 拒绝策略来处理。
+- 测试改动：动态 TF broadcaster 保留最近 11 个 100Hz TF stamps，并只暴露约 100ms 前的已发送样本给 Footprint publisher；该样本仍位于 Arbiter 500ms Footprint freshness window 内，降低跨进程 TF delivery race。TF dropout 时仍使用推进的当前 Footprint stamp，确保查询目标比 Buffer 中所有旧 TF 样本更新。初始 stamp 读取加锁。
+- 生产诊断增强：Arbiter 对 `stale_stamp`、`future_stamp` 与 `non_increasing_stamp` 统一输出 reason、当前/上次接受 stamp、stamp age、stamp delta 和接收间隔，便于区分时钟偏移、消息排队和时间戳不递增；不改变 validator 的 freshness/future-skew 阈值或 fail-closed 行为。
+- Action Gateway 测试修正：发送首个 NavigateToPose Goal 前显式等待 Gateway 自身 internal NavigateToPose Action client ready；保留 Undock internal client 等待并修复其调用格式。只改测试握手，不改生产 Gateway。
+- 本提交为以上修改的首个组合验证，新的专用 Bringup CI 完成且日志复核前仍不得 VM pull。Domain 92 保持不动，不发送导航/Dock/Undock Goal；验证仍只在隔离 Domain 98 合成消息、无底盘消费者环境。
