@@ -713,6 +713,28 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             timeout=5.0,
         ), "CmdVel Arbiter did not discover the protocol publisher"
 
+        assert wait_until(
+            lambda: footprint_pub.get_subscription_count() >= 2,
+            timeout=5.0,
+        ), (
+            "Footprint publisher did not discover both Arbiter and "
+            "Collision Monitor subscriptions; "
+            f"subscription_count={footprint_pub.get_subscription_count()}"
+        )
+
+        assert wait_until(
+            lambda: tf_broadcaster.pub_tf.get_subscription_count() >= 2,
+            timeout=5.0,
+        ), (
+            "Dynamic /tf publisher did not discover both Arbiter and "
+            "Collision Monitor listeners; "
+            f"subscription_count={tf_broadcaster.pub_tf.get_subscription_count()}"
+        )
+
+        # Let both TF listeners process several dynamic samples before the
+        # first Footprint is stamped against the stream.
+        time.sleep(0.10)
+
         # Bootstrap the protocol epoch before sending the first NAV grant.
         protocol_pub.publish(make_protocol(0, False))
         time.sleep(0.15)
@@ -726,7 +748,10 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             ),
             timeout=6.0,
         ), (
-            "Arbiter did not reach Footprint-ready authorized state\n"
+            "Arbiter did not reach Footprint-ready authorized state; "
+            f"status={latest_status()!r}; "
+            f"footprint_subscriptions={footprint_pub.get_subscription_count()}; "
+            f"tf_subscriptions={tf_broadcaster.pub_tf.get_subscription_count()}\n"
             + process_diagnostics(processes, log_paths)
         )
 
