@@ -548,9 +548,9 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                                     tf_publisher_stats["window_reset_count"] += 1
 
                             recent_tf_stamps_ns.append(stamp_ns)
-                            if len(recent_tf_stamps_ns) > 11:
+                            if len(recent_tf_stamps_ns) > 5:
                                 del recent_tf_stamps_ns[0]
-                            if len(recent_tf_stamps_ns) == 11:
+                            if len(recent_tf_stamps_ns) == 5:
                                 safe_stamp_ns = recent_tf_stamps_ns[0]
                                 with controls_lock:
                                     controls["latest_tf_stamp_ns"] = safe_stamp_ns
@@ -572,7 +572,9 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                         tf_publisher_stats["last_loop_monotonic"] = (
                             loop_monotonic
                         )
-                    stop_tf_publisher.wait(0.01)
+                    # 25Hz keeps synthetic TF listener load bounded while
+                    # retaining enough exact-stamp samples for Footprint tests.
+                    stop_tf_publisher.wait(0.04)
             except Exception as exc:
                 with tf_publisher_stats_lock:
                     tf_publisher_stats["exception"] = repr(exc)

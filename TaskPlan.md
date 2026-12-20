@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.410
+- 文档版本：v0.3.411
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3303,3 +3303,13 @@
 - 测试改为最多 3s 的有界初始握手循环：每 50ms 取 broadcaster 已发送且留有 TF buffer 余量的递增 stamp，发布新的 Footprint，直到 Arbiter 明确报告 `footprint_valid=true` 且 frame 为 `odom`；失败时输出尝试次数、最后 stamp age、publisher/TF 统计及子进程日志。确认初始 admission 后，再按原顺序 bootstrap Coordinator epoch 并启动既有 10Hz Footprint stream，以维持两条连续有效消息门槛。
 - 仅修改 Domain 98 集成测试与本任务台账；**不**改变生产 0.5s Footprint freshness、50ms exact-stamp TF lookup、2-message readiness、input/lease timeout 或任何 fail-closed 规则。新专用 Bringup CI 必须从该提交重新完整验证，且通过启动门槛后确认 PolygonStop 状态/最终零输出、FootprintApproach、TF dropout、恢复和其它故障注入。
 - **VM Gate 保持关闭**：不得 pull 或运行 Domain 98；Domain 92 不重启、不做 lifecycle transition、不发送 Navigate/Dock/Undock Goal。VM 仅在专用 Bringup 全部 19/19 通过、通用 ROS 2 CI 通过并审核最终零输出日志后才考虑更新。
+
+
+## Domain 98 合成 TF 发布节奏与 exact-stamp Footprint admission 负载控制（2026-12-20 / v0.3.411）
+
+- 专用 Bringup CI run **50625403149**（提交 `2f6ad1130a57ce965684e7ff5870188327dfbff8`）失败于 Arbiter Footprint-ready / authorized startup；通用 ROS 2 CI run **50625403118** 的 Jazzy/Noble、Humble/Jammy 两项均通过。
+- 有界初始 Footprint 重发修正确实让 Arbiter 短暂进入 `Footprint motion gate READY` 并接受 Coordinator NAV authority；随后 Gate 因 `stale_stamp` 反复关闭。日志中 Footprint receive interval 曾达 **301ms、1008ms、1138ms**，stamp age 达 **528ms、1141ms、1228ms**；publisher 线程仍存活，Footprint 最大发布 gap 约 **226.6ms**。同时 Arbiter TF Buffer 多次比 Footprint stamp 落后，例如请求时间 `1797770105.759577`，而 Buffer 最新 TF 仅 `1797770105.361667`，产生约 **397ms** future extrapolation，最终按 `footprint_transform_unavailable` 拒绝。该轮仍未进入 PolygonStop。
+- 该测试夹具此前以约 **100Hz** 广播动态 TF，并保留最近 11 条中的最旧 stamp（约 100ms 前）；在 CI 执行器/容器调度落后时，独立 Arbiter TF Listener Buffer 会落后于 broadcaster。Footprint callback 的 exact-stamp lookup 最长等待 50ms；高频 TF callback backlog 会放大 buffer 与 publisher 时间差，导致已广播但尚未进入 Arbiter buffer 的时间戳被 Footprint validator 拒绝。
+- 将合成动态 TF broadcaster 调整为 **25Hz**，保留 5 个已广播样本并使用其中最旧 stamp（约 160ms 前），以减少 TF listener callback backlog，同时维持 stamp 在 0.5s Footprint freshness 窗口内。继续保留 10Hz 周期 Footprint、精确消息时间戳、TF dropout 时向前推进 stamp、50ms exact-stamp lookup 和全部 fail-closed 生产规则。
+- 本次仅改变 Domain 98 测试夹具 TF 合成发布速率/样本窗口，不改生产 Executor 线程数、callback groups、Footprint/TF/lease/input timeout、validator 规则或 Nav2 参数。后续 Bringup CI 必须重新证明初始 admission 稳定，并实际进入 PolygonStop 与 TF dropout/恢复断言；否则不因通用 CI 通过而放行。
+- **VM Gate 保持关闭**：不得 VM pull 或运行 Domain 98；Domain 92 不重启、不做 lifecycle transition、不发送 Navigate/Dock/Undock Goal。
