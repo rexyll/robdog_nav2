@@ -395,6 +395,14 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         "obstacle": False,
         "obstacle_distance": 0.42,
     }
+    publisher_stats_lock = threading.Lock()
+    publisher_stats = {
+        "protocol": 0,
+        "footprint": 0,
+        "command": 0,
+        "scan": 0,
+        "exception": "",
+    }
     stop_publishers = threading.Event()
     stop_tf_publisher = threading.Event()
     publisher_thread = None
@@ -457,18 +465,19 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         )
         tf_thread.start()
 
-    def start_test_publishers():
+    def start_test_publishers(initial_footprint_stamp_ns):
         nonlocal publisher_thread
 
         protocol_sequence = 0
-        last_footprint_stamp_ns = 0
+        last_footprint_stamp_ns = initial_footprint_stamp_ns
         last_footprint_publish_monotonic = 0.0
 
         def publish_loop():
             nonlocal protocol_sequence
             nonlocal last_footprint_stamp_ns
             nonlocal last_footprint_publish_monotonic
-            while not stop_publishers.is_set():
+            try:
+                while not stop_publishers.is_set():
                 with controls_lock:
                     state = dict(controls)
 
@@ -480,6 +489,8 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                             state["authorized"],
                         )
                     )
+                    with publisher_stats_lock:
+                        publisher_stats["protocol"] += 1
 
                 publish_monotonic = time.monotonic()
                 if (
@@ -510,6 +521,8 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                                 state["footprint_frame_id"],
                             )
                         )
+                        with publisher_stats_lock:
+                            publisher_stats["footprint"] += 1
 
                 if state["command_enabled"]:
                     command = Twist()
@@ -522,6 +535,8 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                         command.angular.z,
                     ) = TEST_COMMAND
                     command_pub.publish(command)
+                    with publisher_stats_lock:
+                        publisher_stats["command"] += 1
 
                 if state["scan_enabled"]:
                     scan_pub.publish(
@@ -531,8 +546,14 @@ def test_real_arbiter_smoother_collision_monitor_chain():
                             state["obstacle_distance"],
                         )
                     )
+                    with publisher_stats_lock:
+                        publisher_stats["scan"] += 1
 
-                stop_publishers.wait(0.05)
+                    stop_publishers.wait(0.05)
+            except Exception as exc:
+                with publisher_stats_lock:
+                    publisher_stats["exception"] = repr(exc)
+                raise
 
         publisher_thread = threading.Thread(
             target=publish_loop,
@@ -735,10 +756,31 @@ def test_real_arbiter_smoother_collision_monitor_chain():
         # first Footprint is stamped against the stream.
         time.sleep(0.10)
 
+        initial_footprint_stamp_ns = controls["latest_tf_stamp_ns"]
+        assert initial_footprint_stamp_ns > 0, (
+            "No previously broadcast TF timestamp is available for the "
+            "initial Footprint"
+        )
+        footprint_pub.publish(
+            make_footprint(initial_footprint_stamp_ns, 0.22, "odom")
+        )
+        assert wait_until(
+            lambda: (
+                "footprint_valid=true" in latest_status()
+                and "footprint_frame_id=odom" in latest_status()
+            ),
+            timeout=3.0,
+        ), (
+            "Arbiter did not receive the initial valid Footprint; "
+            f"status={latest_status()!r}; "
+            f"footprint_subscriptions={footprint_pub.get_subscription_count()}; "
+            f"tf_subscriptions={tf_broadcaster.pub_tf.get_subscription_count()}"
+        )
+
         # Bootstrap the protocol epoch before sending the first NAV grant.
         protocol_pub.publish(make_protocol(0, False))
         time.sleep(0.15)
-        start_test_publishers()
+        start_test_publishers(initial_footprint_stamp_ns)
 
         assert wait_until(
             lambda: (
@@ -751,7 +793,8 @@ def test_real_arbiter_smoother_collision_monitor_chain():
             "Arbiter did not reach Footprint-ready authorized state; "
             f"status={latest_status()!r}; "
             f"footprint_subscriptions={footprint_pub.get_subscription_count()}; "
-            f"tf_subscriptions={tf_broadcaster.pub_tf.get_subscription_count()}\n"
+            f"tf_subscriptions={tf_broadcaster.pub_tf.get_subscription_count()}; "
+            f"publisher_stats={publisher_stats!r}\n"
             + process_diagnostics(processes, log_paths)
         )
 
