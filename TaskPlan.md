@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.419
+- 文档版本：v0.3.420
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3384,3 +3384,12 @@
 - 已在 navigation_input_monitor.py 与 mock_navigation_simulator.py 中统一捕获 KeyboardInterrupt 和 ExternalShutdownException，并在 finally 中改用幂等的 rclpy.try_shutdown()；simulator 原有 GC diagnostics stop、速度归零、executor remove/shutdown 和 node destroy 顺序保持不变。监测节点仍只发布 diagnostics，不新增 TF/cmd_vel publisher；simulator 仍通过 enable_motion=false 运行。
 - 本次关闭修复尚未在用户 VM 编译或验证。下一步用户先安全快进拉取，再构建 robodog_bringup，之后在 Domain 99 使用 timeout --preserve-status -s INT 重跑 smoke；要求完整 diagnostics 保持 FRESH，三个临时节点正常退出且日志无重复 shutdown traceback。Domain 92 继续保持不动。
 - timeout 的普通返回码 124 是命令达到时限的默认表现；重测使用 --preserve-status，以观察被 SIGINT 清理后的实际进程退出码。该 VM 合成测试不代表真实 Lite3、Orin、LiDAR、相机、RTK、定位精度、底盘控制或真机安全已验证。
+
+## Navigation Input Monitor Domain 99 Runtime Smoke 优雅关闭复测通过（2026-12-20 / v0.3.420）
+
+- 用户已拉取关闭修复提交 e8ad5b560a031b275b52064551fc740f201d73a9；`colcon build --packages-up-to robodog_bringup` 成功，4 个包完成、退出码 0。
+- 用户重新确认 Domain 99 graph 为空后，以 `timeout --preserve-status -s INT -k 2s 14s` 分别启动静态 map -> odom TF、`mock_navigation_simulator.py(enable_motion=false)` 和 `navigation_input_monitor.py`。Diagnostics echo 成功，odometry、laser_scan、tf_map_to_odom、tf_odom_to_base 四项均为 FRESH；summary 为 `FRESH / all_navigation_inputs_fresh`。本轮接收年龄分别约为 odometry 19.539ms、LaserScan 58.770ms，动态 odom -> base TF stamp age 20.702ms。
+- 三个进程经 SIGINT 停止后的实际退出码均为 **0**；monitor 与 simulator 日志无 `rcl_shutdown already called` 或其他 Python traceback。static TF publisher 正常记录 SIGINT。Domain 99 postcheck 的 node list 为空且命令退出码 0。
+- 因此，navigation input monitor 的首次只读 ROS runtime smoke、四类输入 FRESH 判定，以及 monitor/simulator 幂等关闭路径均已在用户 VM 的隔离 Domain 99 验证通过。未启动 Nav2 bringup，未发送任何导航、Dock 或 Undock Goal；Domain 92 未受影响。
+- 下一步：继续在 Domain 99 做输入丢失故障注入：先确认正常 FRESH，再只终止合成 simulator 并保持 monitor + 静态 map -> odom 运行，观察 odometry/scan 由 FRESH 转 STALE、动态 odom -> base TF 转为 stale/invalid，而静态 map -> odom 仍可查询；恢复 simulator 后确认诊断恢复。随后再单独检查预期 frame mismatch。不要把诊断节点接入运动 gate。
+- 证据边界：以上仅是 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 中的模拟软件输入测试，不代表真实 Lite3、Orin、MID-360、相机、RTK、实际状态估计精度或底盘安全已验证。历史 `colcon test-result` XML 未清理；全包当前 CTest 的 20/20 通过结果仍有效。
