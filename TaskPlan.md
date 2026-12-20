@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.391
+- 文档版本：v0.3.392
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3114,3 +3114,16 @@
 - 测试方向：将 Domain 98 测试驱动的静态 `odom→base_link` TF 改为动态时间戳广播；确认正常时 FootprintApproach 几何减速；停止 TF 发布但继续发送时间戳前进的、frame_id 仍为 `odom` 的有效 Footprint，断言 Arbiter 给出明确 TF rejection、关闭 Gate、最终 `/cmd_vel` 归零；恢复 TF 后验证连续 Footprint、后续授权和新速度共同恢复。独立测试 Domain，绝不连接底盘。
 - 实施顺序：先等待当前动态 FootprintApproach CI run 50615454065 得到最终结果并审查日志；再实现生产 TF gate + Core/ROS fault injection，更新 CI 并完成 CI 与 VM 隔离验证。未完成前不宣称 TF failure path fail-closed。
 - 安全边界：Domain 92 不重启、不 transition；本轮未修改生产运行时代码；不发送 Navigate/Dock/Undock Goal；软件/VM 行为不替代真机 TF 时序、安全制动或硬件安全验证。
+
+
+## 动态 FootprintApproach 端到端 CI 通过与 colcon 扫描噪声修正（2026-12-20 / v0.3.392）
+
+- 专用 Bringup CI run **50615454065**（Jazzy/Noble），Job 156181106407，测试代码 SHA `38be456300d5280aaba9026afd8b626c34fa199c`，最终 `success`。Job 的 Setup、容器初始化、构建/测试和容器清理步骤均完成。
+- 完整日志确认 `test_velocity_safety_pipeline_integration` **1 passed in 13.29s**，CTest 18/19 **Passed in 13.81s**；该用例包含生产形态 FootprintApproach、动态 Footprint 前缘变化（0.22m→0.34m→0.22m）和未映射 frame 的 Arbiter Gate 失效路径。
+- 本次完整包结果：**19/19 CTest targets passed，0 failed**；`colcon test-result --all` 为 **330 tests, 0 errors, 0 failures, 0 skipped**。其余 Footprint fault injection 2/2、Action Gateway 10/10 通过。该 CI 只证明 Jazzy/Noble 容器合成输入软件测试结果。
+- 日志同时出现 colcon package identification 对 `kernel-source-audit/linux-hwe-7.0-44/.../tools/perf/util` 的非致命异常 `AssertionError: Environment variable CC not set`。这些异常来自被误扫描的归档内核源码子树；目标包仍完成构建，19/19 CTest 均通过。该错误不是 Nav2 bringup 测试失败，但产生无关错误噪声并延长 discovery。
+- 已在 `nav` 新增 `kernel-source-audit/COLCON_IGNORE`（提交 `745f70650d5fc5144140731a813e9205e5327ff8`），明确把归档内核源码从 colcon workspace discovery 排除。这也与本项目优先导航实现、内核审计仅作风险记录的工作边界一致。该提交发生在 run 50615454065 之后，尚未由该 run 验证；后续任一 bringup CI 将覆盖该排除效果。
+- 当前分支 HEAD（本次台账提交前）：`745f70650d5fc5144140731a813e9205e5327ff8`。当前运行时代码/测试内容与 CI 测试 SHA 相同；其后变更只涉及 TaskPlan 与 colcon ignore marker。
+- TF 独立风险仍未关闭：当前成功用例中的正常 `odom→base_link` TF 是测试驱动提供的静态 identity transform；`unmapped_footprint_frame` 是 frame contract 故障，不是 `frame_id=odom` 时动态 TF dropout/extrapolation 故障。下一步生产改动应由 Arbiter 对 Footprint 消息 stamp 做精确 TF 查询，TF 缺失时关闭 Gate，并加入动态 TF 广播中断测试。
+- 当前 Gate：新测试本轮 CI 已通过；尚不要求 VM 拉取并验证动态 Approach 新版本，待生产 TF gate 改动和 TF dropout 故障注入一并经过 CI 后，再安排 VM 更新及隔离 Domain 98 重测。
+- 安全边界不变：不触碰长期 Domain 92，不发送 Navigate/Dock/Undock Goal；最终 `/cmd_vel` 没有底盘消费者；CI 和 VM 软件结果不代表真机安全。
