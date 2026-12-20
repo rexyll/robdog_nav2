@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.388
+- 文档版本：v0.3.389
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3072,3 +3072,17 @@
 - Domain 98 验证范围：实际 Arbiter → Velocity Smoother → Collision Monitor 节点链；只发布合成 Coordinator 协议、Footprint、NAV Twist 和 LaserScan；观察 `/cmd_vel_selected`、`/cmd_vel_smoothed`、最终 `/cmd_vel` 与 Arbiter status。该测试无底盘速度消费者，不发送 Navigate/Dock/Undock Action Goal，不启用运动授权到真实底盘。
 - 运行约束：不得重启或对长期运行的 Domain 92 执行 lifecycle transition；测试前、后确认 Domain 98 隔离并清理测试子进程。测试通过后记录准确 CTest 与 xUnit 结果；若失败，保留完整日志并按三处速度观测点定位。
 - 验证边界：CI 的 Jazzy/Noble 容器通过只证明该 CI 环境中的构建与软件集成测试通过；后续 VM Domain 98 通过也只证明该 VM 环境的合成消息软件行为，不替代 Lite3/Orin 真机、真实传感器时间同步、运动学制动距离或硬件安全验证。
+
+
+## VM Domain 98 最终速度安全链路端到端验证通过（2026-12-20 / v0.3.389）
+
+- 用户 VM 已快进同步到 `nav` HEAD `9e8ca42d53b47c9d9d99d20052c0be5a02377b89`，`TaskPlan.md` 为 v0.3.388，拉取后工作树干净。
+- 测试环境：Ubuntu 24.04、ROS 2 Jazzy、VMware x86_64；测试前 `ROS_DOMAIN_ID=98` ROS Graph 查询成功且无节点（DOMAIN_98_EMPTY=PASS）。
+- 构建：`colcon build --packages-up-to robodog_bringup` 成功，4 个包完成（robodog_description、robodog_lite3_bridge、robodog_tf_fixture、robodog_bringup）。
+- 集成测试：`colcon test --packages-select robodog_bringup --ctest-args -R '^test_velocity_safety_pipeline_integration$' --event-handlers console_direct+`，CTest **1/1 Passed**，7.51s，退出码 `VELOCITY_PIPELINE_CTEST_RC=0`；pytest **1 passed in 6.87s**。
+- JUnit 结果文件 `build/robodog_bringup/test_results/robodog_bringup/test_velocity_safety_pipeline_integration.xunit.xml` 明确记录 `tests=1, errors=0, failures=0, skipped=0`；测试用例为 `test_real_arbiter_smoother_collision_monitor_chain`。
+- 测试后 Domain 98 `ros2 node list --no-daemon` 无节点输出、退出码 0，确认独立测试节点已清理。
+- 验证内容由集成测试覆盖：有效授权速度通过 Arbiter→Velocity Smoother→Collision Monitor；PolygonStop 障碍停止及清除恢复；Footprint 流超时关闭 Arbiter Gate、恢复后重新授权与新速度；速度输入超时；LaserScan source timeout 与恢复；Coordinator 撤销授权及 lease 过期。该测试使用合成消息，没有底盘速度消费者。
+- 证据边界：GitHub Jazzy/Noble 专用 CI 完整包测试 19/19 CTest targets 通过；当前 VM 完成构建 4 包及该端到端 CTest target 1/1。**本轮 VM 未运行 robodog_bringup 全部 19 个 CTest targets**，不应把 CI 的全包结果表述为本地全包验证。
+- 安全边界：仅当前 VMware VM 和隔离 ROS Domain 98 软件行为；未连接 Lite3、Orin、真实传感器或底盘控制器，未发送 Navigate/Dock/Undock Action Goal；长期 Domain 92 未重启或执行 lifecycle transition。不能据此宣称真机避障、制动距离或硬件安全通过。
+- 当前结论：Arbiter→Smoother→Collision Monitor 合成消息最终速度安全链路的 **GitHub CI 与 VM Domain 98 单项端到端软件验证均通过**。后续应转向真实系统集成前仍缺失的分层验证，包括生产 FootprintApproach 与 Arbiter Gate 的联合异常路径、TF 时间偏差/动态运动情形，以及完整 Mock Navigation E2E；真机验证需待硬件和受控场地条件具备。
