@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.392
+- 文档版本：v0.3.393
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3127,3 +3127,18 @@
 - TF 独立风险仍未关闭：当前成功用例中的正常 `odom→base_link` TF 是测试驱动提供的静态 identity transform；`unmapped_footprint_frame` 是 frame contract 故障，不是 `frame_id=odom` 时动态 TF dropout/extrapolation 故障。下一步生产改动应由 Arbiter 对 Footprint 消息 stamp 做精确 TF 查询，TF 缺失时关闭 Gate，并加入动态 TF 广播中断测试。
 - 当前 Gate：新测试本轮 CI 已通过；尚不要求 VM 拉取并验证动态 Approach 新版本，待生产 TF gate 改动和 TF dropout 故障注入一并经过 CI 后，再安排 VM 更新及隔离 Domain 98 重测。
 - 安全边界不变：不触碰长期 Domain 92，不发送 Navigate/Dock/Undock Goal；最终 `/cmd_vel` 没有底盘消费者；CI 和 VM 软件结果不代表真机安全。
+
+
+## Arbiter 精确时间戳 TF Gate 与动态 TF dropout 故障注入实现（2026-12-20 / v0.3.393）
+
+- 生产修复提交：`a93ac9e81ebc1c7ea3ec75c48b6bc6dadd5ce86d`，修改 `src/robodog_bringup/scripts/cmd_vel_arbiter.py`。新增 `footprint_base_frame_id` 参数（默认 `base_link`），并由同一 Arbiter 节点建立 tf2 Buffer/TransformListener。
+- 对每条通过现有 frame/stamp/geometry Validator 的 Footprint，使用其原始 `header.stamp` 构造 ROS Time，执行 `lookup_transform(target=base_link, source=msg.header.frame_id, time=message_stamp)`。TF 查询使用默认零等待 timeout；禁止在单线程 Footprint callback 中等待 TF，避免阻塞同一 executor 对 /tf 的订阅处理。
+- 若精确时间点的 Transform 查询抛出 `TransformException`，该 Footprint 被拒绝，reason 为 `footprint_transform_unavailable`；Footprint Stream 连续有效计数被重置，Motion Gate 关闭并清除旧 velocity cache，最终 `cmd_vel_selected` 发布零速度。恢复仍要求连续有效 Footprint、ready 之后的新 Coordinator authorization、新 velocity command。
+- 在 `nav2_mock_bringup.launch.py` 显式配置 `footprint_base_frame_id: base_link`。`package.xml` 已包含 `tf2_ros` runtime dependency，不需新增依赖。
+- 更新测试夹具 `footprint_test_publisher.py`：为 Navigation/Docking/Undocking/Footprint ROS 集成测试提供 test-only identity static transform `odom→base_link`，并在 fixture teardown 时销毁 broadcaster publisher。
+- 更新 Domain 98 的 `test_velocity_safety_pipeline_integration.py`：TF 从一次性静态发布改为持续动态 TransformBroadcaster；footprint publisher 使用此前已发布的 TF 时间戳，避免跨 topic delivery race。新增真 TF dropout 场景：保持 frame_id=`odom`、Footprint 几何/新时间戳、Coordinator/velocity/scan 输入全部有效，仅停止动态 `odom→base_link` TF；断言 Arbiter status reason=`footprint_transform_unavailable`、Gate not ready、最终 `/cmd_vel` 零。随后恢复 TF，验证 Gate readiness、重新授权和新速度命令使末端运动恢复。
+- 相关提交顺序：TF gate `a93ac9e...`；测试 fixture TF `ebfa3f6...`；Launch 参数 `54b837b...`；TF dropout 测试 `798f3d6...`；跨 topic 时间戳 race 规避 `dc62c11...`；仅改进一次性 TF 错误日志的 `d4afb00...`。当前 `nav` HEAD 为 `d4afb0080835227a7fe44ebcd437e365de95b96c`。
+- 专用 Bringup CI 正在验证这些改动：run **50616426053** 测试当前 HEAD `d4afb008...`；另有 run **50616409522** 测试父提交 `dc62c11...`。最近检查时两个 Bringup job 均为 `in_progress`；没有最终结论。Earlier run 50616304704 / 50616342511 对应中间提交，不能替代当前 HEAD 的最终测试证据。
+- **Gate：不要求用户 VM pull，不运行新的 Domain 98 测试，直到当前 HEAD 对应的专用 Bringup CI 完成并检查日志。** 若失败，按失败堆栈修复；若通过，再让用户安全快进并重跑 Domain 98 单项端到端 CTest。
+- 重要边界：此 TF Gate 验证的是 Nav2 生产前置 Footprint transform 可用性；Collision Monitor 自身 FootprintApproach 在 Jazzy TF failure 下不能被单独视为 fail-closed。TF listener 和测试均处于隔离 ROS Domain；无底盘消费者，不触碰长期 Domain 92，不发送 Navigate/Dock/Undock Goal。
+- 证据状态：本段记录的是 GitHub 源码实现和 CI pending 状态；**动态 TF dropout 的 CI/VM 测试尚未通过前，不可标记该故障路径已验证**。
