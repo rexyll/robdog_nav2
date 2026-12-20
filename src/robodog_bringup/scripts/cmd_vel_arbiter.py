@@ -554,13 +554,15 @@ def main(args=None):
 
     finally:
         if node is not None:
-            try:
-                node.stop()
-            finally:
-                node.destroy_node()
+            node.stop()
 
+        # Wait for any in-flight TF/Footprint callbacks to finish before
+        # destroying their ROS entities.
         if executor is not None:
             executor.shutdown(timeout_sec=5.0)
+
+        if node is not None:
+            node.destroy_node()
 
         if rclpy.ok():
             rclpy.shutdown()
