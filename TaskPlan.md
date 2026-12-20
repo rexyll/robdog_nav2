@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.393
+- 文档版本：v0.3.394
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3142,3 +3142,13 @@
 - **Gate：不要求用户 VM pull，不运行新的 Domain 98 测试，直到当前 HEAD 对应的专用 Bringup CI 完成并检查日志。** 若失败，按失败堆栈修复；若通过，再让用户安全快进并重跑 Domain 98 单项端到端 CTest。
 - 重要边界：此 TF Gate 验证的是 Nav2 生产前置 Footprint transform 可用性；Collision Monitor 自身 FootprintApproach 在 Jazzy TF failure 下不能被单独视为 fail-closed。TF listener 和测试均处于隔离 ROS Domain；无底盘消费者，不触碰长期 Domain 92，不发送 Navigate/Dock/Undock Goal。
 - 证据状态：本段记录的是 GitHub 源码实现和 CI pending 状态；**动态 TF dropout 的 CI/VM 测试尚未通过前，不可标记该故障路径已验证**。
+
+
+## TF dropout 故障注入加强：排除授权/输入超时混淆（2026-12-20 / v0.3.394）
+
+- 在前述 Domain 98 动态 TF dropout 场景基础上，进一步加强 `test_velocity_safety_pipeline_integration.py`（提交 `6d81b69ade82f4488ef3b29af09bc723819d6899`）。
+- TF 停止时保持 NAV protocol/Coordinator lease、NAV Twist 输入、Footprint publisher 和 LaserScan 持续运行；状态断言增加 `active_source=nav`、`input_fresh=true`、`lease_fresh=true`，同时要求 `footprint_valid=false`、`footprint_ready=false`、`output_enabled=false`、rejection reason 为 `footprint_transform_unavailable`。
+- TF dropout 期间同时开启 FootprintApproach 前方合成障碍（scan range 0.42m），并显式断言 Arbiter `/cmd_vel_selected` 被 Gate 置零、最终 `/cmd_vel` 为零。这样能区分 TF 故障与 Coordinator revoke、velocity timeout 或 LaserScan timeout，并验证安全停止来自 Arbiter Gate，而不是仅依赖 Collision Monitor 的 TF 处理。
+- 恢复 TF 时清除合成障碍，但保留授权和速度 publishers；仍要求 Footprint 连续有效 readiness、ready 之后的新 Coordinator protocol snapshot 和新的 velocity command 恢复最终运动。
+- 新专用 CI 将测试当前最新代码提交 `6d81b69ade82f4488ef3b29af09bc723819d6899`；运行开始后再记录准确 Actions run id。此前 run 50616426053 测试父版本 `d4afb008...`，不能作为此次增强断言的验证证据。
+- 当前 Gate 保持关闭：不安排用户 VM 拉取或运行 Domain 98，直到当前最新代码提交的专用 Bringup CI 完成并复核测试日志。
