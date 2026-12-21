@@ -32,7 +32,11 @@ struct AcceptingBackend final : ResetBackend
   {
     return true;
   }
-  bool reset_context(std::uint64_t) override { return true; }
+  bool reset_context(std::uint64_t, std::uint64_t & reset_barrier_stamp_ns) override
+  {
+    reset_barrier_stamp_ns = 1U;
+    return true;
+  }
   bool verify_readback(EstimatorMode, const std::vector<double> &,
     const std::vector<double> &, std::uint64_t) override
   {
@@ -48,6 +52,9 @@ ResetCandidate make_candidate(std::size_t n, const std::vector<double> & p)
   c.covariance = p;
   c.test_only = true;
   c.covariance_provenance = CovarianceProvenance::SyntheticTestFixture;
+  c.imu_session_id = "synthetic-psd-imu-session";
+  c.lidar_session_id = "synthetic-psd-lidar-session";
+  c.clock_domain_id = "synthetic-psd-monotonic";
   return c;
 }
 
