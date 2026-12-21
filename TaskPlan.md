@@ -1,7 +1,7 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.440
-- 更新日期：2026-12-21
+- 文档版本：v0.3.441
+- 更新日期：2026-12-22
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
 - 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
@@ -3586,3 +3586,12 @@
 - 运行期间有一次 footprint exact-stamp TF lookup 因 extrapolation into the future 关闭 motion gate，随后恢复 READY；这属于运行时 fail-closed/recovery 日志，不是 Executor shutdown 故障。Mock simulator 初始阶段仍出现少数 VM odom publish 延迟尖峰，后续 10 s 窗口恢复约 20 ms interval；这些 VM timing outlier 不改变本次 shutdown 验证结论，继续低优先级观察，不转移完整导航集成主线。
 - 证据边界：仅 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM、合成输入和无运动 Mock。没有验证 ARM64/Jetson Orin、Lite3 真机、真实传感器或真实底盘安全；私有 rclpy Executor 成员依赖仍需在 ROS/rclpy 版本升级时重新审查。一次 Mock shutdown 无法穷举所有线程调度。
 - 用户工作树状态回报仍只有 5 个预期 colcon 日志软链接修改（`log/latest*`），未覆盖或清理。下一步回到完整导航系统集成与只读 Graph 缺口核查；不重复已通过的 Executor CTest，除非代码或 ROS/rclpy 版本发生变化。
+
+
+## Docking Action Proxy 测试 ROS Domain 隔离（2026-12-22 / v0.3.441）
+
+- 用户 VM 的完整 `robodog_bringup` CTest 首轮结果为 **20/22 passed**。失败项为 `test_docking_action_proxy`（Dock 成功用例收到非 SUCCEEDED 状态，并出现内部 Dock Action 多 Server 警告）与 `test_action_gateway`（Undock 用例因内部 Action server unavailable 被拒绝）；其余 20 项通过，包括 Gateway heartbeat-loss integration。
+- 两个失败项随后分别单独重跑：`test_docking_action_proxy` 在临时指定 `ROS_DOMAIN_ID=87` 时 **1/1 passed**；`test_action_gateway` 在既有 Domain 91 配置下 **1/1 passed**。这说明两项故障未能在单项复测中稳定复现，当前不能将其认定为生产 Action 转发逻辑的确定性缺陷，也不能据此宣称全量测试通过。
+- 静态检查发现 `test_docking_action_proxy` 的 CTest 注册此前没有显式 ROS Domain，而测试创建固定名称的 fake Dock/Undock Action servers。现已在 `src/robodog_bringup/CMakeLists.txt` 为该测试添加 `ENV "ROS_DOMAIN_ID=87"`，并保留原有 PYTHONPATH。该 Domain 与现有 Domain 89、90、91、93–98 测试配置不冲突。
+- 本次修改仅为测试环境隔离，不改 DockingActionProxy、ActionGateway 或其业务行为。单项复测结果支持隔离配置方向，但尚未验证 CMake 重新配置后的注册环境，也尚未再次执行完整 22 项 CTest。
+- 下一步：用户快进拉取 `nav` 后，先检查 `ctest -N -V -R '^test_docking_action_proxy$'` 是否显示 `ROS_DOMAIN_ID=87`，再单项运行该测试，最后执行完整 `robodog_bringup` CTest。只有完整套件再次通过，才将 22/22 记录为通过。保留用户 VM 的 5 个 `log/latest*` 本地修改；不清理、不重置、不 stash。
