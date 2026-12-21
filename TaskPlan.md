@@ -3554,3 +3554,14 @@
 - 因此，Collision Monitor lifecycle/process mutex patch 的**工作区构建、包级测试、实际运行库加载、Toggle 服务回归和本次正常关闭验证均通过**。证据仍限于 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 与 mock 输入；不证明所有并发时序、ARM64/Jetson Orin、真实 Lite3 或真机安全。
 - 下一步：恢复完整 Mock Navigation Bringup 的只读 ROS Graph 核查（隔离 Domain 99、enable_motion=false）：补齐 public/internal DockRobot 与 UndockRobot Action server/client owner、关键 LifecycleNode active 状态，以及 `/odom`、`/scan`、published footprint、速度链和 Gateway/Coordinator status topic 的 publisher/subscriber。不得发送 Navigate/Dock/Undock Goal、人工 Twist 或执行 lifecycle transition；检查结束确认 Domain 99 清空。之后按实际 graph 缺口继续 localization/state-estimation、perception/traversability、planning 与硬件适配接口。
 - 独立待办：后续定位 Arbiter shutdown `Destroyable` warning；不将其与 Collision Monitor 补丁验证混为一项，也不因该 warning 重复已经通过的 Collision Monitor CTest/Toggle 测试。
+
+
+## Arbiter rclpy Executor shutdown ordering 修复（2026-12-21 / v0.3.437）
+
+- 已根据用户 VM 实际安装的 ROS 2 Jazzy rclpy 7.1.13 源码确认：Executor.shutdown() 在将 _is_shutdown 设为 True 后，错误地使用 if not self._is_shutdown 判断是否等待 _work_tracker，导致该等待分支不可达；随后基类先销毁 executor GuardCondition。MultiThreadedExecutor.shutdown() 之后才等待 _spin_done 并关闭线程池，存在 worker handler 在 GuardCondition 销毁后执行 gc.trigger() 的窗口。
+- 之前 Future traceback 的 InvalidHandle: cannot use Destroyable because destruction was requested 分别发生在 handler 的未保护 gc.trigger() 路径（executor source lines 587、596）；handler 最终路径的另一个 gc.trigger()（line 609）有 InvalidHandle 保护。因此不应通过修改 Arbiter 的 TF/Footprint 回调或吞掉回调异常来处理。
+- 在现有 nav 分支新增 safe_multi_threaded_executor.py，以 SafeMultiThreadedExecutor 保持原三线程调度，但重排关闭顺序：置 shutdown flag 并触发 GuardCondition -> 等待 spin 退出（不再提交新 handler）-> 关闭并 join worker pool（排空已提交/排队 handler）-> 最后调用基类清理 GuardCondition。wait_for_threads=False 会保留 GuardCondition 并返回 False；后续阻塞 shutdown 可完成 worker drain 和基类清理。
+- Arbiter 改用该 Executor。5 秒 spin 关闭等待超时后，代码会记录 warning 并继续无限等待 worker drain；在回调仍运行时不会销毁 ROS node entities。正常运行时 callback groups、TF lookup timeout、线程数和速度安全链不变。
+- 新增独立 pytest 回归，使用阻塞 timer callback 验证 blocking shutdown 不会提前销毁 GuardCondition，以及 nonblocking shutdown 后可再次 blocking drain。测试配置隔离 ROS_DOMAIN_ID=90。
+- 代码与测试已提交到现有 nav 分支；尚未在用户 VM 构建或执行 pytest/CTest。下一步先 git pull --ff-only origin nav，确认工作树只有既有 5 个 log symlink 本地修改，再构建 robodog_bringup 并运行新增测试与全包 CTest。VM 验证通过前，不宣称 warning 已消除。
+- 该修复依赖 rclpy 7.1.x 的私有 Executor 成员（_shutdown_lock、_is_shutdown、_guard、_spin_done、_executor）；ROS/Jazzy 升级时必须重新审查对应源码和测试。当前证据只解释并针对用户 VM 观察到的 shutdown warning，不构成真机安全或所有线程调度的形式化证明。
