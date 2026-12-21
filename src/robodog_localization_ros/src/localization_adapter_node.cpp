@@ -397,10 +397,11 @@ public:
 #endif
   }
 
-  bool reset_context(std::uint64_t epoch) override
+  bool reset_context(std::uint64_t epoch, std::uint64_t & reset_barrier_stamp_ns) override
   {
     events_.emplace_back("context");
     actual_epoch_ = epoch;
+    reset_barrier_stamp_ns = 1000000000ULL;
 #ifdef ROBODOG_LOCALIZATION_TEST_FAIL_CONTEXT
     return false;
 #else
@@ -469,6 +470,9 @@ int main(int argc, char ** argv)
       const auto n = robodog_localization::ResetCoordinator::state_dof(candidate.mode);
       candidate.state.assign(n, 0.0);
       candidate.covariance.assign(n * n, 0.0);
+      candidate.imu_session_id = "synthetic-test-imu-session";
+      candidate.lidar_session_id = "synthetic-test-lidar-session";
+      candidate.clock_domain_id = "synthetic-test-monotonic";
       for (std::size_t i = 0; i < n; ++i) candidate.covariance[i * n + i] = 1.0;
       candidate.covariance_provenance = robodog_localization::CovarianceProvenance::SyntheticTestFixture;
       candidate.test_only = true;
