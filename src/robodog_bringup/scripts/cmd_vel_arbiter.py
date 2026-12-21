@@ -6,7 +6,7 @@ import time
 import rclpy
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.duration import Duration
-from rclpy.executors import MultiThreadedExecutor
+from safe_multi_threaded_executor import SafeMultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
 from rclpy.qos import (
@@ -564,7 +564,7 @@ def main(args=None):
         # (2) the Reentrant TF listener must populate the buffer, and
         # (3) the default group must keep Coordinator, velocity, and timer
         # callbacks responsive. Two workers can leave the third group starved.
-        executor = MultiThreadedExecutor(num_threads=3)
+        executor = SafeMultiThreadedExecutor(num_threads=3)
         executor.add_node(node)
         executor.spin()
 
@@ -575,7 +575,15 @@ def main(args=None):
         # Stop accepting callbacks and wait for in-flight TF/Footprint and
         # authority callbacks before revoking state or destroying entities.
         if executor is not None:
-            executor.shutdown(timeout_sec=5.0)
+            shutdown_complete = executor.shutdown(timeout_sec=5.0)
+            if not shutdown_complete:
+                if node is not None:
+                    node.get_logger().warning(
+                        "Executor shutdown exceeded 5s; waiting for the "
+                        "spin thread and all worker callbacks before "
+                        "destroying ROS entities"
+                    )
+                executor.shutdown(timeout_sec=None, wait_for_threads=True)
 
         if node is not None:
             node.stop()
