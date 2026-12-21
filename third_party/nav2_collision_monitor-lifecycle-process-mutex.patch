@@ -1,0 +1,164 @@
+diff --git a/nav2_collision_monitor/include/nav2_collision_monitor/collision_monitor_node.hpp b/nav2_collision_monitor/include/nav2_collision_monitor/collision_monitor_node.hpp
+index e41b6198..8c83a0e5 100644
+--- a/nav2_collision_monitor/include/nav2_collision_monitor/collision_monitor_node.hpp
++++ b/nav2_collision_monitor/include/nav2_collision_monitor/collision_monitor_node.hpp
+@@ -18,6 +18,7 @@
+ #include <string>
+ #include <vector>
+ #include <memory>
++#include <mutex>
+ #include <unordered_map>
+ 
+ #include "rclcpp/rclcpp.hpp"
+@@ -247,6 +248,9 @@ protected:
+   /// @brief Whether main routine is active
+   bool process_active_;
+ 
++  /// @brief Synchronizes processing with lifecycle resource changes
++  std::mutex process_mutex_;
++
+   /// @brief Previous robot action
+   Action robot_action_prev_;
+   /// @brief Latest timestamp when robot has 0-velocity
+diff --git a/nav2_collision_monitor/src/collision_monitor_node.cpp b/nav2_collision_monitor/src/collision_monitor_node.cpp
+index 41495890..166eb2ff 100644
+--- a/nav2_collision_monitor/src/collision_monitor_node.cpp
++++ b/nav2_collision_monitor/src/collision_monitor_node.cpp
+@@ -111,26 +111,29 @@ CollisionMonitor::on_activate(const rclcpp_lifecycle::State & /*state*/)
+ {
+   RCLCPP_INFO(get_logger(), "Activating");
+ 
+-  // Activating lifecycle publisher
+-  cmd_vel_out_pub_->on_activate();
+-  if (state_pub_) {
+-    state_pub_->on_activate();
+-  }
+-  collision_points_marker_pub_->on_activate();
++  {
++    std::lock_guard<std::mutex> lock(process_mutex_);
+ 
+-  // Activating polygons
+-  for (std::shared_ptr<Polygon> polygon : polygons_) {
+-    polygon->activate();
+-  }
++    // Activating lifecycle publisher
++    cmd_vel_out_pub_->on_activate();
++    if (state_pub_) {
++      state_pub_->on_activate();
++    }
++    collision_points_marker_pub_->on_activate();
+ 
+-  // Since polygons are being published when cmd_vel_in appears,
+-  // we need to publish polygons first time to display them at startup
+-  publishPolygons();
++    // Publish polygons once at startup.
++    publishPolygons();
+ 
+-  // Activating main worker
+-  process_active_ = true;
++    // Activating main worker
++    process_active_ = true;
++  }
+ 
+-  // Creating bond connection
++  // Creating bond connection outside the processing mutex.
+   createBond();
+ 
+   return nav2_util::CallbackReturn::SUCCESS;
+@@ -141,25 +144,29 @@ CollisionMonitor::on_deactivate(const rclcpp_lifecycle::State & /*state*/)
+ {
+   RCLCPP_INFO(get_logger(), "Deactivating");
+ 
+-  // Deactivating main worker
+-  process_active_ = false;
++  {
++    std::lock_guard<std::mutex> lock(process_mutex_);
+ 
+-  // Reset action type to default after worker deactivating
+-  robot_action_prev_ = {DO_NOTHING, {-1.0, -1.0, -1.0}, ""};
++    // Deactivating main worker
++    process_active_ = false;
+ 
+-  // Deactivating polygons
+-  for (std::shared_ptr<Polygon> polygon : polygons_) {
+-    polygon->deactivate();
+-  }
++    // Reset action type to default after worker deactivating
++    robot_action_prev_ = {DO_NOTHING, {-1.0, -1.0, -1.0}, ""};
+ 
+-  // Deactivating lifecycle publishers
+-  cmd_vel_out_pub_->on_deactivate();
+-  if (state_pub_) {
+-    state_pub_->on_deactivate();
++    // Deactivating polygons
++    for (std::shared_ptr<Polygon> polygon : polygons_) {
++      polygon->deactivate();
++    }
++
++    // Deactivating lifecycle publishers
++    cmd_vel_out_pub_->on_deactivate();
++    if (state_pub_) {
++      state_pub_->on_deactivate();
++    }
++    collision_points_marker_pub_->on_deactivate();
+   }
+-  collision_points_marker_pub_->on_deactivate();
+ 
+-  // Destroying bond connection
++  // Destroying bond connection outside the processing mutex.
+   destroyBond();
+ 
+   return nav2_util::CallbackReturn::SUCCESS;
+@@ -170,16 +177,27 @@ CollisionMonitor::on_cleanup(const rclcpp_lifecycle::State & /*state*/)
+ {
+   RCLCPP_INFO(get_logger(), "Cleaning up");
+ 
++  {
++    std::lock_guard<std::mutex> lock(process_mutex_);
++    process_active_ = false;
++  }
++
++  // Reset the input subscription outside the mutex. Any in-flight callback
++  // can acquire the mutex, observe process_active_ == false, and return.
+   cmd_vel_in_sub_.reset();
+-  cmd_vel_out_pub_.reset();
+-  state_pub_.reset();
+-  collision_points_marker_pub_.reset();
+ 
+-  polygons_.clear();
+-  sources_.clear();
++  {
++    std::lock_guard<std::mutex> lock(process_mutex_);
++    cmd_vel_out_pub_.reset();
++    state_pub_.reset();
++    collision_points_marker_pub_.reset();
+ 
+-  tf_listener_.reset();
+-  tf_buffer_.reset();
++    polygons_.clear();
++    sources_.clear();
++
++    tf_listener_.reset();
++    tf_buffer_.reset();
++  }
+ 
+   return nav2_util::CallbackReturn::SUCCESS;
+ }
+@@ -412,6 +430,8 @@ bool CollisionMonitor::configureSources(
+ 
+ void CollisionMonitor::process(const Velocity & cmd_vel_in, const std_msgs::msg::Header & header)
+ {
++  std::lock_guard<std::mutex> lock(process_mutex_);
++
+   // Current timestamp for all inner routines prolongation
+   rclcpp::Time curr_time = this->now();
+ 
+@@ -671,6 +691,8 @@ void CollisionMonitor::toggleCMServiceCallback(
+   const std::shared_ptr<nav2_msgs::srv::Toggle::Request> request,
+   std::shared_ptr<nav2_msgs::srv::Toggle::Response> response)
+ {
++  std::lock_guard<std::mutex> lock(process_mutex_);
++
+   enabled_ = request->enable;
+ 
+   std::stringstream message;
