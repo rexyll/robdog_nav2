@@ -3509,3 +3509,11 @@
 - apt 基线核验范围：已安装 Jazzy `nav2_collision_monitor` 版本为 1.3.14；其安装 header 与 Navigation2 `58e4019e` pristine header SHA-256 完全一致。该证据支持基线匹配，但不声称 apt `.cpp` 源码已逐字节证明。
 - 下一步：用户从 nav 快进同步后运行准备脚本；先核验生成包路径、包版本、patch marker 和工作树安全状态，再执行 `colcon build --packages-up-to nav2_collision_monitor robodog_bringup` 与两个包的 CTest。确认运行时 `ros2 pkg prefix nav2_collision_monitor` 指向工作区 install 而非 `/opt/ros/jazzy`，再在隔离 Domain 99 重跑 Toggle stress/正常 teardown。Domain 92 不触碰，不发送 Navigate/Dock/Undock Goal。
 - 该集成流程的本地生成源码需要上游 GitHub 网络访问；生成目录不会提交到项目 Git。CI 和 VM 均通过同一脚本获取相同 commit 与 patch。
+
+
+## Collision Monitor 源码准备补丁格式修复（2026-12-21 / v0.3.433）
+
+- 用户在 VM 快进到集成提交 `fe534f5cde399c1370431d3db5338e18d436b624` 后运行 `scripts/prepare_nav2_collision_monitor.sh`。固定上游 commit `58e4019eb149ed4387938d9cd13f38659b86f754` 下载、checkout 和 LICENSE 比对均通过；`git apply --check` 在 patch 第 68 行报 `corrupt patch`，脚本以 128 退出，未生成 `src/nav2_collision_monitor/`。VM 工作树仅保留原有三个 log symlink 本地修改；用户随后终端 logout/connection closed 是命令显式 `exit "$RC"` 的结果，不是系统崩溃。
+- 检查 tracked patch 后发现两个 unified-diff hunk 行数声明错误：activate hunk 原声明新增 29 行、实际 24 行；toggle service hunk 原声明旧/新 6/8 行、实际 7/9 行。已将头部修正为 `@@ -111,26 +111,24 @@` 与 `@@ -671,7 +691,9 @@`，并逐段计数核对全部 hunk 声明与实际上下文/增删行数一致。
+- 修复已提交到现有 `nav` 分支，commit `6ad78f9844b30fe8d6f39b3ee06fd1cc9cea2110`（`fix: correct collision monitor patch hunk counts`）；未创建分支、未修改 apt 安装目录、未触碰用户 VM 文件。该 patch 格式修复尚待用户 VM 重新运行准备脚本并通过真实 `git apply`、后续 build/CTest 验证；不得提前宣称修复后源码准备或 CI 通过。
+- 下一步：用户执行 `git pull --ff-only origin nav` 后重新运行 `bash scripts/prepare_nav2_collision_monitor.sh`，核对生成包 marker、文件数和 git-ignore 状态；若成功，再做 colcon package discovery/build/CTest。继续保留三个 log symlink 本地修改，不执行 reset/clean/stash。
