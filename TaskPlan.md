@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.431
+- 文档版本：v0.3.432
 - 更新日期：2026-12-20
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3497,3 +3497,15 @@
 - 当前只确认公共与内部 NavigateToPose owner；public/internal DockRobot、UndockRobot owner、Lifecycle active states、速度/footprint/scan/protocol topic publisher/subscriber，以及 Node List discovery 空结果仍待进一步只读核对。
 - 下一步仍在 Domain 99、仅启动 Mock Bringup：检查 `/dock_robot`、`/undock_robot` 与 `/docking_server_internal/*` Action owner；调用各 LifecycleNode 的 `ros2 lifecycle get` 只读服务；使用 `ros2 topic info --verbose` 检查 `/odom`、`/scan`、`/local_costmap/published_footprint`、`/cmd_vel_nav`、`/cmd_vel_docking`、`/cmd_vel_selected`、`/cmd_vel_smoothed`、`/cmd_vel`、Gateway/coordinator status topics。不得发布 Goal/Twist 或执行 lifecycle transition。检查后确认 Domain 99 清空。
 - 证据边界：当前是 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 的合成导航堆栈 graph/discovery 检查；不代表 Navigate/Dock 行为、全局/局部规划成功、物理避障、底盘控制或真机安全已验证。Domain 92 未触碰。
+
+## Collision Monitor lifecycle/process 并发补丁纳入可重复源码准备流程（2026-12-21 / v0.3.432）
+
+- 基于远端 nav 最新 TaskPlan v0.3.431 继续；该远端分支相对用户 VM 当时的 d3e2df0 基线已有 4 个快进提交。本次不回退或覆盖这些进度。
+- 为避免导入整个 Navigation2 monorepo、与 Jazzy apt 包重复发现其他 Nav2 package，同时避免将 43 个上游文件和约 9.4 MB 文档媒体直接复制进项目，采用固定 commit 的 sparse-checkout 准备流程：从 Navigation2 `58e4019eb149ed4387938d9cd13f38659b86f754` 只检出 `nav2_collision_monitor` 单包，再应用项目维护的 lifecycle/process mutex patch，生成到 `src/nav2_collision_monitor/`。
+- 新增准备脚本、上游来源 manifest、Apache-2.0 上游根 LICENSE 副本和独立 patch。脚本校验固定 commit、LICENSE 完全一致、patch 可应用及关键 mutex 符号存在；若生成目录已存在则拒绝覆盖，不执行清理或删除。
+- 生成的 `src/nav2_collision_monitor/` 被 `.gitignore` 明确忽略；实际源码由固定上游 commit + tracked patch 确定性生成。其余 Nav2 依赖继续使用 ROS 2 Jazzy apt 包；项目现有 `nav2_collision_monitor` runtime dependency 保持不变。
+- Bringup CI 改为显式 checkout、准备 patched package，再构建/测试 `nav2_collision_monitor` 与 `robodog_bringup`，避免 CI 继续只测试 apt 中的未修复 Collision Monitor。
+- 隔离 overlay 已完成的证据：Collision Monitor C++ build/install 成功；CTest 12/12，重复两轮共 24 次通过；Mock Bringup Toggle stress 200/200 requests 成功、无失败；正常 SIGINT teardown clean exit，无已观察到的 segfault；进程 maps 确认加载隔离 overlay。此证据不是所有并发调度、ARM64/Orin 或真实机器人安全认证。
+- apt 基线核验范围：已安装 Jazzy `nav2_collision_monitor` 版本为 1.3.14；其安装 header 与 Navigation2 `58e4019e` pristine header SHA-256 完全一致。该证据支持基线匹配，但不声称 apt `.cpp` 源码已逐字节证明。
+- 下一步：用户从 nav 快进同步后运行准备脚本；先核验生成包路径、包版本、patch marker 和工作树安全状态，再执行 `colcon build --packages-up-to nav2_collision_monitor robodog_bringup` 与两个包的 CTest。确认运行时 `ros2 pkg prefix nav2_collision_monitor` 指向工作区 install 而非 `/opt/ros/jazzy`，再在隔离 Domain 99 重跑 Toggle stress/正常 teardown。Domain 92 不触碰，不发送 Navigate/Dock/Undock Goal。
+- 该集成流程的本地生成源码需要上游 GitHub 网络访问；生成目录不会提交到项目 Git。CI 和 VM 均通过同一脚本获取相同 commit 与 patch。
