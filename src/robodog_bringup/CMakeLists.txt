@@ -17,7 +17,6 @@ install(
   PROGRAMS
     scripts/mock_navigation_simulator.py
     scripts/cmd_vel_arbiter.py
-    scripts/safe_multi_threaded_executor.py
     scripts/docking_action_proxy.py
     scripts/action_gateway.py
     scripts/command_coordinator.py
