@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.443
+- 文档版本：v0.3.444
 - 更新日期：2026-12-22
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -103,6 +103,13 @@
 - 当前仍没有用户 VM 的 Point-LIO POC workspace 或真实传感器数据；本轮仅为固定源码静态审计。Intel ROS 2 patch 的实际 executor/thread ownership 仍待只读审查后才能选择 mutex/callback-group 方案。
 - 下一步：审查固定 Intel ROS 2 patch 的 main-loop/executor/publisher lifecycle；随后在 Point-LIO 同进程内建立 runtime facade，先实现 24D/30D x+P+context 原子 reset/readback 与逐阶段故障注入，输出保持关闭。再增加 adapter-side sample counters/monotonic timestamps 和真实 update metrics instrumentation；生产 covariance/calibration/quality thresholds 未获实测批准前不开放 TRACKING/Odometry/TF/Nav2。
 - 本轮只在 `nav` 分支新增文档，不修改 Point-LIO pin，不创建分支、不合并 `main`；保留 VM 未提交资料、kernel audit 资产与既有验证目录。
+
+## Localization reset epoch fencing：补齐 covariance PSD 测试 backend 接口（2026-12-22 / v0.3.444）
+
+- 用户 VM 已快进至 `2f8cd7ec33912c7b23579f1c159a58eb1f8cf629`（TaskPlan v0.3.443）；原有五个 `log/latest*` symlink 本地修改均保留。
+- 首轮 `colcon build --packages-up-to robodog_localization_ros` 失败于 `test_covariance_psd.cpp`：`AcceptingBackend::reset_context(std::uint64_t)` 仍是旧接口，未实现新纯虚函数 `reset_context(std::uint64_t, std::uint64_t&)`。依赖包随后 aborted；测试未启动。
+- 已在 `nav` 分支提交 `903a2d82b232cb9f0d72dae089c0d999546fc9a3`：更新 `AcceptingBackend` 以返回非零 synthetic reset barrier，并为 PSD test candidate 补齐非空 synthetic IMU/LiDAR session IDs 与 clock domain，满足新 candidate validation contract。该 barrier 仅为测试替身值，不代表真实 CLOCK_MONOTONIC backend 实现。
+- **修复尚未在用户 VM 构建或测试**。下一步用户快进拉取后重跑 localization build；构建成功再运行 core CTest、ROS adapter tests。VM 验证不代表真实 estimator backend 或硬件传感器集成。
 
 ## Typed gate 防重放/新鲜度强化：CI + 用户 VM 验证通过（2026-11-29 / v0.3.369）
 
