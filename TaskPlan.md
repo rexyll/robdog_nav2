@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.439
+- 文档版本：v0.3.440
 - 更新日期：2026-12-21
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -40,7 +40,7 @@
 - 运行时图确认公共 Navigate/Dock/Undock Action server 由 Gateway 提供，内部 Action server/client 归属正确；Coordinator status/protocol、Arbiter、Nav/Docking Twist、Velocity Smoother、Collision Monitor、Footprint、Map 与 TF 链路均已接通。Mock 空闲时 Arbiter 状态为 `active_source=none`、`output_enabled=false`、Footprint valid/fresh/ready，符合无授权 fail-closed 状态。
 - 本次 Mock 未发送任何 Action goal，`enable_motion=False`；不构成实际导航/运动 E2E，也不代表真机安全验证。CLI `ros2 node list --no-daemon` 曾出现不稳定部分列表，但 daemon-backed `ros2 node list` 与逐节点 `ros2 node info` 能发现完整 graph；没有据此修改业务代码。
 - 现有 ROS 集成测试已覆盖导航、Dock 与 Undock 的授权、速度选择及取消前撤销。新增 `test_gateway_heartbeat_loss_integration.py`，使用隔离 ROS Domain 89 的合成 Gateway status publisher，连接真实 `CommandCoordinator` 与 `CmdVelArbiter`，验证 Gateway 心跳中断后 Coordinator 超时撤销、Arbiter 输出归零；恢复心跳后必须先收到新 Twist 才能恢复输出，防止旧速度缓存复用。该测试不启动 Action goal、不连接底盘，也不依赖 Nav2 Mock 运动。
-- 已在 `CMakeLists.txt` 注册该集成测试，PYTHONPATH 包含 scripts/tests，Domain 固定为 89。代码已提交至 `nav`；**尚未在用户 VM 执行 py_compile、构建或测试，当前只属于代码静态审阅完成，不能标记测试通过。**
+- 已在 `CMakeLists.txt` 注册该集成测试，PYTHONPATH 包含 scripts/tests，Domain 固定为 89。测试将 Arbiter `input_timeout_sec` 设为 1.0s（长于 Coordinator 0.35s Gateway timeout），并在 Gateway 心跳中断期间继续发送 Twist，直到确认撤权后才停止；这样在心跳恢复时旧 Twist 的时间戳仍然新鲜，测试才能真正检出 operation identity/cache 清理失效，而不是仅依赖输入超时自然过期。代码已提交至 `nav`；**尚未在用户 VM 执行 py_compile、构建或测试，当前只属于代码静态审阅完成，不能标记测试通过。**
 - 下一步：用户先保护本地工作树并确认分支为 `nav`，快进拉取；只运行新测试 `test_gateway_heartbeat_loss_integration`，通过后再运行完整 `robodog_bringup` CTest。保持 Domain 99 Mock 不发 Goal、不发送运动命令。
 
 ## Nav2 Action Gateway 首轮 Launch 接线与 Dock feedback 状态快照（2026-12-09 / v0.3.373）
