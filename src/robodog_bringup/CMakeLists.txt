@@ -17,6 +17,7 @@ install(
   PROGRAMS
     scripts/mock_navigation_simulator.py
     scripts/cmd_vel_arbiter.py
+    scripts/safe_multi_threaded_executor.py
     scripts/docking_action_proxy.py
     scripts/action_gateway.py
     scripts/command_coordinator.py
@@ -27,6 +28,7 @@ install(
 install(
   FILES
     scripts/cmd_vel_arbiter_core.py
+    scripts/safe_multi_threaded_executor.py
     scripts/cmd_vel_lease_core.py
     scripts/cmd_vel_authority_core.py
     scripts/docking_coordinator_core.py
@@ -48,6 +50,15 @@ if(BUILD_TESTING)
   ament_add_pytest_test(
     test_cmd_vel_arbiter_core
     tests/test_cmd_vel_arbiter_core.py
+  )
+
+  ament_add_pytest_test(
+    test_safe_multi_threaded_executor
+    tests/test_safe_multi_threaded_executor.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    ENV
+      "ROS_DOMAIN_ID=90"
   )
 
   ament_add_pytest_test(
