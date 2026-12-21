@@ -199,6 +199,15 @@ if(BUILD_TESTING)
   )
 
   ament_add_pytest_test(
+    test_gateway_heartbeat_loss_integration
+    tests/test_gateway_heartbeat_loss_integration.py
+    APPEND_ENV
+      "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts:${CMAKE_CURRENT_SOURCE_DIR}/tests"
+    ENV
+      "ROS_DOMAIN_ID=89"
+  )
+
+  ament_add_pytest_test(
     test_navigation_input_contract_core
     tests/test_navigation_input_contract_core.py
     APPEND_ENV
