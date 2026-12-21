@@ -22,6 +22,10 @@ struct ResetCandidate
   bool test_only{false};
   bool static_calibration_valid{false};
   bool initialization_policy_valid{false};  // policy/config is ready; samples are gated after reset
+  // Trusted source sessions and clock domain frozen for this reset epoch.
+  std::string imu_session_id;
+  std::string lidar_session_id;
+  std::string clock_domain_id;
 };
 
 struct ResetSnapshot
@@ -49,7 +53,9 @@ enum class InitializationGateCode
   LidarQualityRejected,
   EstimatorNotConverged,
   CovarianceUnhealthy,
-  ReadbackMismatch
+  ReadbackMismatch,
+  SessionMismatch,
+  PreResetSamples
 };
 
 // Immutable local bringup policy. Production thresholds must be sourced from
@@ -88,6 +94,8 @@ struct InitializationEvidence
   std::string lidar_device_id;
   std::string calibration_hash;
   std::string clock_domain_id;
+  std::string imu_session_id;
+  std::string lidar_session_id;
   bool test_only{true};
   std::uint64_t imu_sample_count{0};
   std::uint64_t lidar_scan_count{0};
@@ -131,7 +139,10 @@ public:
   virtual ~ResetBackend() = default;
   virtual bool reset_filter_state(EstimatorMode mode, const std::vector<double> & state) = 0;
   virtual bool reset_covariance(EstimatorMode mode, const std::vector<double> & covariance) = 0;
-  virtual bool reset_context(std::uint64_t new_epoch) = 0;
+  // Must clear all epoch-scoped queues/processors first, then return a nonzero
+  // CLOCK_MONOTONIC-domain barrier timestamp captured after that clear.
+  virtual bool reset_context(
+    std::uint64_t new_epoch, std::uint64_t & reset_barrier_stamp_ns) = 0;
   virtual bool verify_readback(
     EstimatorMode mode, const std::vector<double> & state,
     const std::vector<double> & covariance, std::uint64_t epoch) = 0;
@@ -165,6 +176,10 @@ private:
   EstimatorMode mode_{EstimatorMode::Output30};
   bool output_enabled_{false};
   std::uint64_t last_initialization_evidence_window_sequence_{0};
+  std::string imu_session_id_;
+  std::string lidar_session_id_;
+  std::string clock_domain_id_;
+  std::uint64_t reset_barrier_stamp_ns_{0};
 };
 
 }  // namespace robodog_localization
