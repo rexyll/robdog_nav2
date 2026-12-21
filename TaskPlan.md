@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.441
+- 文档版本：v0.3.442
 - 更新日期：2026-12-22
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3595,3 +3595,15 @@
 - 静态检查发现 `test_docking_action_proxy` 的 CTest 注册此前没有显式 ROS Domain，而测试创建固定名称的 fake Dock/Undock Action servers。现已在 `src/robodog_bringup/CMakeLists.txt` 为该测试添加 `ENV "ROS_DOMAIN_ID=87"`，并保留原有 PYTHONPATH。该 Domain 与现有 Domain 89、90、91、93–98 测试配置不冲突。
 - 本次修改仅为测试环境隔离，不改 DockingActionProxy、ActionGateway 或其业务行为。单项复测结果支持隔离配置方向，但尚未验证 CMake 重新配置后的注册环境，也尚未再次执行完整 22 项 CTest。
 - 下一步：用户快进拉取 `nav` 后，先检查 `ctest -N -V -R '^test_docking_action_proxy$'` 是否显示 `ROS_DOMAIN_ID=87`，再单项运行该测试，最后执行完整 `robodog_bringup` CTest。只有完整套件再次通过，才将 22/22 记录为通过。保留用户 VM 的 5 个 `log/latest*` 本地修改；不清理、不重置、不 stash。
+
+
+## Docking Action Proxy Domain 隔离修复完成双轮完整 CTest 回归（2026-12-22 / v0.3.442）
+
+- 用户 VM 已快进拉取提交 `a47cccd766fb6344c65ea8d3ef95cbb8b33477c4`；`colcon build --packages-up-to robodog_bringup` 成功，5 个包构建完成。CTest verbose 注册确认 `test_docking_action_proxy` 实际注入 `ROS_DOMAIN_ID=87`，并保留原 PYTHONPATH。
+- 修复后单项验证：`test_docking_action_proxy` **5/5 pytest passed、CTest 1/1 passed**；`test_action_gateway` **10/10 pytest passed、CTest 1/1 passed**。
+- 修复后完整 `robodog_bringup` CTest 连续两轮均 **22/22 passed、0 failed**：第一轮总耗时 43.77 s，第二轮 47.69 s。两项此前首轮失败的 Action 测试均在两轮完整套件中通过；Gateway heartbeat-loss、Footprint fault injection、Velocity safety pipeline 等集成测试也通过。
+- 第二轮结束后 `LastTestsFailed.log` 仍列出此前首轮失败的两个测试，这是 CTest 历史失败清单未自动清除；本轮 CTest 实际汇总为 100% tests passed、`second_full_test_rc=0`，不得将旧清单误判为本轮失败。
+- 本次代码变更仅为 `test_docking_action_proxy` 的 CTest Domain 隔离配置；没有修改 Action Proxy 或 Gateway 生产逻辑。两轮完整套件回归为测试隔离修复提供重复 VM 软件验证，但不构成间歇性竞态彻底消失的形式化证明。
+- 用户工作树仍只有 5 个预期 `log/latest*` 符号链接本地修改；未修改、清理或提交这些文件。
+- 证据边界：仅用户 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 的构建与 CTest；未验证 ARM64/Jetson Orin、真实 Lite3、真实传感器、底盘运动或真机安全。
+- 下一步：结束本轮 Action 测试隔离专项，回到整体导航系统集成主线；按 TaskPlan 的优先级继续补齐运行时 graph/导航输入/定位与感知等接口，不再无故重复这 22 项测试。若后续修改相关代码或测试环境，再执行对应回归。
