@@ -8,7 +8,6 @@ from geometry_msgs.msg import Twist
 from rclpy.node import Node
 from std_msgs.msg import String
 
-from action_gateway import ActionGateway
 from command_coordinator import CommandCoordinator
 from cmd_vel_arbiter import CmdVelArbiter
 from footprint_test_publisher import FootprintTestPublisher
@@ -84,17 +83,10 @@ def test_gateway_heartbeat_loss_revokes_and_requires_fresh_velocity():
         10,
     )
 
-    gateway_messages = []
     protocol_messages = []
     arbiter_status_messages = []
     selected_commands = []
 
-    client_node.create_subscription(
-        String,
-        "/action_gateway/active_operation",
-        lambda msg: gateway_messages.append(msg.data),
-        10,
-    )
     client_node.create_subscription(
         String,
         "/command_coordinator/protocol",
