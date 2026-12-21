@@ -10,6 +10,9 @@ on:
       - "src/robodog_lite3_bridge/**"
       - "src/robodog_tf_fixture/**"
       - "config/nav2/**"
+      - "scripts/prepare_nav2_collision_monitor.sh"
+      - "third_party/**"
+      - ".gitignore"
       - ".github/workflows/robodog-bringup-ci.yml"
   pull_request:
     branches:
@@ -20,6 +23,9 @@ on:
       - "src/robodog_lite3_bridge/**"
       - "src/robodog_tf_fixture/**"
       - "config/nav2/**"
+      - "scripts/prepare_nav2_collision_monitor.sh"
+      - "third_party/**"
+      - ".gitignore"
       - ".github/workflows/robodog-bringup-ci.yml"
   workflow_dispatch:
 
@@ -31,9 +37,32 @@ jobs:
       image: rostooling/setup-ros-docker:ubuntu-noble-latest
 
     steps:
-      - name: Build and test robodog_bringup
-        uses: ros-tooling/action-ros-ci@v0.4
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Set up ROS 2 Jazzy
+        uses: ros-tooling/setup-ros@v0.7
         with:
-          package-name: robodog_bringup
-          target-ros2-distro: jazzy
-          coverage-result: false
+          required-ros-distributions: jazzy
+
+      - name: Generate the pinned, patched Collision Monitor package
+        shell: bash
+        run: bash scripts/prepare_nav2_collision_monitor.sh
+
+      - name: Install workspace dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /opt/ros/jazzy/setup.bash
+          rosdep update
+          rosdep install --from-paths src --ignore-src --rosdistro jazzy -r -y
+
+      - name: Build and test patched Collision Monitor and bringup
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /opt/ros/jazzy/setup.bash
+          colcon build --packages-up-to nav2_collision_monitor robodog_bringup --event-handlers console_cohesion+ --symlink-install
+          source install/setup.bash
+          colcon test --packages-select nav2_collision_monitor robodog_bringup --event-handlers console_direct+
+          colcon test-result --verbose
