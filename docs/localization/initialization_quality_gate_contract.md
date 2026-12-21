@@ -1,6 +1,6 @@
 # Initialization Quality Gate Contract
 
-- Status: **Design contract; implementation and estimator integration pending**
+- Status: **Core quality-gate implementation present; concrete estimator/backend evidence collection pending**
 - Date: 2026-11-29
 - Scope: project-owned localization reset coordinator and future Point-LIO adapter
 - Related policy: `docs/localization/estimator_epoch_fresh_state_policy.md`
@@ -122,14 +122,14 @@ Before any production output path is added, tests must cover:
 
 ## 7. Current implementation boundary and next steps
 
-The current `ResetCoordinator::complete_initialization(epoch, bool)` is a temporary core test seam. It must not be wired to a ROS client or production adapter. Replace it with typed evidence evaluation and an internally resolved immutable policy before adding any TRACKING transition to the ROS adapter.
+The ROS-independent core now exposes `complete_initialization(epoch, policy, evidence)` and `evaluate_initialization_quality(...)`; there is no bare-boolean completion API. The coordinator checks epoch and evidence-window replay, validates policy/evidence metrics, and opens TRACKING only after an accepted typed evidence window. The reset backend must also return a nonzero host-monotonic reset barrier after clearing epoch-scoped context. The coordinator binds the epoch to the selected IMU/LiDAR connection-session IDs and clock domain, rejects evidence from a changed session, rejects samples at or before the reset barrier, and rejects a policy whose clock domain differs from the reset context. These checks are core logic only; no production collector currently supplies trusted session identity, barrier timestamps, or estimator metrics.
 
 Implementation order:
-1. add typed policy/evidence/result types in the ROS-independent core;
-2. implement deterministic validation and stable rejection reasons, with no production thresholds until supported by approved device/backend evidence;
-3. add core tests for epoch, freshness, provenance, policy separation, numeric validity, and fail-closed behavior;
-4. add test-only fixtures with explicit test-only policy and verify they cannot pass a production gate;
-5. only then build the ROS adapter's internal evidence collector interface;
-6. inspect the pinned Point-LIO source to determine which initialization/convergence/covariance metrics it actually exposes before implementing a concrete backend collector.
+1. **Core typed policy/evidence gate:** implemented in `robodog_localization_core`; it validates epoch, freshness, clock domain, sample counts, IMU/LiDAR quality, covariance dimensions/health, readback epoch, and evidence-window replay.
+2. **Epoch input fencing:** implemented for reset barrier, source connection sessions, and clock-domain binding. `ResetBackend::reset_context` must return the barrier only after its epoch-scoped queues/processors have been cleared.
+3. **Core verification:** deterministic fake-backend tests cover successful and rejected evidence, replay, reset failures, source-session changes, pre-barrier samples, and missing barrier timestamps. These are software fixtures, not sensor evidence.
+4. **Production policy:** still unavailable; no MID-360/Lite3 covariance, stationarity, clock, or LiDAR quality thresholds are approved. Synthetic/test evidence cannot authorize a production policy.
+5. **ROS adapter collector:** pending. The current ROS node remains a reset-control shell without an estimator backend and does not publish Odometry/TF.
+6. **Point-LIO backend collector:** pending. The pinned-source audit must be respected; do not infer convergence or covariance outputs from initialization flags or filter internals without a synchronized, version-pinned in-process adapter and tests.
 
 This contract does not claim that the pinned Point-LIO backend exposes all required metrics, that MID-360 calibration/covariance is approved, or that a production initialization gate is implemented. Until those gaps close, no trusted Odometry/TF/Nav2 output is permitted.
