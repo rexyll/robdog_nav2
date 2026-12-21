@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.442
+- 文档版本：v0.3.443
 - 更新日期：2026-12-22
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3607,3 +3607,14 @@
 - 用户工作树仍只有 5 个预期 `log/latest*` 符号链接本地修改；未修改、清理或提交这些文件。
 - 证据边界：仅用户 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 的构建与 CTest；未验证 ARM64/Jetson Orin、真实 Lite3、真实传感器、底盘运动或真机安全。
 - 下一步：结束本轮 Action 测试隔离专项，回到整体导航系统集成主线；按 TaskPlan 的优先级继续补齐运行时 graph/导航输入/定位与感知等接口，不再无故重复这 22 项测试。若后续修改相关代码或测试环境，再执行对应回归。
+
+
+## 定位初始化证据与 reset epoch 的 session / 时间屏障绑定（2026-12-22 / v0.3.443）
+
+- 复核 Lite3 与 localization 现有代码后，确认 `robodog_lite3_bridge` 仍是无厂商 SDK/网络传输的只读脚手架；`robodog_localization_core` 已有 typed initialization quality gate 与证据窗口防重放；`robodog_localization_ros` 仍无真实 estimator backend，不发布 Odometry/TF。Point-LIO pinned-source 审计不支持将现有初始化标志直接解释为收敛，也没有可直接使用的生产 covariance/quality 输出。
+- 在 `ResetCandidate` 中加入可信 IMU/LiDAR connection-session ID 与 host-monotonic clock-domain ID；reset candidate 缺少这些上下文时拒绝 reset。
+- 将 `ResetBackend::reset_context` 扩展为在清理 epoch-scoped queues/processors 后返回非零 CLOCK_MONOTONIC reset barrier timestamp。协调器只在 filter state、covariance、context reset 和 readback 全部成功后提交 epoch，并冻结 session IDs、clock domain 与 barrier。
+- `InitializationEvidence` 现在必须携带对应 IMU/LiDAR session IDs。协调器拒绝 session 与 epoch 不匹配的证据并进入 FAULTED；拒绝 first sample timestamp 不晚于 reset barrier 的证据但保持 WAITING_FOR_INITIALIZATION；策略 clock domain 必须与 reset context 一致。所有拒绝路径保持 output disabled。
+- 更新 FakeBackend、ROS adapter test-only backend 和 core tests；新增 session reconnect mismatch、pre-reset sample、policy clock-domain mismatch、zero barrier timestamp 的确定性测试。更新 `initialization_quality_gate_contract.md`，纠正此前“typed gate 尚未实现”的过时状态描述。
+- 代码已提交至现有 `nav` 分支；本提交链尚未在用户 VM 构建或运行测试。下一步用户 fast-forward pull 后，先构建 `robodog_localization_core` 与 `robodog_localization_ros`，运行 core CTest 与 localization ROS launch tests；若失败先根据日志修正，不运行整套导航回归。
+- 证据边界：reset barrier/session fence 目前是 core 接口与 fake-backend 软件验证目标，不代表已有真实 Lite3/Point-LIO collector 提供可信 session、clock-domain 或 reset timestamp。生产 policy、真实传感器证据、可信 Odometry/TF 输出仍未开放；无 mock 数据接入 Nav2、无真实运动输出。
