@@ -29,8 +29,11 @@ from footprint_motion_gate_core import FootprintMotionGateCore
 
 class CmdVelArbiter(Node):
 
-    def __init__(self):
-        super().__init__("cmd_vel_arbiter")
+    def __init__(self, *, parameter_overrides=None):
+        super().__init__(
+            "cmd_vel_arbiter",
+            parameter_overrides=parameter_overrides,
+        )
 
         self.declare_parameter("input_timeout_sec", 0.25)
         self.declare_parameter("coordinator_lease_timeout_sec", 0.5)
