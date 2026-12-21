@@ -79,7 +79,10 @@ bool ResetCoordinator::covariance_is_symmetric_psd(
 bool ResetCoordinator::validate_candidate(const ResetCandidate & c)
 {
   const std::size_t n = state_dof(c.mode);
-  if (c.state.size() != n || c.covariance.size() != n * n) {
+  if (c.state.size() != n || c.covariance.size() != n * n ||
+    c.imu_session_id.empty() || c.lidar_session_id.empty() ||
+    c.clock_domain_id.empty())
+  {
     return false;
   }
   if (!std::all_of(c.state.begin(), c.state.end(),
@@ -115,10 +118,12 @@ bool ResetCoordinator::reset(const ResetCandidate & candidate)
   }
 
   const std::uint64_t next_epoch = epoch_ + 1U;
+  std::uint64_t reset_barrier_stamp_ns = 0U;
   if (next_epoch == 0U ||
       !backend_.reset_filter_state(candidate.mode, candidate.state) ||
       !backend_.reset_covariance(candidate.mode, candidate.covariance) ||
-      !backend_.reset_context(next_epoch) ||
+      !backend_.reset_context(next_epoch, reset_barrier_stamp_ns) ||
+      reset_barrier_stamp_ns == 0U ||
       !backend_.verify_readback(candidate.mode, candidate.state,
         candidate.covariance, next_epoch)) {
     phase_ = ResetPhase::Faulted;
@@ -127,6 +132,10 @@ bool ResetCoordinator::reset(const ResetCandidate & candidate)
 
   epoch_ = next_epoch;
   mode_ = candidate.mode;
+  imu_session_id_ = candidate.imu_session_id;
+  lidar_session_id_ = candidate.lidar_session_id;
+  clock_domain_id_ = candidate.clock_domain_id;
+  reset_barrier_stamp_ns_ = reset_barrier_stamp_ns;
   last_initialization_evidence_window_sequence_ = 0U;
   phase_ = ResetPhase::WaitingForInitialization;
   return true;
@@ -278,6 +287,24 @@ InitializationGateResult ResetCoordinator::complete_initialization(
   }
   // Consume each monotonically numbered evidence window exactly once, including rejected windows.
   last_initialization_evidence_window_sequence_ = evidence.evidence_window_sequence;
+
+  if (evidence.imu_session_id != imu_session_id_ ||
+    evidence.lidar_session_id != lidar_session_id_)
+  {
+    phase_ = ResetPhase::Faulted;
+    output_enabled_ = false;
+    return InitializationGateResult{
+      InitializationGateCode::SessionMismatch, "SOURCE_SESSION_MISMATCH", false};
+  }
+  if (policy.clock_domain_id != clock_domain_id_) {
+    return InitializationGateResult{
+      InitializationGateCode::ClockUnsynchronized, "RESET_CLOCK_DOMAIN_MISMATCH", false};
+  }
+  if (evidence.first_sample_stamp_ns <= reset_barrier_stamp_ns_) {
+    return InitializationGateResult{
+      InitializationGateCode::PreResetSamples, "PRE_RESET_SAMPLE_IN_EVIDENCE_WINDOW", false};
+  }
+
   const auto result = evaluate_initialization_quality(mode_, epoch, policy, evidence);
   if (!result.accepted) {
     if (result.code == InitializationGateCode::SensorIdentityMismatch ||
