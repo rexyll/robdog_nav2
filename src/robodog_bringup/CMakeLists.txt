@@ -128,11 +128,14 @@ if(BUILD_TESTING)
       "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
   )
 
+  # Keep fake docking Action servers isolated from any Nav2 graph.
   ament_add_pytest_test(
     test_docking_action_proxy
     tests/test_docking_action_proxy.py
     APPEND_ENV
       "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/scripts"
+    ENV
+      "ROS_DOMAIN_ID=87"
   )
 
   ament_add_pytest_test(
