@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 UPSTREAM_URL="https://github.com/ros-navigation/navigation2.git"
 UPSTREAM_COMMIT="58e4019eb149ed4387938d9cd13f38659b86f754"
 PATCH_FILE="$ROOT/third_party/nav2_collision_monitor-lifecycle-process-mutex.patch"
@@ -21,7 +21,7 @@ if [[ -e "$DEST" ]]; then
   exit 2
 fi
 
-WORK_DIR="$(mktemp -d "\${TMPDIR:-/tmp}/robodog-nav2-cm.XXXXXX")"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/robodog-nav2-cm.XXXXXX")"
 trap 'rm -rf "$WORK_DIR"' EXIT
 CHECKOUT="$WORK_DIR/navigation2"
 
@@ -51,8 +51,7 @@ if ! grep -q '<name>nav2_collision_monitor</name>' "$PACKAGE_XML"; then
   echo "ERROR: expected nav2_collision_monitor package was not found." >&2
   exit 4
 fi
-if ! grep -q 'std::mutex process_mutex_' \
-  "$CHECKOUT/nav2_collision_monitor/include/nav2_collision_monitor/collision_monitor_node.hpp"; then
+if ! grep -q 'std::mutex process_mutex_' "$CHECKOUT/nav2_collision_monitor/include/nav2_collision_monitor/collision_monitor_node.hpp"; then
   echo "ERROR: lifecycle/process mutex patch was not applied." >&2
   exit 4
 fi
