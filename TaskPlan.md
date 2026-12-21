@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.436
+- 文档版本：v0.3.438
 - 更新日期：2026-12-21
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3565,3 +3565,15 @@
 - 新增独立 pytest 回归，使用阻塞 timer callback 验证 blocking shutdown 不会提前销毁 GuardCondition，以及 nonblocking shutdown 后可再次 blocking drain。测试配置隔离 ROS_DOMAIN_ID=90。
 - 代码与测试已提交到现有 nav 分支；尚未在用户 VM 构建或执行 pytest/CTest。下一步先 git pull --ff-only origin nav，确认工作树只有既有 5 个 log symlink 本地修改，再构建 robodog_bringup 并运行新增测试与全包 CTest。VM 验证通过前，不宣称 warning 已消除。
 - 该修复依赖 rclpy 7.1.x 的私有 Executor 成员（_shutdown_lock、_is_shutdown、_guard、_spin_done、_executor）；ROS/Jazzy 升级时必须重新审查对应源码和测试。当前证据只解释并针对用户 VM 观察到的 shutdown warning，不构成真机安全或所有线程调度的形式化证明。
+
+
+## Arbiter shutdown ordering 修复完成 VM 分层验证（2026-12-21 / v0.3.438）
+
+- 用户 VM 已快进同步到包含 SafeMultiThreadedExecutor 的提交；构建 `colcon build --packages-up-to robodog_bringup` 成功，`safe_multi_threaded_executor.py` 已安装到工作区包路径。提交 diff whitespace 检查通过。
+- 新增 CTest `test_safe_multi_threaded_executor` 注册正确，pytest 内部 **2/2 passed**（blocking shutdown 等待 worker callback；nonblocking shutdown 保留 GuardCondition，后续 blocking drain 完成关闭）。
+- `robodog_bringup` 全量 CTest **21/21 passed**，总耗时约 45.9 s。覆盖 Arbiter core、Executor shutdown、Coordinator/Gateway、Navigation/Docking/Undocking authority、Footprint fault injection、Velocity safety pipeline 与 Navigation Input Contract 等测试。
+- 用户在隔离 ROS_DOMAIN_ID=99、空域预检查通过后启动完整 `nav2_mock_bringup.launch.py use_sim_time:=false`。Mock simulator 明确 `enable_motion=False`；两个 Lifecycle Manager 均完成 managed nodes active。未发送 Navigate/Dock/Undock Goal，未发布人工速度命令。
+- 用户运行后 Ctrl+C 正常关闭。Arbiter 输出预期的 `Footprint motion gate CLOSED: node_stopping`，并以 `process has finished cleanly` 退出；所有 Launch 子进程均 cleanly finished，Launch 返回码 0。完整回传日志中未观察到此前的 `cannot use Destroyable because destruction was requested`、`InvalidHandle` 或未检索 Future 异常。因此，本次复现的 Arbiter GuardCondition teardown warning 在单测、包级回归和一次完整 Mock 启停中均未再出现，修复获得 VM 软件验证支持。
+- 运行期间有一次 footprint exact-stamp TF lookup 因 extrapolation into the future 关闭 motion gate，随后恢复 READY；这属于运行时 fail-closed/recovery 日志，不是 Executor shutdown 故障。Mock simulator 初始阶段仍出现少数 VM odom publish 延迟尖峰，后续 10 s 窗口恢复约 20 ms interval；这些 VM timing outlier 不改变本次 shutdown 验证结论，继续低优先级观察，不转移完整导航集成主线。
+- 证据边界：仅 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM、合成输入和无运动 Mock。没有验证 ARM64/Jetson Orin、Lite3 真机、真实传感器或真实底盘安全；私有 rclpy Executor 成员依赖仍需在 ROS/rclpy 版本升级时重新审查。一次 Mock shutdown 无法穷举所有线程调度。
+- 用户工作树状态回报仍只有 5 个预期 colcon 日志软链接修改（`log/latest*`），未覆盖或清理。下一步回到完整导航系统集成与只读 Graph 缺口核查；不重复已通过的 Executor CTest，除非代码或 ROS/rclpy 版本发生变化。
