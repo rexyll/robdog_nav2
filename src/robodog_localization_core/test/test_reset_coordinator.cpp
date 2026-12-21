@@ -58,9 +58,10 @@ struct FakeBackend final : ResetBackend
     actual_covariance = covariance;
     return fail_at != "covariance";
   }
-  bool reset_context(std::uint64_t epoch) override
+  bool reset_context(std::uint64_t epoch, std::uint64_t & reset_barrier_stamp_ns) override
   {
     context_called = true;
+    reset_barrier_stamp_ns = fail_at == "context_zero_barrier" ? 0U : 900000000ULL;
     events.emplace_back("context");
     context_epoch = epoch;
     // Reset every epoch-scoped cache/queue/processor sentinel.
@@ -104,6 +105,9 @@ ResetCandidate candidate(EstimatorMode mode = EstimatorMode::Output30)
   for (std::size_t i = 0; i < n; ++i) c.covariance[i * n + i] = 1.0;
   c.test_only = true;
   c.covariance_provenance = CovarianceProvenance::SyntheticTestFixture;
+  c.imu_session_id = "synthetic-imu-session";
+  c.lidar_session_id = "synthetic-lidar-session";
+  c.clock_domain_id = "synthetic-monotonic";
   return c;
 }
 InitializationQualityPolicy quality_policy(EstimatorMode mode)
@@ -142,6 +146,8 @@ InitializationEvidence quality_evidence(std::uint64_t epoch, EstimatorMode mode)
   e.lidar_device_id = "synthetic-lidar";
   e.calibration_hash = "synthetic-calibration-sha256";
   e.clock_domain_id = "synthetic-monotonic";
+  e.imu_session_id = "synthetic-imu-session";
+  e.lidar_session_id = "synthetic-lidar-session";
   e.test_only = true;
   e.imu_sample_count = 100;
   e.lidar_scan_count = 5;
@@ -380,6 +386,55 @@ int main()
     check(evaluate_initialization_quality(mode, 7, invalid_policy, good).code ==
       InitializationGateCode::InvalidPolicy,
       "typed quality gate rejects incomplete policy");
+  }
+
+  // The active source sessions and post-reset monotonic barrier are bound to the epoch.
+  {
+    FakeBackend backend; ResetCoordinator coordinator(backend);
+    check(coordinator.reset(candidate()), "session fence reset");
+    const auto epoch = coordinator.snapshot().epoch;
+    auto changed_session = quality_evidence(epoch, EstimatorMode::Output30);
+    changed_session.imu_session_id = "reconnected-imu-session";
+    const auto result = coordinator.complete_initialization(
+      epoch, quality_policy(EstimatorMode::Output30), changed_session);
+    check(result.code == InitializationGateCode::SessionMismatch,
+      "session fence rejects a changed IMU connection generation");
+    check(coordinator.snapshot().phase == ResetPhase::Faulted &&
+      !coordinator.snapshot().output_enabled,
+      "session change faults the epoch and keeps output closed");
+  }
+  {
+    FakeBackend backend; ResetCoordinator coordinator(backend);
+    check(coordinator.reset(candidate()), "barrier fence reset");
+    const auto epoch = coordinator.snapshot().epoch;
+    auto pre_reset = quality_evidence(epoch, EstimatorMode::Output30);
+    pre_reset.first_sample_stamp_ns = 900000000ULL;
+    const auto result = coordinator.complete_initialization(
+      epoch, quality_policy(EstimatorMode::Output30), pre_reset);
+    check(result.code == InitializationGateCode::PreResetSamples,
+      "barrier fence rejects samples at or before reset completion");
+    check(coordinator.snapshot().phase == ResetPhase::WaitingForInitialization &&
+      !coordinator.snapshot().output_enabled,
+      "pre-reset evidence leaves epoch waiting with output closed");
+  }
+  {
+    FakeBackend backend; ResetCoordinator coordinator(backend);
+    check(coordinator.reset(candidate()), "clock barrier reset");
+    const auto epoch = coordinator.snapshot().epoch;
+    auto wrong_clock_policy = quality_policy(EstimatorMode::Output30);
+    wrong_clock_policy.clock_domain_id = "other-monotonic-domain";
+    const auto result = coordinator.complete_initialization(
+      epoch, wrong_clock_policy, quality_evidence(epoch, EstimatorMode::Output30));
+    check(result.code == InitializationGateCode::ClockUnsynchronized,
+      "reset epoch rejects a policy using a different monotonic clock domain");
+  }
+  {
+    FakeBackend backend; backend.fail_at = "context_zero_barrier";
+    ResetCoordinator coordinator(backend);
+    check(!coordinator.reset(candidate()), "reset rejects missing monotonic barrier timestamp");
+    check(coordinator.snapshot().phase == ResetPhase::Faulted &&
+      !coordinator.snapshot().output_enabled,
+      "missing reset barrier leaves coordinator faulted and output closed");
   }
 
   // Evidence windows are consumed once, including a rejected not-yet-ready window.
