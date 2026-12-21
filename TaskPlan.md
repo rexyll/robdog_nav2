@@ -3517,3 +3517,11 @@
 - 检查 tracked patch 后发现两个 unified-diff hunk 行数声明错误：activate hunk 原声明新增 29 行、实际 24 行；toggle service hunk 原声明旧/新 6/8 行、实际 7/9 行。已将头部修正为 `@@ -111,26 +111,24 @@` 与 `@@ -671,7 +691,9 @@`，并逐段计数核对全部 hunk 声明与实际上下文/增删行数一致。
 - 修复已提交到现有 `nav` 分支，commit `6ad78f9844b30fe8d6f39b3ee06fd1cc9cea2110`（`fix: correct collision monitor patch hunk counts`）；未创建分支、未修改 apt 安装目录、未触碰用户 VM 文件。该 patch 格式修复尚待用户 VM 重新运行准备脚本并通过真实 `git apply`、后续 build/CTest 验证；不得提前宣称修复后源码准备或 CI 通过。
 - 下一步：用户执行 `git pull --ff-only origin nav` 后重新运行 `bash scripts/prepare_nav2_collision_monitor.sh`，核对生成包 marker、文件数和 git-ignore 状态；若成功，再做 colcon package discovery/build/CTest。继续保留三个 log symlink 本地修改，不执行 reset/clean/stash。
+
+
+## Collision Monitor patch 末尾 hunk 计数再次校正（2026-12-21 / v0.3.434）
+
+- 用户在 VM 拉取 v0.3.433 后重跑准备脚本：固定上游 commit checkout 与 LICENSE 校验成功，但 `git apply` 仍在 patch EOF（line 165）报告 corrupt；生成源码目录仍不存在，工作树仅有原三个 log symlink 本地修改。
+- 复核完整 patch 发现末尾 toggle callback hunk 从函数参数行开始，未包含函数声明行；因此实际旧/新行数为 6/8，而非此前误改的 7/9。将头部恢复为 `@@ -671,6 +691,8 @@`，并规范文件仅保留单个终止 LF。重新逐行验证所有 hunk 计数（只将以空格开头的上下文行计数，不把 EOF 分割产生的空字符串当作上下文），全部匹配。
+- 修复提交到现有 `nav` 分支：`ab76aee6df6bca4f236b0740ed968fab01dc0ce1`。前一轮 v0.3.433 的 7/9 计数修正是错误的，已被本提交纠正。仍需用户 VM 真实运行 `git apply` 验证；未宣称准备脚本成功。
+- 下一步：用户快进拉取本提交，再运行准备脚本。若仍失败，应在隔离临时 checkout 直接执行 `git apply --check` 并输出 patch 尾部可见行号，不再凭计数推断；保持用户现有三个 log symlink，不清理或覆盖。
