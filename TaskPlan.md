@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.435
+- 文档版本：v0.3.436
 - 更新日期：2026-12-21
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3540,3 +3540,17 @@
 - 用户反馈最近一次构建后终端意外退出，未能看到输出；此前助手提供的构建命令块末尾包含 exit "$BUILD_RC"，该命令会在构建结束后主动结束当前 shell，属于不应提供的命令。其他命令块也曾使用 || exit 1 作为防错写法，今后统一禁止在交互式终端命令块中使用这类终止 shell 的控制流。
 - 已将长期约束写入本文件 Limit：终端命令不得主动结束用户终端：不使用 exit/logout/exec/return、|| exit、exit "$RC" 或可能因失败关闭 shell 的 set -e；命令结束后自然返回提示符，使用变量、echo 和条件分支报告退出码。必要时将完整输出写入日志并在同一终端显示结果。
 - 本次构建已有 Collision Monitor build/install 产物，但当时尚未确认整个 colcon build 与 robodog_bringup 是否成功；用户随后无法看到命令输出。不得将该轮整体构建标记为通过。后续先只读检查现有日志/产物，再决定是否补建；保留用户工作树所有本地日志软链接修改。
+
+
+## Collision Monitor lifecycle/process 并发补丁工作区集成验证完成（2026-12-21 / v0.3.436）
+
+- 用户 VM 已成功准备并构建工作区内的固定上游 Collision Monitor 补丁包；`ros2 pkg prefix nav2_collision_monitor` 指向工作区 `install/nav2_collision_monitor`，而非 `/opt/ros/jazzy`。`robodog_bringup` 也从工作区 install 正常解析。
+- 用户 VM 的 Collision Monitor CTest **12/12 passed**；`robodog_bringup` CTest **20/20 passed**；合计 **32/32 passed**。这与此前隔离 overlay 两轮 12/12 CTest 的证据相互补充。
+- Domain 99 Mock Bringup 保持 `enable_motion=false`。`/collision_monitor` lifecycle 为 `active [3]`；进程 `/home/earl/workspace/robdog_nav2/install/nav2_collision_monitor/lib/nav2_collision_monitor/collision_monitor` 实际映射工作区 `libcollision_monitor_core.so`，确认运行时加载的是补丁库。
+- `nav2_msgs/srv/Toggle` 接口确认请求为 `bool enable`、响应含 `success` 与 `message`。用户顺序执行 200 次交替 enable/disable 请求：**200/200 success、0 failure**；延迟 min 0.25 ms、median 0.47 ms、max 21.07 ms。随后显式 `enable=true` 返回 success，Collision Monitor 仍为 active。该测试是顺序服务压力测试，不是并发请求或所有线程调度交错的穷举证明。
+- Mock Bringup 经用户 Ctrl+C 正常关闭。Collision Monitor 执行 Deactivating、Cleaning up、销毁 FootprintApproach/Scan，并以 `process has finished cleanly` 退出；未观察到该进程的 segfault/double-free/析构崩溃。关闭阶段出现一次 TF future extrapolation / invalid-source stop 警告，记录为 shutdown 时序现象，不作为 mutex 补丁失败证据。
+- 同一关闭日志中 `cmd_vel_arbiter.py` 在销毁期间出现 3 条 `The following exception was never retrieved: cannot use Destroyable because destruction was requested`。这是 Arbiter Python 节点的独立 shutdown warning，不归因于 Collision Monitor；后续单独审查其异步回调/定时器与节点销毁顺序。Arbiter 停止时已记录 `Footprint motion gate CLOSED: node_stopping`。
+- 关闭后 Domain 99 `ros2 node list --no-daemon` 无残留节点，相关 Collision Monitor / Arbiter / Coordinator / Gateway / Mock Simulator 进程检查无残留；内核日志检索未发现 segfault、general protection fault、double free、use-after-free 或 OOM-kill 匹配项。该结果仅说明本次检查没有匹配记录，不是全系统内存安全证明。
+- 因此，Collision Monitor lifecycle/process mutex patch 的**工作区构建、包级测试、实际运行库加载、Toggle 服务回归和本次正常关闭验证均通过**。证据仍限于 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 与 mock 输入；不证明所有并发时序、ARM64/Jetson Orin、真实 Lite3 或真机安全。
+- 下一步：恢复完整 Mock Navigation Bringup 的只读 ROS Graph 核查（隔离 Domain 99、enable_motion=false）：补齐 public/internal DockRobot 与 UndockRobot Action server/client owner、关键 LifecycleNode active 状态，以及 `/odom`、`/scan`、published footprint、速度链和 Gateway/Coordinator status topic 的 publisher/subscriber。不得发送 Navigate/Dock/Undock Goal、人工 Twist 或执行 lifecycle transition；检查结束确认 Domain 99 清空。之后按实际 graph 缺口继续 localization/state-estimation、perception/traversability、planning 与硬件适配接口。
+- 独立待办：后续定位 Arbiter shutdown `Destroyable` warning；不将其与 Collision Monitor 补丁验证混为一项，也不因该 warning 重复已经通过的 Collision Monitor CTest/Toggle 测试。
