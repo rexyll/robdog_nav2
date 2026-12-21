@@ -6,6 +6,7 @@ import rclpy
 
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from std_msgs.msg import String
 
 from command_coordinator import CommandCoordinator
@@ -69,7 +70,11 @@ def test_gateway_heartbeat_loss_revokes_and_requires_fresh_velocity():
     rclpy.init()
 
     coordinator = CommandCoordinator()
-    arbiter = CmdVelArbiter()
+    arbiter = CmdVelArbiter(
+        parameter_overrides=[
+            Parameter("input_timeout_sec", value=1.0),
+        ]
+    )
     client_node = Node("gateway_heartbeat_loss_integration_client")
 
     gateway_pub = client_node.create_publisher(
@@ -183,11 +188,10 @@ def test_gateway_heartbeat_loss_revokes_and_requires_fresh_velocity():
             timeout=3.0,
         ), "Arbiter did not forward the fresh navigation command"
 
-        # Stop velocity first. Once the Gateway heartbeat is also lost,
-        # there must be no command left that can be reused on recovery.
-        stop_thread(velocity_stop, velocity_thread)
-        velocity_thread = None
-
+        # Keep publishing a fresh velocity while the Gateway heartbeat
+        # expires. The Arbiter input timeout is deliberately longer than the
+        # Coordinator timeout, so the last command would still be fresh during
+        # immediate recovery unless the operation transition clears its cache.
         protocol_start = len(protocol_messages)
         status_start = len(arbiter_status_messages)
         command_start = len(selected_commands)
@@ -223,6 +227,12 @@ def test_gateway_heartbeat_loss_revokes_and_requires_fresh_velocity():
             ),
             timeout=2.0,
         ), "Arbiter did not publish zero after Gateway timeout"
+
+        # Stop velocity only after the revoke has been observed. Because the
+        # Arbiter input timeout is 1.0s, the cached command remains fresh
+        # temporarily; recovery must clear it based on operation identity.
+        stop_thread(velocity_stop, velocity_thread)
+        velocity_thread = None
 
         # Resume the same executing snapshot. Authority may be re-established,
         # but the old Twist cache must remain empty until a new command arrives.
