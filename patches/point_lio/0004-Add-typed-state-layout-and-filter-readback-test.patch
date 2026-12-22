@@ -7,8 +7,8 @@ Subject: [PATCH 4/4] Add lifecycle-safe Point-LIO state layout and filter readba
  CMakeLists.txt                             |  14 ++
  include/robodog_point_lio_state_layout.hpp |  44 +++++
  src/laserMapping.cpp                       | 188 +++++++++++++++++----
- tests/pointlio_state_layout_test.cpp       | 105 ++++++++++++
- 4 files changed, 318 insertions(+), 33 deletions(-)
+ tests/pointlio_state_layout_test.cpp       | 107 +++++++++++++
+ 4 files changed, 320 insertions(+), 33 deletions(-)
  create mode 100644 include/robodog_point_lio_state_layout.hpp
  create mode 100644 tests/pointlio_state_layout_test.cpp
 
@@ -404,7 +404,7 @@ new file mode 100644
 index 0000000..e0e3f3d
 --- /dev/null
 +++ b/tests/pointlio_state_layout_test.cpp
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,107 @@
 +#include "robodog_point_lio_state_layout.hpp"
 +
 +#include <cmath>
@@ -447,8 +447,9 @@ index 0000000..e0e3f3d
 +  expected.gravity << 0.0, 0.0, -9.81;
 +
 +  const auto expected_covariance = covariance_sentinel<24>();
++  auto covariance_to_set = expected_covariance;
 +  filter.change_x(expected);
-+  filter.change_P(expected_covariance);
++  filter.change_P(covariance_to_set);
 +
 +  const auto & actual = filter.get_x();
 +  return near_matrix(actual.pos, expected.pos) &&
@@ -478,8 +479,9 @@ index 0000000..e0e3f3d
 +  expected.ba << -0.051, -0.052, -0.053;
 +
 +  const auto expected_covariance = covariance_sentinel<30>();
++  auto covariance_to_set = expected_covariance;
 +  filter.change_x(expected);
-+  filter.change_P(expected_covariance);
++  filter.change_P(covariance_to_set);
 +
 +  const auto & actual = filter.get_x();
 +  return near_matrix(actual.pos, expected.pos) &&
