@@ -3698,3 +3698,14 @@
 - 用户当前 disposable verification checkout 的 patch 0004 仍是旧 commit 应用后再本地修改测试文件的状态；本地修正与远端正式 patch 内容一致，但需要在新的干净验证 workspace 重新运行更新后的 prepare 脚本，才能证明新 pin 可重复重建。不得修改或覆盖用户原始 dirty Point-LIO checkout。
 - 目前只验证 Profiling OFF。Profiling ON 构建、ON CTest、signal/normal-exit runtime teardown、真实 Livox/MID-360 数据路径仍未验证。Boost Bind 仅有弃用 pragma note，非失败；PCL/CMake policy 与 APR 可选依赖提示也非本轮失败原因。
 - 下一步：在当前独立 verification workspace 继续使用已编译成功的 source tree，单独以 `ENABLE_PROFILING=ON` 的独立 build/install/log 目录构建并运行 CTest；随后再用新 prepare pin 做 clean reproducibility check。Point-LIO production Odometry/TF 输出继续关闭，VM 软件验证不代表 ARM64/Orin 或真机安全。
+
+
+## Point-LIO patch 0004 Profiling ON 构建与 CTest 通过（2026-12-22 / v0.3.450）
+
+- 用户在独立 x86_64 ROS 2 Jazzy 验证工作区继续完成 ENABLE_PROFILING=ON 构建，使用独立 build_on/install_on/log_on，并复用已成功安装的 Livox ROS 2 driver overlay。
+- CMake configure/generate 成功；pointlio_mapping 与 pointlio_state_layout_test 均编译、链接、安装成功，colcon build_on_rc=0。
+- CTest 注册 1 项，pointlio_state_layout_test **1/1 passed**，ctest_on_rc=0。
+- 至此，修正后的本地测试源在 Profiling OFF 和 ON 两种配置下均构建成功，且各自 CTest 1/1 通过。当前 source checkout 仍显示唯一修改为 M tests/pointlio_state_layout_test.cpp，即临时验证时加入的两处 mutable covariance copy；该本地改动与 GitHub patch 0004 的正式修正内容一致。
+- 本轮未运行 Point-LIO 主节点（无真实 Livox 设备），未验证 SIGINT/SIGTERM/正常退出时 CSV writer、日志文件、ROS executor/node/broadcaster 的真实运行时清理，也未证明新 prepare pin 从干净环境可重复重建。
+- CMake CMP0144/CMP0074 与 Boost Bind 输出均为非致命开发/弃用提示，不影响本轮成功结论。
+- 下一步：新建独立空验证目录，运行当前 nav 上已 pin 到 patch commit 206f15aad3ae14296ce6e63f160d49bd5aced59c 的 prepare 脚本，确认 HEAD、lock、clean worktree 和测试源码包含两处 mutable covariance copy；再在该全新 checkout 中构建并运行 CTest。不得触碰用户原始 dirty Point-LIO checkout。
