@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.444
+- 文档版本：v0.3.445
 - 更新日期：2026-12-22
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,17 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Point-LIO 固定源码状态布局与 reset 缺口审计（2026-12-22 / v0.3.445）
+
+- 已直接核对 HKU-MARS Point-LIO 固定上游 `97b0042e397ec71c327966abebff9b4b7e2c154a` 的 `include/common_lib.h`、`src/Estimator.cpp`、`src/IMU_Processing.{h,cpp}`、`src/parameters.cpp`、IKFoM/MTK manifold 与 ESEKF API，并对照 Intel ROS 2 patch 0001–0003。没有修改用户生成的外部 Point-LIO checkout，也没有臆造 patch 0004。
+- 已确认 24D tangent layout：pos[0:3]、rot[3:6]、offset_R_L_I[6:9]、offset_T_L_I[9:12]、vel[12:15]、bg[15:18]、ba[18:21]、gravity[21:24]。30D layout：pos[0:3]、rot[3:6]、offset_R_L_I[6:9]、offset_T_L_I[9:12]、vel[12:15]、omg[15:18]、acc[18:21]、gravity[21:24]、bg[24:27]、ba[27:30]。SO3 与 vect3 在该 pin 中均为 3 tangent DOF；这些索引属于 ESEKF covariance/tangent space，不应当作通用序列化布局。
+- 已确认 ESEKF 正确读写 API 为 `change_x(state&)` / `get_x()` 与 `change_P(cov&)` / `get_P()`。现有 reset block 只将独立 scratch globals `state_in` / `state_out` 赋为默认对象，并未将它们写入 live `kf_input` / `kf_output`；现有代码随后只修改活动 filter 的 P，故 live x 实际没有被完整重置。这一发现进一步确认旧 `flg_reset` 不能作为 ResetBackend。
+- 已列出未被现有 reset block 完整清理的上下文：`Measures`、IMU deque/last/next、LiDAR/IMU timestamp cursors、scan/map staging、IVox 外的 init-map staging、邻域/特征缓存、Path/history/output staging 等。IVox 当前没有 public Clear()，重建实例是该 pin 中的地图清空方式，但仍须清空其他 map staging。
+- `ImuProcess::Reset()` 当前清除均值、初始化标志/计数和 last-scan 时间，但没有将 `b_first_frame_` 恢复为 true，也没有重置 `state_cov`；后续实现需重建 processor 或提供完整且经过测试的 epoch reset，同时保留冻结的传感器静态配置。
+- 上游 `reset_cov` / `reset_cov_output` 的数值仅为 POC 默认值，尚非 MID-360/Lite3 的经标定生产先验。不能因其有限、正定或现有软件测试通过就作为生产 covariance profile。
+- 详细索引、API、遗漏清单和验收测试已补入 [Point-LIO Same-Process Runtime Facade Contract §9](docs/localization/point_lio_runtime_facade_contract.md)。该文档仍是设计/源码审计，不代表 facade 已实现；本轮没有生产 backend、可信 Odometry/TF 或硬件验证。
+- 下一步实现应从独立 patch 0004 开始：先加入 typed 24D/30D field-index compile-time assertions、真实 ESEKF x/P typed readback 单元测试，再逐步接入同线程 reset transaction 与 context-generation test。同步更新 prepare/build 脚本对 patch 数量和锁文件的校验；不可直接手改 VM 生成的 Point-LIO checkout。生产 output gate 继续关闭。
 
 ## Guide：GitHub-first 协作与 VM 验证工作流（长期执行约定 / v0.3.380）
 
