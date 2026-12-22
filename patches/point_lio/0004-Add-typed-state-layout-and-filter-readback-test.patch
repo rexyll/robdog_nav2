@@ -1,32 +1,33 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 39ae73a266c7b24a1f3a457fdff2ec942713ce2c Mon Sep 17 00:00:00 2001
 From: RobDog Nav2 <robodog-nav2-patch-prep@users.noreply.github.com>
-Date: Tue, 22 Dec 2026 12:00:00 +0800
-Subject: [PATCH 4/4] Add typed Point-LIO state layout assertions and live filter
- readback test
+Date: Tue, 22 Dec 2026 12:19:20 +0000
+Subject: [PATCH 4/4] Add lifecycle-safe Point-LIO state layout and filter readback test
 
 ---
- CMakeLists.txt                                  | 14 ++++++
- include/robodog_point_lio_state_layout.hpp     | 44 ++++++++++++++
- src/laserMapping.cpp                            |  1 +
- tests/pointlio_state_layout_test.cpp            | 105 +++++++++++++++++++++++++
- 4 files changed, 164 insertions(+)
+ CMakeLists.txt                             |  14 ++
+ include/robodog_point_lio_state_layout.hpp |  44 +++++
+ src/laserMapping.cpp                       | 188 +++++++++++++++++----
+ tests/pointlio_state_layout_test.cpp       | 105 ++++++++++++
+ 4 files changed, 318 insertions(+), 33 deletions(-)
  create mode 100644 include/robodog_point_lio_state_layout.hpp
  create mode 100644 tests/pointlio_state_layout_test.cpp
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 0000000..0000000 100644
+index e7b4b87..a94b0d7 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -1,6 +1,8 @@
- cmake_minimum_required(VERSION 3.5)
+ cmake_minimum_required(VERSION 3.8)
  project(point_lio)
  
 +include(CTest)
 +
- SET(CMAKE_BUILD_TYPE "Debug")
- 
- ADD_COMPILE_OPTIONS(-std=c++14 )
-@@ -80,4 +82,16 @@ target_link_libraries(pointlio_mapping ${PCL_LIBRARIES})
+ if(NOT CMAKE_BUILD_TYPE)
+   set(CMAKE_BUILD_TYPE Release)
+ endif()
+@@ -91,6 +93,18 @@ add_executable(pointlio_mapping
+ ament_target_dependencies(pointlio_mapping ${dependencies})
+ target_link_libraries(pointlio_mapping ${PCL_LIBRARIES})
  
 +if(BUILD_TESTING)
 +  add_executable(pointlio_state_layout_test
@@ -45,7 +46,7 @@ index 0000000..0000000 100644
  )
 diff --git a/include/robodog_point_lio_state_layout.hpp b/include/robodog_point_lio_state_layout.hpp
 new file mode 100644
-index 0000000..0000000
+index 0000000..6b69cb2
 --- /dev/null
 +++ b/include/robodog_point_lio_state_layout.hpp
 @@ -0,0 +1,44 @@
@@ -94,20 +95,313 @@ index 0000000..0000000
 +
 +#undef ROBODOG_ASSERT_MTK_FIELD
 diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
-index 0000000..0000000 100644
+index edc2ce4..b59a079 100755
 --- a/src/laserMapping.cpp
 +++ b/src/laserMapping.cpp
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,12 @@
  #include <rclcpp/rclcpp.hpp>
++#include <csignal>
++#include <exception>
++#include <functional>
++#include <iostream>
++#include <utility>
  #include <nav_msgs/msg/odometry.hpp>
  #include <nav_msgs/msg/path.hpp>
 +#include "robodog_point_lio_state_layout.hpp"
  #include <pcl_conversions/pcl_conversions.h>
  #include <pcl/point_cloud.h>
  #include <pcl/point_types.h>
+@@ -37,7 +43,8 @@ bool init_map = false, flg_first_scan = true;
+ // Time Log Variables
+ double match_time = 0, solve_time = 0, propag_time = 0, update_time = 0;
+ 
+-bool flg_reset = false, flg_exit = false;
++bool flg_reset = false;
++volatile std::sig_atomic_t flg_exit = 0;
+ 
+ //surf feature in map
+ PointCloudXYZI::Ptr feats_undistort(new PointCloudXYZI());
+@@ -181,6 +188,7 @@ rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes
+ rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap;
+ rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped;
+ rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath;
++std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
+ 
+ static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+ {
+@@ -190,15 +198,14 @@ static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+   return s;
+ }
+ 
+-void SigHandle(int sig)
++void SigHandle(int) noexcept
+ {
+-  flg_exit = true;
+-  printf("catch sig %d\n", sig);
+-  sig_buffer.notify_all();
++  flg_exit = 1;
+ }
+ 
+ inline void dump_lio_state_to_log(FILE * fp)
+ {
++  if (fp == nullptr) return;
+   V3D rot_ang;
+   if (!use_imu_as_input) {
+     rot_ang = SO3ToEuler(kf_output.x_.rot);
+@@ -404,8 +411,9 @@ void publish_odometry()
+ 
+   pubOdomAftMapped->publish(odomAftMapped);
+ 
+-  static std::unique_ptr<tf2_ros::TransformBroadcaster> br;
+-  if (!br) br = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
++  if (!g_tf_broadcaster) {
++    g_tf_broadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
++  }
+   geometry_msgs::msg::TransformStamped t;
+   t.header = odomAftMapped.header;
+   t.child_frame_id = "body";
+@@ -413,7 +421,7 @@ void publish_odometry()
+   t.transform.translation.y = odomAftMapped.pose.pose.position.y;
+   t.transform.translation.z = odomAftMapped.pose.pose.position.z;
+   t.transform.rotation = odomAftMapped.pose.pose.orientation;
+-  br->sendTransform(t);
++  g_tf_broadcaster->sendTransform(t);
+ }
+ 
+ void publish_path()
+@@ -421,21 +429,143 @@ void publish_path()
+   set_posestamp(msg_body_pose.pose);
+   msg_body_pose.header.stamp = stamp_from_sec(lidar_end_time);
+   msg_body_pose.header.frame_id = "camera_init";
+-  static int jjj = 0;
+-  jjj++;
+-  {
+-    path.poses.emplace_back(msg_body_pose);
+-    pubPath->publish(path);
++
++  // Keep the Path header synchronized with its newest pose.
++  path.header.stamp = msg_body_pose.header.stamp;
++  path.header.frame_id = msg_body_pose.header.frame_id;
++
++  // Bound visualization history to avoid unbounded memory and message growth.
++  constexpr size_t max_path_poses = 2000;
++  path.poses.emplace_back(msg_body_pose);
++  while (path.poses.size() > max_path_poses) {
++    path.poses.erase(path.poses.begin());
+   }
++
++  pubPath->publish(path);
+ }
+ 
++
++class ScopeExit
++{
++public:
++  explicit ScopeExit(std::function<void()> fn) : fn_(std::move(fn)) {}
++  ScopeExit(const ScopeExit &) = delete;
++  ScopeExit & operator=(const ScopeExit &) = delete;
++
++  ~ScopeExit() noexcept
++  {
++    if (!fn_) return;
++    try {
++      fn_();
++    } catch (const std::exception & e) {
++      std::cerr << "[CLEANUP] " << e.what() << std::endl;
++    } catch (...) {
++      std::cerr << "[CLEANUP] unknown exception" << std::endl;
++    }
++  }
++
++private:
++  std::function<void()> fn_;
++};
++
+ int main(int argc, char ** argv)
+ {
++  std::shared_ptr<rclcpp::executors::MultiThreadedExecutor> executor;
++  rclcpp::SubscriptionBase::SharedPtr sub_pcl;
++  rclcpp::SubscriptionBase::SharedPtr sub_imu;
++  FILE * pos_log_fp = nullptr;
++  bool ros_initialized = false;
++  bool executor_node_added = false;
++
++  auto safe = [](const char * name, auto && fn) noexcept {
++    try {
++      fn();
++    } catch (const std::exception & e) {
++      std::cerr << "[CLEANUP] " << name << ": " << e.what() << std::endl;
++    } catch (...) {
++      std::cerr << "[CLEANUP] " << name << ": unknown exception" << std::endl;
++    }
++  };
++
++  ScopeExit cleanup([&]() {
++    // The main thread owns spin_some(); reaching this scope means no callback
++    // dispatch is currently in progress. Stop executor dispatch before
++    // releasing subscriptions and their callback targets.
++    safe("cancel executor", [&]() {
++      if (executor) executor->cancel();
++    });
++    safe("remove executor node", [&]() {
++      if (executor && executor_node_added && g_node) {
++        executor->remove_node(g_node);
++        executor_node_added = false;
++      }
++    });
++
++    safe("reset IMU subscription", [&]() { sub_imu.reset(); });
++    safe("reset LiDAR subscription", [&]() { sub_pcl.reset(); });
++
++#ifdef ENABLE_PROFILING
++    // The writer owns access to g_csv_fp until join has completed. A failed
++    // join is not recoverable by continuing cleanup: doing so could close a
++    // FILE still in use by the writer (and leave a joinable std::thread).
++    if (g_csv_thread.joinable()) {
++      g_csv_stop.store(true, std::memory_order_release);
++      try {
++        g_csv_thread.join();
++      } catch (const std::exception & e) {
++        std::cerr << "[CLEANUP] join CSV writer failed: " << e.what() << std::endl;
++        std::terminate();
++      } catch (...) {
++        std::cerr << "[CLEANUP] join CSV writer failed: unknown exception" << std::endl;
++        std::terminate();
++      }
++    }
++    safe("close CSV file", [&]() {
++      if (g_csv_fp) {
++        fclose(g_csv_fp);
++        g_csv_fp = nullptr;
++      }
++    });
++#endif
++
++    safe("close position log", [&]() {
++      if (pos_log_fp) {
++        fclose(pos_log_fp);
++        pos_log_fp = nullptr;
++      }
++    });
++    safe("close output log", [&]() {
++      if (fout_out.is_open()) fout_out.close();
++    });
++    safe("close IMU log", [&]() {
++      if (fout_imu_pbp.is_open()) fout_imu_pbp.close();
++    });
++
++    safe("reset TF broadcaster", [&]() { g_tf_broadcaster.reset(); });
++    safe("reset Path publisher", [&]() { pubPath.reset(); });
++    safe("reset Odometry publisher", [&]() { pubOdomAftMapped.reset(); });
++    safe("reset map publisher", [&]() { pubLaserCloudMap.reset(); });
++    safe("reset body cloud publisher", [&]() { pubLaserCloudFullRes_body.reset(); });
++    safe("reset cloud publisher", [&]() { pubLaserCloudFullRes.reset(); });
++
++    safe("reset executor", [&]() { executor.reset(); });
++    safe("reset node", [&]() { g_node.reset(); });
++    safe("shutdown ROS", [&]() {
++      if (ros_initialized && rclcpp::ok()) rclcpp::shutdown();
++      ros_initialized = false;
++    });
++  });
++
+   try {
+     rclcpp::init(argc, argv);
++    ros_initialized = true;
++    // Override rclcpp's default signal shutdown: let main own teardown.
++    std::signal(SIGINT, SigHandle);
++    std::signal(SIGTERM, SigHandle);
+     g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
+-    auto executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
++    executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+     executor->add_node(g_node);
++    executor_node_added = true;
+ 
+     readParameters(g_node);
+     cout << "lidar_type: " << lidar_type << endl;
+@@ -482,7 +612,6 @@ int main(int argc, char ** argv)
+     Eigen::Matrix<double, 24, 24> Q_input = process_noise_cov_input();
+     Eigen::Matrix<double, 30, 30> Q_output = process_noise_cov_output();
+     /*** debug record ***/
+-    FILE * fp;
+     {
+       string log_dir = root_dir + "/Log";
+       if (mkdir(log_dir.c_str(), 0755) != 0 && errno != EEXIST) {
+@@ -491,7 +620,11 @@ int main(int argc, char ** argv)
+       }
+     }
+     string pos_log_dir = root_dir + "/Log/pos_log.txt";
+-    fp = fopen(pos_log_dir.c_str(), "w");
++    pos_log_fp = fopen(pos_log_dir.c_str(), "w");
++    if (!pos_log_fp) {
++      std::cerr << "[LOG] failed to open " << pos_log_dir << ": "
++                << strerror(errno) << std::endl;
++    }
+     open_file();
+ 
+ #ifdef ENABLE_PROFILING
+@@ -523,7 +656,6 @@ int main(int argc, char ** argv)
+ #endif
+ 
+     /*** ROS subscribe initialization ***/
+-    rclcpp::SubscriptionBase::SharedPtr sub_pcl;
+     if (p_pre->lidar_type == AVIA) {
+       sub_pcl = g_node->create_subscription<livox_ros_driver2::msg::CustomMsg>(
+         lid_topic, rclcpp::QoS(200000), livox_pcl_cbk);
+@@ -531,7 +663,7 @@ int main(int argc, char ** argv)
+       sub_pcl = g_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+         lid_topic, rclcpp::QoS(200000), standard_pcl_cbk);
+     }
+-    auto sub_imu =
++    sub_imu =
+       g_node->create_subscription<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);
+ 
+     pubLaserCloudFullRes =
+@@ -544,7 +676,6 @@ int main(int argc, char ** argv)
+     pubPath = g_node->create_publisher<nav_msgs::msg::Path>("/path", 1000);
+ 
+     //------------------------------------------------------------------------------------------------------
+-    signal(SIGINT, SigHandle);
+     rclcpp::Rate loop_rate(500);
+     while (rclcpp::ok()) {
+       if (flg_exit) break;
+@@ -1170,7 +1301,7 @@ int main(int argc, char ** argv)
+                        << " " << feats_undistort->points.size() << endl;
+             }
+           }
+-          dump_lio_state_to_log(fp);
++          if (pos_log_fp) dump_lio_state_to_log(pos_log_fp);
+         }
+       }
+       loop_rate.sleep();
+@@ -1182,20 +1313,11 @@ int main(int argc, char ** argv)
+       pcl::PCDWriter pcd_writer;
+       pcd_writer.writeBinary(all_points_dir, *pcl_wait_save);
+     }
+-    fout_out.close();
+-    fout_imu_pbp.close();
+-#ifdef ENABLE_PROFILING
+-    if (g_csv_fp) {
+-      g_csv_stop.store(true, std::memory_order_release);
+-      if (g_csv_thread.joinable()) g_csv_thread.join();
+-      fclose(g_csv_fp);
+-      g_csv_fp = nullptr;
+-    }
+-#endif
+-    rclcpp::shutdown();
+   } catch (const std::exception & e) {
+-    RCLCPP_FATAL(
+-      rclcpp::get_logger("pointlio_mapping"), "Unhandled exception in main: %s", e.what());
++    std::cerr << "[FATAL] Unhandled exception in main: " << e.what() << std::endl;
++    return 1;
++  } catch (...) {
++    std::cerr << "[FATAL] Unhandled non-standard exception in main" << std::endl;
+     return 1;
+   }
+   return 0;
 diff --git a/tests/pointlio_state_layout_test.cpp b/tests/pointlio_state_layout_test.cpp
 new file mode 100644
-index 0000000..0000000
+index 0000000..e0e3f3d
 --- /dev/null
 +++ b/tests/pointlio_state_layout_test.cpp
 @@ -0,0 +1,105 @@
@@ -217,4 +511,4 @@ index 0000000..0000000
 +  return 0;
 +}
 -- 
-2.43.0
+2.47.3
