@@ -63,7 +63,7 @@ if [[ -f "$LOCK_FILE" ]]; then
       echo "ERROR: project patch 0004 left an unexpected dirty worktree." >&2
       exit 6
     fi
-    printf '%s\\n' "$LOCK_CONTENT" > "$LOCK_FILE"
+    printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
     echo "Point-LIO project patch 0004 applied successfully."
     git -C "$POINTLIO_DIR" log -4 --oneline
     exit 0
