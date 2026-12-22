@@ -1,9 +1,9 @@
 # Point-LIO Same-Process Runtime Facade Contract
 
-- Status: **design contract; implementation not yet present**
+- Status: **partial source implementation: typed layout assertions and live ESEKF readback test; reset facade and production backend are not implemented**
 - Scope: project-owned reset/readback/evidence boundary inside the pinned Point-LIO ROS 2 process
 - Point-LIO base: `hku-mars/Point-LIO@97b0042e397ec71c327966abebff9b4b7e2c154a`
-- ROS 2 port and patches: `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`, patches 0001–0003
+- ROS 2 port and patches: `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`, patches 0001–0003; project patch 0004 is pinned in `rexyll/robdog_nav2@0cd69a37f7790138192740ffa30c0d018b7b0bf5`
 - Livox ROS Driver2: `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`
 - Livox SDK2: `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`
 - This document does not claim a production backend, trusted odometry, or hardware validation.
@@ -88,7 +88,7 @@ The pinned implementation does not currently expose a validated estimator conver
 
 ## 7. Implementation sequence and acceptance gates
 
-1. Add the facade to the pinned Point-LIO source preparation as a separate project patch after Intel patches 0001–0003; never hand-edit the user's generated Point-LIO checkout.
+1. Continue the separate project patch series after Intel patches 0001–0003. Patch 0004 now adds typed layout assertions and live filter readback tests; the complete facade remains future work. Never hand-edit the user's generated Point-LIO checkout.
 2. Implement explicit 24D/30D state conversion with tests for every manifold field and covariance index. Do not assume a flat vector is the same as the ESEKF's storage layout.
 3. Add same-thread reset/readback tests and fault injection after each transaction stage. Verify no output publication during reset or after any partial failure.
 4. Add generation-tagged ingress and source-clock-to-host-monotonic mapping. Test pre-reset DDS-queued samples, callback reordering, reconnect/session changes, clock rewind, mapping expiry and uncertainty rejection.
@@ -167,3 +167,18 @@ The pinned helper `reset_cov` initializes 24D covariance to `0.1 I`, then change
 4. Context inventory tests prove no pre-reset IMU, LiDAR, scan, map, timestamp, path, or publication staging survives into the new generation.
 
 No production backend or output is implemented by this audit. The production output gate remains closed.
+
+## 10. Patch 0004: typed layout and live filter readback (partial implementation)
+
+Project patch 0004 is maintained at `patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch` and pinned by the preparation script to repository commit `0cd69a37f7790138192740ffa30c0d018b7b0bf5`.
+
+It adds:
+- `include/robodog_point_lio_state_layout.hpp`, with compile-time assertions against the actual MTK `SubManifold::IDX` and `DOF` metadata for every 24D and 30D field, plus total dimensions and SO3/vect3 tangent dimensions;
+- inclusion of those assertions in the production `pointlio_mapping` translation unit, so a source-layout drift fails the normal build;
+- a standalone CTest target that creates actual 24D and 30D `esekfom::esekf` instances, writes distinct values to every named state field and covariance matrix using `change_x` / `change_P`, and checks exact readback through `get_x` / `get_P`.
+
+The test covariance matrices are deterministic transfer sentinels, not proposed estimator priors and not evidence of estimator quality. These tests do not exercise reset, queue clearing, generation barriers, time mapping, publication gating, or convergence. They do not enable production output.
+
+The preparation script now pins patch 0004 by immutable commit and can upgrade a clean, verified legacy checkout carrying the exact three-patch lock. The build script requires the four-patch lock and exactly four commits after the upstream pin. Unknown locks, dirty legacy checkouts, or unexpected commit counts are rejected rather than overwritten.
+
+**Verification status:** source and patch metadata were reviewed; the patch series was not applied or compiled in this environment because the isolated container has no network access. User VM application/build/CTest remain pending. Do not mark patch application or tests as passed until the VM reports the result.
