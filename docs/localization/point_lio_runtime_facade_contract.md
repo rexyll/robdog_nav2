@@ -105,3 +105,65 @@ This facade is not a license to:
 - connect synthetic evidence to Nav2 or a physical base;
 - infer Lite3 leg odometry, RTK heading, or hardware stop acknowledgement;
 - claim Jetson Orin, ARM64, real MID-360, four-legged motion or safety validation from x86_64 VM tests.
+
+## 9. Pinned-source state layout and reset-path audit
+
+The following details were verified directly against HKU-MARS Point-LIO commit `97b0042e397ec71c327966abebff9b4b7e2c154a` and its vendored IKFoM/MTK headers. They are source facts, not assumptions inferred from a flattened state vector.
+
+### 9.1 Tangent-space field ordering
+
+`include/common_lib.h` declares the manifolds in this exact field order. Each MTK `vect3` and `SO3` contributes three tangent degrees of freedom in this implementation (`SO3::DOF == 3`):
+
+| Tangent indices | 24D `state_input` | 30D `state_output` |
+|---|---|---|
+| 0–2 | `pos` | `pos` |
+| 3–5 | `rot` | `rot` |
+| 6–8 | `offset_R_L_I` | `offset_R_L_I` |
+| 9–11 | `offset_T_L_I` | `offset_T_L_I` |
+| 12–14 | `vel` | `vel` |
+| 15–17 | `bg` | `omg` |
+| 18–20 | `ba` | `acc` |
+| 21–23 | `gravity` | `gravity` |
+| 24–26 | — | `bg` |
+| 27–29 | — | `ba` |
+
+These are **tangent-space / covariance indices**, not a promise about any arbitrary serialized matrix or quaternion representation. The 30D model has `omg` and `acc` before gravity and biases; it is not the 24D layout with six values appended. Any future codec must be typed against `state_input` / `state_output`, and its tests must verify every named field and covariance block independently.
+
+### 9.2 Actual ESEKF access API
+
+The pinned `esekfom::esekf` exposes:
+- `change_x(state &)` to replace the authoritative manifold state;
+- `get_x() const` to read the authoritative state;
+- `change_P(cov &)` to replace covariance;
+- `get_P() const` to read covariance.
+
+`change_x` also rebuilds MTK's state-index metadata when the supplied state's metadata vectors are empty. This is preferable to writing internal `x_`/ `P_` members or treating `state_in` / `state_out` scratch globals as the live filter. The facade must call `change_x` on the selected live filter, then read back through `get_x()` and `get_P()` while still inside the serialized estimator transaction.
+
+### 9.3 Existing reset path is materially incomplete
+
+In the pinned upstream reset block (retained by Intel patch 0001), the code assigns a default object to the separate `state_in` or `state_out` variable, but does **not** call `kf_input.change_x(...)` or `kf_output.change_x(...)`. It changes only the active filter covariance. Therefore the live filter's position, rotation, velocity, biases, gravity and extrinsics are not replaced by that assignment. It is not a complete state reset.
+
+The same block resets `p_imu`, replaces `feats_undistort`, restores first-scan/frame flags, clears `init_map`, and replaces the IVox pointer. It does not establish a complete epoch boundary for the remaining process context. The source also contains epoch-sensitive data outside the two filter objects, including:
+- measurement aggregation: `Measures` (including its IMU deque and LiDAR cloud), `imu_deque`, `imu_last`, `imu_next`;
+- timestamp and scan cursors: `last_timestamp_lidar`, `last_timestamp_imu`, `first_lidar_time`, `first_imu_time`, `lidar_end_time`, `time_current`, `time_update_last`, `time_predict_last_const`, `t_last`, `time_con`;
+- scan/map staging: `feats_undistort`, `feats_down_body`, `feats_down_world`, `init_feats_world`, `depth_feats_world`, `feats_down_body_space`, `normvec`, `Nearest_Points`, `pbody_list`, `crossmat_list`, `time_seq`, `pointSearchSqDis`, and per-scan counters/indices;
+- publication/history state: `path`, `msg_body_pose`, `pcl_wait_pub`, `pcl_wait_save`, plus any active profiling/output staging introduced by the ROS 2 patch.
+
+The IVox type exposes no public `Clear()` operation in this pin; replacing the owned IVox instance is the available full-map reset mechanism. Replacing IVox alone does not clear `init_feats_world` or other staging buffers.
+
+### 9.4 IMU processor reset audit
+
+Pinned `ImuProcess::Reset()` clears `mean_acc`, `mean_gyr`, `imu_need_init_`, `init_iter_num`, `after_imu_init_`, and `time_last_scan`. It does not restore `b_first_frame_` to true and does not reset `state_cov`. The implementation must either reconstruct the IMU processor from a frozen configuration snapshot or provide an explicit epoch-reset method whose complete mutable-state inventory is tested. Do not indiscriminately reset static sensor configuration such as LiDAR type, enable flags, or calibrated noise scales.
+
+### 9.5 Covariance defaults are not an approved production prior
+
+The pinned helper `reset_cov` initializes 24D covariance to `0.1 I`, then changes gravity block (21–23) to `0.0001 I` and bias blocks (15–20) to `0.001 I`. `reset_cov_output` initializes 30D covariance to `0.01 I`, changes gravity (21–23) to `0.0001 I`, and biases (24–29) to `0.001 I`. These are source defaults used by the POC; they have not been approved as calibrated production priors for the selected MID-360/Lite3 installation. The facade may use them only for deterministic software tests until a separately reviewed profile exists.
+
+### 9.6 Required implementation tests from this audit
+
+1. Compile-time assertions bind every named field's MTK tangent `IDX` and `DOF` to the table above for both modes.
+2. Round-trip typed state tests set distinct values in every vector and nontrivial rotations in every SO3 field, call the live ESEKF `change_x`, and compare all fields through `get_x`; covariance tests use distinct, non-symmetric sentinel block values where valid for transfer testing and verify exact matrix readback (separate PSD tests validate approved covariance candidates).
+3. Reset tests prove the live selected filter changes, the inactive filter cannot be reused as a warm-start, and injected failure after each stage leaves every output disabled.
+4. Context inventory tests prove no pre-reset IMU, LiDAR, scan, map, timestamp, path, or publication staging survives into the new generation.
+
+No production backend or output is implemented by this audit. The production output gate remains closed.
