@@ -3675,3 +3675,15 @@
 - 现阶段只拿到 candidate 的符号索引和部分清理逻辑，尚未取得完整 candidate 文件字节；因此不应凭摘要手工重建其 RAII 代码。下一步需要用户提供原始 `snapshots/laserMapping.cpp.raii_candidate` 文件（上传附件即可），然后以三补丁 HEAD 源码为唯一 patch target，合并完整 lifecycle diff 与 RAII 实现，调整 CSV writer join failure 为 fail-stop，按正确依赖顺序释放 executor/subscriptions、CSV writer/files、TF/publishers、node/context。
 - 24D/30D typed layout header 与 live ESEKF `change_x/get_x/change_P/get_P` readback test 仍是 patch 0004 的目标；CMake 必须适配实际 C++17 / Release 基线，保留 `laserMapping.cpp` 的 executable mode 100755。完成 patch 后必须先对 exact three-patch clean baseline 做 `git apply --check` / `git am` 验证，再更新 prepare 脚本中的 patch URL、commit pin 与 lock；之后由用户在独立 clean workspace 验证 profiling OFF/ON build 和 CTest。
 - 本次未修改 patch、prepare script 或用户 checkout；未执行 apply/build/CTest；未宣称任何新测试通过。Point-LIO 生产输出仍关闭。TaskPlan 继续作为唯一进度台账。
+
+
+## Point-LIO patch 0004 重建并通过干净基线 git-am 应用性验证（2026-12-22 / v0.3.448）
+
+- 用户上传的三补丁 HEAD CMakeLists.txt 与其 VM 工作区当前文件 SHA256 均为 8471959a350b5a4e59d3f0e0169cd2769fb47b12946999cd43acc68112ba0875；真实构建基线为 CMake 3.8、默认 Release、C++17。用户确认 src/laserMapping.cpp 在 HEAD 中为 mode 100755，当前用户 checkout 仍仅有该源文件一项 dirty 修改。全程未写入用户 VM checkout。
+- 使用已上传的干净三补丁 HEAD 源文件与 lifecycle candidate 快照重建 patch 0004。补丁包含：24D state_input / 30D state_output 的 MTK tangent IDX/DOF 编译期断言；ESEKF change_x/get_x/change_P/get_P 读回测试；CMake/CTest 目标（保留 C++17 / Release 原设置）；以及完整 signal handling、TF broadcaster 显式所有权、Path header/2000 pose 上限、日志空指针保护和 RAII teardown。
+- cleanup 顺序调整为：cancel/remove executor node -> reset IMU/LiDAR subscriptions -> 设置 CSV stop 并 join writer -> 关闭 CSV/position/output/IMU 文件 -> reset TF broadcaster/publishers -> reset executor/node -> ROS shutdown。CSV writer join 抛异常时明确 std::terminate()，不继续关闭可能仍被 writer 使用的 FILE。信号处理器只写 volatile std::sig_atomic_t flag，不执行 printf 或 condition-variable 通知；main loop 通过同步 spin_some() 返回后观察 flag 并退出。
+- 以用户上传的精确 HEAD CMakeLists.txt 与 laserMapping.cpp 建立临时干净 Git baseline，执行 git apply --check --verbose：成功；执行 git am：成功；应用后 worktree clean，src/laserMapping.cpp mode 仍为 100755。临时仓库 git diff --check 通过。补丁文件 4 项变更，318 insertions / 33 deletions。
+- 复核固定上游 HKU Point-LIO 源码中的 common_lib.h、MTK SOn.hpp 与 vect.hpp：24D/30D state 字段顺序及 DOF 与断言一致；SO3/vect 继承 Eigen 矩阵类型，测试比较的是读回矩阵表示差异范数，而不是流形 geodesic 距离。此项是源码静态核查，不替代编译。
+- 已将修正后的 patch 0004 更新至现有 nav 分支：patch commit 0d673a6c4a14952d558ab06e91d7668df182efc6，blob bb9d453787435c07ad427ed6b73ad33278211974。同步更新 scripts/prepare_point_lio_intel_ros2.sh 的 PROJECT_PATCH_URL 与 LOCK_CONTENT pin 至该 commit；脚本更新 commit 1b185f08a6acab0941c1206962edd3adc844b31d。
+- 尚未在真实 Point-LIO 完整源码树上执行 CMake configure/build、profiling OFF/ON build、CTest 或运行时 teardown；临时 Git baseline 只包含真实 CMake 与 main source，用于验证 patch 应用性。不得将本次结果写作编译或测试通过。用户现有 dirty checkout 不得运行 prepare 脚本。
+- 下一步：用户在独立、可丢弃的 clean workspace 执行更新后的 prepare 脚本，确认 HEAD 恰好在 upstream + Intel 0001–0003 后应用 0004；随后分别执行 profiling OFF/ON configure/build 与 CTest。任何失败先依据日志修正；运行时 signal/normal-exit teardown 仍需独立验证。Point-LIO production Odometry/TF 输出继续关闭。
