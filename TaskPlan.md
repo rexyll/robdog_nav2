@@ -3625,3 +3625,19 @@
 - 更新 FakeBackend、ROS adapter test-only backend 和 core tests；新增 session reconnect mismatch、pre-reset sample、policy clock-domain mismatch、zero barrier timestamp 的确定性测试。更新 `initialization_quality_gate_contract.md`，纠正此前“typed gate 尚未实现”的过时状态描述。
 - 代码已提交至现有 `nav` 分支；本提交链尚未在用户 VM 构建或运行测试。下一步用户 fast-forward pull 后，先构建 `robodog_localization_core` 与 `robodog_localization_ros`，运行 core CTest 与 localization ROS launch tests；若失败先根据日志修正，不运行整套导航回归。
 - 证据边界：reset barrier/session fence 目前是 core 接口与 fake-backend 软件验证目标，不代表已有真实 Lite3/Point-LIO collector 提供可信 session、clock-domain 或 reset timestamp。生产 policy、真实传感器证据、可信 Odometry/TF 输出仍未开放；无 mock 数据接入 Nav2、无真实运动输出。
+
+
+
+## 定位 Core / ROS Adapter 分层测试通过与 Point-LIO 同进程 Facade 合同冻结（2026-12-22 / v0.3.445）
+
+- 用户 VM 已同步至 v0.3.444，对 `robodog_localization_core` 执行 CTest：**2/2 passed，0 failed，退出码 0**（`reset_coordinator_tests`、`covariance_psd_oracle_tests`）。
+- 对 `robodog_localization_ros` 执行包级 colcon test：**4/4 launch tests passed，0 failed，退出码 0**。覆盖 adapter lifecycle/no-backend fail-closed、fake backend reset 被调用但输出保持 gated、context failure fail-closed，以及 state/covariance/context/readback failure matrix。所有测试节点 cleanly finished。
+- `colcon test-result --verbose` 同时显示 `robodog_bringup` 的 `test_navigation_input_contract_core` 一条失败，但其来源是历史记录 `20261220-1320/Test.xml`，不是本轮定位包测试；旧断言对浮点数使用精确 tuple equality（0.20000000000000018 与 0.2）。本轮定位 CTest/launch logs 分别明确为 2/2 与 4/4 通过。没有修改无关 bringup 测试，也没有据此重复整套 Nav2 测试。
+- 工作树回报为四个现有 `log/latest*` symlink 本地修改；保留，不清理、不 reset、不 stash。该次回传的终端命令文本有截断/粘连，但两个实际测试 runner 均输出了完整成功汇总和 RC=0。
+- 重新核对 active Point-LIO POC 来源后，澄清一个容易混淆的许可结论：当前 Jazzy POC 使用的是 `hku-mars/Point-LIO@97b0042e397ec71c327966abebff9b4b7e2c154a`（项目基线记录 LICENSE 为 BSD-3-Clause）+ Intel ROS 2 port `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`（参考仓库 Apache-2.0）及固定 patches 0001–0003；这与另一个 CTU-MRS Point-LIO fork 的 GPL-2.0/LICENSE 与 BSD package.xml 冲突是不同候选。不能把 CTU fork 的许可问题错误地套到当前 HKU/Intel POC。产品分发仍须维护完整第三方清单与正常合规复核。
+- 新增 `docs/localization/point_lio_runtime_facade_contract.md`，冻结同进程 facade 的设计边界：Point-LIO process-local ESEKF x/P、IMU/LiDAR queues、scan/map/IVox 与 timestamp cursors 必须由同一进程持有；固定 Intel patch 的 `spin_some()` 当前在 estimator loop 调用线程同步执行，但此属性必须显式测试，不能仅因类型名是 MultiThreadedExecutor 就假设后台线程模型。
+- 新合同明确 reset 事务需关闭所有输出、精确替换 24D/30D active state 与 covariance、使 inactive filter 失效、完整清理 epoch context、递增 generation、清理后采集 CLOCK_MONOTONIC barrier，并在同一序列化屏障下 readback；任何部分失败均保持 output closed / FAULTED。
+- 新合同特别区分原始 sensor measurement time、ROS time/clock epoch、host CLOCK_MONOTONIC receive time、source-to-host clock mapping 和 sensor connection session。DDS 已排队的旧消息不能因 callback 在 reset 后执行就被接受；host receive time 也不能替代 measurement time。只有通过有效 mapping 转换到 barrier 同一 monotonic 域、且严格晚于 barrier 的 measurement 才可进入新 epoch。
+- Point-LIO 当前的 `after_imu_init_`、`init_map`、单次 update success 和有效 correspondence 数都不能称为 stationarity/convergence。真实收敛指标、IMU 窗口统计、残差定义、批准的 covariance/calibration/policy 仍缺；production Odometry/TF 继续关闭。
+- 下一阶段实施顺序：在固定 Point-LIO source preparation 中增加独立 project patch（Intel 0001–0003 之后）；先做 24D/30D manifold state conversion + x/P readback 单测，再做同线程 reset barrier/context clear 和逐阶段 fault injection；随后实现 generation-tagged sensor ingress 与 source-clock mapping；最后再考虑把 ROS adapter 与 Point-LIO 同进程整合。不得手改用户生成的外部 checkout，不得把 fake backend 接到 Nav2。
+- 证据边界：本轮定位测试是 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 软件验证；不证明 Point-LIO runtime facade 已实现，不证明真实 MID-360 时钟同步、Lite3 状态估计、Orin/ARM64 或真机安全。TaskPlan 仍为唯一进度日志。
