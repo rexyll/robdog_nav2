@@ -3663,3 +3663,15 @@
 - Point-LIO 当前的 `after_imu_init_`、`init_map`、单次 update success 和有效 correspondence 数都不能称为 stationarity/convergence。真实收敛指标、IMU 窗口统计、残差定义、批准的 covariance/calibration/policy 仍缺；production Odometry/TF 继续关闭。
 - 下一阶段实施顺序：在固定 Point-LIO source preparation 中增加独立 project patch（Intel 0001–0003 之后）；先做 24D/30D manifold state conversion + x/P readback 单测，再做同线程 reset barrier/context clear 和逐阶段 fault injection；随后实现 generation-tagged sensor ingress 与 source-clock mapping；最后再考虑把 ROS adapter 与 Point-LIO 同进程整合。不得手改用户生成的外部 checkout，不得把 fake backend 接到 Nav2。
 - 证据边界：本轮定位测试是 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 软件验证；不证明 Point-LIO runtime facade 已实现，不证明真实 MID-360 时钟同步、Lite3 状态估计、Orin/ARM64 或真机安全。TaskPlan 仍为唯一进度日志。
+
+
+## Point-LIO patch 0004 applyability 与生命周期快照复核（2026-12-22 / v0.3.447）
+
+- 复核 `nav` HEAD `11ec5afa432357d68fed235ed58cc6fc39d1faa5`：patch 0004 当前远端 blob `58da7ff256391391d9df070d84bbc328a712002e` 仍使用旧 CMake 上下文（CMake 3.5 / Debug / C++14），与固定 Intel 0001–0003 后的实际 CMake 基线（CMake 3.8、默认 Release、C++17）不匹配；其 `laserMapping.cpp` include hunk 也未包含实际文件中的 `<csignal>` 行。用户已用 `git apply --check --verbose` 和真实基线临时副本复现失败。不得把 patch 0004 描述为已可应用或已构建。
+- prepare 脚本当前仍 pin 旧项目 patch commit `0cd69a37f7790138192740ffa30c0d018b7b0bf5`，并在 legacy three-patch lock 升级路径及 pristine clone 路径执行 `git am` patch 0004；由于 hunk 不匹配，这两条路径都不能视为可用。用户不得在现有 dirty Point-LIO checkout 上运行 prepare；不覆盖其本地 `src/laserMapping.cpp` 改动。
+- 用户提供的本地三补丁 HEAD 到当前 lifecycle baseline 的完整差异包含：`<csignal>` 与 `sig_atomic_t` signal flag、仅赋值的 `noexcept` signal handler、全局 TF broadcaster 以便显式销毁、Path header 更新及 2000 pose 上限、在 `rclcpp::init()` 后覆盖 SIGINT/SIGTERM handler，以及退出时 executor/subscription/TF/publisher/node teardown。该 44 insertions / 14 deletions 必须作为 patch 0004 的一部分纳入，而不是假设 candidate 已包含它。
+- candidate 的已知哈希为 `f4715c350876599c75165d9b9914603f07cac534e1abf2517584b695cb5a93d3`，历史独立 Release / `ENABLE_PROFILING=OFF` 构建源码与 candidate 一致；这只证明历史源码曾编译安装，不证明 profiling ON、CTest、运行时 teardown 或 clean three-patch apply。candidate 相对 baseline 的来源是用户本地 `laserMapping.cpp`，而该 baseline 含有上述未提交的 44/14 改动；不能仅把 candidate diff 当作完整 clean-checkout patch。
+- `rebuild_raii_candidate.py` 读取并修改 candidate 自身，而非读取 baseline；其后续替换预期匹配失败，且 `write_text` 位于末尾，因此该脚本不能用于从 baseline 可重复重建 candidate。不要运行它来“修复”快照。
+- 现阶段只拿到 candidate 的符号索引和部分清理逻辑，尚未取得完整 candidate 文件字节；因此不应凭摘要手工重建其 RAII 代码。下一步需要用户提供原始 `snapshots/laserMapping.cpp.raii_candidate` 文件（上传附件即可），然后以三补丁 HEAD 源码为唯一 patch target，合并完整 lifecycle diff 与 RAII 实现，调整 CSV writer join failure 为 fail-stop，按正确依赖顺序释放 executor/subscriptions、CSV writer/files、TF/publishers、node/context。
+- 24D/30D typed layout header 与 live ESEKF `change_x/get_x/change_P/get_P` readback test 仍是 patch 0004 的目标；CMake 必须适配实际 C++17 / Release 基线，保留 `laserMapping.cpp` 的 executable mode 100755。完成 patch 后必须先对 exact three-patch clean baseline 做 `git apply --check` / `git am` 验证，再更新 prepare 脚本中的 patch URL、commit pin 与 lock；之后由用户在独立 clean workspace 验证 profiling OFF/ON build 和 CTest。
+- 本次未修改 patch、prepare script 或用户 checkout；未执行 apply/build/CTest；未宣称任何新测试通过。Point-LIO 生产输出仍关闭。TaskPlan 继续作为唯一进度台账。
