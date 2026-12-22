@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.445
+- 文档版本：v0.3.446
 - 更新日期：2026-12-22
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -14,14 +14,25 @@
 
 ## Point-LIO 固定源码状态布局与 reset 缺口审计（2026-12-22 / v0.3.445）
 
-- 已直接核对 HKU-MARS Point-LIO 固定上游 `97b0042e397ec71c327966abebff9b4b7e2c154a` 的 `include/common_lib.h`、`src/Estimator.cpp`、`src/IMU_Processing.{h,cpp}`、`src/parameters.cpp`、IKFoM/MTK manifold 与 ESEKF API，并对照 Intel ROS 2 patch 0001–0003。没有修改用户生成的外部 Point-LIO checkout，也没有臆造 patch 0004。
+- 已直接核对 HKU-MARS Point-LIO 固定上游 `97b0042e397ec71c327966abebff9b4b7e2c154a` 的 `include/common_lib.h`、`src/Estimator.cpp`、`src/IMU_Processing.{h,cpp}`、`src/parameters.cpp`、IKFoM/MTK manifold 与 ESEKF API，并对照 Intel ROS 2 patch 0001–0003。没有修改用户生成的外部 Point-LIO checkout；源码审计已转化为独立项目 patch 0004，具体实现与验证边界见本节后续增补。
 - 已确认 24D tangent layout：pos[0:3]、rot[3:6]、offset_R_L_I[6:9]、offset_T_L_I[9:12]、vel[12:15]、bg[15:18]、ba[18:21]、gravity[21:24]。30D layout：pos[0:3]、rot[3:6]、offset_R_L_I[6:9]、offset_T_L_I[9:12]、vel[12:15]、omg[15:18]、acc[18:21]、gravity[21:24]、bg[24:27]、ba[27:30]。SO3 与 vect3 在该 pin 中均为 3 tangent DOF；这些索引属于 ESEKF covariance/tangent space，不应当作通用序列化布局。
 - 已确认 ESEKF 正确读写 API 为 `change_x(state&)` / `get_x()` 与 `change_P(cov&)` / `get_P()`。现有 reset block 只将独立 scratch globals `state_in` / `state_out` 赋为默认对象，并未将它们写入 live `kf_input` / `kf_output`；现有代码随后只修改活动 filter 的 P，故 live x 实际没有被完整重置。这一发现进一步确认旧 `flg_reset` 不能作为 ResetBackend。
 - 已列出未被现有 reset block 完整清理的上下文：`Measures`、IMU deque/last/next、LiDAR/IMU timestamp cursors、scan/map staging、IVox 外的 init-map staging、邻域/特征缓存、Path/history/output staging 等。IVox 当前没有 public Clear()，重建实例是该 pin 中的地图清空方式，但仍须清空其他 map staging。
 - `ImuProcess::Reset()` 当前清除均值、初始化标志/计数和 last-scan 时间，但没有将 `b_first_frame_` 恢复为 true，也没有重置 `state_cov`；后续实现需重建 processor 或提供完整且经过测试的 epoch reset，同时保留冻结的传感器静态配置。
 - 上游 `reset_cov` / `reset_cov_output` 的数值仅为 POC 默认值，尚非 MID-360/Lite3 的经标定生产先验。不能因其有限、正定或现有软件测试通过就作为生产 covariance profile。
-- 详细索引、API、遗漏清单和验收测试已补入 [Point-LIO Same-Process Runtime Facade Contract §9](docs/localization/point_lio_runtime_facade_contract.md)。该文档仍是设计/源码审计，不代表 facade 已实现；本轮没有生产 backend、可信 Odometry/TF 或硬件验证。
-- 下一步实现应从独立 patch 0004 开始：先加入 typed 24D/30D field-index compile-time assertions、真实 ESEKF x/P typed readback 单元测试，再逐步接入同线程 reset transaction 与 context-generation test。同步更新 prepare/build 脚本对 patch 数量和锁文件的校验；不可直接手改 VM 生成的 Point-LIO checkout。生产 output gate 继续关闭。
+- 详细索引、API、遗漏清单和验收测试已补入 [Point-LIO Same-Process Runtime Facade Contract §9](docs/localization/point_lio_runtime_facade_contract.md)。该文档包含设计/源码审计及 patch 0004 的局部实现记录；完整 facade 仍未实现，本轮没有生产 backend、可信 Odometry/TF 或硬件验证。
+- 下一步先在用户 VM 验证 patch 0004 可应用、可构建及 CTest 通过，再实现同线程 reset transaction 与 context-generation test。不可直接手改 VM 生成的 Point-LIO checkout。生产 output gate 继续关闭。
+
+
+## Point-LIO patch 0004：typed state layout 与 live ESEKF readback（2026-12-22 / v0.3.446）
+
+- 新增项目独立补丁 `patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch`，固定补丁文件来源于本仓库提交 `0cd69a37f7790138192740ffa30c0d018b7b0bf5`。该补丁排在 Intel 0001–0003 之后，不修改用户生成的外部 Point-LIO checkout。
+- 新增 `include/robodog_point_lio_state_layout.hpp`：直接以 MTK `SubManifold::IDX` / `DOF` 元数据对 24D/30D 每个状态字段做编译期断言，并断言 manifold 总维度、SO3/vect3 tangent DOF。该头文件已加入 `laserMapping.cpp`，因此生产目标正常编译也会检查布局漂移。
+- 新增 `tests/pointlio_state_layout_test.cpp` 与 CTest target `pointlio_state_layout_test`：分别实例化真实 24D / 30D `esekfom::esekf`，对所有命名状态字段写入不同向量值/非平凡 SO3 旋转，通过 `change_x` 后 `get_x` 逐字段读回；协方差通过 `change_P` / `get_P` 做精确传输读回检查。测试 covariance 是传输哨兵矩阵，不是生产先验，也不验证 estimator quality。
+- `scripts/prepare_point_lio_intel_ros2.sh` 已将 patch 0004 以不可变提交 SHA 固定，并支持只对带有精确旧三补丁 lock、三提交且 clean 的既有 checkout 安全升级；未知 lock、dirty checkout 或 commit count 不符会拒绝操作。新 lock 记录四补丁系列和项目 patch 来源提交。
+- `scripts/build_point_lio_jazzy.sh` 已要求四补丁 lock、项目 patch 来源 SHA 和 upstream 之后恰好四个提交。
+- Runtime Facade Contract 已更新：patch 0004 是局部源码实现，不代表 reset backend、context clear、time fence 或 production output gate 已实现。尚无可信 Odometry/TF，生产输出继续关闭。
+- **验证状态：未通过/未执行，不作成功声明。** 已做静态审阅与补丁 hunk 计数核对；本轮隔离容器无网络，未能 clone 固定上游并真实应用 patch 0001–0004，也未能 ROS 2 编译/运行 CTest。下一步必须由用户 VM 拉取后执行准备脚本、构建和指定 CTest，回传结果再修正。不要把 patch 应用或测试标记为 PASS。
 
 ## Guide：GitHub-first 协作与 VM 验证工作流（长期执行约定 / v0.3.380）
 
