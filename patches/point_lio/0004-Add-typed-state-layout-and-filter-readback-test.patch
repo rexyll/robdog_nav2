@@ -1,0 +1,220 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RobDog Nav2 <robodog-nav2-patch-prep@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 12:00:00 +0800
+Subject: [PATCH 4/4] Add typed Point-LIO state layout assertions and live filter
+ readback test
+
+---
+ CMakeLists.txt                                  | 17 ++++++
+ include/robodog_point_lio_state_layout.hpp     | 42 ++++++++++++++
+ src/laserMapping.cpp                            |  1 +
+ tests/pointlio_state_layout_test.cpp            | 96 +++++++++++++++++++++++++
+ 4 files changed, 156 insertions(+)
+ create mode 100644 include/robodog_point_lio_state_layout.hpp
+ create mode 100644 tests/pointlio_state_layout_test.cpp
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0000000..0000000 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,5 +1,7 @@
+ cmake_minimum_required(VERSION 3.5)
+ project(point_lio)
+ 
++include(CTest)
++
+ SET(CMAKE_BUILD_TYPE "Debug")
+ 
+ ADD_COMPILE_OPTIONS(-std=c++14 )
+@@ -80,6 +82,21 @@ target_link_libraries(pointlio_mapping ${PCL_LIBRARIES})
+ 
++if(BUILD_TESTING)
++  add_executable(pointlio_state_layout_test
++    tests/pointlio_state_layout_test.cpp
++  )
++  ament_target_dependencies(pointlio_state_layout_test ${dependencies})
++  target_link_libraries(pointlio_state_layout_test ${PCL_LIBRARIES})
++  add_test(
++    NAME pointlio_state_layout_test
++    COMMAND pointlio_state_layout_test
++  )
++endif()
++
+ install(TARGETS pointlio_mapping
+   DESTINATION lib/${PROJECT_NAME}
+ )
+diff --git a/include/robodog_point_lio_state_layout.hpp b/include/robodog_point_lio_state_layout.hpp
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/include/robodog_point_lio_state_layout.hpp
+@@ -0,0 +1,42 @@
++#pragma once
++
++#include "common_lib.h"
++
++#include <type_traits>
++#include <utility>
++
++// These assertions bind the project contract to MTK's actual compound
++// manifold metadata. IDX is a tangent-space offset, not a serialized field
++// offset. Keep the 24D and 30D layouts separate: their bias/rate fields differ.
++#define ROBODOG_ASSERT_MTK_FIELD(State, field, expected_index)                  \
++  static_assert(                                                               \
++    decltype(std::declval<State>().field)::IDX == expected_index,              \
++    #State "." #field " tangent index mismatch");                             \
++  static_assert(                                                               \
++    decltype(std::declval<State>().field)::DOF == 3,                            \
++    #State "." #field " tangent DOF mismatch")
++
++static_assert(state_input::DOF == 24, "Point-LIO input state must remain 24D");
++static_assert(state_output::DOF == 30, "Point-LIO output state must remain 30D");
++static_assert(SO3::DOF == 3, "Point-LIO SO3 tangent dimension changed");
++static_assert(vect3::DOF == 3, "Point-LIO vect3 tangent dimension changed");
++
++ROBODOG_ASSERT_MTK_FIELD(state_input, pos, 0);
++ROBODOG_ASSERT_MTK_FIELD(state_input, rot, 3);
++ROBODOG_ASSERT_MTK_FIELD(state_input, offset_R_L_I, 6);
++ROBODOG_ASSERT_MTK_FIELD(state_input, offset_T_L_I, 9);
++ROBODOG_ASSERT_MTK_FIELD(state_input, vel, 12);
++ROBODOG_ASSERT_MTK_FIELD(state_input, bg, 15);
++ROBODOG_ASSERT_MTK_FIELD(state_input, ba, 18);
++ROBODOG_ASSERT_MTK_FIELD(state_input, gravity, 21);
++
++ROBODOG_ASSERT_MTK_FIELD(state_output, pos, 0);
++ROBODOG_ASSERT_MTK_FIELD(state_output, rot, 3);
++ROBODOG_ASSERT_MTK_FIELD(state_output, offset_R_L_I, 6);
++ROBODOG_ASSERT_MTK_FIELD(state_output, offset_T_L_I, 9);
++ROBODOG_ASSERT_MTK_FIELD(state_output, vel, 12);
++ROBODOG_ASSERT_MTK_FIELD(state_output, omg, 15);
++ROBODOG_ASSERT_MTK_FIELD(state_output, acc, 18);
++ROBODOG_ASSERT_MTK_FIELD(state_output, gravity, 21);
++ROBODOG_ASSERT_MTK_FIELD(state_output, bg, 24);
++ROBODOG_ASSERT_MTK_FIELD(state_output, ba, 27);
++
++#undef ROBODOG_ASSERT_MTK_FIELD
+diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
+index 0000000..0000000 100644
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -1,6 +1,7 @@
+ #include <rclcpp/rclcpp.hpp>
+ #include <nav_msgs/msg/odometry.hpp>
+ #include <nav_msgs/msg/path.hpp>
++#include "robodog_point_lio_state_layout.hpp"
+ #include <pcl_conversions/pcl_conversions.h>
+ #include <pcl/point_cloud.h>
+ #include <pcl/point_types.h>
+diff --git a/tests/pointlio_state_layout_test.cpp b/tests/pointlio_state_layout_test.cpp
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/tests/pointlio_state_layout_test.cpp
+@@ -0,0 +1,96 @@
++#include "robodog_point_lio_state_layout.hpp"
++
++#include <cmath>
++#include <iostream>
++
++namespace
++{
++
++template<typename Left, typename Right>
++bool near_matrix(const Left & left, const Right & right)
++{
++  return (left - right).norm() <= 1e-12;
++}
++
++template<int Dimension>
++Eigen::Matrix<double, Dimension, Dimension> covariance_sentinel()
++{
++  Eigen::Matrix<double, Dimension, Dimension> value;
++  for (int row = 0; row < Dimension; ++row) {
++    for (int column = 0; column < Dimension; ++column) {
++      value(row, column) = row == column ?
++        1.0 + 0.01 * static_cast<double>(row) :
++        1e-5 * static_cast<double>(row + column + 1);
++    }
++  }
++  return value;
++}
++
++bool test_input_filter_readback()
++{
++  esekfom::esekf<state_input, 24, input_ikfom> filter;
++  state_input expected;
++  expected.pos << 1.1, 2.2, 3.3;
++  expected.rot = SO3::exp(Eigen::Vector3d(0.11, -0.07, 0.03));
++  expected.offset_R_L_I = SO3::exp(Eigen::Vector3d(-0.04, 0.08, 0.02));
++  expected.offset_T_L_I << 0.4, -0.5, 0.6;
++  expected.vel << 4.1, 4.2, 4.3;
++  expected.bg << 0.01, 0.02, 0.03;
++  expected.ba << -0.11, -0.12, -0.13;
++  expected.gravity << 0.0, 0.0, -9.81;
++
++  const auto expected_covariance = covariance_sentinel<24>();
++  filter.change_x(expected);
++  filter.change_P(expected_covariance);
++
++  const auto & actual = filter.get_x();
++  return near_matrix(actual.pos, expected.pos) &&
++         near_matrix(actual.rot, expected.rot) &&
++         near_matrix(actual.offset_R_L_I, expected.offset_R_L_I) &&
++         near_matrix(actual.offset_T_L_I, expected.offset_T_L_I) &&
++         near_matrix(actual.vel, expected.vel) &&
++         near_matrix(actual.bg, expected.bg) &&
++         near_matrix(actual.ba, expected.ba) &&
++         near_matrix(actual.gravity, expected.gravity) &&
++         near_matrix(filter.get_P(), expected_covariance);
++}
++
++bool test_output_filter_readback()
++{
++  esekfom::esekf<state_output, 30, input_ikfom> filter;
++  state_output expected;
++  expected.pos << -1.1, -2.2, -3.3;
++  expected.rot = SO3::exp(Eigen::Vector3d(-0.13, 0.06, 0.09));
++  expected.offset_R_L_I = SO3::exp(Eigen::Vector3d(0.05, -0.02, 0.07));
++  expected.offset_T_L_I << -0.4, 0.5, -0.6;
++  expected.vel << -4.1, -4.2, -4.3;
++  expected.omg << 0.21, 0.22, 0.23;
++  expected.acc << -0.31, -0.32, -0.33;
++  expected.gravity << 0.0, 0.0, -9.81;
++  expected.bg << 0.041, 0.042, 0.043;
++  expected.ba << -0.051, -0.052, -0.053;
++
++  const auto expected_covariance = covariance_sentinel<30>();
++  filter.change_x(expected);
++  filter.change_P(expected_covariance);
++
++  const auto & actual = filter.get_x();
++  return near_matrix(actual.pos, expected.pos) &&
++         near_matrix(actual.rot, expected.rot) &&
++         near_matrix(actual.offset_R_L_I, expected.offset_R_L_I) &&
++         near_matrix(actual.offset_T_L_I, expected.offset_T_L_I) &&
++         near_matrix(actual.vel, expected.vel) &&
++         near_matrix(actual.omg, expected.omg) &&
++         near_matrix(actual.acc, expected.acc) &&
++         near_matrix(actual.gravity, expected.gravity) &&
++         near_matrix(actual.bg, expected.bg) &&
++         near_matrix(actual.ba, expected.ba) &&
++         near_matrix(filter.get_P(), expected_covariance);
++}
++
++}  // namespace
++
++int main()
++{
++  if (!test_input_filter_readback()) {
++    std::cerr << "24D ESEKF state/covariance readback mismatch\n";
++    return 1;
++  }
++  if (!test_output_filter_readback()) {
++    std::cerr << "30D ESEKF state/covariance readback mismatch\n";
++    return 2;
++  }
++  std::cout << "24D and 30D ESEKF state/covariance readback passed\n";
++  return 0;
++}
+-- 
+2.43.0
