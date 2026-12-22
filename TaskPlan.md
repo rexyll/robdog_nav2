@@ -3687,3 +3687,14 @@
 - 已将修正后的 patch 0004 更新至现有 nav 分支：patch commit 0d673a6c4a14952d558ab06e91d7668df182efc6，blob bb9d453787435c07ad427ed6b73ad33278211974。同步更新 scripts/prepare_point_lio_intel_ros2.sh 的 PROJECT_PATCH_URL 与 LOCK_CONTENT pin 至该 commit；脚本更新 commit 1b185f08a6acab0941c1206962edd3adc844b31d。
 - 尚未在真实 Point-LIO 完整源码树上执行 CMake configure/build、profiling OFF/ON build、CTest 或运行时 teardown；临时 Git baseline 只包含真实 CMake 与 main source，用于验证 patch 应用性。不得将本次结果写作编译或测试通过。用户现有 dirty checkout 不得运行 prepare 脚本。
 - 下一步：用户在独立、可丢弃的 clean workspace 执行更新后的 prepare 脚本，确认 HEAD 恰好在 upstream + Intel 0001–0003 后应用 0004；随后分别执行 profiling OFF/ON configure/build 与 CTest。任何失败先依据日志修正；运行时 signal/normal-exit teardown 仍需独立验证。Point-LIO production Odometry/TF 输出继续关闭。
+
+
+## Point-LIO patch 0004 修正 ESEKF 协方差读回测试并通过 Profiling OFF 构建 / CTest（2026-12-22 / v0.3.449）
+
+- 用户在独立 clean verification workspace `~/workspace/pointlio_patch0004_verify_20261222` 中按固定 upstream + Intel 0001–0003 + project patch 0004 重建 Point-LIO；Livox ROS 2 Jazzy driver 已从独立 overlay 成功构建并安装，Point-LIO CMake configure/generate 也成功解析该依赖。
+- 首轮 Profiling OFF 构建暴露 patch 0004 的测试代码缺陷：IKFoM `esekf::change_P(cov&)` 接受可变矩阵左值，而测试将 `const auto expected_covariance` 直接传入，导致 24D 与 30D 两处编译错误。生产目标 `pointlio_mapping` 当轮已成功构建；失败局限于新增读回测试目标。
+- 在 disposable verification checkout 的 `tests/pointlio_state_layout_test.cpp` 中，为 24D 和 30D 各增加一个可变副本 `covariance_to_set`，将该副本传入 `change_P`，同时保留 const expected covariance 作为读回比较基准。用户随后确认：Profiling OFF 下 Point-LIO package build **成功**（`build_off_rc=0`），CTest 注册 1 项，`pointlio_state_layout_test` **1/1 passed**（`ctest_off_rc=0`）。
+- 已将相同两处修正正式提交到 `nav`：patch 0004 commit `206f15aad3ae14296ce6e63f160d49bd5aced59c`，blob `62669281b1f0cd5ac69c14b9224b0f4c00a6f4bf`。随后更新 `scripts/prepare_point_lio_intel_ros2.sh` 的 `PROJECT_PATCH_URL` 与 lock 内容 pin 至新 commit；脚本更新 commit `cce1b20f18015ced5cab25e270102edc35411626`。
+- 用户当前 disposable verification checkout 的 patch 0004 仍是旧 commit 应用后再本地修改测试文件的状态；本地修正与远端正式 patch 内容一致，但需要在新的干净验证 workspace 重新运行更新后的 prepare 脚本，才能证明新 pin 可重复重建。不得修改或覆盖用户原始 dirty Point-LIO checkout。
+- 目前只验证 Profiling OFF。Profiling ON 构建、ON CTest、signal/normal-exit runtime teardown、真实 Livox/MID-360 数据路径仍未验证。Boost Bind 仅有弃用 pragma note，非失败；PCL/CMake policy 与 APR 可选依赖提示也非本轮失败原因。
+- 下一步：在当前独立 verification workspace 继续使用已编译成功的 source tree，单独以 `ENABLE_PROFILING=ON` 的独立 build/install/log 目录构建并运行 CTest；随后再用新 prepare pin 做 clean reproducibility check。Point-LIO production Odometry/TF 输出继续关闭，VM 软件验证不代表 ARM64/Orin 或真机安全。
