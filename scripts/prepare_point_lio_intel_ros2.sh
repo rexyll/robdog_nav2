@@ -15,11 +15,11 @@ LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
 intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
 patches=0001,0002,0003,0004
 project_patch_repo=rexyll/robdog_nav2
-project_patch_commit=0d673a6c4a14952d558ab06e91d7668df182efc6"
+project_patch_commit=206f15aad3ae14296ce6e63f160d49bd5aced59c"
 LEGACY_LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
 intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
 patches=0001,0002,0003"
-PROJECT_PATCH_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/0d673a6c4a14952d558ab06e91d7668df182efc6/patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch"
+PROJECT_PATCH_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/206f15aad3ae14296ce6e63f160d49bd5aced59c/patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch"
 
 mkdir -p "$WORKSPACE/src"
 CLONED_NEW_TREE=0
