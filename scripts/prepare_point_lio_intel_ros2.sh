@@ -117,5 +117,5 @@ if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
 fi
 
 printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
-echo "Pinned Intel ROS 2 patch series applied successfully."
-git -C "$POINTLIO_DIR" log -3 --oneline
+echo "Pinned Intel ROS 2 and project patch series applied successfully."
+git -C "$POINTLIO_DIR" log -4 --oneline
