@@ -32,8 +32,12 @@ fi
 grep -Fxq "upstream=$POINTLIO_BASE" "$POINTLIO_DIR/.git/robodog-intel-patches.lock"
 grep -Fxq "intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609" \
   "$POINTLIO_DIR/.git/robodog-intel-patches.lock"
-if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$POINTLIO_BASE"..HEAD)" -ne 3 ]]; then
-  echo "ERROR: Point-LIO source does not contain exactly the three pinned Intel patches." >&2
+grep -Fxq "patches=0001,0002,0003,0004" \
+  "$POINTLIO_DIR/.git/robodog-intel-patches.lock"
+grep -Fxq "project_patch_commit=64f6159d05ca1a54ace13b6e0d6882e1c9175ca9" \
+  "$POINTLIO_DIR/.git/robodog-intel-patches.lock"
+if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$POINTLIO_BASE"..HEAD)" -ne 4 ]]; then
+  echo "ERROR: Point-LIO source does not contain exactly the three pinned Intel patches plus project patch 0004." >&2
   exit 4
 fi
 
