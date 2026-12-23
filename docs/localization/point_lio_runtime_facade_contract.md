@@ -1,9 +1,9 @@
 # Point-LIO Same-Process Runtime Facade Contract
 
-- Status: **partial source implementation: typed layout assertions and live ESEKF readback test; reset facade and production backend are not implemented**
+- Status: **partial source implementation: typed state layout/readback tests and typed LiDAR-frame profiling association; reset facade and production backend are not implemented**
 - Scope: project-owned reset/readback/evidence boundary inside the pinned Point-LIO ROS 2 process
 - Point-LIO base: `hku-mars/Point-LIO@97b0042e397ec71c327966abebff9b4b7e2c154a`
-- ROS 2 port and patches: `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`, patches 0001–0003; project patch 0004 is pinned in `rexyll/robdog_nav2@206f15aad3ae14296ce6e63f160d49bd5aced59c`
+- ROS 2 port and patches: `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`, patches 0001–0003; project patch 0004 is pinned in `rexyll/robdog_nav2@206f15aad3ae14296ce6e63f160d49bd5aced59c`; project patch 0005 is pinned in `rexyll/robdog_nav2@0593bac93af8ad3c2f4bac7e46f479fa2a83394b`
 - Livox ROS Driver2: `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`
 - Livox SDK2: `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`
 - This document does not claim a production backend, trusted odometry, or hardware validation.
@@ -88,7 +88,7 @@ The pinned implementation does not currently expose a validated estimator conver
 
 ## 7. Implementation sequence and acceptance gates
 
-1. Continue the separate project patch series after Intel patches 0001–0003. Patch 0004 now adds typed layout assertions and live filter readback tests; the complete facade remains future work. Never hand-edit the user's generated Point-LIO checkout.
+1. Continue the separate project patch series after Intel patches 0001–0003. Patch 0004 adds typed layout assertions and live filter readback tests; patch 0005 binds LiDAR frame metadata to each frame and removes unbounded/write-only timing arrays. The complete facade remains future work. Never hand-edit the user's generated Point-LIO checkout.
 2. Implement explicit 24D/30D state conversion with tests for every manifold field and covariance index. Do not assume a flat vector is the same as the ESEKF's storage layout.
 3. Add same-thread reset/readback tests and fault injection after each transaction stage. Verify no output publication during reset or after any partial failure.
 4. Add generation-tagged ingress and source-clock-to-host-monotonic mapping. Test pre-reset DDS-queued samples, callback reordering, reconnect/session changes, clock rewind, mapping expiry and uncertainty rejection.
@@ -182,3 +182,18 @@ The test covariance matrices are deterministic transfer sentinels, not proposed 
 The preparation script now pins patch 0004 by immutable commit and can upgrade a clean, verified legacy checkout carrying the exact three-patch lock. The build script requires the four-patch lock and exactly four commits after the upstream pin. Unknown locks, dirty legacy checkouts, or unexpected commit counts are rejected rather than overwritten.
 
 **Verification status:** source and patch metadata were reviewed; the patch series was not applied or compiled in this environment because the isolated container has no network access. User VM application/build/CTest remain pending. Do not mark patch application or tests as passed until the VM reports the result.
+
+
+## 11. Patch 0005: typed LiDAR frame and profiling metadata association
+
+Project patch 0005 is maintained at `patches/point_lio/0005-Bind-LiDAR-frame-profiling-metadata.patch` and pinned by the preparation script to repository commit `0593bac93af8ad3c2f4bac7e46f479fa2a83394b`. It applies after Intel patches 0001–0003 and project patch 0004.
+
+It changes the LiDAR queue element from a point-cloud pointer plus independent timestamp and profiling deques to one `LidarFrame` containing the cloud and LiDAR begin timestamp. When `ENABLE_PROFILING` is enabled, that same frame also carries receive wall time, receive monotonic time, preprocessing duration and raw input point count. `sync_packages()` copies these fields into the persistent `MeasureGroup` when it selects the front frame. In the IMU-enabled path, the frame and its metadata remain paired while the function waits for sufficient IMU coverage; the metadata is not consumed on an unsuccessful wait call.
+
+Both PointCloud2 and Livox callback paths use the same typed frame queue. Cut-frame callbacks may enqueue multiple output frames, each retaining the producing callback's receive/preprocessing metadata. The existing con-frame accumulation behavior (10 accumulation callbacks and output on the following callback), first accumulated frame timestamp, point curvature offsets, cut-frame timestamps and cloud contents are not intentionally changed. Profiling OFF builds omit the additional timing fields from both `LidarFrame` and `MeasureGroup`.
+
+The CSV column previously named `s_plot11` is renamed `preprocess_duration`; `queue_wait` is now computed from the selected frame's own `recv_mono` and `preprocess_duration`, not from a global `scan_count`-indexed array. The write-only `T1`, `s_plot`, `s_plot2`, `s_plot3` arrays and their unbounded `time_log_counter` writes are removed after a complete source-tree search found no readers. The unbounded `s_plot11` array is also removed. `scan_count` saturates at 20, preserving the only observed startup threshold conditions (`<5` for Livox and `<20` for PointCloud2) without indefinite integer growth.
+
+A new `pointlio_lidar_frame_test` CTest target checks typed-frame FIFO metadata association with Profiling both enabled and disabled, and checks scan-counter saturation. This is a data-structure/helper test; it does not replace a runtime integration test of IMU wait/retry behavior, nor does it prove callback scheduling on other executor models. The existing serialized `spin_some()` execution assumption remains unchanged; no new locks are added because the audited path did not establish concurrent callback/estimator queue mutation.
+
+**Verification status:** the patch was generated from the uploaded clean patch-0004 source snapshot at `950bca9c5b0b56ef33f1182d5ccc3b2155a73363`. `git apply --check`, actual `git apply`, and `git diff --check` succeeded against a fresh extraction of that exact snapshot. This environment has no ROS 2 Jazzy installation or colcon, so no CMake build, CTest, or bag replay has been run for patch 0005. Those checks remain pending in the user's separate clean verification workspace. No result here establishes ARM64/Orin, physical MID-360, estimator accuracy, or production output readiness.
