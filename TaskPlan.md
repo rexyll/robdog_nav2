@@ -3752,3 +3752,11 @@
 - **本轮已执行验证：** patch 从归档精确基线重新生成；在新解压的相同源码快照上 `git apply --check` 成功、实际 `git apply` 成功、`git diff --check` 成功。对完整源码搜索确认不再引用 `time_buffer`、三个平行 Profiling deque、`s_plot11`、write-only 数组或 `time_log_counter`。这些是补丁应用性与静态检查，不是编译/CTest 通过。
 - **尚未验证：** 当前隔离环境没有 ROS 2 Jazzy 或 colcon，未执行 patch 0005 Profiling OFF/ON CMake build、CTest、Office1 bag replay 或 SIGINT/SIGTERM runtime matrix。用户此前 patch 0004 的 OFF/ON build、CTest 和 Office1 replay 结果不能自动外推到 patch 0005。不得将新测试标记 PASS；不得声称硬件、ARM64/Orin、真实 MID-360 或定位精度验证完成。
 - 下一步：在用户的独立 clean verification workspace（不是原始 dirty checkout）先确认工作树 clean，再用更新后的 prepare 脚本将四补丁 checkout 安全升级到五补丁；确认五个 patch commits 和 lock 后，分别执行 Profiling OFF/ON build 与 CTest。通过后再运行 Office1 full bag replay，重点核对 CSV 的 16 列完整性、严格递增 timestamp、`queue_wait` 与 `preprocess_duration` 合理性、消息内容与 TF/Odom 时间戳配对。任何失败先按日志修复，不覆盖用户本地资料。
+
+## Point-LIO patch 0005 malformed-patch repair (2026-12-23 / v0.3.455)
+
+- 用户在全新 workspace 执行五补丁 prepare 时，Intel patches 0001–0003 与项目 patch 0004 均成功应用；项目 patch 0005 在 `git apply --index` 阶段失败，Git 报告 `corrupt patch at line 555`。prepare 以 128 退出，未创建五补丁 lock。用户输出显示当前 HEAD 为 patch 0004 对应提交 `e9f31ce366b5cea4ba2439cefba1bda20c55491f`，提交数为 4；该输出未包含 `git status`，因此失败 checkout 的工作树状态仍待只读确认。
+- 检查 GitHub 上发布的 patch 0005 后，确认文件末尾包含一个不完整且与本次 typed-frame 修改无关的 `tests/pointlio_state_layout_test.cpp` diff，导致补丁被截断。已从 patch 文件中移除该不完整尾部 diff，保留前面的完整 typed-frame、队列、计数器与新测试变更；修复后的 patch 文件提交为 `f3b380151277c756a3220855f552ba3d2a146836`。
+- 已将 prepare 脚本的 patch URL 与 lock pin、build 脚本的 patch lock 检查、Runtime Facade Contract 文档中的 patch 0005 SHA 同步更新到修复提交。prepare 脚本提交 `5dcd8d7b863e21b8faa2ea9f9b7ab213a297e75f`，build 脚本提交 `f6851565f0d07fdb234f5592e5d227df81e7350a`，文档更新随后提交。所有变更仍在 `nav`。
+- **当前验证状态：** GitHub 文件结构修复和 pin 同步已提交；用户 VM 尚未重新下载修复版 patch，也未重新应用。修复后的 patch 在用户 VM 的 `git apply --check`、实际应用、OFF/ON build、CTest 与 Office1 bag replay 均未验证。之前 patch 0005 的应用成功声明不得沿用为当前 VM 的 PASS 证据。
+- 下一步：先在失败 workspace 只读检查 `git status --short`、HEAD 与 lock 文件状态；若确认恰为干净四补丁树，再恢复准确四补丁 lock 并让更新后的 prepare 脚本按既有安全升级路径应用修复版 0005。若有任何源码改动或状态不符，不覆盖、不 reset、不清理，改用新的空 workspace 重建。
