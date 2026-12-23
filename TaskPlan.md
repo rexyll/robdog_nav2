@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.452
+- 文档版本：v0.3.453
 - 更新日期：2026-12-23
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -26,7 +26,7 @@
 
 ## Point-LIO patch 0004：typed state layout 与 live ESEKF readback（2026-12-22 / v0.3.446）
 
-- 新增项目独立补丁 `patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch`，固定补丁文件来源于本仓库提交 `0cd69a37f7790138192740ffa30c0d018b7b0bf5`。该补丁排在 Intel 0001–0003 之后，不修改用户生成的外部 Point-LIO checkout。
+- 新增项目独立补丁 `patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch`，固定补丁文件来源于本仓库提交 `206f15aad3ae14296ce6e63f160d49bd5aced59c`。该补丁排在 Intel 0001–0003 之后，不修改用户生成的外部 Point-LIO checkout。
 - 新增 `include/robodog_point_lio_state_layout.hpp`：直接以 MTK `SubManifold::IDX` / `DOF` 元数据对 24D/30D 每个状态字段做编译期断言，并断言 manifold 总维度、SO3/vect3 tangent DOF。该头文件已加入 `laserMapping.cpp`，因此生产目标正常编译也会检查布局漂移。
 - 新增 `tests/pointlio_state_layout_test.cpp` 与 CTest target `pointlio_state_layout_test`：分别实例化真实 24D / 30D `esekfom::esekf`，对所有命名状态字段写入不同向量值/非平凡 SO3 旋转，通过 `change_x` 后 `get_x` 逐字段读回；协方差通过 `change_P` / `get_P` 做精确传输读回检查。测试 covariance 是传输哨兵矩阵，不是生产先验，也不验证 estimator quality。
 - `scripts/prepare_point_lio_intel_ros2.sh` 已将 patch 0004 以不可变提交 SHA 固定，并支持只对带有精确旧三补丁 lock、三提交且 clean 的既有 checkout 安全升级；未知 lock、dirty checkout 或 commit count 不符会拒绝操作。新 lock 记录四补丁系列和项目 patch 来源提交。
@@ -3668,7 +3668,7 @@
 ## Point-LIO patch 0004 applyability 与生命周期快照复核（2026-12-22 / v0.3.447）
 
 - 复核 `nav` HEAD `11ec5afa432357d68fed235ed58cc6fc39d1faa5`：patch 0004 当前远端 blob `58da7ff256391391d9df070d84bbc328a712002e` 仍使用旧 CMake 上下文（CMake 3.5 / Debug / C++14），与固定 Intel 0001–0003 后的实际 CMake 基线（CMake 3.8、默认 Release、C++17）不匹配；其 `laserMapping.cpp` include hunk 也未包含实际文件中的 `<csignal>` 行。用户已用 `git apply --check --verbose` 和真实基线临时副本复现失败。不得把 patch 0004 描述为已可应用或已构建。
-- prepare 脚本当前仍 pin 旧项目 patch commit `0cd69a37f7790138192740ffa30c0d018b7b0bf5`，并在 legacy three-patch lock 升级路径及 pristine clone 路径执行 `git am` patch 0004；由于 hunk 不匹配，这两条路径都不能视为可用。用户不得在现有 dirty Point-LIO checkout 上运行 prepare；不覆盖其本地 `src/laserMapping.cpp` 改动。
+- prepare 脚本当前仍 pin 旧项目 patch commit `206f15aad3ae14296ce6e63f160d49bd5aced59c`，并在 legacy three-patch lock 升级路径及 pristine clone 路径执行 `git am` patch 0004；由于 hunk 不匹配，这两条路径都不能视为可用。用户不得在现有 dirty Point-LIO checkout 上运行 prepare；不覆盖其本地 `src/laserMapping.cpp` 改动。
 - 用户提供的本地三补丁 HEAD 到当前 lifecycle baseline 的完整差异包含：`<csignal>` 与 `sig_atomic_t` signal flag、仅赋值的 `noexcept` signal handler、全局 TF broadcaster 以便显式销毁、Path header 更新及 2000 pose 上限、在 `rclcpp::init()` 后覆盖 SIGINT/SIGTERM handler，以及退出时 executor/subscription/TF/publisher/node teardown。该 44 insertions / 14 deletions 必须作为 patch 0004 的一部分纳入，而不是假设 candidate 已包含它。
 - candidate 的已知哈希为 `f4715c350876599c75165d9b9914603f07cac534e1abf2517584b695cb5a93d3`，历史独立 Release / `ENABLE_PROFILING=OFF` 构建源码与 candidate 一致；这只证明历史源码曾编译安装，不证明 profiling ON、CTest、运行时 teardown 或 clean three-patch apply。candidate 相对 baseline 的来源是用户本地 `laserMapping.cpp`，而该 baseline 含有上述未提交的 44/14 改动；不能仅把 candidate diff 当作完整 clean-checkout patch。
 - `rebuild_raii_candidate.py` 读取并修改 candidate 自身，而非读取 baseline；其后续替换预期匹配失败，且 `write_text` 位于末尾，因此该脚本不能用于从 baseline 可重复重建 candidate。不要运行它来“修复”快照。
@@ -3726,7 +3726,16 @@
 
 ## Point-LIO patch 0004 构建脚本 pin 一致性修正（2026-12-23 / v0.3.452）
 
-- 对照 `scripts/prepare_point_lio_intel_ros2.sh` 与 `scripts/build_point_lio_jazzy.sh` 时发现 pin 不一致：准备脚本的 lock 与不可变下载 URL 均指向项目 patch 0004 提交 `206f15aad3ae14296ce6e63f160d49bd5aced59c`，而构建脚本仍检查旧提交 `0cd69a37f7790138192740ffa30c0d018b7b0bf5`。这会导致由当前准备脚本生成的四补丁 checkout 被构建脚本错误拒绝。
+- 对照 `scripts/prepare_point_lio_intel_ros2.sh` 与 `scripts/build_point_lio_jazzy.sh` 时发现 pin 不一致：准备脚本的 lock 与不可变下载 URL 均指向项目 patch 0004 提交 `206f15aad3ae14296ce6e63f160d49bd5aced59c`，而构建脚本仍检查旧提交 `206f15aad3ae14296ce6e63f160d49bd5aced59c`。这会导致由当前准备脚本生成的四补丁 checkout 被构建脚本错误拒绝。
 - 已在 `nav` 分支将构建脚本的 `project_patch_commit` 检查更新为与准备脚本一致的 `206f15aad3ae14296ce6e63f160d49bd5aced59c`。提交：`5ecabc67f6a450a0907afc75b3e9543ae6d9b197`。
 - 这是脚本 pin 一致性修正；没有修改 Point-LIO 源码、patch 0004 内容或用户 VM checkout。本轮没有执行构建/测试，不能标记验证通过。
 - 后续 typed LiDAR frame 元数据修复应作为 patch 0005 追加在 patch 0004 之后，保留旧 pin 与历史锁的可追溯性；在 patch 0005 正式提交并固定 SHA 前，不更改准备/构建脚本的补丁数量要求。
+
+
+## Point-LIO patch pin 文档一致性与 typed-frame 修复准备（2026-12-23 / v0.3.453）
+
+- 核对当前 `nav` 分支后，确认 `scripts/prepare_point_lio_intel_ros2.sh` 与 `scripts/build_point_lio_jazzy.sh` 均已固定 patch 0004 项目提交 `206f15aad3ae14296ce6e63f160d49bd5aced59c`；此前构建脚本 pin 不一致已由提交 `5ecabc67f6a450a0907afc75b3e9543ae6d9b197` 修复。
+- 本轮将 `docs/localization/point_lio_runtime_facade_contract.md` 中遗留的旧 patch SHA 更新为当前固定提交，文档提交 `28179cfd69247775967bfa53bf6364d2f17f4a28`。TaskPlan 中历史 patch pin 引用同步更正。
+- 源码审计已确认当前 LiDAR 点云、时间戳及 Profiling 接收元数据分散在多个独立 deque；`sync_packages()` 的 IMU 等待路径还会跨调用保留队首帧。Profiling 的 `s_plot11[scan_count]` 不能保证与实际处理帧配对，且全局数组下标无界。下一修复拟引入单一 typed `LidarFrame` 队列，将点云、LiDAR 时间戳及 Profiling 元数据绑定，并将元数据随 `MeasureGroup` 的同一帧生命周期传递；保留 cut-frame 多输出、con-frame 10 回调合并和原有时间戳/点云语义。
+- 当前用户上传的源码审计归档仅含 `li_initialization.cpp/.h` 与 patch 0004 前后 `laserMapping.cpp`，缺少 `common_lib.h`、完整 CMake/test 配置及相关头文件。为避免构造不能应用或改变 ABI/算法语义的补丁，patch 0005 尚未创建或发布；没有源码修改，也没有新增构建/测试结果。
+- 下一步需要完整的固定 checkout 源码快照（至少 `CMakeLists.txt`、`include/`、`src/`、现有 `tests/` 或 CMake 中引用的测试文件；排除 build/install/log/.git），再在隔离副本中生成并验证 patch 0005 对 Intel 0001–0003 + patch 0004 的应用。生产 output gate 保持关闭。
