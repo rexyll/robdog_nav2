@@ -54,12 +54,12 @@ LOCK_FILE="$POINTLIO_DIR/.git/robodog-intel-patches.lock"
 if [[ -f "$LOCK_FILE" ]]; then
   EXISTING_LOCK="$(cat "$LOCK_FILE")"
   if [[ "$EXISTING_LOCK" == "$LOCK_CONTENT" ]]; then
-    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 4 ]]; then
-      echo "ERROR: patch lock says four patches, but the Point-LIO commit count differs." >&2
+    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 5 ]]; then
+      echo "ERROR: patch lock says five patches, but the Point-LIO commit count differs." >&2
       exit 3
     fi
-    echo "Point-LIO source and four-patch series already prepared."
-    git -C "$POINTLIO_DIR" log -4 --oneline
+    echo "Point-LIO source and five-patch series already prepared."
+    git -C "$POINTLIO_DIR" log -5 --oneline
     exit 0
   fi
   if [[ "$EXISTING_LOCK" == "$FOUR_PATCH_LOCK_CONTENT" ]]; then
