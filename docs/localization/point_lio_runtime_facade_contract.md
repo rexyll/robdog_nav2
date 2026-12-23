@@ -3,7 +3,7 @@
 - Status: **partial source implementation: typed layout assertions and live ESEKF readback test; reset facade and production backend are not implemented**
 - Scope: project-owned reset/readback/evidence boundary inside the pinned Point-LIO ROS 2 process
 - Point-LIO base: `hku-mars/Point-LIO@97b0042e397ec71c327966abebff9b4b7e2c154a`
-- ROS 2 port and patches: `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`, patches 0001–0003; project patch 0004 is pinned in `rexyll/robdog_nav2@0cd69a37f7790138192740ffa30c0d018b7b0bf5`
+- ROS 2 port and patches: `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`, patches 0001–0003; project patch 0004 is pinned in `rexyll/robdog_nav2@206f15aad3ae14296ce6e63f160d49bd5aced59c`
 - Livox ROS Driver2: `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`
 - Livox SDK2: `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`
 - This document does not claim a production backend, trusted odometry, or hardware validation.
@@ -170,7 +170,7 @@ No production backend or output is implemented by this audit. The production out
 
 ## 10. Patch 0004: typed layout and live filter readback (partial implementation)
 
-Project patch 0004 is maintained at `patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch` and pinned by the preparation script to repository commit `0cd69a37f7790138192740ffa30c0d018b7b0bf5`.
+Project patch 0004 is maintained at `patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch` and pinned by the preparation script to repository commit `206f15aad3ae14296ce6e63f160d49bd5aced59c`.
 
 It adds:
 - `include/robodog_point_lio_state_layout.hpp`, with compile-time assertions against the actual MTK `SubManifold::IDX` and `DOF` metadata for every 24D and 30D field, plus total dimensions and SO3/vect3 tangent dimensions;
