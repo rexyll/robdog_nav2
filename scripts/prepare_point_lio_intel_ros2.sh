@@ -28,6 +28,15 @@ patches=0001,0002,0003"
 PROJECT_PATCH_0004_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/206f15aad3ae14296ce6e63f160d49bd5aced59c/patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch"
 PROJECT_PATCH_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/0593bac93af8ad3c2f4bac7e46f479fa2a83394b/patches/point_lio/0005-Bind-LiDAR-frame-profiling-metadata.patch"
 
+apply_project_patch_0005() {
+  local patch_path="$1"
+  git -C "$POINTLIO_DIR" apply --index "$patch_path"
+  git -C "$POINTLIO_DIR" \
+    -c user.name="RobDog Nav2 Patch Preparation" \
+    -c user.email="robodog-nav2-patch-prep@users.noreply.github.com" \
+    commit -m "Bind LiDAR frame and profiling metadata"
+}
+
 mkdir -p "$WORKSPACE/src"
 CLONED_NEW_TREE=0
 if [[ ! -e "$POINTLIO_DIR" ]]; then
@@ -65,7 +74,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     trap 'rm -rf "$TMP_UPGRADE"' EXIT
     curl --fail --location --silent --show-error "$PROJECT_PATCH_URL" \
       --output "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
-    git -C "$POINTLIO_DIR" am --keep-cr "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
+    apply_project_patch_0005 "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
        [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 5 ]]; then
       echo "ERROR: project patch 0005 did not leave the expected clean five-patch tree." >&2
@@ -91,7 +100,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_URL" \
       --output "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
     git -C "$POINTLIO_DIR" am --keep-cr "$TMP_UPGRADE/0004-pointlio-state-layout.patch"
-    git -C "$POINTLIO_DIR" am --keep-cr "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
+    apply_project_patch_0005 "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
        [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 5 ]]; then
       echo "ERROR: project patches 0004/0005 did not leave the expected clean five-patch tree." >&2
@@ -149,7 +158,7 @@ echo "Downloading pinned project patch 0005"
 curl --fail --location --silent --show-error "$PROJECT_PATCH_URL" \
   --output "$TMP_DIR/0005-pointlio-lidar-frame.patch"
 echo "Applying project patch 0005"
-git -C "$POINTLIO_DIR" am --keep-cr "$TMP_DIR/0005-pointlio-lidar-frame.patch"
+apply_project_patch_0005 "$TMP_DIR/0005-pointlio-lidar-frame.patch"
 
 if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
    [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 5 ]]; then
