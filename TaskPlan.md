@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.451
+- 文档版本：v0.3.452
 - 更新日期：2026-12-23
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3722,3 +3722,11 @@
 - 线程审计发现 executor 为默认构造的 `MultiThreadedExecutor`，LiDAR 与 IMU 订阅未指定 callback group，因而使用节点默认 MutuallyExclusive callback group。主循环同步调用 `executor->spin_some()`，没有发现独立线程调用 `spin()`。当前证据不支持断言这些队列正在被多个线程并发读写；不应仅因 `mtx_buffer` 未使用就贸然给所有队列操作加锁。仍应将单线程回调调度/主循环串行关系作为显式设计约束并用测试或代码注释固定。
 - 本轮仅完成只读源码审计；没有修改 Point-LIO 源码、patch 0004 或 prepare 脚本，没有运行构建/CTest，也没有宣称新测试通过。用户原始 dirty checkout 未触碰。
 - 下一步修复方案：先从固定三补丁 clean baseline 重建 patch 0004 的源代码变更；移除无读取者的固定历史数组及无界计数器写入；将 scan_count 改为保持启动阈值语义的饱和计数；将 LiDAR 数据与 Profiling 元数据封装为同一队列元素，修复逐帧测量关联和队列一致性。然后更新 prepare pin 与 TaskPlan，并由用户在独立 clean workspace 执行 OFF/ON build、CTest 和 Office1 全量 bag replay。不得修改用户原始 dirty Point-LIO checkout。
+
+
+## Point-LIO patch 0004 构建脚本 pin 一致性修正（2026-12-23 / v0.3.452）
+
+- 对照 `scripts/prepare_point_lio_intel_ros2.sh` 与 `scripts/build_point_lio_jazzy.sh` 时发现 pin 不一致：准备脚本的 lock 与不可变下载 URL 均指向项目 patch 0004 提交 `206f15aad3ae14296ce6e63f160d49bd5aced59c`，而构建脚本仍检查旧提交 `0cd69a37f7790138192740ffa30c0d018b7b0bf5`。这会导致由当前准备脚本生成的四补丁 checkout 被构建脚本错误拒绝。
+- 已在 `nav` 分支将构建脚本的 `project_patch_commit` 检查更新为与准备脚本一致的 `206f15aad3ae14296ce6e63f160d49bd5aced59c`。提交：`5ecabc67f6a450a0907afc75b3e9543ae6d9b197`。
+- 这是脚本 pin 一致性修正；没有修改 Point-LIO 源码、patch 0004 内容或用户 VM checkout。本轮没有执行构建/测试，不能标记验证通过。
+- 后续 typed LiDAR frame 元数据修复应作为 patch 0005 追加在 patch 0004 之后，保留旧 pin 与历史锁的可追溯性；在 patch 0005 正式提交并固定 SHA 前，不更改准备/构建脚本的补丁数量要求。
