@@ -3,7 +3,7 @@
 - Status: **partial source implementation: typed state layout/readback tests and typed LiDAR-frame profiling association; reset facade and production backend are not implemented**
 - Scope: project-owned reset/readback/evidence boundary inside the pinned Point-LIO ROS 2 process
 - Point-LIO base: `hku-mars/Point-LIO@97b0042e397ec71c327966abebff9b4b7e2c154a`
-- ROS 2 port and patches: `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`, patches 0001–0003; project patch 0004 is pinned in `rexyll/robdog_nav2@206f15aad3ae14296ce6e63f160d49bd5aced59c`; project patch 0005 is pinned in `rexyll/robdog_nav2@0593bac93af8ad3c2f4bac7e46f479fa2a83394b`
+- ROS 2 port and patches: `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`, patches 0001–0003; project patch 0004 is pinned in `rexyll/robdog_nav2@206f15aad3ae14296ce6e63f160d49bd5aced59c`; project patch 0005 is pinned in `rexyll/robdog_nav2@f3b380151277c756a3220855f552ba3d2a146836`
 - Livox ROS Driver2: `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`
 - Livox SDK2: `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`
 - This document does not claim a production backend, trusted odometry, or hardware validation.
@@ -186,7 +186,7 @@ The preparation script now pins patch 0004 by immutable commit and can upgrade a
 
 ## 11. Patch 0005: typed LiDAR frame and profiling metadata association
 
-Project patch 0005 is maintained at `patches/point_lio/0005-Bind-LiDAR-frame-profiling-metadata.patch` and pinned by the preparation script to repository commit `0593bac93af8ad3c2f4bac7e46f479fa2a83394b`. It applies after Intel patches 0001–0003 and project patch 0004.
+Project patch 0005 is maintained at `patches/point_lio/0005-Bind-LiDAR-frame-profiling-metadata.patch` and pinned by the preparation script to repository commit `f3b380151277c756a3220855f552ba3d2a146836`. It applies after Intel patches 0001–0003 and project patch 0004.
 
 It changes the LiDAR queue element from a point-cloud pointer plus independent timestamp and profiling deques to one `LidarFrame` containing the cloud and LiDAR begin timestamp. When `ENABLE_PROFILING` is enabled, that same frame also carries receive wall time, receive monotonic time, preprocessing duration and raw input point count. `sync_packages()` copies these fields into the persistent `MeasureGroup` when it selects the front frame. In the IMU-enabled path, the frame and its metadata remain paired while the function waits for sufficient IMU coverage; the metadata is not consumed on an unsuccessful wait call.
 
