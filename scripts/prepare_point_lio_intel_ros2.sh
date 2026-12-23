@@ -13,13 +13,20 @@ UPSTREAM_COMMIT="97b0042e397ec71c327966abebff9b4b7e2c154a"
 INTEL_BASE="https://raw.githubusercontent.com/open-edge-platform/edge-ai-suites/decbb06fc1b746b229957b66b92ab972e1f05609/robotics-ai-suite/pipelines/point-lio-demo/patches"
 LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
 intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
+patches=0001,0002,0003,0004,0005
+project_patch_repo=rexyll/robdog_nav2
+project_patch_0004_commit=206f15aad3ae14296ce6e63f160d49bd5aced59c
+project_patch_commit=0593bac93af8ad3c2f4bac7e46f479fa2a83394b"
+FOUR_PATCH_LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
+intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
 patches=0001,0002,0003,0004
 project_patch_repo=rexyll/robdog_nav2
 project_patch_commit=206f15aad3ae14296ce6e63f160d49bd5aced59c"
 LEGACY_LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
 intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
 patches=0001,0002,0003"
-PROJECT_PATCH_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/206f15aad3ae14296ce6e63f160d49bd5aced59c/patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch"
+PROJECT_PATCH_0004_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/206f15aad3ae14296ce6e63f160d49bd5aced59c/patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch"
+PROJECT_PATCH_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/0593bac93af8ad3c2f4bac7e46f479fa2a83394b/patches/point_lio/0005-Bind-LiDAR-frame-profiling-metadata.patch"
 
 mkdir -p "$WORKSPACE/src"
 CLONED_NEW_TREE=0
@@ -46,6 +53,29 @@ if [[ -f "$LOCK_FILE" ]]; then
     git -C "$POINTLIO_DIR" log -4 --oneline
     exit 0
   fi
+  if [[ "$EXISTING_LOCK" == "$FOUR_PATCH_LOCK_CONTENT" ]]; then
+    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 4 ]] ||
+       [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
+      echo "ERROR: four-patch lock does not match a clean four-commit Point-LIO tree." >&2
+      echo "Refusing to alter an unknown or dirty checkout." >&2
+      exit 3
+    fi
+    echo "Upgrading the verified four-patch Point-LIO checkout with project patch 0005."
+    TMP_UPGRADE="$(mktemp -d)"
+    trap 'rm -rf "$TMP_UPGRADE"' EXIT
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_URL" \
+      --output "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
+    git -C "$POINTLIO_DIR" am --keep-cr "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
+    if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 5 ]]; then
+      echo "ERROR: project patch 0005 did not leave the expected clean five-patch tree." >&2
+      exit 6
+    fi
+    printf '%s\\n' "$LOCK_CONTENT" > "$LOCK_FILE"
+    echo "Point-LIO project patch 0005 applied successfully."
+    git -C "$POINTLIO_DIR" log -5 --oneline
+    exit 0
+  fi
   if [[ "$EXISTING_LOCK" == "$LEGACY_LOCK_CONTENT" ]]; then
     if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 3 ]] ||
        [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
@@ -53,19 +83,23 @@ if [[ -f "$LOCK_FILE" ]]; then
       echo "Refusing to alter an unknown or dirty checkout." >&2
       exit 3
     fi
-    echo "Upgrading the verified three-patch Point-LIO checkout with project patch 0004."
+    echo "Upgrading the verified three-patch Point-LIO checkout with project patches 0004 and 0005."
     TMP_UPGRADE="$(mktemp -d)"
     trap 'rm -rf "$TMP_UPGRADE"' EXIT
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_URL" \
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0004_URL" \
       --output "$TMP_UPGRADE/0004-pointlio-state-layout.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_URL" \
+      --output "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
     git -C "$POINTLIO_DIR" am --keep-cr "$TMP_UPGRADE/0004-pointlio-state-layout.patch"
-    if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
-      echo "ERROR: project patch 0004 left an unexpected dirty worktree." >&2
+    git -C "$POINTLIO_DIR" am --keep-cr "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
+    if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 5 ]]; then
+      echo "ERROR: project patches 0004/0005 did not leave the expected clean five-patch tree." >&2
       exit 6
     fi
-    printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
-    echo "Point-LIO project patch 0004 applied successfully."
-    git -C "$POINTLIO_DIR" log -4 --oneline
+    printf '%s\\n' "$LOCK_CONTENT" > "$LOCK_FILE"
+    echo "Point-LIO project patches 0004 and 0005 applied successfully."
+    git -C "$POINTLIO_DIR" log -5 --oneline
     exit 0
   fi
   echo "ERROR: existing Point-LIO patch lock does not match a recognized source set." >&2
@@ -106,16 +140,23 @@ do
 done
 
 echo "Downloading pinned project patch 0004"
-curl --fail --location --silent --show-error "$PROJECT_PATCH_URL" \
+curl --fail --location --silent --show-error "$PROJECT_PATCH_0004_URL" \
   --output "$TMP_DIR/0004-pointlio-state-layout.patch"
 echo "Applying project patch 0004"
 git -C "$POINTLIO_DIR" am --keep-cr "$TMP_DIR/0004-pointlio-state-layout.patch"
 
-if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
-  echo "ERROR: patch application left an unexpected dirty worktree." >&2
+echo "Downloading pinned project patch 0005"
+curl --fail --location --silent --show-error "$PROJECT_PATCH_URL" \
+  --output "$TMP_DIR/0005-pointlio-lidar-frame.patch"
+echo "Applying project patch 0005"
+git -C "$POINTLIO_DIR" am --keep-cr "$TMP_DIR/0005-pointlio-lidar-frame.patch"
+
+if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
+   [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 5 ]]; then
+  echo "ERROR: patch application did not leave the expected clean five-patch worktree." >&2
   exit 6
 fi
 
-printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
+printf '%s\\n' "$LOCK_CONTENT" > "$LOCK_FILE"
 echo "Pinned Intel ROS 2 and project patch series applied successfully."
-git -C "$POINTLIO_DIR" log -4 --oneline
+git -C "$POINTLIO_DIR" log -5 --oneline
