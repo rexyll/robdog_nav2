@@ -71,7 +71,7 @@ if [[ -f "$LOCK_FILE" ]]; then
       echo "ERROR: project patch 0005 did not leave the expected clean five-patch tree." >&2
       exit 6
     fi
-    printf '%s\\n' "$LOCK_CONTENT" > "$LOCK_FILE"
+    printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
     echo "Point-LIO project patch 0005 applied successfully."
     git -C "$POINTLIO_DIR" log -5 --oneline
     exit 0
@@ -97,7 +97,7 @@ if [[ -f "$LOCK_FILE" ]]; then
       echo "ERROR: project patches 0004/0005 did not leave the expected clean five-patch tree." >&2
       exit 6
     fi
-    printf '%s\\n' "$LOCK_CONTENT" > "$LOCK_FILE"
+    printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
     echo "Point-LIO project patches 0004 and 0005 applied successfully."
     git -C "$POINTLIO_DIR" log -5 --oneline
     exit 0
@@ -157,6 +157,6 @@ if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
   exit 6
 fi
 
-printf '%s\\n' "$LOCK_CONTENT" > "$LOCK_FILE"
+printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
 echo "Pinned Intel ROS 2 and project patch series applied successfully."
 git -C "$POINTLIO_DIR" log -5 --oneline
