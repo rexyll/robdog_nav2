@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.453
+- 文档版本：v0.3.454
 - 更新日期：2026-12-23
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3739,3 +3739,16 @@
 - 源码审计已确认当前 LiDAR 点云、时间戳及 Profiling 接收元数据分散在多个独立 deque；`sync_packages()` 的 IMU 等待路径还会跨调用保留队首帧。Profiling 的 `s_plot11[scan_count]` 不能保证与实际处理帧配对，且全局数组下标无界。下一修复拟引入单一 typed `LidarFrame` 队列，将点云、LiDAR 时间戳及 Profiling 元数据绑定，并将元数据随 `MeasureGroup` 的同一帧生命周期传递；保留 cut-frame 多输出、con-frame 10 回调合并和原有时间戳/点云语义。
 - 当前用户上传的源码审计归档仅含 `li_initialization.cpp/.h` 与 patch 0004 前后 `laserMapping.cpp`，缺少 `common_lib.h`、完整 CMake/test 配置及相关头文件。为避免构造不能应用或改变 ABI/算法语义的补丁，patch 0005 尚未创建或发布；没有源码修改，也没有新增构建/测试结果。
 - 下一步需要完整的固定 checkout 源码快照（至少 `CMakeLists.txt`、`include/`、`src/`、现有 `tests/` 或 CMake 中引用的测试文件；排除 build/install/log/.git），再在隔离副本中生成并验证 patch 0005 对 Intel 0001–0003 + patch 0004 的应用。生产 output gate 保持关闭。
+
+
+## Point-LIO patch 0005：typed LiDAR frame 与 Profiling 元数据帧关联（2026-12-23 / v0.3.454）
+
+- 用户上传了来自独立 clean patch-0004 checkout 的完整源码上下文归档；源码 HEAD 为 `950bca9c5b0b56ef33f1182d5ccc3b2155a73363`，包含完整 `CMakeLists.txt`、`include/`、`src/` 和 `tests/`。未触碰用户原始 dirty Point-LIO checkout，也未修改用户 VM 文件。
+- 对完整源码树复核确认：LiDAR cloud、begin timestamp 与 Profiling receive metadata 原先分散在多个平行 deque；IMU-enabled 的 `sync_packages()` 会跨调用保留同一队首 LiDAR 帧等待 IMU，而 profiling 队列必须与该帧具有完全相同的出队时机。旧 `queue_wait` 又通过 `s_plot11[scan_count]` 读取最近回调耗时，不能保证与当前处理帧关联，切帧一次回调产生多帧时更明显。
+- 新增独立项目 patch `patches/point_lio/0005-Bind-LiDAR-frame-profiling-metadata.patch`，提交 `0593bac93af8ad3c2f4bac7e46f479fa2a83394b`。以单一 `LidarFrame` deque 绑定 cloud、LiDAR begin timestamp，以及 Profiling ON 时的 receive wall/monotonic、preprocess duration、raw input point count；`sync_packages()` 在选中帧时将元数据复制到持久 `MeasureGroup`，IMU 等待期间不提前消费或错配元数据。PointCloud2/Livox normal、cut-frame 多输出和 con-frame 分支均接入 typed queue；保留 cut-frame 时间戳换算、con-frame 10 帧累计/下一回调输出、首帧时间及点 curvature 逻辑。
+- CSV 的 `s_plot11` 列重命名为 `preprocess_duration`；`queue_wait` 改用同一 `MeasureGroup` 帧的 `recv_mono + preprocess_duration`。完整源码扫描确认 `T1/s_plot/s_plot2/s_plot3` 与 `time_log_counter` 没有读取者，移除这些 write-only 数组和无界写入；同时移除无界 `s_plot11` 数组。新增饱和计数 helper，将 `scan_count` 上限设为 20，保持 Livox `<5` 和 PointCloud2 `<20` 的已观察启动阈值语义。
+- 新增 `pointlio_lidar_frame_test` CTest target，覆盖 typed frame FIFO metadata association（Profiling ON 时检查四个 profiling 字段）与 scan_count 饱和；原 `pointlio_state_layout_test` 保持独立。此单测不等同于真实 `sync_packages()` IMU wait/retry 集成测试，后续仍需用 Office1 bag 验证 CSV 行关联、切帧多输出与运行时行为。
+- 准备脚本更新至五补丁 lock：保留 patch 0004 immutable SHA，新增 patch 0005 immutable commit pin；支持 clean 且精确匹配的四补丁 checkout 安全快进升级到五补丁，也保留精确三补丁 legacy checkout 升级路径（顺序应用 0004、0005）。构建脚本要求五补丁 lock、0004/0005 两个项目 pin 和 upstream 后恰好五个 commit。相关提交：patch 0005 `0593bac93af8ad3c2f4bac7e46f479fa2a83394b`；prepare script `d39204f99eadaf2db96b1edfa46fc27899420927`；build script `ee9e85b6a350c1bb0d52a46892f72447f0147716`；Runtime Facade Contract `1d03b2c4da552cacc81818403d036ef528f84434`。
+- **本轮已执行验证：** patch 从归档精确基线重新生成；在新解压的相同源码快照上 `git apply --check` 成功、实际 `git apply` 成功、`git diff --check` 成功。对完整源码搜索确认不再引用 `time_buffer`、三个平行 Profiling deque、`s_plot11`、write-only 数组或 `time_log_counter`。这些是补丁应用性与静态检查，不是编译/CTest 通过。
+- **尚未验证：** 当前隔离环境没有 ROS 2 Jazzy 或 colcon，未执行 patch 0005 Profiling OFF/ON CMake build、CTest、Office1 bag replay 或 SIGINT/SIGTERM runtime matrix。用户此前 patch 0004 的 OFF/ON build、CTest 和 Office1 replay 结果不能自动外推到 patch 0005。不得将新测试标记 PASS；不得声称硬件、ARM64/Orin、真实 MID-360 或定位精度验证完成。
+- 下一步：在用户的独立 clean verification workspace（不是原始 dirty checkout）先确认工作树 clean，再用更新后的 prepare 脚本将四补丁 checkout 安全升级到五补丁；确认五个 patch commits 和 lock 后，分别执行 Profiling OFF/ON build 与 CTest。通过后再运行 Office1 full bag replay，重点核对 CSV 的 16 列完整性、严格递增 timestamp、`queue_wait` 与 `preprocess_duration` 合理性、消息内容与 TF/Odom 时间戳配对。任何失败先按日志修复，不覆盖用户本地资料。
