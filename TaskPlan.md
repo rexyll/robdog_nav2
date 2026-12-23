@@ -1,7 +1,7 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.447
-- 更新日期：2026-12-22
+- 文档版本：v0.3.451
+- 更新日期：2026-12-23
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
 - 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
@@ -3709,3 +3709,16 @@
 - 本轮未运行 Point-LIO 主节点（无真实 Livox 设备），未验证 SIGINT/SIGTERM/正常退出时 CSV writer、日志文件、ROS executor/node/broadcaster 的真实运行时清理，也未证明新 prepare pin 从干净环境可重复重建。
 - CMake CMP0144/CMP0074 与 Boost Bind 输出均为非致命开发/弃用提示，不影响本轮成功结论。
 - 下一步：新建独立空验证目录，运行当前 nav 上已 pin 到 patch commit 206f15aad3ae14296ce6e63f160d49bd5aced59c 的 prepare 脚本，确认 HEAD、lock、clean worktree 和测试源码包含两处 mutable covariance copy；再在该全新 checkout 中构建并运行 CTest。不得触碰用户原始 dirty Point-LIO checkout。
+
+
+
+## Point-LIO Profiling 帧关联与固定数组边界审计（2026-12-23 / v0.3.451）
+
+- 用户在 clean verification checkout 对固定数组、计数器、executor、订阅和队列访问完成源码审计。确认 `MAXN=720000`；`s_plot11[scan_count]` 在标准点云和 Livox 回调中均无边界检查，且写入不受 `ENABLE_PROFILING` 控制。约 50 Hz 输入下，达到 720000 次回调约需 4 小时；该处存在数组越界风险。
+- 确认 `T1`、`s_plot`、`s_plot2`、`s_plot3` 只在 `runtime_pos_log` 路径写入，当前仓库源码搜索未发现任何读取点；`time_log_counter` 同样没有容量检查。它们属于 write-only 历史数组候选，可在核实无外部 ABI/日志消费者后移除写入与存储，而不是盲目增加更复杂的环形缓冲。
+- `scan_count` 除递增外用于 PointCloud2 切帧启动阶段阈值（前 20 次）和 Livox 切帧启动阶段阈值（前 5 次）。因此不能直接删除；可以考虑饱和计数至最大阈值 20，保持启动行为同时避免有符号整数长期递增溢出。
+- Profiling 的 `queue_wait` 仍确认无效：`recv_mono` 从已出队 LiDAR 帧对应的时间队列读取，但 `s_plot11[scan_count]` 是最近一次回调的全局索引值，不能保证与该帧相同。切帧模式下一次回调可产生多个输出帧，问题更加明显。
+- Profiling 元数据当前由 `recv_wall_buffer`、`recv_mono_buffer`、`raw_pts_buffer` 等平行 deque 与 LiDAR 点云/时间队列分别维护；同步函数部分字段无条件访问 `front()`，平行队列结构本身容易出现错位。建议下一版将点云、LiDAR 时间戳和 Profiling 元数据合并为一个 typed frame queue element，逐帧携带 callback receive wall/monotonic time、预处理耗时和原始点数；移除 `s_plot11` 数组及对应全局索引。
+- 线程审计发现 executor 为默认构造的 `MultiThreadedExecutor`，LiDAR 与 IMU 订阅未指定 callback group，因而使用节点默认 MutuallyExclusive callback group。主循环同步调用 `executor->spin_some()`，没有发现独立线程调用 `spin()`。当前证据不支持断言这些队列正在被多个线程并发读写；不应仅因 `mtx_buffer` 未使用就贸然给所有队列操作加锁。仍应将单线程回调调度/主循环串行关系作为显式设计约束并用测试或代码注释固定。
+- 本轮仅完成只读源码审计；没有修改 Point-LIO 源码、patch 0004 或 prepare 脚本，没有运行构建/CTest，也没有宣称新测试通过。用户原始 dirty checkout 未触碰。
+- 下一步修复方案：先从固定三补丁 clean baseline 重建 patch 0004 的源代码变更；移除无读取者的固定历史数组及无界计数器写入；将 scan_count 改为保持启动阈值语义的饱和计数；将 LiDAR 数据与 Profiling 元数据封装为同一队列元素，修复逐帧测量关联和队列一致性。然后更新 prepare pin 与 TaskPlan，并由用户在独立 clean workspace 执行 OFF/ON build、CTest 和 Office1 全量 bag replay。不得修改用户原始 dirty Point-LIO checkout。
