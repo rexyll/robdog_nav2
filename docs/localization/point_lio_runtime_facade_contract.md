@@ -41,7 +41,7 @@ The implementation must make this ownership explicit (prefer a `SingleThreadedEx
 Every reset is performed with estimator outputs and TF publication closed. The transaction is serialized with the processing loop and must be fail-closed:
 
 1. Reject reset if another reset is pending or the backend is faulted.
-2. Close all odometry, TF, path and cloud outputs before changing state.
+2. Call the backend's synchronous output gate with `enabled=false`; it must close every odometry, TF, path and cloud publication path on the serialized estimator owner thread. If closure cannot be confirmed, fault the transaction and do not mutate estimator state.
 3. Freeze the target mode and the validated static calibration/configuration identity for this transaction.
 4. Replace the active filter's complete state **and** covariance using the exact 24D or 30D tangent-space ordering. Do not assign only a temporary local state object. Do not copy the inactive filter.
 5. Invalidate the inactive filter for use; a later mode switch is a fresh initialization, not a cached-state restore.
