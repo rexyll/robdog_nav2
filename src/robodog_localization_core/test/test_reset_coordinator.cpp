@@ -190,6 +190,10 @@ void reset_failure_test(const std::string & stage)
   check(s.phase == ResetPhase::Faulted && !s.output_enabled,
     "failure remains fail-closed: " + stage);
   check(!coordinator.reset(candidate()), "faulted coordinator rejects retry: " + stage);
+  if (stage == "output_close") {
+    check(!backend.state_called && !backend.covariance_called && !backend.context_called &&
+      !backend.readback_called, "no estimator mutation after output-close failure");
+  }
 }
 }
 
@@ -216,8 +220,9 @@ int main()
       s.epoch, quality_policy(mode), quality_evidence(s.epoch, mode)).accepted,
       "typed initialization evidence opens gate");
     check(backend.backend_output_enabled, "backend output gate opens after accepted initialization");
-    check(backend.events.front() == "output_close" && backend.events.back() == "output_open",
-      "backend output gate encloses reset and initialization");
+    check(backend.events == std::vector<std::string>{
+      "output_close", "state", "covariance", "context", "readback", "output_open"},
+      "backend output gate encloses the complete reset and initialization transaction");
     check(coordinator.accepts_generation(s.epoch), "current epoch accepted");
     check(!coordinator.accepts_generation(s.epoch - 1U), "stale epoch rejected");
   }
