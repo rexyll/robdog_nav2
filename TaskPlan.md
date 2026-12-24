@@ -3789,3 +3789,14 @@
 - 因而本次 Office1 启动差异的逐帧分配为：**1 帧因 IMU 队列在该扫描结束边界尚无可消费样本而跳过 + 7 帧用于 IMU 初始化（完成初始化的第 7 帧随后进入初始地图分支）= 8 帧。** 这是当前同步/初始化/地图启动控制流的结果，不是 patch 0005 的 FIFO 元数据回归。此结论针对该 bag、配置和当前固定源码；没有改变算法阈值、地图行为或 CSV 记录语义。
 - **验证边界：** 前 12 帧的 offset/IMU 时间戳检查为 bag 原始时间戳对照；第一条 IMU 时间与 mapping 日志的 `first imu time` 一致。没有增加运行时状态计数器，也没有重新构建或重放 bag。尚未证明其他数据集、不同 IMU/LiDAR 时间偏移、cut-frame/con-frame 配置下具有相同启动帧数；也不代表真实 MID-360、ARM64/Orin、定位精度或真机验证。
 - 下一步：将该启动期 CSV 行数差异作为已解释的预期启动行为保留，不为“补齐”前 8 行而修改算法或 patch 0005。后续若要进一步提高可观测性，应单独设计初始化阶段诊断计数/状态日志，并保持 profiling CSV 的“正常 mapping 帧”语义不变。
+
+
+## ResetBackend 物理输出门控接口闭环（2026-12-24 / v0.3.461）
+
+- 对照 Point-LIO Runtime Facade Contract 与现有 ResetCoordinator 实现，发现一个关键接口缺口：coordinator 只更新自己的逻辑 output_enabled_ 标志，但 ResetBackend 没有任何方法要求真实 backend 关闭/开启 Point-LIO 的 Odometry、TF、Path、cloud 发布路径。因此，即使 FakeBackend 的 coordinator 状态为 output-disabled，也不能据此证明实际 publisher 被 gate。此缺口必须在接入真实 Point-LIO backend 之前修复。
+- 在 ResetBackend 增加纯虚接口 set_output_enabled(bool)，明确要求 backend 在序列化 estimator owner thread 上同步控制所有 estimator 输出。Reset 现在先设置 coordinator 逻辑 gate closed，再调用 backend set_output_enabled(false)；若 backend 不能确认关闭，立即进入 FAULTED，且不得执行 filter state、covariance、context 或 readback 修改。只有 reset/readback 全部成功并且 initialization quality evidence 被接受后，才调用 set_output_enabled(true)；开启失败新增 InitializationGateCode::OutputGateFailure，进入 FAULTED 并保持逻辑输出关闭。
+- Core FakeBackend 新增 output-close/open 事件和失败注入。测试现在核验完整顺序 output_close → state → covariance → context → readback → output_open，并核验 close 失败时任何 estimator mutation 都不会发生，以及初始化 gate 已通过但 backend output-open 失败时 coordinator 仍 FAULTED/closed。
+- ROS fake backend 实现新接口；ROS launch test 的 operation trace 断言同步更新。Runtime Facade Contract 与 ROS package README 明确：coordinator 内部布尔标志不是物理 publication gate，生产 backend 必须把 gate 接到所有 publisher，并且只能在初始化质量门通过后重新开放。
+- 本轮仅修改项目 core/ROS adapter 接口、FakeBackend 测试和合同文档，没有实现 Point-LIO 真实 backend，没有修改固定 HKU/Intel upstream 或 patch 0004/0005，也没有接入 Nav2、Odometry、TF 或运动输出。现有 ROS production node 仍为无 backend 的 fail-closed reset-control shell。
+- 代码提交（均在既有 nav）：接口 4d3c9f0d41aa0f5c431b56c24a3c437d2ce8a04b；coordinator de95c817ed0fb39fad09d30d02ae628fd9e7bcf9；core tests 67e0106b973f6a39517c1f7ab8df851ea409798b 后续测试强化 eed011767214f9c0ae2c4e9a061f42081237575e；ROS fake backend f2f69c6bb2fb536b4cda80182f0ca3a2e8280751；launch trace 6d3fd1f22434fb5b1d9b072db151edfa71ee9aec 后续断言修正 df59bcfc2e0d31d3a0bab4df1514385cc9cf8465；failure-matrix trace 87ade455b7a0a7192fcf006594e5255ad14611ac；contract e0d5154577d387594e859c89e1f963325b31a7fe / 6701940dcb520a07687abc50c8d883d581274129；README 8fd65ad8731be7133e608796366c0415d57281fa。
+- 验证状态：代码已提交 GitHub，尚未由用户 VM pull/build/CTest/launch-test。本轮没有执行编译或测试，不得标记 PASS。下一步用户在 VM fast-forward pull 后，先 clean build robodog_localization_core 与 robodog_localization_ros，运行两个 core CTest targets 和 localization ROS launch tests；确保 build 成功后再运行测试，避免旧二进制误判。若失败按日志修正。真实 Point-LIO output gate 仍未实现，production Odometry/TF 继续关闭。
