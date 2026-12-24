@@ -54,6 +54,7 @@ enum class InitializationGateCode
   EstimatorNotConverged,
   CovarianceUnhealthy,
   ReadbackMismatch,
+  OutputGateFailure,
   SessionMismatch,
   PreResetSamples
 };
@@ -137,6 +138,9 @@ class ResetBackend
 {
 public:
   virtual ~ResetBackend() = default;
+  // Synchronously gate every estimator output (Odometry, TF, path and clouds).
+  // The backend must apply this on its serialized estimator owner thread.
+  virtual bool set_output_enabled(bool enabled) = 0;
   virtual bool reset_filter_state(EstimatorMode mode, const std::vector<double> & state) = 0;
   virtual bool reset_covariance(EstimatorMode mode, const std::vector<double> & covariance) = 0;
   // Must clear all epoch-scoped queues/processors first, then return a nonzero
