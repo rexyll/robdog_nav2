@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.472
+- 文档版本：v0.3.475
 - 更新日期：2026-12-24
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3921,3 +3921,13 @@
 - GitHub commits（均直接提交 `nav`）：header `c9a56bc15693a96ab7eec5f03c51540d0b8e735c`；test `59d38a15da0281e4b6cd1b96fa9b76a92e537a48`；CMake `0017b035cfcb240284e50b74934031aba5c013d5`。
 - 重要限制：这是 backend 线程亲和性防护，不是 Point-LIO 具体 backend，也不会把 ROS adapter executor 自动并入 Point-LIO。生产集成仍须在 estimator owner thread 创建 guard/backend，并确保 reset service callback 由 estimator loop 的同步 `spin_some()` 派发；未集成前不能接触 ESEKF 或打开输出。VM build/CTest 尚未执行，不能标 PASS。
 - 下一步：用户 pull 后仅构建 `robodog_localization_core` 并运行三个 core CTest（原两项 + 新 owner-thread 测试），再据结果继续把 owner-thread 调用路径接入 Point-LIO 进程内 facade。
+
+
+## Point-LIO Runtime Facade：将 owner-thread guard 接入 ROS adapter backend 边界（2026-12-24 / v0.3.475）
+
+- `robodog_localization_ros` 的 `LocalizationAdapterNode` 现在对注入的 `ResetBackend` 自动包装 `OwnerThreadResetBackend`。guard 在 adapter 构造时捕获线程身份，所有 coordinator backend 操作仍由 ROS service callback 同步触发；若未来 executor 在其他线程执行回调，guard 会拒绝操作而不是跨线程派发。
+- 为保留 fake-backend launch test 的诊断能力，测试诊断接口单独持有原始 fake backend 的共享引用；coordinator 使用 guard 包装后的 backend。现有 fake-backend ROS launch tests 因而可验证真实 service callback 路径经过 owner-thread guard，而 core CTest 继续覆盖 foreign-thread 全拒绝。
+- 当前独立 ROS 节点仍在构造线程上运行 `SingleThreadedExecutor`。这只验证 adapter 边界的线程亲和性，不证明该线程就是 Point-LIO estimator owner thread，也不构成同进程集成。生产集成必须在 estimator owner thread 创建 adapter/backend，并由 estimator loop 同步 `spin_some()` 派发 callback；guard 不负责调度。
+- GitHub `nav` commits：adapter `c31996070267a08303260362f334ea40598f0de6`；README `3e0c3ffe6f515aa27a3ec83fa928350891a7b3d9`；ROS reset contract `af0a95fc5a88b813ec29142ba8b912b94c8f0110`。
+- 用户 VM 当前已验证 core 包构建成功，`reset_coordinator_tests`、`covariance_psd_oracle_tests`、`owner_thread_backend_tests` **3/3 PASS**。本轮新改动涉及 ROS adapter，尚未在 VM 构建或运行 ROS launch tests；不得将 adapter guard 接线标记为验证通过。
+- 下一步：用户 fast-forward pull `nav` 后，仅构建 `robodog_localization_ros` 并运行该包四项 launch tests，确认 fake backend transaction 顺序和失败矩阵在 guard 包装后保持不变。仍无 Point-LIO concrete backend、Odometry/TF 输出或硬件运动验证。
