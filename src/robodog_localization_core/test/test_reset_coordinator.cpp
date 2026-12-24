@@ -310,7 +310,7 @@ int main()
     ResetCoordinator coordinator(backend);
     check(coordinator.reset(candidate()), "context sentinel reset succeeds");
     check(backend.events == std::vector<std::string>(
-      {"state", "covariance", "context", "readback"}),
+      {"output_close", "state", "covariance", "context", "readback"}),
       "context reset ordering is state/covariance/context/readback");
     check(backend.imu_processor_generation == 0 &&
       backend.timestamp_cursor == 0 &&
