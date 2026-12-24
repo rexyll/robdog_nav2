@@ -221,7 +221,7 @@ The public reset callback must resolve a locally approved profile and policy. Th
 
 `ResetCandidate::state` is a mode-specific **24- or 30-element canonical tangent-coordinate vector**, not a raw dump of MTK object storage and not a flattened 3x3 rotation matrix. The order is exactly the tangent-index table in §9.1.
 
-For every `SO3` field, the three consecutive values encode the canonical rotation vector in radians, `phi = SO3::log(R)`; the backend reconstructs the manifold value with `SO3::exp(phi)`. This applies independently to `rot` and `offset_R_L_I`. All `vect3` fields are copied as their three Cartesian values in the documented order. The codec must reject non-finite values and non-canonical rotation-vector magnitudes outside the accepted logarithm range (with a documented numerical tolerance). It must not reinterpret the three rotation values as Euler angles or quaternion coefficients.
+For every `SO3` field, the three consecutive values encode the principal rotation vector in radians. The codec validates the input rotation matrix, converts it to a normalized `Eigen::Quaterniond`, chooses the equivalent quaternion with non-negative scalar part, and computes the principal logarithm (using the small-angle limit when the vector part approaches zero). This is mathematically the principal `SO3::log(R)`, but deliberately avoids the pinned MTK `SO3::log` implementation's division by `sin(theta)` near a half-turn. The backend reconstructs the manifold value with `SO3::exp(phi)`. This applies independently to `rot` and `offset_R_L_I`. All `vect3` fields are copied as their three Cartesian values in the documented order. The codec rejects non-finite state components, invalid rotation matrices, and rotation vectors outside the principal range (with a documented numerical tolerance). It must not reinterpret the three rotation values as Euler angles or quaternion coefficients.
 
 For `EstimatorMode::Input24`, the sequence is:
 1. `pos[0..2]`
@@ -245,7 +245,7 @@ For `EstimatorMode::Output30`, the sequence is:
 9. `bg[24..26]`
 10. `ba[27..29]`
 
-Readback uses the inverse mapping: direct vector fields and `SO3::log` for each rotation. Tests must set distinct values in every field and non-identity rotations in both SO3 fields, then compare the canonical vector after `change_x()` / `get_x()`. The codec must be tested separately for both modes; do not infer Output30 by appending six values to Input24.
+Readback uses the inverse mapping: direct vector fields and the same stable principal-log conversion for each rotation. Tests set distinct values in every field, exercise a rotation close to a half-turn, and compare the canonical vector after encode/decode. The codec is tested separately for both modes; do not infer Output30 by appending six values to Input24.
 
 `ResetCandidate::covariance` is an `n × n` matrix serialized in explicit row-major order, where `n` is 24 or 30. The backend maps it into the Eigen covariance without relying on Eigen's default storage order. The coordinator's symmetry/PSD validation remains necessary but does not establish that a covariance is a calibrated prior for the selected robot.
 
@@ -317,3 +317,22 @@ Implement in small, independently testable stages:
 6. Only then add actual post-reset evidence collection and instrumented LiDAR/IMU quality metrics. No production covariance profile or convergence policy is inferred from Point-LIO defaults.
 
 No code, build, CTest, bag replay or hardware behavior is claimed by this design section. The next implementation change is the state codec and its tests; the runtime facade must not be started until that serialization contract is implemented and verified.
+
+
+## 13. Patch 0006: canonical state and covariance codec
+
+Project patch 0006 is maintained at `patches/point_lio/0006-Add-canonical-state-codec-and-covariance-mapping.patch`, pinned to commit `95ea71b00333204bd47f97dbc8526da523d15a45`. It applies after the fixed Intel patches 0001–0003 and project patches 0004–0005.
+
+The new `include/robodog_point_lio_state_codec.hpp` implements the §12.2 canonical transport contract for both actual MTK manifold types:
+- `state_input` ↔ 24-element canonical tangent-coordinate vector;
+- `state_output` ↔ 30-element canonical tangent-coordinate vector;
+- SO3 fields use a validated principal rotation vector, with a stable quaternion logarithm and `SO3::exp` reconstruction;
+- vect3 fields preserve their documented field order and Cartesian values;
+- covariance conversion explicitly loops row then column for row-major vectors and does not depend on Eigen's default storage order;
+- encode/decode rejects non-finite values, invalid rotations, wrong dimensions and out-of-principal-range rotation vectors.
+
+The existing `pointlio_state_layout_test` target is extended rather than adding a second target. It now exercises both state codecs, a near-half-turn rotation, non-finite rejection, and 24D/30D row-major covariance transfer using deliberately non-symmetric sentinel matrices. Those sentinel matrices test serialization order only; they are not valid estimator covariance priors and are not passed through the production quality gate.
+
+The prepare script recognizes a clean, exact five-patch lock and upgrades it by applying 0006; it also applies 0006 after the existing supported four-patch, three-patch and pristine-upstream preparation paths. The build script now requires the six-patch lock and exact patch 0006 pin. Script commits: prepare `90ba7267b545d82e36412a11de28ee43d7cfa165`, build `c02e9763d5aec2b82b1e31b21e7a5328182f035d`.
+
+**Verification status:** patch structure and unified-diff hunk counts have been statically checked; the patch has not yet been applied to a clean Point-LIO checkout, and no CMake build or CTest has been run for patch 0006. The new codec is not yet connected to a production ResetBackend. The first VM verification must prove that the pinned five-patch checkout upgrades cleanly to six patches, then build and run the existing state-layout CTest in Profiling OFF and ON configurations. No output or motion path is enabled by this patch.
