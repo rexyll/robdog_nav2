@@ -3780,11 +3780,12 @@
 - 下一步：对固定 patch 0005 源码中的 Livox 回调、`sync_packages()`、IMU 初始化与首帧处理路径做只读源码追踪，解释启动前 8 帧未进入 CSV 的确切条件；在原因明确前，不将其归类为传感器丢帧或算法缺陷，也不修改用户运行时工作区。
 
 
-## Point-LIO Office1 启动阶段 8 帧未进入 Profiling CSV：源码路径审计（2026-12-24 / v0.3.459）
+## Point-LIO Office1 启动阶段 8 帧未进入 Profiling CSV：逐帧原因闭环（2026-12-24 / v0.3.460）
 
-- 对固定 HKU-MARS Point-LIO pin、Intel ROS 2 patch 0001 及项目 patch 0005 的对应代码路径做只读交叉审计。patch 0005 不修改 `IMU_Processing.cpp` 的初始化状态机；其核心 `sync_packages()` 改动仅把同一 LiDAR frame 的时间戳和 profiling 元数据绑定后复制到 `Measures`，并不改变 IMU 初始化策略。
-- 已确认初始化门控：`MAX_INI_COUNT=100`；`ImuProcess::Process()` 在 `imu_need_init_` 为 true 时调用 `IMU_init()`，达到初始化样本阈值后将 `imu_need_init_` 置 false 并复制当前 LiDAR cloud，但该分支仍立即 return。主循环随后通过 `after_imu_init_` / `imu_need_init_` 判断执行初始重力姿态设置；尚未完成初始化时会 continue，不进入正常 scan mapping。
-- 初始化后主循环还需经过 `if (!init_map)` 的初始地图累积/IVox 建图分支；该分支无论是否在当前 scan 达到 `init_map_size`，都会 continue，不执行后续正常 ICP/KF mapping 与其末尾的 Profiling CSV push。Office1 使用的 MID-360 ROS 2 配置将 `init_map_size` 设为 100（点数阈值），因此启动期 CSV 行数少于输入 LiDAR 帧数是当前代码设计路径可解释的现象。
-- 结合用户本次日志中的 IMU 初始化进度输出（1%、4%、11%、22%、37%、56%、79%、100%）以及 Bag/CSV 精确对齐结果（Bag 前 8 帧未匹配，后 4698 帧全部精确匹配），源码证据支持：这 8 帧位于 IMU 初始化与初始地图启动阶段，没有进入正常 mapping 的 CSV 记录位置；不属于 patch 0005 帧元数据错配或 mapping 运行中间丢帧。
-- **边界：** 目前未对前 8 帧逐帧记录 `init_iter_num`、`imu_need_init_`、`after_imu_init_`、`feats_undistort->size()`、`init_feats_world->size()` 和 `init_map` 状态，因此尚不能严格分解 8 帧中有多少帧仅用于 IMU 初始化、有多少帧用于地图初始化；不能把 8 帧全部定性为 IMU 初始化样本，也不能仅凭进度日志断言每一帧都进入了 map-seed 分支。
-- 下一步：在不修改用户运行时源码、不重放 bag 的前提下，先对现有日志与配置做只读核对；若现有证据仍不足，再在独立 patch 工作副本增加仅用于诊断的启动状态计数器/日志，验证 8 帧的逐帧状态分配。不得改变初始化阈值、地图行为或 Profiling 记录语义来“补齐”CSV。
+- 在 v0.3.459 的源码路径审计基础上，用户进一步核对 Livox callback、IMU callback、完整 `sync_packages()` 同步窗口、主循环初始化分支，以及 Office1 bag 前 12 帧 LiDAR 点云最大 offset 与 IMU 时间戳。
+- **第 0 帧的原因已被时间戳直接证实：** LiDAR begin stamp 为 `1774195384.360453844`，点云最大 offset 为 `0.019709965s`，故扫描 end time 为 `1774195384.380163908`；第一条 IMU stamp 为 `1774195384.385838509`，比扫描结束晚约 `5.675ms`。同步函数会等待 IMU 时间达到扫描结束时间，但初始化期间的取样循环只消费 `imu_time < lidar_end_time` 的样本；当队首 IMU 已晚于 end time 时，循环不执行，`meas.imu` 为空。函数仍弹出该 LiDAR frame 并返回 true；`ImuProcess::Process()` 因空 IMU 直接 return，主循环随后因 IMU 仍需初始化而 continue。故第 0 帧没有 CSV 行。
+- **第 1–7 帧对应 7 次非空 IMU 初始化处理：** 用户 mapping 日志出现七个初始化调用起始进度值（1%、4%、11%、22%、37%、56%、79%）；第七次调用内部达到阈值后打印 100%，设置 `imu_need_init_=false`，但 `ImuProcess::Process()` 仍从初始化分支 return。主循环在该帧随后执行初始姿态设置，并进入 `if (!init_map)` 地图初始化分支；该分支无论本帧是否已达到地图点数阈值，都会 continue，因此该帧也不写 CSV。这里的 100% 是第七次调用的完成输出，不是第八次独立初始化调用。
+- **第 8 帧是首个进入正常 mapping / CSV push 路径的 LiDAR frame。** 其 header stamp `1774195384.520394087` 与 CSV 第一条记录完全一致。之前完成的全 bag 一对一核验仍成立：4706 条 LiDAR 输入中，前 8 条未生成 CSV 行；其余 4698 条与 4698 条 CSV 记录逐条精确匹配，时间戳差值为 0，没有未匹配 CSV、没有中途缺帧或 profiling metadata 错配。
+- 因而本次 Office1 启动差异的逐帧分配为：**1 帧因 IMU 队列在该扫描结束边界尚无可消费样本而跳过 + 7 帧用于 IMU 初始化（完成初始化的第 7 帧随后进入初始地图分支）= 8 帧。** 这是当前同步/初始化/地图启动控制流的结果，不是 patch 0005 的 FIFO 元数据回归。此结论针对该 bag、配置和当前固定源码；没有改变算法阈值、地图行为或 CSV 记录语义。
+- **验证边界：** 前 12 帧的 offset/IMU 时间戳检查为 bag 原始时间戳对照；第一条 IMU 时间与 mapping 日志的 `first imu time` 一致。没有增加运行时状态计数器，也没有重新构建或重放 bag。尚未证明其他数据集、不同 IMU/LiDAR 时间偏移、cut-frame/con-frame 配置下具有相同启动帧数；也不代表真实 MID-360、ARM64/Orin、定位精度或真机验证。
+- 下一步：将该启动期 CSV 行数差异作为已解释的预期启动行为保留，不为“补齐”前 8 行而修改算法或 patch 0005。后续若要进一步提高可观测性，应单独设计初始化阶段诊断计数/状态日志，并保持 profiling CSV 的“正常 mapping 帧”语义不变。
