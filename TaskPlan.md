@@ -3841,3 +3841,11 @@
 - 更新 prepare 脚本支持 clean exact five-patch lock 安全升级到六补丁，并将 0006 接入现有 four-patch、legacy three-patch 和 pristine-upstream 准备路径；更新 build 脚本要求六补丁 lock 和 0006 pin。提交：patch 0006 `b08df5a9008f2c9a5aebe7bd23d4a5356e32c425`；prepare script `90ba7267b545d82e36412a11de28ee43d7cfa165`；build script `c02e9763d5aec2b82b1e31b21e7a5328182f035d`；Runtime Facade Contract `3773c840d04774dd0b9561af06995063870ef984`。
 - 静态检查已核对 patch 文件的 unified-diff hunk 数量、new-file hunk 顺序和 patch index blob identities。**尚未**在真实 clean Point-LIO checkout 上执行 `git apply --check` / `git apply --index`，未执行 OFF/ON build 或 CTest；因此 patch 0006 目前不是已应用/已编译状态。未修改用户原始 dirty Point-LIO checkout，也未修改 clean runtime evidence checkout；未启用任何 Odometry/TF/运动输出。
 - 下一步用户 VM 只做一次安全的只读身份检查：fast-forward pull 当前 `nav`，然后核对 `pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio` 的 HEAD、worktree 和 `.git/robodog-intel-patches.lock`。只有确认它是精确、干净的五补丁 checkout 且 lock 与脚本 `FIVE_PATCH_LOCK_CONTENT` 完全一致，才使用新 prepare 脚本升级；若 lock 缺失或 HEAD/状态不匹配，保留现状并改用新的 disposable workspace，不对未知 checkout 自动修补。
+
+## Point-LIO patch 0006：修复 unified-diff 尾部 hunk 计数（2026-12-24 / v0.3.466）
+
+- 用户在隔离 runtime workspace 执行 patch 0006 升级时，`git apply --index` 报告 `corrupt patch at line 415`。升级未成功：Point-LIO HEAD 仍为五补丁 `adf017c82f68a3ba315af2eccbeb74a727d6318f`，worktree 干净，patch lock 未变；没有源码被部分提交或覆盖。
+- 定位原因：patch 最后一个测试 hunk 的实际内容为 7 行旧代码 / 21 行新代码，header 却错误写成 `@@ -101,8 +101,22 @@`。此前静态计数器把文件末尾 newline 产生的空 split 项误计为 hunk context 行，导致漏检。
+- 已修复为 `@@ -101,7 +101,21 @@`，重新逐个核对四个 hunk：`0/247`、`4/7`、`5/126`、`7/21`，均与实际 +/- 行数一致。修复后的 patch immutable pin：`b08df5a9008f2c9a5aebe7bd23d4a5356e32c425`。
+- 已同步更新 prepare/build 脚本和 Runtime Facade Contract 的 0006 pin；脚本提交 `75cb0ccd9d34c3852562b8755d9fd72528bb50c0`、`1f556b6f8ab7a8d0f43451cb28cd7e81fcbd95ab`；contract 提交 `6c398a3286fb5376d318f56f4d5214ef06ac5c28`。本条 TaskPlan 提交后，用户需再次 pull。
+- 修复版 patch 尚未在用户 VM 成功应用，也未构建/运行 CTest。下一步仅重试同一隔离五补丁 checkout 的 prepare 升级；预期失败时原五补丁状态仍保持不变。禁止改动原始 dirty Point-LIO checkout。
