@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.459
+- 文档版本：v0.3.462
 - 更新日期：2026-12-24
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3800,3 +3800,10 @@
 - 本轮仅修改项目 core/ROS adapter 接口、FakeBackend 测试和合同文档，没有实现 Point-LIO 真实 backend，没有修改固定 HKU/Intel upstream 或 patch 0004/0005，也没有接入 Nav2、Odometry、TF 或运动输出。现有 ROS production node 仍为无 backend 的 fail-closed reset-control shell。
 - 代码提交（均在既有 nav）：接口 4d3c9f0d41aa0f5c431b56c24a3c437d2ce8a04b，接口注释/失败语义 606df13f94f688efd480438ae8ced6f01039566f；coordinator de95c817ed0fb39fad09d30d02ae628fd9e7bcf9；core tests 67e0106b973f6a39517c1f7ab8df851ea409798b，顺序与 close-failure 断言修正 20d0857435f9a663eb67840f91ab87a938a51182 / 4bfe6e59f2bb9db64b4853ea3046f91a299faf6e，后续测试强化 eed011767214f9c0ae2c4e9a061f42081237575e；ROS fake backend f2f69c6bb2fb536b4cda80182f0ca3a2e8280751；launch trace 6d3fd1f22434fb5b1d9b072db151edfa71ee9aec，断言修正 df59bcfc2e0d31d3a0bab4df1514385cc9cf8465；failure-matrix trace 87ade455b7a0a7192fcf006594e5255ad14611ac，state-failure trace 修正 bcb7b1a0d9e47a4c446bbf5144ec2066ce110ce4；contract e0d5154577d387594e859c89e1f963325b31a7fe / 6701940dcb520a07687abc50c8d883d581274129 / da165b5dcd51070de827980bbd411dd087afb738；README 8fd65ad8731be7133e608796366c0415d57281fa。
 - 验证状态：代码已提交 GitHub，尚未由用户 VM pull/build/CTest/launch-test。本轮没有执行编译或测试，不得标记 PASS。下一步用户在 VM fast-forward pull 后，先 clean build robodog_localization_core 与 robodog_localization_ros，运行两个 core CTest targets 和 localization ROS launch tests；确保 build 成功后再运行测试，避免旧二进制误判。若失败按日志修正。真实 Point-LIO output gate 仍未实现，production Odometry/TF 继续关闭。
+
+## Localization ResetBackend 新增纯虚接口后的测试后端编译修复（2026-12-24 / v0.3.462）
+
+- 用户在 VM fast-forward 更新至包含 ResetBackend 物理输出门控接口的提交 `6c586736cd223f7874348648c4492c0ab57855e2` 后，执行 `colcon build --packages-up-to robodog_localization_ros`。构建在 `robodog_localization_core/test/test_covariance_psd.cpp` 编译阶段失败：测试用 `AcceptingBackend` 未实现新增纯虚函数 `ResetBackend::set_output_enabled(bool)`，因此该类型为 abstract type。其余编译/测试步骤因 BUILD_RC=2 未执行。
+- 已在 `nav` 分支提交修复 `2008391825c52be2077f3491c941413d1d5d132b`：为 `AcceptingBackend` 增加测试专用 `set_output_enabled(bool)` 实现并返回 true。该 backend 仅服务 covariance PSD validator 测试，不模拟生产 publisher；该测试关注协方差矩阵验证，实际输出门控顺序与失败语义仍由 reset coordinator 专项 FakeBackend 测试覆盖。
+- 本轮仅修复编译错误并记录用户报告；助手未运行编译或测试。当前修复尚待用户 VM pull/build/CTest 验证，不得标记 PASS。用户工作区构建失败时没有执行 ROS launch tests。
+- 下一步：用户在 VM 执行 `git pull --ff-only origin nav`，重新运行 `colcon build --packages-up-to robodog_localization_ros`；仅在 build 成功后运行 core CTest 与 localization ROS launch tests。保留任何本地未提交改动，不清理构建目录或工作树。
