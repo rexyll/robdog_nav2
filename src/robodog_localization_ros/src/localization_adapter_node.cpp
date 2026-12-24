@@ -370,6 +370,13 @@ class TestOnlyFakeBackend final :
   public robodog_localization_ros::TestBackendDiagnostics
 {
 public:
+  bool set_output_enabled(bool enabled) override
+  {
+    events_.emplace_back(enabled ? "output_open" : "output_close");
+    output_enabled_ = enabled;
+    return true;
+  }
+
   bool reset_filter_state(
     robodog_localization::EstimatorMode mode,
     const std::vector<double> & state) override
@@ -449,6 +456,7 @@ private:
   std::vector<double> actual_covariance_;
   std::uint64_t actual_epoch_{0};
   bool readback_matches_{false};
+  bool output_enabled_{false};
 };
 }
 #endif
