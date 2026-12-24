@@ -5,6 +5,7 @@
 #include <functional>
 #include <vector>
 
+#include "robodog_localization_core/owner_thread_reset_backend.hpp"
 #include "robodog_localization_core/reset_coordinator.hpp"
 #include <memory>
 #include <mutex>
@@ -55,6 +56,19 @@ public:
       "status_topic", "/localization/status");
     reset_service_name_ = declare_parameter<std::string>(
       "reset_service", "/robodog_localization_adapter/reset_estimator");
+#ifdef ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND
+    test_backend_diagnostics_ =
+      std::dynamic_pointer_cast<TestBackendDiagnostics>(backend_);
+#endif
+    // Capture the thread that constructs the adapter/backend boundary. The
+    // production embedding must construct this node on the estimator owner
+    // thread and service its callbacks from that same thread (e.g. spin_some
+    // in the estimator loop). This guard rejects, but never dispatches,
+    // backend calls made from another executor thread.
+    if (backend_) {
+      backend_ =
+        std::make_shared<robodog_localization::OwnerThreadResetBackend>(backend_);
+    }
     if (backend_ && candidate_resolver_) {
       coordinator_ = std::make_unique<robodog_localization::ResetCoordinator>(*backend_);
     }
@@ -303,9 +317,9 @@ private:
     add_value("motion_commands_published", "false");
     add_value("core_linked", "true");
 #ifdef ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND
-    if (auto * test_backend = dynamic_cast<TestBackendDiagnostics *>(backend_.get())) {
-      add_value("test_operation_trace", test_backend->operation_trace());
-      add_value("test_readback_matches", test_backend->readback_matches() ? "true" : "false");
+    if (test_backend_diagnostics_) {
+      add_value("test_operation_trace", test_backend_diagnostics_->operation_trace());
+      add_value("test_readback_matches", test_backend_diagnostics_->readback_matches() ? "true" : "false");
     }
 #endif
     add_value("integration_stage", backend_ready ?
@@ -338,6 +352,9 @@ private:
   std::shared_ptr<robodog_localization::ResetBackend> backend_;
   CandidateResolver candidate_resolver_;
   std::unique_ptr<robodog_localization::ResetCoordinator> coordinator_;
+#ifdef ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND
+  std::shared_ptr<TestBackendDiagnostics> test_backend_diagnostics_;
+#endif
 
   std::string diagnostics_topic_;
   std::string status_topic_;
