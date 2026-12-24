@@ -3760,3 +3760,11 @@
 - 已将 prepare 脚本的 patch URL 与 lock pin、build 脚本的 patch lock 检查、Runtime Facade Contract 文档中的 patch 0005 SHA 同步更新到修复提交。prepare 脚本提交 `5dcd8d7b863e21b8faa2ea9f9b7ab213a297e75f`，build 脚本提交 `f6851565f0d07fdb234f5592e5d227df81e7350a`，文档更新随后提交。所有变更仍在 `nav`。
 - **当前验证状态：** GitHub 文件结构修复和 pin 同步已提交；用户 VM 尚未重新下载修复版 patch，也未重新应用。修复后的 patch 在用户 VM 的 `git apply --check`、实际应用、OFF/ON build、CTest 与 Office1 bag replay 均未验证。之前 patch 0005 的应用成功声明不得沿用为当前 VM 的 PASS 证据。
 - 下一步：先在失败 workspace 只读检查 `git status --short`、HEAD 与 lock 文件状态；若确认恰为干净四补丁树，再恢复准确四补丁 lock 并让更新后的 prepare 脚本按既有安全升级路径应用修复版 0005。若有任何源码改动或状态不符，不覆盖、不 reset、不清理，改用新的空 workspace 重建。
+
+## Point-LIO RAII runtime SIGINT / SIGTERM teardown 验证（2026-12-24 / v0.3.457）
+
+- 用户在独立运行时工作区 `~/workspace/pointlio_raii_runtime_20261223_P0A6Pi` 构建并运行 Point-LIO；源码 checkout HEAD 为 `adf017c82f68a3ba315af2eccbeb74a727d6318f`。运行时构建缓存确认 `CMAKE_BUILD_TYPE=Release`、`ENABLE_PROFILING=ON`，编译定义包含 `ENABLE_PROFILING` 与 `PROFILING_CSV_CPU=-1`；安装可执行文件为 `install_runtime/point_lio/lib/point_lio/pointlio_mapping`。此处只记录该确切源码 HEAD，不将其推断为 patch 0005 已验证。
+- 在无 Livox 传感器输入、隔离 ROS Domain 77 条件下，用户分别直接启动该可执行文件，等待 3 秒后向子进程发送 SIGINT / SIGTERM。两次均报告信号已发送、`PROCESS_EXIT_RC=0`、`GRACEFUL_EXIT=yes`，均在 10 秒等待期限内正常退出，没有触发强制 kill。
+- 两次运行后的隔离源码 `Log/point_lio_profiling.csv` 均为 175 bytes；原始 clean verification checkout 的 CSV SHA256 两次均保持 `5dfe32e314688e68b5dff9d78c6807de271c8b864739539da81c0e516f26bfc5`，说明本次运行未改写原始 checkout 的 CSV。运行日志均出现 `[PROFILING] WARNING: could not pin CSV thread (PROFILING_CSV_CPU=-1)`；该警告与本次正常退出结果并存，不是退出失败。
+- **验证结论边界：** SIGINT 与 SIGTERM 的无传感器启动/退出路径在该 x86_64 ROS 2 Jazzy VM、Profiling ON 构建中通过；这不是有负载 CSV 内容/帧关联验证，不证明真实 Livox 数据路径、正常运行中的长时间稳定性、ARM64/Orin 或真机行为。两次测试没有真实点云/IMU 输入，也没有验证定位精度或生产 Odometry/TF 输出。Point-LIO 生产输出 gate 继续关闭。
+- 下一步：先对隔离运行目录的 175-byte CSV 做只读内容检查，并核对该运行时 checkout 的 patch/lock 身份；再决定是否进入 Office1 bag replay。不要覆盖原始 clean checkout、用户原始 dirty checkout 或既有日志备份。
