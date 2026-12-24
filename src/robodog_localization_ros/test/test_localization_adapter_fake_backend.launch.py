@@ -110,7 +110,7 @@ class TestInjectedFakeBackend(unittest.TestCase):
             ):
                 break
         assert observed_diagnostics.get("test_operation_trace") == (
-            "state,covariance,context,readback"
+            "output_close,state,covariance,context,readback"
         )
         assert observed_diagnostics.get("test_readback_matches") == "true"
 
