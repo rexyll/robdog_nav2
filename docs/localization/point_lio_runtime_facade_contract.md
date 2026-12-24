@@ -197,3 +197,123 @@ The CSV column previously named `s_plot11` is renamed `preprocess_duration`; `qu
 A new `pointlio_lidar_frame_test` CTest target checks typed-frame FIFO metadata association with Profiling both enabled and disabled, and checks scan-counter saturation. This is a data-structure/helper test; it does not replace a runtime integration test of IMU wait/retry behavior, nor does it prove callback scheduling on other executor models. The existing serialized `spin_some()` execution assumption remains unchanged; no new locks are added because the audited path did not establish concurrent callback/estimator queue mutation.
 
 **Verification status:** the patch was generated from the uploaded clean patch-0004 source snapshot at `950bca9c5b0b56ef33f1182d5ccc3b2155a73363`. `git apply --check`, actual `git apply`, and `git diff --check` succeeded against a fresh extraction of that exact snapshot. This environment has no ROS 2 Jazzy installation or colcon, so no CMake build, CTest, or bag replay has been run for patch 0005. Those checks remain pending in the user's separate clean verification workspace. No result here establishes ARM64/Orin, physical MID-360, estimator accuracy, or production output readiness.
+
+
+## 12. Concrete production-backend boundary and canonical state codec
+
+### 12.1 The current ROS adapter cannot remain a separate process
+
+The current `LocalizationAdapterNode` owns a `ResetCoordinator` and invokes `coordinator_->reset(candidate)` synchronously from its reset-service callback. The coordinator then invokes each `ResetBackend` method inline. This is compatible with the Point-LIO owner-thread contract only if the adapter node, coordinator and concrete backend are instantiated in the **same Point-LIO process** and the adapter node is added to the executor whose `spin_some()` is called synchronously by the estimator main loop.
+
+A separately launched `localization_adapter` process cannot implement this backend: it cannot access the Point-LIO ESEKF objects, queues, IVox map, timestamp cursors or publishers. It must continue to report `BACKEND_UNAVAILABLE`; do not replace this with a topic-based approximation.
+
+For the first integrated implementation:
+
+- Construct the concrete backend before exposing the reset service. Pass it to the adapter node through the existing `shared_ptr<ResetBackend>` constructor seam.
+- Add the adapter node to the same executor used by Point-LIO. Configure and activate its lifecycle node in-process before accepting reset requests.
+- Keep the executor serviced only by the estimator main loop's synchronous `spin_some()`. The service callback, coordinator calls and backend methods must therefore run on the estimator owner thread before the loop enters `sync_packages()` or mutates the next scan.
+- Capture the owner `std::thread::id` at estimator-loop startup. Every backend entry point must assert/check that same thread and fail closed on violation. Do not create a detached reset worker, call `spin()` on a background executor, or block waiting for work that only the same executor can dispatch.
+- If the executor is later moved to another thread, stop and redesign the transaction around an explicit owner-thread command queue and acknowledgement; a mutex around filter x/P alone is not an acceptable substitute.
+
+The public reset callback must resolve a locally approved profile and policy. The caller may select profile IDs but may not supply raw state, covariance, thresholds, calibration validity or a claimed quality pass.
+
+### 12.2 Canonical transport representation for manifold state
+
+`ResetCandidate::state` is a mode-specific **24- or 30-element canonical tangent-coordinate vector**, not a raw dump of MTK object storage and not a flattened 3x3 rotation matrix. The order is exactly the tangent-index table in §9.1.
+
+For every `SO3` field, the three consecutive values encode the canonical rotation vector in radians, `phi = SO3::log(R)`; the backend reconstructs the manifold value with `SO3::exp(phi)`. This applies independently to `rot` and `offset_R_L_I`. All `vect3` fields are copied as their three Cartesian values in the documented order. The codec must reject non-finite values and non-canonical rotation-vector magnitudes outside the accepted logarithm range (with a documented numerical tolerance). It must not reinterpret the three rotation values as Euler angles or quaternion coefficients.
+
+For `EstimatorMode::Input24`, the sequence is:
+1. `pos[0..2]`
+2. `rot_log[3..5]`
+3. `offset_R_L_I_log[6..8]`
+4. `offset_T_L_I[9..11]`
+5. `vel[12..14]`
+6. `bg[15..17]`
+7. `ba[18..20]`
+8. `gravity[21..23]`
+
+For `EstimatorMode::Output30`, the sequence is:
+1. `pos[0..2]`
+2. `rot_log[3..5]`
+3. `offset_R_L_I_log[6..8]`
+4. `offset_T_L_I[9..11]`
+5. `vel[12..14]`
+6. `omg[15..17]`
+7. `acc[18..20]`
+8. `gravity[21..23]`
+9. `bg[24..26]`
+10. `ba[27..29]`
+
+Readback uses the inverse mapping: direct vector fields and `SO3::log` for each rotation. Tests must set distinct values in every field and non-identity rotations in both SO3 fields, then compare the canonical vector after `change_x()` / `get_x()`. The codec must be tested separately for both modes; do not infer Output30 by appending six values to Input24.
+
+`ResetCandidate::covariance` is an `n × n` matrix serialized in explicit row-major order, where `n` is 24 or 30. The backend maps it into the Eigen covariance without relying on Eigen's default storage order. The coordinator's symmetry/PSD validation remains necessary but does not establish that a covariance is a calibrated prior for the selected robot.
+
+The source `reset_cov()` and `reset_cov_output()` matrices (24D: `0.1 I`, gravity block `0.0001 I`, bias blocks `0.001 I`; 30D: `0.01 I`, gravity block `0.0001 I`, bias blocks `0.001 I`) are pinned-source defaults only. They may be used as deterministic software fixtures while testing reset mechanics. They are **not approved production covariance profiles** and must not be silently selected by the production backend.
+
+### 12.3 Process mode and immutable configuration
+
+The first backend implementation binds itself to the `use_imu_as_input` mode selected at Point-LIO process startup. A reset request for the other mode is rejected; dynamic 24D/30D mode switching is out of scope until every algorithm path, process model, publisher and configuration transition has an explicit tested mode-switch transaction. The inactive ESEKF instance must be marked invalid/unavailable for warm-start reuse.
+
+At process startup, capture an immutable configuration snapshot containing at least:
+
+- `use_imu_as_input`, LiDAR type, IMU enable and preprocessing mode;
+- configured `extrinsic_T`, `extrinsic_R`, `extrinsic_est_en`;
+- configured `time_diff_lidar_to_imu`;
+- IMU noise/scaling parameters and configured gravity vector;
+- frame IDs, topic/output configuration and calibration identity/hash.
+
+Reset restores estimator runtime state from this snapshot; it does not erase or replace static calibration. For the current MID-360 POC, `extrinsic_est_en=false`, so the configured extrinsic must be restored as a fixed value. The configured LiDAR-to-IMU time offset is distinct from runtime `timediff_imu_wrt_lidar` / `time_lag_IMU_wtr_lidar`; reset clears/reinitializes runtime estimation state while preserving the configured offset and its provenance.
+
+The gravity configuration is preserved, while the estimator's aligned gravity/orientation and IMU initialization accumulators are rebuilt for the new epoch. Noise scales and sensor-type settings are configuration, not scratch state.
+
+### 12.4 Required physical gate and context ownership
+
+The concrete backend owns the gate for every Point-LIO ROS estimator output path identified in the pinned source:
+
+- `/aft_mapped_to_init` Odometry;
+- `camera_init → body` TF;
+- `/path`;
+- `/cloud_registered`;
+- `/cloud_registered_body`;
+- `/Laser_map` (including initial-map publication).
+
+Every publication call site must check the same owner-thread gate. The gate must be closed before any reset mutation and remain closed after any failure. Reset also clears path history and pending cloud/map publication staging so a later epoch cannot publish old-epoch content. PCD/file recording is a separate side effect, not one of the six ROS publication paths; during reset it must either be disabled and its pending buffer cleared or be explicitly segmented by epoch. It must never silently combine points from two epochs.
+
+The context reset implementation must cover the pinned globals and object-owned state, including:
+
+- `Measures` itself (replace/reset the LiDAR cloud and clear its IMU deque), the typed `lidar_buffer`, `imu_deque`, `imu_last`, `imu_next`, and con-frame accumulation (`ptr_con`, `frame_ct`, `time_con`);
+- LiDAR/IMU timestamp cursors, first-scan and first-IMU times, synchronization flags, pending-frame flags and per-scan counters;
+- `p_imu` mutable initialization state. The existing `ImuProcess::Reset()` is incomplete: a new epoch must restore `b_first_frame_`, `state_cov` and every other mutable initializer member, either by reconstructing the processor from the immutable configuration snapshot or by a fully tested reset method;
+- `feats_undistort`, `init_feats_world`, IVox, downsampled/current scan vectors, nearest-neighbour/correspondence scratch, path history, pending publication clouds and PCD staging;
+- time prediction/update cursors and profiling/frame metadata carried in the current `MeasureGroup`.
+
+Static configuration, calibration and noise parameters are not to be indiscriminately zeroed. Every mutable field must be classified as epoch-scoped, immutable configuration or derived cache, and the classification must be covered by reset-context tests. A middleware callback delivered after reset is still rejected unless its original measurement time maps strictly later than the new monotonic barrier and its source session is the one frozen for the epoch.
+
+### 12.5 Concrete transaction mapping to the existing ResetBackend API
+
+The existing core coordinator calls the backend synchronously in this order:
+
+1. `set_output_enabled(false)`;
+2. `reset_filter_state(mode, canonical_state)`;
+3. `reset_covariance(mode, row_major_covariance)`;
+4. `reset_context(new_epoch, barrier)`;
+5. `verify_readback(mode, canonical_state, covariance, new_epoch)`;
+6. after accepted initialization evidence, `set_output_enabled(true)`.
+
+All six operations must run on the Point-LIO owner thread. `reset_filter_state` calls the selected live filter's `change_x()`; assigning `state_in` / `state_out` scratch globals is not sufficient. `reset_covariance` calls the matching live filter's `change_P()`. `reset_context` clears all epoch-scoped context, installs the new generation and captures `CLOCK_MONOTONIC` only after the clear. `verify_readback` reads both x and P from the live filter, converts x back to canonical coordinates, checks exact dimensions/finiteness/numerical tolerance, and verifies that context generation equals `new_epoch`.
+
+A failure at any stage is terminal for this backend instance: do not resume estimator updates, do not reopen any publisher, and do not attempt a partial rollback that might expose mixed-epoch state. The process must remain in a diagnosable FAULTED state until restarted or explicitly reconstructed under a separately reviewed recovery protocol.
+
+### 12.6 Implementation sequence and acceptance tests
+
+Implement in small, independently testable stages:
+
+1. Add a Point-LIO-side canonical 24D/30D state codec and row-major covariance conversion tests against the pinned MTK/Eigen types. This closes the ambiguity between the core's flat vector and MTK's manifold representation.
+2. Add the in-process runtime facade and concrete `ResetBackend`, initially without enabling estimator output. Assert owner-thread identity on every entry point.
+3. Add exhaustive context reset/readback and fault-injection tests for output-close, state write, covariance write, context clear/barrier, readback and output-open. Include repeated reset after IMU initialization to catch the existing incomplete `ImuProcess::Reset()`.
+4. Expose the existing adapter node as an in-process library/factory (or an equivalently narrow in-process service boundary), instantiate it with the concrete backend, and add it to the same estimator executor. Keep the standalone adapter executable fail-closed.
+5. Add source-clock mapping/session ingress fencing and test DDS-queued pre-reset messages, callback-delivery delay, reconnect, timestamp rollback and mapping uncertainty.
+6. Only then add actual post-reset evidence collection and instrumented LiDAR/IMU quality metrics. No production covariance profile or convergence policy is inferred from Point-LIO defaults.
+
+No code, build, CTest, bag replay or hardware behavior is claimed by this design section. The next implementation change is the state codec and its tests; the runtime facade must not be started until that serialization contract is implemented and verified.
