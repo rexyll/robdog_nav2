@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.458
+- 文档版本：v0.3.459
 - 更新日期：2026-12-24
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3778,3 +3778,13 @@
 - 该结果证明本次 Office1 replay 中已记录帧的 CSV timestamp/frame association 完整且精确，但**尚未确定前 8 帧未记录的具体代码原因**（例如启动时 IMU 初始化与同步阶段的行为仍需结合源码确认）；不能据此断言算法对这些帧的全部处理/丢弃语义，也不代表真实 MID-360、ARM64/Orin、定位精度或真机验证。
 - 本次 bag replay 其他已核验数据仍成立：CSV 共 4698 行数据、16 列结构、所有记录数值有效且时间序列严格递增；各时间耗时字段非负，输入点数统计非零。映射进程在 bag 播放完成后 SIGINT，退出码 0；bag player 正常结束。Profiling CPU pin warning 因配置 `PROFILING_CSV_CPU=-1` 存在，但不影响本次退出及 CSV 数据检查。
 - 下一步：对固定 patch 0005 源码中的 Livox 回调、`sync_packages()`、IMU 初始化与首帧处理路径做只读源码追踪，解释启动前 8 帧未进入 CSV 的确切条件；在原因明确前，不将其归类为传感器丢帧或算法缺陷，也不修改用户运行时工作区。
+
+
+## Point-LIO Office1 启动阶段 8 帧未进入 Profiling CSV：源码路径审计（2026-12-24 / v0.3.459）
+
+- 对固定 HKU-MARS Point-LIO pin、Intel ROS 2 patch 0001 及项目 patch 0005 的对应代码路径做只读交叉审计。patch 0005 不修改 `IMU_Processing.cpp` 的初始化状态机；其核心 `sync_packages()` 改动仅把同一 LiDAR frame 的时间戳和 profiling 元数据绑定后复制到 `Measures`，并不改变 IMU 初始化策略。
+- 已确认初始化门控：`MAX_INI_COUNT=100`；`ImuProcess::Process()` 在 `imu_need_init_` 为 true 时调用 `IMU_init()`，达到初始化样本阈值后将 `imu_need_init_` 置 false 并复制当前 LiDAR cloud，但该分支仍立即 return。主循环随后通过 `after_imu_init_` / `imu_need_init_` 判断执行初始重力姿态设置；尚未完成初始化时会 continue，不进入正常 scan mapping。
+- 初始化后主循环还需经过 `if (!init_map)` 的初始地图累积/IVox 建图分支；该分支无论是否在当前 scan 达到 `init_map_size`，都会 continue，不执行后续正常 ICP/KF mapping 与其末尾的 Profiling CSV push。Office1 使用的 MID-360 ROS 2 配置将 `init_map_size` 设为 100（点数阈值），因此启动期 CSV 行数少于输入 LiDAR 帧数是当前代码设计路径可解释的现象。
+- 结合用户本次日志中的 IMU 初始化进度输出（1%、4%、11%、22%、37%、56%、79%、100%）以及 Bag/CSV 精确对齐结果（Bag 前 8 帧未匹配，后 4698 帧全部精确匹配），源码证据支持：这 8 帧位于 IMU 初始化与初始地图启动阶段，没有进入正常 mapping 的 CSV 记录位置；不属于 patch 0005 帧元数据错配或 mapping 运行中间丢帧。
+- **边界：** 目前未对前 8 帧逐帧记录 `init_iter_num`、`imu_need_init_`、`after_imu_init_`、`feats_undistort->size()`、`init_feats_world->size()` 和 `init_map` 状态，因此尚不能严格分解 8 帧中有多少帧仅用于 IMU 初始化、有多少帧用于地图初始化；不能把 8 帧全部定性为 IMU 初始化样本，也不能仅凭进度日志断言每一帧都进入了 map-seed 分支。
+- 下一步：在不修改用户运行时源码、不重放 bag 的前提下，先对现有日志与配置做只读核对；若现有证据仍不足，再在独立 patch 工作副本增加仅用于诊断的启动状态计数器/日志，验证 8 帧的逐帧状态分配。不得改变初始化阈值、地图行为或 Profiling 记录语义来“补齐”CSV。
