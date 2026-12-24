@@ -111,7 +111,7 @@ The following reasons remain reserved for a backend-enabled implementation and a
 - `RESET_COMMIT_FAILED`
 - `INITIALIZATION_GATE_FAILED`
 
-The current single-threaded executor serializes callbacks, but since it admits no reset transaction it does not implement the future BUSY/queue/barrier semantics for a real asynchronous backend.
+The current standalone node uses a `SingleThreadedExecutor` on the same thread that constructs the adapter. If a backend is injected, the adapter wraps it in `OwnerThreadResetBackend`, which captures the construction thread and rejects all five backend operations when called from another thread. The guard does not marshal or queue work. This is an affinity check at the adapter boundary, not proof that the thread is Point-LIO's estimator owner thread. Production same-process integration must construct the adapter/backend on the estimator owner thread and dispatch its ROS callbacks synchronously from that thread (for example, by calling `spin_some()` in the estimator loop). Since the shell admits no production reset transaction, this still does not implement BUSY/queue/barrier semantics for an asynchronous backend.
 
 ## 5. Required future state transition and fail-closed rules
 
@@ -148,11 +148,12 @@ The launch integration test is designed to cover:
 - publisher graph limited to diagnostics and LocalizationStatus (no Odometry/TF/motion publisher).
 
 Next:
-1. Run Humble/Jazzy CI and VM builds/tests for the interface and adapter packages.
-2. Implement a backend-owned profile/policy resolver and candidate factory only after its trust/provenance model is defined.
-3. Introduce an asynchronous serialized reset executor/barrier and generation fencing.
-4. Add test-only fake backend tests for commit order, partial failure, readback, context sentinels, initialization gate, and FAULTED behavior.
-5. Only then design a concrete Point-LIO backend against the pinned source and frozen fresh-state policy.
+1. Validate the adapter's owner-thread wrapper with the fake-backend ROS launch tests and retain the core foreign-thread rejection test.
+2. Run Humble/Jazzy CI and VM builds/tests for the interface and adapter packages.
+3. Implement a backend-owned profile/policy resolver and candidate factory only after its trust/provenance model is defined.
+4. Introduce an estimator-owner-thread reset barrier and generation fencing.
+5. Add test-only fake backend tests for commit order, partial failure, readback, context sentinels, initialization gate, and FAULTED behavior.
+6. Only then design a concrete Point-LIO backend against the pinned source and frozen fresh-state policy.
 
 ## 8. Explicit non-goals and safety boundary
 
