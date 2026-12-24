@@ -2,8 +2,8 @@ diff --git a/include/robodog_point_lio_state_codec.hpp b/include/robodog_point_l
 new file mode 100644
 index 0000000..018e687
 --- /dev/null
-@@ -0,0 +1,248 @@
 +++ b/include/robodog_point_lio_state_codec.hpp
+@@ -0,0 +1,248 @@
 +#pragma once
 +
 +#include "common_lib.h"
@@ -252,7 +252,7 @@ index 0000000..018e687
 +
 +}  // namespace robodog_point_lio_state_codec
 diff --git a/tests/pointlio_state_layout_test.cpp b/tests/pointlio_state_layout_test.cpp
-index e0e3f3d..a008440 100644
+index e0e3f3d..e91e145 100644
 --- a/tests/pointlio_state_layout_test.cpp
 +++ b/tests/pointlio_state_layout_test.cpp
 @@ -1,4 +1,7 @@
@@ -263,17 +263,17 @@ index e0e3f3d..a008440 100644
  #include <cmath>
  #include <iostream>
 +#include <limits>
-@@ -87,5 +87,120 @@
+@@ -87,5 +87,125 @@
           near_matrix(actual.ba, expected.ba) &&
           near_matrix(filter.get_P(), expected_covariance);
  }
  
-++bool test_input_state_codec()
++bool test_input_state_codec()
 +{
 +  state_input expected;
 +  expected.pos << 1.1, 2.2, 3.3;
 +  expected.rot = SO3::exp(Eigen::Vector3d(0.11, -0.07, 0.03));
-+  expected.offset_R_L_I = SO3::exp(Eigen::Vector3d(-0.04, 0.08, 0.02));
++  expected.offset_R_L_I = SO3::exp(Eigen::Vector3d(3.141592653589793 - 1e-8, 0.0, 0.0));
 +  expected.offset_T_L_I << 0.4, -0.5, 0.6;
 +  expected.vel << 4.1, 4.2, 4.3;
 +  expected.bg << 0.01, 0.02, 0.03;
@@ -380,7 +380,13 @@ index e0e3f3d..a008440 100644
 +  }
 +  values24[3] = 0.0;
 +  values24[0] = std::numeric_limits<double>::quiet_NaN();
-+  return !robodog_point_lio_state_codec::decode_state(values24, decoded);
++  if (robodog_point_lio_state_codec::decode_state(values24, decoded)) {
++    return false;
++  }
++  state_input invalid_state;
++  invalid_state.pos(0) = std::numeric_limits<double>::quiet_NaN();
++  std::vector<double> encoded;
++  return !robodog_point_lio_state_codec::encode_state(invalid_state, encoded);
 +}
 +
  }  // namespace
