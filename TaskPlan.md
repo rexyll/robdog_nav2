@@ -3807,3 +3807,13 @@
 - 已在 `nav` 分支提交修复 `2008391825c52be2077f3491c941413d1d5d132b`：为 `AcceptingBackend` 增加测试专用 `set_output_enabled(bool)` 实现并返回 true。该 backend 仅服务 covariance PSD validator 测试，不模拟生产 publisher；该测试关注协方差矩阵验证，实际输出门控顺序与失败语义仍由 reset coordinator 专项 FakeBackend 测试覆盖。
 - 本轮仅修复编译错误并记录用户报告；助手未运行编译或测试。当前修复尚待用户 VM pull/build/CTest 验证，不得标记 PASS。用户工作区构建失败时没有执行 ROS launch tests。
 - 下一步：用户在 VM 执行 `git pull --ff-only origin nav`，重新运行 `colcon build --packages-up-to robodog_localization_ros`；仅在 build 成功后运行 core CTest 与 localization ROS launch tests。保留任何本地未提交改动，不清理构建目录或工作树。
+
+## Localization ResetBackend 输出门控编译与测试验证（2026-12-24 / v0.3.463）
+
+- 用户在 VM fast-forward 更新后，执行 `colcon build --packages-up-to robodog_localization_ros`，报告 `robodog_localization_core`、`robodog_localization_interfaces`、`robodog_localization_ros` 均成功构建，`BUILD_RC=0`。
+- 随后用户执行 core CTest：`reset_coordinator_tests` 与 `covariance_psd_oracle_tests` 均通过，2/2，`CORE_CTEST_RC=0`。
+- 用户执行 `colcon test --packages-select robodog_localization_ros`：4 个 launch tests 全部通过，包含 production adapter fail-closed 状态、注入 FakeBackend 后 reset coordinator/output gate 行为、context failure，以及 state/covariance/context/readback/readback-mismatch failure matrix；4/4，`ROS_LAUNCH_TEST_RC=0`。各测试进程均正常 SIGINT 退出。
+- 本轮 `colcon test-result --verbose` 另汇总出一条旧的 `robodog_bringup` 测试失败，记录来自 `build/robodog_bringup/Testing/20261220-1320/Test.xml`，测试为 `test_navigation_input_contract_core`，失败是浮点精确相等断言：实际 age `0.20000000000000018`，期望 `0.2`。该结果时间戳为 2026-12-20，属于旧 build/test result；它不是本轮 localization 测试失败，也不能据此断言当前 bringup 源码测试状态。尚未重跑该 bringup 测试。
+- 当前 localization reset core 与 ROS adapter 的构建和已注册测试通过；但 production ROS node 仍未连接真实 Point-LIO backend，日志明确提示 backend not connected，输出保持 unavailable/closed。FakeBackend 测试通过不代表真实 Point-LIO Odometry、TF、Path、cloud publisher 已接入物理输出门控，也不代表 reset 已作用于真实 ESEKF。
+- 本轮只记录用户实际报告的 build/CTest/launch-test 结果；助手未运行 VM 命令，未修改源码。TaskPlan 更新为 v0.3.463。
+- 下一步：只读审查当前 localization ROS adapter、core ResetBackend 接口与 Point-LIO Runtime Facade 的边界，明确真实 backend 最小接入点和线程所有权/输出发布路径；先完成接口设计，不在未有完整状态/covariance/context/readback/output gate 映射前接入或开放生产输出。
