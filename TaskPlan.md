@@ -3903,3 +3903,12 @@
 - 已将后续 hunk headers 修正为 `@@ -89,5 +93,126 @@` 和 `@@ -101,7 +226,21 @@`。新 immutable patch pin：`d27c1279e8107dc5c14878425a8e16be0e1836ae`。首 hunk 保持 `@@ -1,6 +1,10 @@`。此前 v0.3.471 记录的 hunk 位置仍沿用旧偏移，本条更正。
 - 已同步更新 prepare/build scripts 和 Runtime Facade Contract：prepare `270d0526bac3b6dc4c54f0b77a813c506644bf12`；build `205e9f521914926030a070f7991ce540da830784`；contract `41e07968b95e5ff4ead7908fe535effba29c9205`。
 - 用户 VM 尚未成功应用 patch 0006，仍为五补丁基线。本轮没有执行 VM apply/build/CTest。下一步必须先完成整份 patch 的自动 hunk 行数与目标偏移审计，再让用户 pull/prepare；不应在未通过静态审计前再次要求用户试跑。
+
+
+## Point-LIO patch 0006：Profiling ON/OFF 双配置构建与单元测试通过（2026-12-24 / v0.3.473）
+
+- 用户在隔离 runtime workspace `~/workspace/pointlio_raii_runtime_20261223_P0A6Pi` 中成功应用 patch 0006；HEAD 为 `35de2d7 Add canonical Point-LIO state codec`，补丁 lock 明确包含 0001–0006，0006 pin 为 `d27c1279e8107dc5c14878425a8e16be0e1836ae`，Point-LIO source worktree clean。
+- Profiling ON：`BUILD_TESTING=ON`、`CMAKE_BUILD_TYPE=Release`、`ENABLE_PROFILING=ON`；`colcon build --packages-select point_lio` 成功，随后 `pointlio_state_layout_test` 与 `pointlio_lidar_frame_test` 均通过（2/2）。
+- Profiling OFF：首次构建因未 source Livox ROS 2 Driver overlay，CMake 找不到 `livox_ros_driver2Config.cmake`；没有源码编译错误。source `~/workspace/robodog_pointlio_workspace/driver2_build_ws/install_correct/setup.bash` 后确认 package prefix/config 路径正确，OFF build 成功。配置确认 `BUILD_TESTING=ON`、Release、`ENABLE_PROFILING=OFF`；两项 CTest 均通过（2/2）。
+- 因此 patch 0006 已在用户当前 x86_64 / ROS 2 Jazzy VM 上完成 apply、ON/OFF 两种配置的编译和两项单元测试验证。该证据只覆盖 canonical state codec、row-major covariance 传输和 LiDAR frame metadata 测试；尚未连接真实 ResetBackend，未验证 live ESEKF x/P 写入、完整 epoch context reset、输出 gate、消息 generation fence 或真实硬件行为。CMake/PCL policy 与 Boost Bind 提示为非致命 warning。
+- 下一步：开始 Point-LIO 进程内 Runtime Facade / concrete ResetBackend 的窄接口实现，保持所有输出 fail-closed。先实现并测试 owner-thread facade 和 live 24D/30D filter state/covariance readback/write adapter；在完整 context reset、物理输出 gate 和 epoch ingress fence 实现并验证之前，不允许打开生产 publisher 或运行可动机器人流程。
