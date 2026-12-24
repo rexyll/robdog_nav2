@@ -3858,3 +3858,12 @@
 - 已将第三个 hunk header 修正为 @@ -101,7 +222,21 @@。新 immutable patch commit pin：c9570a36ea5bb128e64a928f6affd2e7936a0b8b。已依次更新 prepare script、build script 和 Runtime Facade Contract 的 pin 引用。
 - 这次仅修复 unified diff 的新行号，没有改动 codec 实现或测试逻辑。尚未在 VM 验证 git apply --check / prepare、构建或 CTest；必须先验证补丁可应用，再开始编译。用户原始 dirty Point-LIO checkout 未触碰。
 - 下一步：用户 fast-forward pull 最新 nav 后，在原隔离五补丁 runtime checkout 再运行 prepare 脚本；先检查升级结果及 patch lock，确认成功后才执行 ON build 与 CTest。
+
+
+## Point-LIO patch 0006：修正测试文件 hunk 源/目标偏移（2026-12-24 / v0.3.468）
+
+- 用户在同步前一修正版后再次尝试升级，仍未应用成功；隔离 runtime checkout 仍是干净五补丁基线，HEAD 为 adf017c82f68a3ba315af2eccbeb74a727d6318f，lock 未变，无部分文件写入。
+- 重新按源文件实际行号核对：第二个 hunk 的五行旧侧上下文从原文件第 89 行开始（不是 87）；第一个 include hunk 在目标文件前部增加 3 行，因此第二个 hunk 新侧起始行应为 92。第二个 hunk 增加 121 行，故 main 中第三个 hunk 的新侧起始行应为 225（101 + 3 + 121），不是此前的 222。
+- 已修正 patch 0006 两个 hunk header：@@ -89,5 +92,126 @@ 与 @@ -101,7 +225,21 @@。新 immutable patch commit pin：5ddea5c08dab85832a126ac874b276a697a334b2。已同步 prepare/build 脚本及 Runtime Facade Contract pin。
+- 先前用户的字节比较只证明第一个 hunk 正确；未证明后续 hunk 的源行号正确。本次修复仍需 VM `git apply --check` / prepare 验证；未构建、未 CTest。原始 dirty Point-LIO checkout 未触碰。
+- 下一步：fast-forward pull 最新 nav，在隔离五补丁 runtime checkout 重新运行 prepare；确认应用成功和六补丁 lock 后再 build/test。
