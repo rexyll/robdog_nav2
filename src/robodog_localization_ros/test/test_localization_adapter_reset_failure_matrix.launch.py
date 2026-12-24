@@ -17,13 +17,13 @@ CASES = (
     ("state_failure", "localization_adapter_fake_state_failure_test_node",
      "state", "false"),
     ("covariance_failure", "localization_adapter_fake_covariance_failure_test_node",
-     "state,covariance", "false"),
+     "output_close,state,covariance", "false"),
     ("context_failure", "localization_adapter_fake_context_failure_test_node",
-     "state,covariance,context", "false"),
+     "output_close,state,covariance,context", "false"),
     ("readback_failure", "localization_adapter_fake_readback_failure_test_node",
-     "state,covariance,context,readback", "true"),
+     "output_close,state,covariance,context,readback", "true"),
     ("readback_mismatch", "localization_adapter_fake_readback_mismatch_test_node",
-     "state,covariance,context,readback", "false"),
+     "output_close,state,covariance,context,readback", "false"),
 )
 
 
