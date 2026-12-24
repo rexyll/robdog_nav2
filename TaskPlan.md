@@ -3912,3 +3912,12 @@
 - Profiling OFF：首次构建因未 source Livox ROS 2 Driver overlay，CMake 找不到 `livox_ros_driver2Config.cmake`；没有源码编译错误。source `~/workspace/robodog_pointlio_workspace/driver2_build_ws/install_correct/setup.bash` 后确认 package prefix/config 路径正确，OFF build 成功。配置确认 `BUILD_TESTING=ON`、Release、`ENABLE_PROFILING=OFF`；两项 CTest 均通过（2/2）。
 - 因此 patch 0006 已在用户当前 x86_64 / ROS 2 Jazzy VM 上完成 apply、ON/OFF 两种配置的编译和两项单元测试验证。该证据只覆盖 canonical state codec、row-major covariance 传输和 LiDAR frame metadata 测试；尚未连接真实 ResetBackend，未验证 live ESEKF x/P 写入、完整 epoch context reset、输出 gate、消息 generation fence 或真实硬件行为。CMake/PCL policy 与 Boost Bind 提示为非致命 warning。
 - 下一步：开始 Point-LIO 进程内 Runtime Facade / concrete ResetBackend 的窄接口实现，保持所有输出 fail-closed。先实现并测试 owner-thread facade 和 live 24D/30D filter state/covariance readback/write adapter；在完整 context reset、物理输出 gate 和 epoch ingress fence 实现并验证之前，不允许打开生产 publisher 或运行可动机器人流程。
+
+
+## Point-LIO Runtime Facade：增加显式 owner-thread backend guard（2026-12-24 / v0.3.474）
+
+- 在 `robodog_localization_core` 新增 `OwnerThreadResetBackend` 装饰器。对象构造时捕获当前线程 ID；五个 `ResetBackend` 操作（output gate、state、covariance、context、readback）仅允许在该线程委托给底层 backend。非 owner 线程调用一律 fail-closed；context 拒绝时将 barrier 输出清零。该类型不创建工作线程、不做跨线程调度。
+- 新增 `test_owner_thread_backend.cpp` 并注册 CTest `owner_thread_backend_tests`：覆盖外部线程五种调用全部被拒且底层 backend 调用计数保持 0，以及 owner 线程五种调用均正确委托、barrier 原样传递。
+- GitHub commits（均直接提交 `nav`）：header `c9a56bc15693a96ab7eec5f03c51540d0b8e735c`；test `59d38a15da0281e4b6cd1b96fa9b76a92e537a48`；CMake `0017b035cfcb240284e50b74934031aba5c013d5`。
+- 重要限制：这是 backend 线程亲和性防护，不是 Point-LIO 具体 backend，也不会把 ROS adapter executor 自动并入 Point-LIO。生产集成仍须在 estimator owner thread 创建 guard/backend，并确保 reset service callback 由 estimator loop 的同步 `spin_some()` 派发；未集成前不能接触 ESEKF 或打开输出。VM build/CTest 尚未执行，不能标 PASS。
+- 下一步：用户 pull 后仅构建 `robodog_localization_core` 并运行三个 core CTest（原两项 + 新 owner-thread 测试），再据结果继续把 owner-thread 调用路径接入 Point-LIO 进程内 facade。
