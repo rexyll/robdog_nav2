@@ -13,6 +13,13 @@ UPSTREAM_COMMIT="97b0042e397ec71c327966abebff9b4b7e2c154a"
 INTEL_BASE="https://raw.githubusercontent.com/open-edge-platform/edge-ai-suites/decbb06fc1b746b229957b66b92ab972e1f05609/robotics-ai-suite/pipelines/point-lio-demo/patches"
 LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
 intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
+patches=0001,0002,0003,0004,0005,0006
+project_patch_repo=rexyll/robdog_nav2
+project_patch_0004_commit=206f15aad3ae14296ce6e63f160d49bd5aced59c
+project_patch_0005_commit=f3b380151277c756a3220855f552ba3d2a146836
+project_patch_0006_commit=99999a3cd72a66223df066fe25624a5842935edb"
+FIVE_PATCH_LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
+intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
 patches=0001,0002,0003,0004,0005
 project_patch_repo=rexyll/robdog_nav2
 project_patch_0004_commit=206f15aad3ae14296ce6e63f160d49bd5aced59c
@@ -27,6 +34,7 @@ intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
 patches=0001,0002,0003"
 PROJECT_PATCH_0004_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/206f15aad3ae14296ce6e63f160d49bd5aced59c/patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch"
 PROJECT_PATCH_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/f3b380151277c756a3220855f552ba3d2a146836/patches/point_lio/0005-Bind-LiDAR-frame-profiling-metadata.patch"
+PROJECT_PATCH_0006_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/99999a3cd72a66223df066fe25624a5842935edb/patches/point_lio/0006-Add-canonical-state-codec-and-covariance-mapping.patch"
 
 apply_project_patch_0005() {
   local patch_path="$1"
@@ -35,6 +43,15 @@ apply_project_patch_0005() {
     -c user.name="RobDog Nav2 Patch Preparation" \
     -c user.email="robodog-nav2-patch-prep@users.noreply.github.com" \
     commit -m "Bind LiDAR frame and profiling metadata"
+}
+
+apply_project_patch_0006() {
+  local patch_path="$1"
+  git -C "$POINTLIO_DIR" apply --index "$patch_path"
+  git -C "$POINTLIO_DIR" \
+    -c user.name="RobDog Nav2 Patch Preparation" \
+    -c user.email="robodog-nav2-patch-prep@users.noreply.github.com" \
+    commit -m "Add canonical Point-LIO state codec"
 }
 
 mkdir -p "$WORKSPACE/src"
@@ -62,6 +79,29 @@ if [[ -f "$LOCK_FILE" ]]; then
     git -C "$POINTLIO_DIR" log -5 --oneline
     exit 0
   fi
+  if [[ "$EXISTING_LOCK" == "$FIVE_PATCH_LOCK_CONTENT" ]]; then
+    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 5 ]] ||
+       [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
+      echo "ERROR: five-patch lock does not match a clean five-commit Point-LIO tree." >&2
+      echo "Refusing to alter an unknown or dirty checkout." >&2
+      exit 3
+    fi
+    echo "Upgrading the verified five-patch Point-LIO checkout with project patch 0006."
+    TMP_UPGRADE="$(mktemp -d)"
+    trap 'rm -rf "$TMP_UPGRADE"' EXIT
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
+      --output "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
+    apply_project_patch_0006 "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
+    if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 6 ]]; then
+      echo "ERROR: project patch 0006 did not leave the expected clean six-patch tree." >&2
+      exit 6
+    fi
+    printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
+    echo "Point-LIO project patch 0006 applied successfully."
+    git -C "$POINTLIO_DIR" log -6 --oneline
+    exit 0
+  fi
   if [[ "$EXISTING_LOCK" == "$FOUR_PATCH_LOCK_CONTENT" ]]; then
     if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 4 ]] ||
        [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
@@ -75,9 +115,12 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_URL" \
       --output "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
     apply_project_patch_0005 "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
+      --output "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
+    apply_project_patch_0006 "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
-       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 5 ]]; then
-      echo "ERROR: project patch 0005 did not leave the expected clean five-patch tree." >&2
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 6 ]]; then
+      echo "ERROR: project patches 0005/0006 did not leave the expected clean six-patch tree." >&2
       exit 6
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
@@ -101,9 +144,12 @@ if [[ -f "$LOCK_FILE" ]]; then
       --output "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
     git -C "$POINTLIO_DIR" am --keep-cr "$TMP_UPGRADE/0004-pointlio-state-layout.patch"
     apply_project_patch_0005 "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
+      --output "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
+    apply_project_patch_0006 "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
-       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 5 ]]; then
-      echo "ERROR: project patches 0004/0005 did not leave the expected clean five-patch tree." >&2
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 6 ]]; then
+      echo "ERROR: project patches 0004/0005/0006 did not leave the expected clean six-patch tree." >&2
       exit 6
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
@@ -160,9 +206,15 @@ curl --fail --location --silent --show-error "$PROJECT_PATCH_URL" \
 echo "Applying project patch 0005"
 apply_project_patch_0005 "$TMP_DIR/0005-pointlio-lidar-frame.patch"
 
+echo "Downloading pinned project patch 0006"
+curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
+  --output "$TMP_DIR/0006-pointlio-state-codec.patch"
+echo "Applying project patch 0006"
+apply_project_patch_0006 "$TMP_DIR/0006-pointlio-state-codec.patch"
+
 if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
-   [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 5 ]]; then
-  echo "ERROR: patch application did not leave the expected clean five-patch worktree." >&2
+   [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 6 ]]; then
+  echo "ERROR: patch application did not leave the expected clean six-patch worktree." >&2
   exit 6
 fi
 
