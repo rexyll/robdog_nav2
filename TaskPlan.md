@@ -3831,3 +3831,13 @@
 - 已更新 `docs/localization/point_lio_runtime_facade_contract.md`，新增 §12 具体 Backend 边界、state codec、mode/config policy、output/context inventory、ResetBackend 调用顺序与实现验收测试。文档提交：`89ea82467a1935b6830d06bf6d0ef69f74497805`。
 - 本轮只更新设计合同与 TaskPlan；没有修改 Point-LIO source/patch、core/ROS adapter 代码，没有构建、CTest、bag replay 或硬件验证。现有 FakeBackend 通过结果仍仅证明 core coordinator 的事务编排，不代表真实 Point-LIO backend 存在。
 - 下一步只实现第一块：Point-LIO-side canonical 24D/30D state codec + row-major covariance conversion tests，基于固定 HKU/Intel + project patch 0004/0005 source。先验证 SO3 log/exp、全部 named fields 和 covariance index 的 round-trip，再进入 facade/context reset。用户原始 dirty Point-LIO checkout 与当前 clean runtime evidence checkout均不得被直接修改；实现通过 `nav` 的独立 project patch 提供。
+
+
+## Point-LIO patch 0006：canonical 24D/30D state codec 与 row-major covariance 映射（2026-12-24 / v0.3.465）
+
+- 基于 v0.3.464 冻结的 transport contract，新增项目 patch `patches/point_lio/0006-Add-canonical-state-codec-and-covariance-mapping.patch`，当前 immutable patch commit pin：`95ea71b00333204bd47f97dbc8526da523d15a45`。新增 `include/robodog_point_lio_state_codec.hpp`，提供实际 MTK `state_input` / `state_output` 与 24/30 元素 canonical tangent vector 的双向转换，以及显式 row-major covariance 双向映射。
+- 状态向量字段顺序遵循 §9.1；vect3 字段直接编码 Cartesian 三元组；SO3 使用主值 rotation vector。代码先验证旋转矩阵，再通过归一化 `Eigen::Quaterniond` 计算稳定 principal logarithm，并以 MTK `SO3::exp` 重建；这样避免固定 MTK `SO3::log` 在接近半周旋转时的 `sin(theta)` 分母数值问题。编码和解码均拒绝非有限值、无效旋转和超出主值范围的旋转向量。
+- covariance 显式按 row→column 遍历序列化/反序列化，不依赖 Eigen 默认 column-major 内存顺序。扩展现有 `pointlio_state_layout_test`，覆盖 Input24/Output30 全字段 round-trip、接近半周的旋转、非有限值拒绝，以及 24D/30D 非对称 sentinel 矩阵的 row-major 顺序。非对称矩阵仅验证传输顺序，不是有效 covariance prior，也不经过生产 gate。
+- 更新 prepare 脚本支持 clean exact five-patch lock 安全升级到六补丁，并将 0006 接入现有 four-patch、legacy three-patch 和 pristine-upstream 准备路径；更新 build 脚本要求六补丁 lock 和 0006 pin。提交：patch 0006 `95ea71b00333204bd47f97dbc8526da523d15a45`；prepare script `90ba7267b545d82e36412a11de28ee43d7cfa165`；build script `c02e9763d5aec2b82b1e31b21e7a5328182f035d`；Runtime Facade Contract `3773c840d04774dd0b9561af06995063870ef984`。
+- 静态检查已核对 patch 文件的 unified-diff hunk 数量、new-file hunk 顺序和 patch index blob identities。**尚未**在真实 clean Point-LIO checkout 上执行 `git apply --check` / `git apply --index`，未执行 OFF/ON build 或 CTest；因此 patch 0006 目前不是已应用/已编译状态。未修改用户原始 dirty Point-LIO checkout，也未修改 clean runtime evidence checkout；未启用任何 Odometry/TF/运动输出。
+- 下一步用户 VM 只做一次安全的只读身份检查：fast-forward pull 当前 `nav`，然后核对 `pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio` 的 HEAD、worktree 和 `.git/robodog-intel-patches.lock`。只有确认它是精确、干净的五补丁 checkout 且 lock 与脚本 `FIVE_PATCH_LOCK_CONTENT` 完全一致，才使用新 prepare 脚本升级；若 lock 缺失或 HEAD/状态不匹配，保留现状并改用新的 disposable workspace，不对未知 checkout 自动修补。
