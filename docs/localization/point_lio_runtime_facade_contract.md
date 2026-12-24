@@ -50,7 +50,7 @@ Every reset is performed with estimator outputs and TF publication closed. The t
 8. Read back the active filter state and covariance under the same serialized barrier; verify dimensions, finiteness and numerical equality/approved tolerance, plus context generation.
 9. Commit the epoch to the project coordinator only after every stage and readback succeeds. Any partial failure leaves outputs closed and the backend faulted.
 
-The facade must not report success merely because Point-LIO's existing `flg_reset` path ran. The audited upstream reset path does not reset active x together with P and does not establish a complete epoch clear.
+The coordinator's logical `output_enabled` flag is not itself a physical publication gate. `ResetBackend` therefore requires `set_output_enabled(false)` before reset mutation and `set_output_enabled(true)` only after the initialization quality gate accepts the current epoch. A failed close/open operation is terminal and leaves the coordinator FAULTED. The facade must not report success merely because Point-LIO's existing `flg_reset` path ran. The audited upstream reset path does not reset active x together with P and does not establish a complete epoch clear.
 
 ## 5. Middleware queue and time-domain fence
 
