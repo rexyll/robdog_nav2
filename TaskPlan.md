@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.469
+- 文档版本：v0.3.470
 - 更新日期：2026-12-24
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3877,3 +3877,12 @@
 - 已同步更新 `scripts/prepare_point_lio_intel_ros2.sh` 中六补丁 lock 与下载 URL、`scripts/build_point_lio_jazzy.sh` 中精确 pin 校验，以及 Runtime Facade Contract 的 patch 0006 引用。相关提交：patch `06238bb44e616be17387142af13f87b08c415c90`；prepare `1d3df9ddb83fe2a064b48f3e52cd2df4fab8f9c5`；build `3a0d534af6aa9effc0910a4809c5e75b1fff0bc5`；contract `47e681e00ea5a4900bed6d9838cf62f2f94a0a6f`。
 - 当前没有用户 VM 应用证据；隔离 runtime checkout 仍应保持干净五补丁基线。尚未运行真实 `git apply --check`、prepare、ON/OFF build 或 CTest，不能标记 patch 0006 应用/构建/测试通过。原始 dirty Point-LIO checkout 未触碰。
 - 下一步：用户 fast-forward pull 最新 `nav` 后，只对既有干净五补丁 runtime checkout 执行 prepare 升级；先核验六补丁 HEAD、clean worktree 和 lock。成功后再运行 Profiling ON 的定向 build 与 state-layout CTest；Profiling OFF 验证随后安排。禁止对原始 dirty checkout 应用 patch。
+
+
+## Point-LIO patch 0006：修正首个 include hunk 的实际行数统计（2026-12-24 / v0.3.470）
+
+- 用户在隔离 runtime checkout 运行 prepare 升级时，Git 报 `corrupt patch at line 269`。升级没有应用：HEAD 仍为五补丁基线 `adf017c82f68a3ba315af2eccbeb74a727d6318f`，lock 仍为 0001–0005，未发生部分修改。
+- 复核上一轮 patch 0006 的首个测试文件 hunk：扩展上下文后旧侧实际为 6 行（include、空行、cmath、iostream、空行、namespace），新侧实际为 9 行（旧侧加 codec、algorithm、limits 三行）。上一轮错误写为 `@@ -1,7 +1,11 @@`，导致 hunk 行数声明超过实际内容，Git 将后续 hunk 边界解析为损坏补丁。此前 TaskPlan v0.3.469 对失败根因的描述不准确，现以本条为准。
+- 已修正首 hunk header 为 `@@ -1,6 +1,9 @@`；后续 hunk 位置和内容未改。新 immutable patch pin：`4bf2d13342311c63486b73b3e3b14f3171acd995`。
+- 已同步更新 prepare 脚本六补丁 lock/下载 URL、build 脚本精确 pin、Runtime Facade Contract pin。提交：patch `4bf2d13342311c63486b73b3e3b14f3171acd995`；prepare `2a179e0a37bbc57259dca30fa3de9a6e3d46e196`；build `1b07be1493aafb0187a16c9f20197a3d89a744ae`；contract `e6b03c90b2dc5d7799c7ef575dce4c2e685d7002`。
+- 本轮没有修改用户 VM 源文件，没有执行实际 apply/build/CTest。下一步用户 fast-forward pull 最新 `nav`，再对同一个干净五补丁 runtime checkout 执行 prepare；成功后核验六补丁 HEAD、clean status 和 lock，再安排 Profiling ON build/CTest。原始 dirty Point-LIO checkout 不触碰。
