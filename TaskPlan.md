@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.470
+- 文档版本：v0.3.471
 - 更新日期：2026-12-24
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3886,3 +3886,12 @@
 - 已修正首 hunk header 为 `@@ -1,6 +1,9 @@`；后续 hunk 位置和内容未改。新 immutable patch pin：`4bf2d13342311c63486b73b3e3b14f3171acd995`。
 - 已同步更新 prepare 脚本六补丁 lock/下载 URL、build 脚本精确 pin、Runtime Facade Contract pin。提交：patch `4bf2d13342311c63486b73b3e3b14f3171acd995`；prepare `2a179e0a37bbc57259dca30fa3de9a6e3d46e196`；build `1b07be1493aafb0187a16c9f20197a3d89a744ae`；contract `e6b03c90b2dc5d7799c7ef575dce4c2e685d7002`。
 - 本轮没有修改用户 VM 源文件，没有执行实际 apply/build/CTest。下一步用户 fast-forward pull 最新 `nav`，再对同一个干净五补丁 runtime checkout 执行 prepare；成功后核验六补丁 HEAD、clean status 和 lock，再安排 Profiling ON build/CTest。原始 dirty Point-LIO checkout 不触碰。
+
+
+## Point-LIO patch 0006：再次校正 include hunk 新侧计数并完成静态计数审计（2026-12-24 / v0.3.471）
+
+- 对 v0.3.470 修正版进行程序化 hunk 计数审计时发现：首 hunk 的旧侧 6 行正确，但新侧实际为 10 行而非 9 行。原因是新增 codec include 与 algorithm include 之间还有一条以 `+` 标记的空白行；空白新增行也必须计入 unified diff 新侧行数。
+- 已将首 hunk header 修正为 `@@ -1,6 +1,10 @@`。新 immutable patch pin：`e8acbb25867bca7fab9be90a9a1b175658a87ee4`。codec 源码、测试逻辑、其余 hunk 均未改。
+- 已再次同步 prepare 脚本六补丁 lock/下载 URL、build 脚本精确 pin、Runtime Facade Contract pin。提交：patch `e8acbb25867bca7fab9be90a9a1b175658a87ee4`；prepare `9cc767cfb50ef66e1d7a258f841ce56c998938b5`；build `3cb7b7f7311e966705b1333e363929689656ba2a`；contract `198c94395298bd3d060467078c39219121ba01fc`。
+- 本次重新逐 hunk 静态计数应为：new header 0/247；test header 6/10；second test hunk 5/126；main hunk 7/21。必须以此审计结果为准；此前 v0.3.469/v0.3.470 关于首 hunk 计数和根因的表述均由本条更正。
+- 用户 VM 目前仍在五补丁基线，尚未成功应用 0006；本轮未在 VM 执行 apply/build/CTest。下一步用户 pull 最新 nav 后，在同一隔离 runtime checkout 运行 prepare；若仍失败，停止反复 prepare，先收集下载 patch 的 SHA256、完整 hunk parse 和 `git apply --check` 输出，再修复。原始 dirty Point-LIO checkout 保持不动。
