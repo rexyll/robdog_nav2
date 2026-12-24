@@ -105,7 +105,7 @@ class TestInjectedFakeBackend(unittest.TestCase):
                         }
             if (
                 observed_diagnostics.get("test_operation_trace") ==
-                "state,covariance,context,readback" and
+                "output_close,state,covariance,context,readback" and
                 observed_diagnostics.get("test_readback_matches") == "true"
             ):
                 break
