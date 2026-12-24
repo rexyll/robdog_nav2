@@ -140,6 +140,9 @@ public:
   virtual ~ResetBackend() = default;
   // Synchronously gate every estimator output (Odometry, TF, path and clouds).
   // The backend must apply this on its serialized estimator owner thread.
+  // Return true only when the requested all-output state is confirmed. If an
+  // enable attempt fails, the backend must leave all outputs closed before
+  // returning false; a failed close forbids all subsequent estimator mutation.
   virtual bool set_output_enabled(bool enabled) = 0;
   virtual bool reset_filter_state(EstimatorMode mode, const std::vector<double> & state) = 0;
   virtual bool reset_covariance(EstimatorMode mode, const std::vector<double> & covariance) = 0;
