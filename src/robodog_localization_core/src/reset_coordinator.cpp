@@ -112,6 +112,10 @@ bool ResetCoordinator::reset(const ResetCandidate & candidate)
   }
   output_enabled_ = false;
   phase_ = ResetPhase::Resetting;
+  if (!backend_.set_output_enabled(false)) {
+    phase_ = ResetPhase::Faulted;
+    return false;
+  }
   if (!validate_candidate(candidate)) {
     phase_ = ResetPhase::Faulted;
     return false;
@@ -316,6 +320,12 @@ InitializationGateResult ResetCoordinator::complete_initialization(
       output_enabled_ = false;
     }
     return result;
+  }
+  if (!backend_.set_output_enabled(true)) {
+    phase_ = ResetPhase::Faulted;
+    output_enabled_ = false;
+    return InitializationGateResult{
+      InitializationGateCode::OutputGateFailure, "OUTPUT_GATE_ENABLE_FAILED", false};
   }
   phase_ = ResetPhase::Tracking;
   output_enabled_ = true;
