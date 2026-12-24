@@ -242,12 +242,14 @@ diff --git a/tests/pointlio_state_layout_test.cpp b/tests/pointlio_state_layout_
 index e0e3f3d..0000000 100644
 --- a/tests/pointlio_state_layout_test.cpp
 +++ b/tests/pointlio_state_layout_test.cpp
-@@ -1,4 +1,5 @@
+@@ -1,4 +1,7 @@
  #include "robodog_point_lio_state_layout.hpp"
 +#include "robodog_point_lio_state_codec.hpp"
  
++#include <algorithm>
  #include <cmath>
  #include <iostream>
++#include <limits>
 @@ -87,5 +87,120 @@
           near_matrix(actual.ba, expected.ba) &&
           near_matrix(filter.get_P(), expected_covariance);
@@ -369,7 +371,7 @@ index e0e3f3d..0000000 100644
 +}
 +
  }  // namespace
-@@ -101,5 +101,13 @@
+@@ -101,8 +101,22 @@
    if (!test_output_filter_readback()) {
      std::cerr << "30D ESEKF state/covariance readback mismatch\n";
      return 2;
