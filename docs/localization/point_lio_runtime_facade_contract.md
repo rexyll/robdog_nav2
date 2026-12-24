@@ -321,7 +321,7 @@ No code, build, CTest, bag replay or hardware behavior is claimed by this design
 
 ## 13. Patch 0006: canonical state and covariance codec
 
-Project patch 0006 is maintained at `patches/point_lio/0006-Add-canonical-state-codec-and-covariance-mapping.patch`, pinned to commit `5ddea5c08dab85832a126ac874b276a697a334b2`. It applies after the fixed Intel patches 0001–0003 and project patches 0004–0005.
+Project patch 0006 is maintained at `patches/point_lio/0006-Add-canonical-state-codec-and-covariance-mapping.patch`, pinned to commit `06238bb44e616be17387142af13f87b08c415c90`. It applies after the fixed Intel patches 0001–0003 and project patches 0004–0005.
 
 The new `include/robodog_point_lio_state_codec.hpp` implements the §12.2 canonical transport contract for both actual MTK manifold types:
 - `state_input` ↔ 24-element canonical tangent-coordinate vector;
