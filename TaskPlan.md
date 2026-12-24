@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.462
+- 文档版本：v0.3.469
 - 更新日期：2026-12-24
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3867,3 +3867,13 @@
 - 已修正 patch 0006 两个 hunk header：@@ -89,5 +92,126 @@ 与 @@ -101,7 +225,21 @@。新 immutable patch commit pin：5ddea5c08dab85832a126ac874b276a697a334b2。已同步 prepare/build 脚本及 Runtime Facade Contract pin。
 - 先前用户的字节比较只证明第一个 hunk 正确；未证明后续 hunk 的源行号正确。本次修复仍需 VM `git apply --check` / prepare 验证；未构建、未 CTest。原始 dirty Point-LIO checkout 未触碰。
 - 下一步：fast-forward pull 最新 nav，在隔离五补丁 runtime checkout 重新运行 prepare；确认应用成功和六补丁 lock 后再 build/test。
+
+
+## Point-LIO patch 0006：扩充首个 include hunk 上下文并修复 Git apply 兼容性（2026-12-24 / v0.3.469）
+
+- 用户在隔离 runtime workspace 对 patch 0006 进行只读诊断。源文件与 Git index/HEAD blob 完全一致，三个测试文件 hunk 的旧/新行数均准确；去掉 patch index metadata、使用 `--recount`、单独提取测试文件 diff 均未解决失败。最小单 include diff 可通过 `git apply --check`，原始首 hunk 单独仍失败。
+- 对照实验进一步确认：原始首 hunk 仅有较短上下文（4 行），即使上下文逐字节匹配仍被 Git 2.43 拒绝；从相同源文件重新生成、带完整邻近上下文（包括后续空行与 namespace 声明）的多 include unified diff 则通过。根因是首 hunk 上下文不足以稳健应用，而不是源文件内容、行数、Git index 或 VM 环境问题。
+- 已重新生成 patch 0006 首 hunk，扩大上下文并保留 include 变更：`@@ -1,7 +1,11 @@`，在 hunk 末尾保留 namespace 上下文。codec 实现与测试逻辑未变。新 immutable patch pin：`06238bb44e616be17387142af13f87b08c415c90`。
+- 已同步更新 `scripts/prepare_point_lio_intel_ros2.sh` 中六补丁 lock 与下载 URL、`scripts/build_point_lio_jazzy.sh` 中精确 pin 校验，以及 Runtime Facade Contract 的 patch 0006 引用。相关提交：patch `06238bb44e616be17387142af13f87b08c415c90`；prepare `1d3df9ddb83fe2a064b48f3e52cd2df4fab8f9c5`；build `3a0d534af6aa9effc0910a4809c5e75b1fff0bc5`；contract `47e681e00ea5a4900bed6d9838cf62f2f94a0a6f`。
+- 当前没有用户 VM 应用证据；隔离 runtime checkout 仍应保持干净五补丁基线。尚未运行真实 `git apply --check`、prepare、ON/OFF build 或 CTest，不能标记 patch 0006 应用/构建/测试通过。原始 dirty Point-LIO checkout 未触碰。
+- 下一步：用户 fast-forward pull 最新 `nav` 后，只对既有干净五补丁 runtime checkout 执行 prepare 升级；先核验六补丁 HEAD、clean worktree 和 lock。成功后再运行 Profiling ON 的定向 build 与 state-layout CTest；Profiling OFF 验证随后安排。禁止对原始 dirty checkout 应用 patch。
