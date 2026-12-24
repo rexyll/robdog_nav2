@@ -15,7 +15,7 @@ from robodog_localization_interfaces.srv import ResetEstimator
 
 CASES = (
     ("state_failure", "localization_adapter_fake_state_failure_test_node",
-     "state", "false"),
+     "output_close,state", "false"),
     ("covariance_failure", "localization_adapter_fake_covariance_failure_test_node",
      "output_close,state,covariance", "false"),
     ("context_failure", "localization_adapter_fake_context_failure_test_node",
