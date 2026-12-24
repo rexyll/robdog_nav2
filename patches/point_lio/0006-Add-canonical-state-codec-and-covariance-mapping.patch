@@ -1,9 +1,8 @@
 diff --git a/include/robodog_point_lio_state_codec.hpp b/include/robodog_point_lio_state_codec.hpp
 new file mode 100644
-index 0000000..5857e9e
+index 0000000..22517cc
 --- /dev/null
 +++ b/include/robodog_point_lio_state_codec.hpp
-@@ -0,0 +1,234 @@
 +#pragma once
 +
 +#include "common_lib.h"
@@ -19,6 +18,12 @@ index 0000000..5857e9e
 +constexpr double kPi = 3.14159265358979323846;
 +constexpr double kRotationTolerance = 1e-8;
 +constexpr double kRotationMatrixTolerance = 1e-6;
++
++inline bool finite_state_vector(const std::vector<double> & values)
++{
++  return std::all_of(values.begin(), values.end(),
++    [](double value) {return std::isfinite(value);});
++}
 +
 +inline bool valid_rotation(const SO3 & rotation)
 +{
@@ -116,6 +121,9 @@ index 0000000..5857e9e
 +  encode_vector3(state.bg, encoded, 15);
 +  encode_vector3(state.ba, encoded, 18);
 +  encode_vector3(state.gravity, encoded, 21);
++  if (!finite_state_vector(encoded)) {
++    return false;
++  }
 +  values = std::move(encoded);
 +  return true;
 +}
@@ -239,7 +247,7 @@ index 0000000..5857e9e
 +
 +}  // namespace robodog_point_lio_state_codec
 diff --git a/tests/pointlio_state_layout_test.cpp b/tests/pointlio_state_layout_test.cpp
-index e0e3f3d..aff0c5b 100644
+index e0e3f3d..a899aa4 100644
 --- a/tests/pointlio_state_layout_test.cpp
 +++ b/tests/pointlio_state_layout_test.cpp
 @@ -1,4 +1,7 @@
