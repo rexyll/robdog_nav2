@@ -17,7 +17,7 @@ patches=0001,0002,0003,0004,0005,0006
 project_patch_repo=rexyll/robdog_nav2
 project_patch_0004_commit=206f15aad3ae14296ce6e63f160d49bd5aced59c
 project_patch_0005_commit=f3b380151277c756a3220855f552ba3d2a146836
-project_patch_0006_commit=99999a3cd72a66223df066fe25624a5842935edb"
+project_patch_0006_commit=95ea71b00333204bd47f97dbc8526da523d15a45"
 FIVE_PATCH_LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
 intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
 patches=0001,0002,0003,0004,0005
@@ -34,7 +34,7 @@ intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
 patches=0001,0002,0003"
 PROJECT_PATCH_0004_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/206f15aad3ae14296ce6e63f160d49bd5aced59c/patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch"
 PROJECT_PATCH_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/f3b380151277c756a3220855f552ba3d2a146836/patches/point_lio/0005-Bind-LiDAR-frame-profiling-metadata.patch"
-PROJECT_PATCH_0006_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/99999a3cd72a66223df066fe25624a5842935edb/patches/point_lio/0006-Add-canonical-state-codec-and-covariance-mapping.patch"
+PROJECT_PATCH_0006_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/95ea71b00333204bd47f97dbc8526da523d15a45/patches/point_lio/0006-Add-canonical-state-codec-and-covariance-mapping.patch"
 
 apply_project_patch_0005() {
   local patch_path="$1"
@@ -71,12 +71,12 @@ LOCK_FILE="$POINTLIO_DIR/.git/robodog-intel-patches.lock"
 if [[ -f "$LOCK_FILE" ]]; then
   EXISTING_LOCK="$(cat "$LOCK_FILE")"
   if [[ "$EXISTING_LOCK" == "$LOCK_CONTENT" ]]; then
-    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 5 ]]; then
-      echo "ERROR: patch lock says five patches, but the Point-LIO commit count differs." >&2
+    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 6 ]]; then
+      echo "ERROR: patch lock says six patches, but the Point-LIO commit count differs." >&2
       exit 3
     fi
-    echo "Point-LIO source and five-patch series already prepared."
-    git -C "$POINTLIO_DIR" log -5 --oneline
+    echo "Point-LIO source and six-patch series already prepared."
+    git -C "$POINTLIO_DIR" log -6 --oneline
     exit 0
   fi
   if [[ "$EXISTING_LOCK" == "$FIVE_PATCH_LOCK_CONTENT" ]]; then
@@ -124,8 +124,8 @@ if [[ -f "$LOCK_FILE" ]]; then
       exit 6
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
-    echo "Point-LIO project patch 0005 applied successfully."
-    git -C "$POINTLIO_DIR" log -5 --oneline
+    echo "Point-LIO project patches 0005 and 0006 applied successfully."
+    git -C "$POINTLIO_DIR" log -6 --oneline
     exit 0
   fi
   if [[ "$EXISTING_LOCK" == "$LEGACY_LOCK_CONTENT" ]]; then
@@ -153,8 +153,8 @@ if [[ -f "$LOCK_FILE" ]]; then
       exit 6
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
-    echo "Point-LIO project patches 0004 and 0005 applied successfully."
-    git -C "$POINTLIO_DIR" log -5 --oneline
+    echo "Point-LIO project patches 0004, 0005 and 0006 applied successfully."
+    git -C "$POINTLIO_DIR" log -6 --oneline
     exit 0
   fi
   echo "ERROR: existing Point-LIO patch lock does not match a recognized source set." >&2
@@ -220,4 +220,4 @@ fi
 
 printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
 echo "Pinned Intel ROS 2 and project patch series applied successfully."
-git -C "$POINTLIO_DIR" log -5 --oneline
+git -C "$POINTLIO_DIR" log -6 --oneline
