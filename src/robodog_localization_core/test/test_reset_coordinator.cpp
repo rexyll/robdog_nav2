@@ -335,7 +335,7 @@ int main()
       backend.map_generation == 222,
       "partial cleanup leaves observable stale sentinels for diagnosis");
     check(backend.events == std::vector<std::string>(
-      {"state", "covariance", "context"}),
+      {"output_close", "state", "covariance", "context"}),
       "readback is not attempted after partial context cleanup failure");
   }
 
