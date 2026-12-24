@@ -24,6 +24,10 @@ void check(bool condition, const char * label)
 
 struct AcceptingBackend final : ResetBackend
 {
+  bool set_output_enabled(bool) override
+  {
+    return true;
+  }
   bool reset_filter_state(EstimatorMode, const std::vector<double> &) override
   {
     return true;
