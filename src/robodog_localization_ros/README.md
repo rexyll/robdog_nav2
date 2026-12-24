@@ -94,8 +94,9 @@ ros2 lifecycle set /robodog_localization_adapter deactivate
 - Lifecycle activation only enables diagnostics/status; it does not enable estimator output.
 - The reset service cannot accept caller-supplied state/covariance or caller-asserted calibration/initialization validity.
 - There is no real Point-LIO/backend implementation. Valid reset requests are fail-closed with `BACKEND_UNAVAILABLE`.
+- The `ResetBackend` contract requires an explicit synchronous publication gate: close every estimator output before reset mutation, and reopen only after accepted initialization evidence. Gate failure is terminal and fail-closed.
 - The next integration must provide a concrete backend with a serialized reset
   barrier, complete epoch-scoped context clearing, state/covariance readback,
-  and fail-closed output gating. A successful C++ interface call alone is not
+  and a physical output gate wired to every publisher. A successful C++ interface call alone is not
   evidence that the upstream estimator state was reset.
 - No vendor SDK, Point-LIO checkout, sensor, Gazebo, or robot is started here.
