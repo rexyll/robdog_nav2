@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.457
+- 文档版本：v0.3.458
 - 更新日期：2026-12-24
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3768,3 +3768,13 @@
 - 两次运行后的隔离源码 `Log/point_lio_profiling.csv` 均为 175 bytes；原始 clean verification checkout 的 CSV SHA256 两次均保持 `5dfe32e314688e68b5dff9d78c6807de271c8b864739539da81c0e516f26bfc5`，说明本次运行未改写原始 checkout 的 CSV。运行日志均出现 `[PROFILING] WARNING: could not pin CSV thread (PROFILING_CSV_CPU=-1)`；该警告与本次正常退出结果并存，不是退出失败。
 - **验证结论边界：** SIGINT 与 SIGTERM 的无传感器启动/退出路径在该 x86_64 ROS 2 Jazzy VM、Profiling ON 构建中通过；这不是有负载 CSV 内容/帧关联验证，不证明真实 Livox 数据路径、正常运行中的长时间稳定性、ARM64/Orin 或真机行为。两次测试没有真实点云/IMU 输入，也没有验证定位精度或生产 Odometry/TF 输出。Point-LIO 生产输出 gate 继续关闭。
 - 下一步：先对隔离运行目录的 175-byte CSV 做只读内容检查，并核对该运行时 checkout 的 patch/lock 身份；再决定是否进入 Office1 bag replay。不要覆盖原始 clean checkout、用户原始 dirty checkout 或既有日志备份。
+
+
+## Point-LIO Office1 bag replay：Profiling CSV 与 LiDAR header stamp 一对一核验（2026-12-24 / v0.3.458）
+
+- 用户在独立运行时工作区 `~/workspace/pointlio_raii_runtime_20261223_P0A6Pi` 对 Office1 bag 的全部 LiDAR `/livox/lidar` 消息反序列化，提取 `CustomMsg.header.stamp`，并与 patch 0005 Profiling CSV 的 `timestamp` 字段做单调一对一匹配。Bag 有 4706 条 LiDAR 消息，CSV 有 4698 条记录。
+- **核验结果：4698/4698 CSV 记录全部匹配成功，匹配时间戳差值 min=max=0；没有未匹配 CSV 记录。** Bag 中未匹配的 8 条消息恰好是开头连续的 `bag_index=0..7`，其余从 `bag_index=8` 到 `4705` 的 4698 条消息均被 CSV 完整记录。CSV 首条时间戳等于 Bag 第 9 条消息的 header stamp；尾部最后一条也精确对应 Bag 最后一条消息。
+- 因此，先前看到的 4706 对 4698 的数量差异不是处理中途丢帧，也不是 Profiling 元数据与 LiDAR frame 错配；已证明是启动边界上前 8 条 LiDAR 消息没有生成 CSV 行。此前按 SQLite `messages.timestamp`（bag storage timestamp）比较所产生的偏差不适用于该关联核验；正确字段是 `CustomMsg.header.stamp`，其与 CSV 的 `Measures.lidar_beg_time` 精确一致。
+- 该结果证明本次 Office1 replay 中已记录帧的 CSV timestamp/frame association 完整且精确，但**尚未确定前 8 帧未记录的具体代码原因**（例如启动时 IMU 初始化与同步阶段的行为仍需结合源码确认）；不能据此断言算法对这些帧的全部处理/丢弃语义，也不代表真实 MID-360、ARM64/Orin、定位精度或真机验证。
+- 本次 bag replay 其他已核验数据仍成立：CSV 共 4698 行数据、16 列结构、所有记录数值有效且时间序列严格递增；各时间耗时字段非负，输入点数统计非零。映射进程在 bag 播放完成后 SIGINT，退出码 0；bag player 正常结束。Profiling CPU pin warning 因配置 `PROFILING_CSV_CPU=-1` 存在，但不影响本次退出及 CSV 数据检查。
+- 下一步：对固定 patch 0005 源码中的 Livox 回调、`sync_packages()`、IMU 初始化与首帧处理路径做只读源码追踪，解释启动前 8 帧未进入 CSV 的确切条件；在原因明确前，不将其归类为传感器丢帧或算法缺陷，也不修改用户运行时工作区。
