@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.471
+- 文档版本：v0.3.472
 - 更新日期：2026-12-24
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3895,3 +3895,11 @@
 - 已再次同步 prepare 脚本六补丁 lock/下载 URL、build 脚本精确 pin、Runtime Facade Contract pin。提交：patch `e8acbb25867bca7fab9be90a9a1b175658a87ee4`；prepare `9cc767cfb50ef66e1d7a258f841ce56c998938b5`；build `3cb7b7f7311e966705b1333e363929689656ba2a`；contract `198c94395298bd3d060467078c39219121ba01fc`。
 - 本次重新逐 hunk 静态计数应为：new header 0/247；test header 6/10；second test hunk 5/126；main hunk 7/21。必须以此审计结果为准；此前 v0.3.469/v0.3.470 关于首 hunk 计数和根因的表述均由本条更正。
 - 用户 VM 目前仍在五补丁基线，尚未成功应用 0006；本轮未在 VM 执行 apply/build/CTest。下一步用户 pull 最新 nav 后，在同一隔离 runtime checkout 运行 prepare；若仍失败，停止反复 prepare，先收集下载 patch 的 SHA256、完整 hunk parse 和 `git apply --check` 输出，再修复。原始 dirty Point-LIO checkout 保持不动。
+
+
+## Point-LIO patch 0006：同步修正后续 hunk 的目标行偏移（2026-12-24 / v0.3.472）
+
+- 对首个 include hunk 的实际新增行数重新核算后，确认它在五补丁基线上净增加 4 行（codec include、空白行、algorithm include、limits include）。因此第二个 hunk 的目标起始行必须从旧文件第 89 行映射到新文件第 93 行；第二个 hunk 再净增加 121 行后，main hunk 的目标起始行必须为第 226 行。
+- 已将后续 hunk headers 修正为 `@@ -89,5 +93,126 @@` 和 `@@ -101,7 +226,21 @@`。新 immutable patch pin：`d27c1279e8107dc5c14878425a8e16be0e1836ae`。首 hunk 保持 `@@ -1,6 +1,10 @@`。此前 v0.3.471 记录的 hunk 位置仍沿用旧偏移，本条更正。
+- 已同步更新 prepare/build scripts 和 Runtime Facade Contract：prepare `270d0526bac3b6dc4c54f0b77a813c506644bf12`；build `205e9f521914926030a070f7991ce540da830784`；contract `41e07968b95e5ff4ead7908fe535effba29c9205`。
+- 用户 VM 尚未成功应用 patch 0006，仍为五补丁基线。本轮没有执行 VM apply/build/CTest。下一步必须先完成整份 patch 的自动 hunk 行数与目标偏移审计，再让用户 pull/prepare；不应在未通过静态审计前再次要求用户试跑。
