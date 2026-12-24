@@ -1,0 +1,393 @@
+diff --git a/include/robodog_point_lio_state_codec.hpp b/include/robodog_point_lio_state_codec.hpp
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/include/robodog_point_lio_state_codec.hpp
+@@ -0,0 +1,234 @@
++#pragma once
++
++#include "common_lib.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstddef>
++#include <vector>
++
++namespace robodog_point_lio_state_codec
++{
++
++constexpr double kPi = 3.14159265358979323846;
++constexpr double kRotationTolerance = 1e-8;
++constexpr double kRotationMatrixTolerance = 1e-6;
++
++inline bool valid_rotation(const SO3 & rotation)
++{
++  const Eigen::Matrix3d matrix = rotation;
++  if (!matrix.allFinite()) {
++    return false;
++  }
++  const Eigen::Matrix3d identity = Eigen::Matrix3d::Identity();
++  return (matrix.transpose() * matrix - identity).norm() <= kRotationMatrixTolerance &&
++         std::abs(matrix.determinant() - 1.0) <= kRotationMatrixTolerance;
++}
++
++// Use a principal rotation vector. The quaternion form avoids the near-pi
++// division by sin(theta) in the pinned MTK SO3::log implementation.
++inline bool encode_rotation_vector(const SO3 & rotation, std::vector<double> & values,
++  std::size_t offset)
++{
++  if (!valid_rotation(rotation)) {
++    return false;
++  }
++
++  Eigen::Quaterniond quaternion(rotation);
++  const double quaternion_norm = quaternion.norm();
++  if (!std::isfinite(quaternion_norm) || quaternion_norm <= 1e-12) {
++    return false;
++  }
++  quaternion.normalize();
++  if (quaternion.w() < 0.0) {
++    quaternion.coeffs() *= -1.0;
++  }
++
++  const Eigen::Vector3d imaginary = quaternion.vec();
++  const double sin_half_angle = imaginary.norm();
++  Eigen::Vector3d phi;
++  if (sin_half_angle <= 1e-12) {
++    phi = 2.0 * imaginary;
++  } else {
++    const double angle = 2.0 * std::atan2(
++      sin_half_angle, std::max(0.0, quaternion.w()));
++    phi = (angle / sin_half_angle) * imaginary;
++  }
++
++  if (!phi.allFinite() || phi.norm() > kPi + kRotationTolerance) {
++    return false;
++  }
++  for (std::size_t i = 0; i < 3; ++i) {
++    values[offset + i] = phi(static_cast<Eigen::Index>(i));
++  }
++  return true;
++}
++
++inline bool decode_rotation_vector(
++  const std::vector<double> & values, std::size_t offset, SO3 & rotation)
++{
++  const Eigen::Vector3d phi(
++    values[offset], values[offset + 1], values[offset + 2]);
++  if (!phi.allFinite() || phi.norm() > kPi + kRotationTolerance) {
++    return false;
++  }
++  const SO3 decoded = SO3::exp(phi);
++  if (!valid_rotation(decoded)) {
++    return false;
++  }
++  rotation = decoded;
++  return true;
++}
++
++template<typename Vector3>
++inline void encode_vector3(
++  const Vector3 & vector, std::vector<double> & values, std::size_t offset)
++{
++  for (std::size_t i = 0; i < 3; ++i) {
++    values[offset + i] = vector(static_cast<Eigen::Index>(i));
++  }
++}
++
++template<typename Vector3>
++inline void decode_vector3(
++  const std::vector<double> & values, std::size_t offset, Vector3 & vector)
++{
++  vector << values[offset], values[offset + 1], values[offset + 2];
++}
++
++inline bool encode_state(const state_input & state, std::vector<double> & values)
++{
++  std::vector<double> encoded(24, 0.0);
++  encode_vector3(state.pos, encoded, 0);
++  if (!encode_rotation_vector(state.rot, encoded, 3) ||
++    !encode_rotation_vector(state.offset_R_L_I, encoded, 6))
++  {
++    return false;
++  }
++  encode_vector3(state.offset_T_L_I, encoded, 9);
++  encode_vector3(state.vel, encoded, 12);
++  encode_vector3(state.bg, encoded, 15);
++  encode_vector3(state.ba, encoded, 18);
++  encode_vector3(state.gravity, encoded, 21);
++  values = std::move(encoded);
++  return true;
++}
++
++inline bool decode_state(const std::vector<double> & values, state_input & state)
++{
++  if (values.size() != 24) {
++    return false;
++  }
++  for (const double value : values) {
++    if (!std::isfinite(value)) {
++      return false;
++    }
++  }
++
++  state_input decoded;
++  decode_vector3(values, 0, decoded.pos);
++  if (!decode_rotation_vector(values, 3, decoded.rot) ||
++    !decode_rotation_vector(values, 6, decoded.offset_R_L_I))
++  {
++    return false;
++  }
++  decode_vector3(values, 9, decoded.offset_T_L_I);
++  decode_vector3(values, 12, decoded.vel);
++  decode_vector3(values, 15, decoded.bg);
++  decode_vector3(values, 18, decoded.ba);
++  decode_vector3(values, 21, decoded.gravity);
++  state = decoded;
++  return true;
++}
++
++inline bool encode_state(const state_output & state, std::vector<double> & values)
++{
++  std::vector<double> encoded(30, 0.0);
++  encode_vector3(state.pos, encoded, 0);
++  if (!encode_rotation_vector(state.rot, encoded, 3) ||
++    !encode_rotation_vector(state.offset_R_L_I, encoded, 6))
++  {
++    return false;
++  }
++  encode_vector3(state.offset_T_L_I, encoded, 9);
++  encode_vector3(state.vel, encoded, 12);
++  encode_vector3(state.omg, encoded, 15);
++  encode_vector3(state.acc, encoded, 18);
++  encode_vector3(state.gravity, encoded, 21);
++  encode_vector3(state.bg, encoded, 24);
++  encode_vector3(state.ba, encoded, 27);
++  values = std::move(encoded);
++  return true;
++}
++
++inline bool decode_state(const std::vector<double> & values, state_output & state)
++{
++  if (values.size() != 30) {
++    return false;
++  }
++  for (const double value : values) {
++    if (!std::isfinite(value)) {
++      return false;
++    }
++  }
++
++  state_output decoded;
++  decode_vector3(values, 0, decoded.pos);
++  if (!decode_rotation_vector(values, 3, decoded.rot) ||
++    !decode_rotation_vector(values, 6, decoded.offset_R_L_I))
++  {
++    return false;
++  }
++  decode_vector3(values, 9, decoded.offset_T_L_I);
++  decode_vector3(values, 12, decoded.vel);
++  decode_vector3(values, 15, decoded.omg);
++  decode_vector3(values, 18, decoded.acc);
++  decode_vector3(values, 21, decoded.gravity);
++  decode_vector3(values, 24, decoded.bg);
++  decode_vector3(values, 27, decoded.ba);
++  state = decoded;
++  return true;
++}
++
++template<int Dimension>
++inline bool encode_covariance_row_major(
++  const Eigen::Matrix<double, Dimension, Dimension> & covariance,
++  std::vector<double> & values)
++{
++  if (!covariance.allFinite()) {
++    return false;
++  }
++  std::vector<double> encoded(static_cast<std::size_t>(Dimension * Dimension));
++  for (int row = 0; row < Dimension; ++row) {
++    for (int column = 0; column < Dimension; ++column) {
++      encoded[static_cast<std::size_t>(row * Dimension + column)] =
++        covariance(row, column);
++    }
++  }
++  values = std::move(encoded);
++  return true;
++}
++
++template<int Dimension>
++inline bool decode_covariance_row_major(
++  const std::vector<double> & values,
++  Eigen::Matrix<double, Dimension, Dimension> & covariance)
++{
++  if (values.size() != static_cast<std::size_t>(Dimension * Dimension)) {
++    return false;
++  }
++  Eigen::Matrix<double, Dimension, Dimension> decoded;
++  for (int row = 0; row < Dimension; ++row) {
++    for (int column = 0; column < Dimension; ++column) {
++      const double value = values[static_cast<std::size_t>(row * Dimension + column)];
++      if (!std::isfinite(value)) {
++        return false;
++      }
++      decoded(row, column) = value;
++    }
++  }
++  covariance = decoded;
++  return true;
++}
++
++}  // namespace robodog_point_lio_state_codec
+diff --git a/tests/pointlio_state_layout_test.cpp b/tests/pointlio_state_layout_test.cpp
+index e0e3f3d..0000000 100644
+--- a/tests/pointlio_state_layout_test.cpp
++++ b/tests/pointlio_state_layout_test.cpp
+@@ -1,4 +1,5 @@
+ #include "robodog_point_lio_state_layout.hpp"
++#include "robodog_point_lio_state_codec.hpp"
+ 
+ #include <cmath>
+ #include <iostream>
+@@ -87,5 +87,120 @@
+          near_matrix(actual.ba, expected.ba) &&
+          near_matrix(filter.get_P(), expected_covariance);
+ }
+ 
+++bool test_input_state_codec()
++{
++  state_input expected;
++  expected.pos << 1.1, 2.2, 3.3;
++  expected.rot = SO3::exp(Eigen::Vector3d(0.11, -0.07, 0.03));
++  expected.offset_R_L_I = SO3::exp(Eigen::Vector3d(-0.04, 0.08, 0.02));
++  expected.offset_T_L_I << 0.4, -0.5, 0.6;
++  expected.vel << 4.1, 4.2, 4.3;
++  expected.bg << 0.01, 0.02, 0.03;
++  expected.ba << -0.11, -0.12, -0.13;
++  expected.gravity << 0.0, 0.0, -9.81;
++
++  std::vector<double> encoded;
++  state_input decoded;
++  std::vector<double> reencoded;
++  return robodog_point_lio_state_codec::encode_state(expected, encoded) &&
++         encoded.size() == 24 &&
++         robodog_point_lio_state_codec::decode_state(encoded, decoded) &&
++         robodog_point_lio_state_codec::encode_state(decoded, reencoded) &&
++         near_matrix(decoded.pos, expected.pos) &&
++         near_matrix(decoded.rot, expected.rot) &&
++         near_matrix(decoded.offset_R_L_I, expected.offset_R_L_I) &&
++         near_matrix(decoded.offset_T_L_I, expected.offset_T_L_I) &&
++         near_matrix(decoded.vel, expected.vel) &&
++         near_matrix(decoded.bg, expected.bg) &&
++         near_matrix(decoded.ba, expected.ba) &&
++         near_matrix(decoded.gravity, expected.gravity) &&
++         reencoded.size() == encoded.size() &&
++         std::equal(encoded.begin(), encoded.end(), reencoded.begin(),
++           [](double a, double b) {return std::abs(a - b) <= 1e-12;});
++}
++
++bool test_output_state_codec()
++{
++  state_output expected;
++  expected.pos << -1.1, -2.2, -3.3;
++  expected.rot = SO3::exp(Eigen::Vector3d(-0.13, 0.06, 0.09));
++  expected.offset_R_L_I = SO3::exp(Eigen::Vector3d(0.05, -0.02, 0.07));
++  expected.offset_T_L_I << -0.4, 0.5, -0.6;
++  expected.vel << -4.1, -4.2, -4.3;
++  expected.omg << 0.21, 0.22, 0.23;
++  expected.acc << -0.31, -0.32, -0.33;
++  expected.gravity << 0.0, 0.0, -9.81;
++  expected.bg << 0.041, 0.042, 0.043;
++  expected.ba << -0.051, -0.052, -0.053;
++
++  std::vector<double> encoded;
++  state_output decoded;
++  std::vector<double> reencoded;
++  return robodog_point_lio_state_codec::encode_state(expected, encoded) &&
++         encoded.size() == 30 &&
++         robodog_point_lio_state_codec::decode_state(encoded, decoded) &&
++         robodog_point_lio_state_codec::encode_state(decoded, reencoded) &&
++         near_matrix(decoded.pos, expected.pos) &&
++         near_matrix(decoded.rot, expected.rot) &&
++         near_matrix(decoded.offset_R_L_I, expected.offset_R_L_I) &&
++         near_matrix(decoded.offset_T_L_I, expected.offset_T_L_I) &&
++         near_matrix(decoded.vel, expected.vel) &&
++         near_matrix(decoded.omg, expected.omg) &&
++         near_matrix(decoded.acc, expected.acc) &&
++         near_matrix(decoded.gravity, expected.gravity) &&
++         near_matrix(decoded.bg, expected.bg) &&
++         near_matrix(decoded.ba, expected.ba) &&
++         reencoded.size() == encoded.size() &&
++         std::equal(encoded.begin(), encoded.end(), reencoded.begin(),
++           [](double a, double b) {return std::abs(a - b) <= 1e-12;});
++}
++
++template<int Dimension>
++bool test_covariance_row_major_codec()
++{
++  Eigen::Matrix<double, Dimension, Dimension> expected;
++  for (int row = 0; row < Dimension; ++row) {
++    for (int column = 0; column < Dimension; ++column) {
++      expected(row, column) =
++        1000.0 * static_cast<double>(row) + static_cast<double>(column) + 0.25;
++    }
++  }
++
++  std::vector<double> encoded;
++  Eigen::Matrix<double, Dimension, Dimension> decoded;
++  if (!robodog_point_lio_state_codec::encode_covariance_row_major<Dimension>(
++      expected, encoded) ||
++    encoded.size() != static_cast<std::size_t>(Dimension * Dimension) ||
++    !robodog_point_lio_state_codec::decode_covariance_row_major<Dimension>(
++      encoded, decoded))
++  {
++    return false;
++  }
++
++  for (int row = 0; row < Dimension; ++row) {
++    for (int column = 0; column < Dimension; ++column) {
++      if (std::abs(encoded[static_cast<std::size_t>(row * Dimension + column)] -
++        expected(row, column)) > 1e-12)
++      {
++        return false;
++      }
++    }
++  }
++  return near_matrix(decoded, expected);
++}
++
++bool test_state_codec_rejects_invalid_values()
++{
++  std::vector<double> values24(24, 0.0);
++  state_input decoded;
++  values24[3] = 4.0;  // Rotation vector outside the principal logarithm range.
++  if (robodog_point_lio_state_codec::decode_state(values24, decoded)) {
++    return false;
++  }
++  values24[3] = 0.0;
++  values24[0] = std::numeric_limits<double>::quiet_NaN();
++  return !robodog_point_lio_state_codec::decode_state(values24, decoded);
++}
++
+ }  // namespace
+@@ -101,5 +101,13 @@
+   if (!test_output_filter_readback()) {
+     std::cerr << "30D ESEKF state/covariance readback mismatch\n";
+     return 2;
+   }
++  if (!test_input_state_codec() || !test_output_state_codec()) {
++    std::cerr << "24D/30D canonical state codec failed\n";
++    return 3;
++  }
++  if (!test_covariance_row_major_codec<24>() ||
++    !test_covariance_row_major_codec<30>())
++  {
++    std::cerr << "24D/30D row-major covariance codec failed\n";
++    return 4;
++  }
++  if (!test_state_codec_rejects_invalid_values()) {
++    std::cerr << "state codec accepted invalid values\n";
++    return 5;
++  }
+   std::cout << "24D and 30D ESEKF state/covariance readback passed\n";
+   return 0;
+ }
