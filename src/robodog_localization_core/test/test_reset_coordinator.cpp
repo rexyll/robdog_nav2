@@ -43,6 +43,14 @@ struct FakeBackend final : ResetBackend
   std::vector<double> actual_state;
   std::vector<double> actual_covariance;
   std::uint64_t actual_epoch{0};
+  bool backend_output_enabled{false};
+  bool set_output_enabled(bool enabled) override
+  {
+    events.emplace_back(enabled ? "output_open" : "output_close");
+    if (fail_at == (enabled ? "output_open" : "output_close")) return false;
+    backend_output_enabled = enabled;
+    return true;
+  }
   bool reset_filter_state(EstimatorMode mode, const std::vector<double> & state) override
   {
     state_called = true;
@@ -207,8 +215,26 @@ int main()
     check(coordinator.complete_initialization(
       s.epoch, quality_policy(mode), quality_evidence(s.epoch, mode)).accepted,
       "typed initialization evidence opens gate");
+    check(backend.backend_output_enabled, "backend output gate opens after accepted initialization");
+    check(backend.events.front() == "output_close" && backend.events.back() == "output_open",
+      "backend output gate encloses reset and initialization");
     check(coordinator.accepts_generation(s.epoch), "current epoch accepted");
     check(!coordinator.accepts_generation(s.epoch - 1U), "stale epoch rejected");
+  }
+
+  // Output publication failure after a valid evidence window is terminal.
+  {
+    FakeBackend backend; ResetCoordinator coordinator(backend);
+    check(coordinator.reset(candidate()), "output-open failure setup reset");
+    backend.fail_at = "output_open";
+    const auto result = coordinator.complete_initialization(
+      1U, quality_policy(EstimatorMode::Output30),
+      quality_evidence(1U, EstimatorMode::Output30));
+    const auto snapshot = coordinator.snapshot();
+    check(!result.accepted && result.code == InitializationGateCode::OutputGateFailure,
+      "backend output-open failure rejected");
+    check(snapshot.phase == ResetPhase::Faulted && !snapshot.output_enabled &&
+      !backend.backend_output_enabled, "output-open failure remains faulted and gated");
   }
 
   // RST-03: no output may escape between x/P/context commit and init.
@@ -219,7 +245,7 @@ int main()
   }
 
   // RST-04: failures at each sequential commit/readback boundary fault closed.
-  for (const auto & stage : {"state", "covariance", "context", "readback"}) {
+  for (const auto & stage : {"output_close", "state", "covariance", "context", "readback"}) {
     reset_failure_test(stage);
   }
 
