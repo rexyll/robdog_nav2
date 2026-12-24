@@ -3849,3 +3849,12 @@
 - 已修复为 `@@ -101,7 +101,21 @@`，重新逐个核对四个 hunk：`0/247`、`4/7`、`5/126`、`7/21`，均与实际 +/- 行数一致。修复后的 patch immutable pin：`b08df5a9008f2c9a5aebe7bd23d4a5356e32c425`。
 - 已同步更新 prepare/build 脚本和 Runtime Facade Contract 的 0006 pin；脚本提交 `75cb0ccd9d34c3852562b8755d9fd72528bb50c0`、`1f556b6f8ab7a8d0f43451cb28cd7e81fcbd95ab`；contract 提交 `6c398a3286fb5376d318f56f4d5214ef06ac5c28`。本条 TaskPlan 提交后，用户需再次 pull。
 - 修复版 patch 尚未在用户 VM 成功应用，也未构建/运行 CTest。下一步仅重试同一隔离五补丁 checkout 的 prepare 升级；预期失败时原五补丁状态仍保持不变。禁止改动原始 dirty Point-LIO checkout。
+
+
+## Point-LIO patch 0006：修正测试文件后续 hunk 新行号（2026-12-24 / v0.3.467）
+
+- 用户 VM 的 clean 五补丁 checkout 已确认未修改：patch 0004 parent 与当前 HEAD 的 tests/pointlio_state_layout_test.cpp blob 均为 7fa2e138b701bf14b752c60409a57024b432e237，worktree clean、HEAD 仍为五补丁基线。
+- 字节级比较证明 patch 0006 第一个 hunk 的 84 字节旧侧上下文与源文件完全一致；Git apply config 无相关覆盖，--ignore-space-change 仍失败。后续 hunk 对照源文件发现：第二个 hunk 从旧行 87 的 5 行扩展为新行 87 的 126 行，净增加 121 行；第三个 hunk 的旧位置 101 对应新文件位置应为 222，而 patch 错写为 101。该错误使同一文件后续 hunk 位置与前一 hunk 的新增内容重叠，Git 因此拒绝整个文件 patch。
+- 已将第三个 hunk header 修正为 @@ -101,7 +222,21 @@。新 immutable patch commit pin：c9570a36ea5bb128e64a928f6affd2e7936a0b8b。已依次更新 prepare script、build script 和 Runtime Facade Contract 的 pin 引用。
+- 这次仅修复 unified diff 的新行号，没有改动 codec 实现或测试逻辑。尚未在 VM 验证 git apply --check / prepare、构建或 CTest；必须先验证补丁可应用，再开始编译。用户原始 dirty Point-LIO checkout 未触碰。
+- 下一步：用户 fast-forward pull 最新 nav 后，在原隔离五补丁 runtime checkout 再运行 prepare 脚本；先检查升级结果及 patch lock，确认成功后才执行 ON build 与 CTest。
