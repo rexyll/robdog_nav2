@@ -66,11 +66,14 @@ public:
     // in the estimator loop). This guard rejects, but never dispatches,
     // backend calls made from another executor thread.
     if (backend_) {
-      backend_ =
-        std::make_shared<robodog_localization::OwnerThreadResetBackend>(backend_);
+      // Keep backend_ as the owning shared_ptr: the guard stores a reference
+      // to the backend object and must not outlive that owner.
+      guarded_backend_ =
+        std::make_shared<robodog_localization::OwnerThreadResetBackend>(*backend_);
     }
-    if (backend_ && candidate_resolver_) {
-      coordinator_ = std::make_unique<robodog_localization::ResetCoordinator>(*backend_);
+    if (guarded_backend_ && candidate_resolver_) {
+      coordinator_ =
+        std::make_unique<robodog_localization::ResetCoordinator>(*guarded_backend_);
     }
   }
 
@@ -349,7 +352,9 @@ private:
     status_publisher_->publish(status);
   }
 
+  // backend_ owns the concrete backend; guarded_backend_ references it.
   std::shared_ptr<robodog_localization::ResetBackend> backend_;
+  std::shared_ptr<robodog_localization::ResetBackend> guarded_backend_;
   CandidateResolver candidate_resolver_;
   std::unique_ptr<robodog_localization::ResetCoordinator> coordinator_;
 #ifdef ROBODOG_LOCALIZATION_TEST_FAKE_BACKEND
