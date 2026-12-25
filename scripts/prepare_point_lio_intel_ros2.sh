@@ -89,8 +89,8 @@ LOCK_FILE="$POINTLIO_DIR/.git/robodog-intel-patches.lock"
 if [[ -f "$LOCK_FILE" ]]; then
   EXISTING_LOCK="$(cat "$LOCK_FILE")"
   if [[ "$EXISTING_LOCK" == "$LOCK_CONTENT" ]]; then
-    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 6 ]]; then
-      echo "ERROR: patch lock says six patches, but the Point-LIO commit count differs." >&2
+    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 7 ]]; then
+      echo "ERROR: patch lock says seven patches, but the Point-LIO commit count differs." >&2
       exit 3
     fi
     echo "Point-LIO source and six-patch series already prepared."
@@ -115,7 +115,7 @@ if [[ -f "$LOCK_FILE" ]]; then
       echo "ERROR: project patch 0007 did not leave the expected clean seven-patch tree." >&2
       exit 6
     fi
-    printf '%s\\n' "$LOCK_CONTENT" > "$LOCK_FILE"
+    printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
     echo "Point-LIO project patch 0007 applied successfully."
     git -C "$POINTLIO_DIR" log -7 --oneline
     exit 0
@@ -204,7 +204,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
     echo "Point-LIO project patches 0004, 0005, 0006 and 0007 applied successfully."
-    git -C "$POINTLIO_DIR" log -6 --oneline
+    git -C "$POINTLIO_DIR" log -7 --oneline
     exit 0
   fi
   echo "ERROR: existing Point-LIO patch lock does not match a recognized source set." >&2
