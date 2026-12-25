@@ -1,0 +1,259 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 809851e..0000000 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -112,6 +112,15 @@ if(BUILD_TESTING)
+     NAME pointlio_lidar_frame_test
+     COMMAND pointlio_lidar_frame_test
+   )
++  add_executable(pointlio_runtime_facade_test
++    tests/pointlio_runtime_facade_test.cpp
++  )
++  ament_target_dependencies(pointlio_runtime_facade_test ${dependencies})
++  target_link_libraries(pointlio_runtime_facade_test ${PCL_LIBRARIES})
++  add_test(
++    NAME pointlio_runtime_facade_test
++    COMMAND pointlio_runtime_facade_test
++  )
+ endif()
+diff --git a/include/robodog_point_lio_runtime_facade.hpp b/include/robodog_point_lio_runtime_facade.hpp
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/include/robodog_point_lio_runtime_facade.hpp
+@@ -0,0 +1,111 @@
++#pragma once
++
++#include "robodog_point_lio_state_codec.hpp"
++
++#include <algorithm>
++#include <cmath>
++#include <thread>
++#include <vector>
++
++namespace robodog_point_lio_runtime
++{
++
++// Captured by the Point-LIO estimator loop. This is an assertion boundary,
++// not a scheduler: calls from any other thread are rejected without touching
++// estimator-owned objects.
++class OwnerThread
++{
++public:
++  OwnerThread() : owner_(std::this_thread::get_id()) {}
++
++  bool is_owner_thread() const noexcept
++  {
++    return std::this_thread::get_id() == owner_;
++  }
++
++  template<typename Filter, typename State, typename Covariance>
++  bool replace_filter_state_and_covariance(
++    Filter & filter,
++    const State & candidate_state,
++    const Covariance & candidate_covariance,
++    State & state_readback,
++    Covariance & covariance_readback,
++    double tolerance = 1e-10) const noexcept
++  {
++    if (!is_owner_thread() || !std::isfinite(tolerance) || tolerance < 0.0 ||
++      !candidate_covariance.allFinite())
++    {
++      return false;
++    }
++
++    try {
++      std::vector<double> expected_state;
++      std::vector<double> expected_covariance;
++      if (!robodog_point_lio_state_codec::encode_state(candidate_state, expected_state) ||
++        !encode_covariance(candidate_covariance, expected_covariance))
++      {
++        return false;
++      }
++
++      // The caller must have physically closed every estimator output before
++      // entering this primitive. A failure after either mutation is terminal:
++      // the caller must keep outputs closed and fault the reset transaction.
++      State state_to_set = candidate_state;
++      Covariance covariance_to_set = candidate_covariance;
++      filter.change_x(state_to_set);
++      filter.change_P(covariance_to_set);
++
++      state_readback = filter.get_x();
++      covariance_readback = filter.get_P();
++
++      std::vector<double> actual_state;
++      std::vector<double> actual_covariance;
++      if (!robodog_point_lio_state_codec::encode_state(state_readback, actual_state) ||
++        !encode_covariance(covariance_readback, actual_covariance) ||
++        expected_state.size() != actual_state.size() ||
++        expected_covariance.size() != actual_covariance.size())
++      {
++        return false;
++      }
++
++      return vectors_near(expected_state, actual_state, tolerance) &&
++             vectors_near(expected_covariance, actual_covariance, tolerance);
++    } catch (...) {
++      return false;
++    }
++  }
++
++private:
++  template<typename Covariance>
++  static bool encode_covariance(
++    const Covariance & covariance, std::vector<double> & values)
++  {
++    constexpr int rows = Covariance::RowsAtCompileTime;
++    constexpr int columns = Covariance::ColsAtCompileTime;
++    static_assert(rows > 0 && rows == columns, "Covariance must be fixed-size and square");
++    return robodog_point_lio_state_codec::encode_covariance_row_major<rows>(
++      covariance, values);
++  }
++
++  static bool vectors_near(
++    const std::vector<double> & expected,
++    const std::vector<double> & actual,
++    double tolerance)
++  {
++    if (expected.size() != actual.size()) {
++      return false;
++    }
++    for (std::size_t i = 0; i < expected.size(); ++i) {
++      if (!std::isfinite(actual[i]) ||
++        std::abs(expected[i] - actual[i]) > tolerance)
++      {
++        return false;
++      }
++    }
++    return true;
++  }
++
++  const std::thread::id owner_;
++};
++
++}  // namespace robodog_point_lio_runtime
+diff --git a/tests/pointlio_runtime_facade_test.cpp b/tests/pointlio_runtime_facade_test.cpp
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/tests/pointlio_runtime_facade_test.cpp
+@@ -0,0 +1,118 @@
++#include "robodog_point_lio_runtime_facade.hpp"
++#include "robodog_point_lio_state_layout.hpp"
++
++#include <Eigen/Core>
++#include <atomic>
++#include <iostream>
++#include <thread>
++
++namespace
++{
++
++template<typename State>
++void populate_state(State & state)
++{
++  state.pos << 1.0, -2.0, 3.0;
++  state.rot = SO3::exp(Eigen::Vector3d(0.1, -0.2, 0.3));
++  state.offset_R_L_I = SO3::exp(Eigen::Vector3d(-0.03, 0.02, 0.01));
++  state.offset_T_L_I << 0.4, 0.5, -0.6;
++  state.vel << 0.7, 0.8, 0.9;
++  state.gravity << 0.0, 0.0, -9.81;
++}
++
++template<typename State, typename Covariance>
++bool codec_equal(
++  const State & left_state, const State & right_state,
++  const Covariance & left_covariance, const Covariance & right_covariance)
++{
++  std::vector<double> left_x, right_x, left_p, right_p;
++  constexpr int dimension = Covariance::RowsAtCompileTime;
++  return robodog_point_lio_state_codec::encode_state(left_state, left_x) &&
++         robodog_point_lio_state_codec::encode_state(right_state, right_x) &&
++         robodog_point_lio_state_codec::encode_covariance_row_major<dimension>(
++           left_covariance, left_p) &&
++         robodog_point_lio_state_codec::encode_covariance_row_major<dimension>(
++           right_covariance, right_p) &&
++         left_x == right_x && left_p == right_p;
++}
++
++bool test_input_filter_replace()
++{
++  using Covariance = Eigen::Matrix<double, 24, 24>;
++  esekfom::esekf<state_input, 24, input_ikfom> filter;
++  robodog_point_lio_runtime::OwnerThread owner;
++  state_input candidate, state_readback;
++  populate_state(candidate);
++  candidate.bg << 0.01, 0.02, 0.03;
++  candidate.ba << -0.01, -0.02, -0.03;
++  Covariance covariance = Covariance::Identity() * 0.02;
++  Covariance covariance_readback = Covariance::Zero();
++
++  if (!owner.replace_filter_state_and_covariance(
++      filter, candidate, covariance, state_readback, covariance_readback))
++  {
++    return false;
++  }
++  return codec_equal(candidate, state_readback, covariance, covariance_readback);
++}
++
++bool test_output_filter_replace()
++{
++  using Covariance = Eigen::Matrix<double, 30, 30>;
++  esekfom::esekf<state_output, 30, input_ikfom> filter;
++  robodog_point_lio_runtime::OwnerThread owner;
++  state_output candidate, state_readback;
++  populate_state(candidate);
++  candidate.omg << 0.1, 0.2, 0.3;
++  candidate.acc << 1.1, 1.2, 1.3;
++  candidate.bg << 0.01, 0.02, 0.03;
++  candidate.ba << -0.01, -0.02, -0.03;
++  Covariance covariance = Covariance::Identity() * 0.03;
++  Covariance covariance_readback = Covariance::Zero();
++
++  if (!owner.replace_filter_state_and_covariance(
++      filter, candidate, covariance, state_readback, covariance_readback))
++  {
++    return false;
++  }
++  return codec_equal(candidate, state_readback, covariance, covariance_readback);
++}
++
++bool test_foreign_thread_rejected()
++{
++  using Covariance = Eigen::Matrix<double, 24, 24>;
++  esekfom::esekf<state_input, 24, input_ikfom> filter;
++  robodog_point_lio_runtime::OwnerThread owner;
++  state_input candidate, state_readback;
++  populate_state(candidate);
++  Covariance covariance = Covariance::Identity();
++  Covariance covariance_readback = Covariance::Zero();
++  std::atomic<bool> accepted{true};
++
++  std::thread foreign([&]() {
++    accepted.store(owner.replace_filter_state_and_covariance(
++      filter, candidate, covariance, state_readback, covariance_readback));
++  });
++  foreign.join();
++  return !accepted.load();
++}
++
++}  // namespace
++
++int main()
++{
++  if (!test_input_filter_replace()) {
++    std::cerr << "24D owner-thread filter replace/readback failed\n";
++    return 1;
++  }
++  if (!test_output_filter_replace()) {
++    std::cerr << "30D owner-thread filter replace/readback failed\n";
++    return 2;
++  }
++  if (!test_foreign_thread_rejected()) {
++    std::cerr << "foreign-thread filter mutation was not rejected\n";
++    return 3;
++  }
++  std::cout << "owner-thread 24D/30D filter replace/readback passed\n";
++  return 0;
++}
