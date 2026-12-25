@@ -3,7 +3,7 @@
 - Status: **partial source implementation: typed state layout, LiDAR-frame metadata, canonical codec, and an owner-thread live-filter replace/readback primitive are implemented; physical all-output gating and production reset backend are not implemented**
 - Scope: project-owned reset/readback/evidence boundary inside the pinned Point-LIO ROS 2 process
 - Point-LIO base: `hku-mars/Point-LIO@97b0042e397ec71c327966abebff9b4b7e2c154a`
-- ROS 2 port and patches: `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`, patches 0001–0003; project patch 0004 is pinned in `rexyll/robdog_nav2@206f15aad3ae14296ce6e63f160d49bd5aced59c`; project patch 0005 is pinned in `rexyll/robdog_nav2@f3b380151277c756a3220855f552ba3d2a146836`
+- ROS 2 port and patches: `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`, patches 0001–0003; project patch 0004 is pinned in `rexyll/robdog_nav2@206f15aad3ae14296ce6e63f160d49bd5aced59c`; project patch 0005 is pinned in `rexyll/robdog_nav2@f3b380151277c756a3220855f552ba3d2a146836`; project patch 0006 is pinned at `d27c1279e8107dc5c14878425a8e16be0e1836ae`; project patch 0007 is pinned at `fc446cc2c6a71de764c7f5da66ff7c7e08735f0b`
 - Livox ROS Driver2: `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`
 - Livox SDK2: `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`
 - This document does not claim a production backend, trusted odometry, or hardware validation.
@@ -88,8 +88,8 @@ The pinned implementation does not currently expose a validated estimator conver
 
 ## 7. Implementation sequence and acceptance gates
 
-1. Continue the separate project patch series after Intel patches 0001–0003. Patch 0004 adds typed layout assertions and live filter readback tests; patch 0005 binds LiDAR frame metadata to each frame and removes unbounded/write-only timing arrays. The complete facade remains future work. Never hand-edit the user's generated Point-LIO checkout.
-2. Implement explicit 24D/30D state conversion with tests for every manifold field and covariance index. Do not assume a flat vector is the same as the ESEKF's storage layout.
+1. Continue the separate project patch series after Intel patches 0001–0003. Patch 0004 adds typed layout assertions and live filter readback tests; patch 0005 binds LiDAR frame metadata to each frame and removes unbounded/write-only timing arrays; patch 0006 adds the canonical 24D/30D state and row-major covariance codec; patch 0007 adds the owner-thread live-filter replacement/readback primitive. Never hand-edit the user's generated Point-LIO checkout.
+2. The 24D/30D canonical state conversion and covariance index mapping are implemented in patch 0006 and covered by unit tests. Preserve those typed mappings; do not assume a flat vector is the same as the ESEKF's storage layout.
 3. Patch 0007 adds a runtime owner-thread guard and a typed 24D/30D live-filter x/P replace/readback primitive. Its caller contract requires outputs to have been physically closed first; this patch does not itself gate publishers or perform a reset transaction. Next, wire a fail-closed gate through every odometry, TF, path, world/body/init-cloud publication site, with tests proving all paths remain closed on startup and on every failure.
 4. Add generation-tagged ingress and source-clock-to-host-monotonic mapping. Test pre-reset DDS-queued samples, callback reordering, reconnect/session changes, clock rewind, mapping expiry and uncertainty rejection.
 5. Instrument actual update/correspondence/residual evidence. Keep the word “converged” unavailable until a validated convergence criterion exists.
