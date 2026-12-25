@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.475
+- 文档版本：v0.3.476
 - 更新日期：2026-12-24
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -3931,3 +3931,12 @@
 - GitHub `nav` commits：adapter `c31996070267a08303260362f334ea40598f0de6`；README `3e0c3ffe6f515aa27a3ec83fa928350891a7b3d9`；ROS reset contract `af0a95fc5a88b813ec29142ba8b912b94c8f0110`。
 - 用户 VM 当前已验证 core 包构建成功，`reset_coordinator_tests`、`covariance_psd_oracle_tests`、`owner_thread_backend_tests` **3/3 PASS**。本轮新改动涉及 ROS adapter，尚未在 VM 构建或运行 ROS launch tests；不得将 adapter guard 接线标记为验证通过。
 - 下一步：用户 fast-forward pull `nav` 后，仅构建 `robodog_localization_ros` 并运行该包四项 launch tests，确认 fake backend transaction 顺序和失败矩阵在 guard 包装后保持不变。仍无 Point-LIO concrete backend、Odometry/TF 输出或硬件运动验证。
+
+
+## Point-LIO Runtime Facade：修复 ROS adapter owner-thread guard 构造与所有权（2026-12-25 / v0.3.476）
+
+- 用户 VM 已清理仅位于 `build/robodog_localization_interfaces/ament_cmake_python/robodog_localization_interfaces/robodog_localization_interfaces` 的 ROSIDL 生成目录；未触碰 install、src 或用户本地 `log/latest*`。普通构建方式下 `robodog_localization_core` 与 `robodog_localization_interfaces` 均成功。
+- ROS adapter 编译随后暴露真实源码错误：`OwnerThreadResetBackend` 构造函数接收 `ResetBackend &`，但 adapter 错误传入 `std::shared_ptr<ResetBackend>`。同时若简单解引用后覆盖原 `backend_`，guard 内部引用会悬空，因此修复必须同时保留 concrete backend 的 shared ownership。
+- 已在 `src/robodog_localization_ros/src/localization_adapter_node.cpp` 修复：`backend_` 继续持有原始 backend；新增 `guarded_backend_` 持有 wrapper，wrapper 以 `*backend_` 构造；`ResetCoordinator` 改为引用 `*guarded_backend_`。这样 backend 生命周期覆盖 guard，避免构造类型错误与引用悬空。提交：`cb47a205244f535dc57354d2b655f219a41dee56`。
+- 用户 VM 当前 ROS adapter build 失败（`BUILD_RC=2`），失败发生在上述旧版构造调用；修复提交尚未拉取、构建或运行 launch tests。此前 core 三项 CTest 3/3 PASS 仍有效；ROS adapter 四项 launch tests 尚未验证。
+- 下一步：用户先检查工作树并 fast-forward pull 最新 `nav`，仅构建 `robodog_localization_ros`（不使用 `--symlink-install`），成功后运行该包四项 launch tests。当前仍无 Point-LIO concrete backend、真实 estimator owner-thread embedding、Odometry/TF 输出或硬件运动验证。
