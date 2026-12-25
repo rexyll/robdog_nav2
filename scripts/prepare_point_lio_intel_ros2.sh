@@ -137,12 +137,12 @@ if [[ -f "$LOCK_FILE" ]]; then
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
-       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 6 ]]; then
-      echo "ERROR: project patch 0006 did not leave the expected clean six-patch tree." >&2
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 7 ]]; then
+      echo "ERROR: project patches 0006/0007 did not leave the expected clean seven-patch tree." >&2
       exit 6
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
-    echo "Point-LIO project patch 0006 applied successfully."
+    echo "Point-LIO project patches 0006 and 0007 applied successfully."
     git -C "$POINTLIO_DIR" log -7 --oneline
     exit 0
   fi
@@ -161,7 +161,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     apply_project_patch_0005 "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
       --output "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
-    apply_project_patch_0006 "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
+    
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \\
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
@@ -172,7 +172,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
     echo "Point-LIO project patches 0005, 0006 and 0007 applied successfully."
-    git -C "$POINTLIO_DIR" log -6 --oneline
+    git -C "$POINTLIO_DIR" log -7 --oneline
     exit 0
   fi
   if [[ "$EXISTING_LOCK" == "$LEGACY_LOCK_CONTENT" ]]; then
@@ -193,7 +193,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     apply_project_patch_0005 "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
       --output "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
-    apply_project_patch_0006 "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
+    
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \\
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
