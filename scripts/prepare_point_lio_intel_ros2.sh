@@ -161,8 +161,8 @@ if [[ -f "$LOCK_FILE" ]]; then
     apply_project_patch_0005 "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
       --output "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
-    
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \\
+    apply_project_patch_0006 "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
@@ -193,8 +193,8 @@ if [[ -f "$LOCK_FILE" ]]; then
     apply_project_patch_0005 "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
       --output "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
-    
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \\
+    apply_project_patch_0006 "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
