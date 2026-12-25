@@ -3978,3 +3978,13 @@
 - 首次调用七补丁构建脚本时，脚本在 lock 校验阶段输出 `grep: \\: No such file or directory`。原因是 `project_patch_0007_commit` 对应 grep 命令行末尾误有两个反斜杠，shell 将多余反斜杠作为 grep 的文件参数；由于用户在读取退出码前执行了空行 `echo`，显示的 `build_rc=0` 只是 echo 的状态，不能作为构建结果。实际构建尚未开始。
 - 已将 `scripts/build_point_lio_jazzy.sh` 中该行修正为单个 shell continuation 反斜杠，提交 `b32e535fe57eb12b460eac7ad75db9b64bec5c98`。本次只修复 lock 校验命令，不改变构建参数或 Point-LIO 源码。
 - 下一步：用户 fast-forward pull 最新 `nav` 后重新运行七补丁 Profiling ON build，并立即保存脚本退出码（在脚本调用后第一条命令执行 `BUILD_RC=$?`）。仅在真实 build 成功后运行新增 `pointlio_runtime_facade_test` 与相关 CTest；Profiling OFF build 后续再做。不可把当前输出记为 build/test PASS。
+
+
+## Point-LIO patch 0007：Profiling ON 编译验证（2026-12-25 / v0.3.481）
+
+- 用户已 fast-forward 更新至包含构建脚本 grep 修复的 `76a240c55`，保留原有五项 `log/latest*` 本地修改。
+- 七补丁 runtime checkout：`$HOME/workspace/pointlio_raii_runtime_20261223_P0A6Pi`。执行 `bash scripts/build_point_lio_jazzy.sh "$RUNTIME_WS"`，并在命令后立即保存退出码。
+- 实际输出：Livox SDK2 v1.3.1 build/install 完成；`livox_ros_driver2` 完成；`point_lio` 完成；Colcon 汇总 `2 packages finished`；两个包的 install prefix 检查通过；真实 `BUILD_RC=0`。
+- 构建期间有 CMake policy/deprecation、Boost bind placeholder、Livox 第三方源码等 warning；apt update 时 Brave 源连接失败，但 rosdep 所需依赖安装成功，后续两个 ROS 包均成功构建。
+- 结论：七补丁 Point-LIO 在当前 x86_64 Ubuntu 24.04 / ROS 2 Jazzy 环境下 Profiling ON 编译通过。尚未运行 CTest；不代表运行时 reset/output gate 已实现或通过验证。
+- 下一步：检查 `build/point_lio` 中注册的测试，再运行该包 CTest；重点确认新增 `pointlio_runtime_facade_test` 以及 patch 0004/0005/0006 的既有测试。
