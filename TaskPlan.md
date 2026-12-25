@@ -3940,3 +3940,12 @@
 - 已在 `src/robodog_localization_ros/src/localization_adapter_node.cpp` 修复：`backend_` 继续持有原始 backend；新增 `guarded_backend_` 持有 wrapper，wrapper 以 `*backend_` 构造；`ResetCoordinator` 改为引用 `*guarded_backend_`。这样 backend 生命周期覆盖 guard，避免构造类型错误与引用悬空。提交：`cb47a205244f535dc57354d2b655f219a41dee56`。
 - 用户 VM 当前 ROS adapter build 失败（`BUILD_RC=2`），失败发生在上述旧版构造调用；修复提交尚未拉取、构建或运行 launch tests。此前 core 三项 CTest 3/3 PASS 仍有效；ROS adapter 四项 launch tests 尚未验证。
 - 下一步：用户先检查工作树并 fast-forward pull 最新 `nav`，仅构建 `robodog_localization_ros`（不使用 `--symlink-install`），成功后运行该包四项 launch tests。当前仍无 Point-LIO concrete backend、真实 estimator owner-thread embedding、Odometry/TF 输出或硬件运动验证。
+
+## Localization ROS adapter owner-thread guard：VM build 与四项 Launch 回归通过（2026-12-25 / v0.3.477）
+
+- 用户 VM 已从 `264888490` 快进拉取 `nav` 至 `cafff073b`；分支仍为 `nav`。本地五项 `log/latest*` symlink 修改均保留，未覆盖或清理。
+- 修复后的 `localization_adapter_node.cpp` 保持 `backend_` 为 concrete backend 的 owning `shared_ptr`，由 `guarded_backend_` 持有引用 `*backend_` 的 `OwnerThreadResetBackend`；`ResetCoordinator` 使用 guard。避免 wrapper 引用悬空。
+- 用户 VM 执行 `colcon build --packages-up-to robodog_localization_ros`：`robodog_localization_core`、`robodog_localization_interfaces`、`robodog_localization_ros` 三包全部成功，`BUILD_RC=0`。
+- 用户 VM 执行 `ctest --test-dir build/robodog_localization_ros --output-on-failure`：四项 launch tests 全部通过（adapter 基础启动、fake backend、fake context failure、reset failure matrix），`100% tests passed, 0 tests failed out of 4`，`TEST_RC=0`。
+- 本轮证据确认 core/ROS adapter 包装层可构建，且 fake-backend 驱动的 ROS launch/failure-path 集成通过；不证明 Point-LIO concrete backend 已存在或真实 estimator reset 已执行。当前 adapter 仍是 reset-control shell；Point-LIO 的 live x/P、全量 epoch context 清理、DDS ingress generation/time fence、真实输出 gate、质量证据与生产 covariance profile 仍未实现/验证。无 Odometry/TF 生产输出许可，不连接 Nav2，不启动运动。
+- 下一步工作转向同进程 Point-LIO reset facade：先在固定六补丁源码上实现可审计的 owner-thread reset seam、全输出 fail-closed gate 与最小可验证的 live filter x/P readback/reset transaction；再按上下文清单分批补齐 IMU/LiDAR 队列、processor、map staging、timestamp cursor 与 generation-tagged ingress。任何未完成的 context clear 或 freshness fence 都必须导致 reset 拒绝/输出保持关闭，不能把局部 reset 宣称为完整 epoch reset。VM 现阶段无需重复运行已通过的 adapter tests；下一次 VM 验证应针对新增 Point-LIO patch 0007 的真实应用、ON/OFF build 和 CTest。
