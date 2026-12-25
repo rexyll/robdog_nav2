@@ -93,7 +93,7 @@ if [[ -f "$LOCK_FILE" ]]; then
       echo "ERROR: patch lock says seven patches, but the Point-LIO commit count differs." >&2
       exit 3
     fi
-    echo "Point-LIO source and six-patch series already prepared."
+    echo "Point-LIO source and seven-patch series already prepared."
     git -C "$POINTLIO_DIR" log -7 --oneline
     exit 0
   fi
@@ -275,4 +275,4 @@ fi
 
 printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
 echo "Pinned Intel ROS 2 and project patch series applied successfully."
-git -C "$POINTLIO_DIR" log -6 --oneline
+git -C "$POINTLIO_DIR" log -7 --oneline
