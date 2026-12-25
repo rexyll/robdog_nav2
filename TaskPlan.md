@@ -3959,3 +3959,14 @@
 - 重要范围收窄：patch 0007 先实现并测试 Point-LIO 进程内 owner-thread facade + all-output fail-closed gate + 24D/30D x/P replace/readback 原语。它不宣称完成整个 epoch reset；IMU processor 重建、IMU/LiDAR middleware ingress generation fence、队列/时间游标/scan accumulator/map staging 全量清理，以及初始化质量证据采集仍须分阶段实现。在这些 context clear/freshness fence 完成前，ResetBackend 的 reset_context 必须失败，协调器不得进入等待初始化或开放输出。
 - 不应把当前 ROS adapter 作为跨进程 RPC client 直接连到 Point-LIO globals。后续 production bridge 必须在 Point-LIO estimator owner thread 创建并同步执行；跨进程控制接口另行设计，不能绕过 facade/barrier。
 - 当前工作只完成 source audit 与 patch scope freeze；patch 0007 尚未创建、应用或构建。没有新增 VM 验证。上一轮 localization core/ROS adapter 的 build 与 4/4 launch tests 仍保持已验证状态。
+
+
+## Point-LIO patch 0007：owner-thread live-filter replace/readback primitive（2026-12-25 / v0.3.479）
+
+- 在固定六补丁序列之上新增项目 patch 0007：`patches/point_lio/0007-Add-owner-thread-filter-runtime-facade.patch`，当前文件 pin 为 `fc446cc2c6a71de764c7f5da66ff7c7e08735f0b`。补丁新增 `robodog_point_lio_runtime::OwnerThread`：构造时捕获线程 ID，只有创建线程可以执行 filter state/covariance replacement；foreign-thread 请求在访问 filter 前直接拒绝，不创建 worker、不做跨线程调度。
+- 新增的 24D/30D 泛型原语要求显式 candidate state 与固定尺寸 covariance；通过 patch 0006 canonical codec 校验状态/协方差，再调用实际 filter 的 `change_x` / `change_P`，随后通过 `get_x` / `get_P` 编码 readback 并按容差比较。新增 CTest `pointlio_runtime_facade_test`，覆盖 24D、30D 写入/readback 和 foreign-thread 拒绝。该测试尚未在 VM 构建或执行。
+- 明确的失败语义：该原语不提供物理输出门；调用方必须在调用前已关闭所有 publisher/TF 输出。如果 state mutation 后 covariance mutation/readback 失败，filter 可能处于部分变更状态，调用方必须保持输出关闭并将 backend 置为 terminal fault，不能尝试继续或开放输出。
+- 当前 patch 0007 **不等于**完整 Point-LIO Runtime Facade：尚未把 primitive 接入 `laserMapping.cpp` estimator 主循环，也未接入任何真实发布函数；尚无 Odometry、TF、Path、world/body/init clouds 的 all-output physical gate；尚无 IMU/LiDAR context 清理、DDS ingress generation/time fence、初始化质量门或 production ResetBackend。上一条 v0.3.478 中“patch 0007 同时完成 all-output gate”的预期在本阶段拆分：先验证 owner-thread/live x/P 原语，下一阶段另行实现并接线 all-output gate，未接线前绝不声称 gate 生效。
+- 已扩展 `scripts/prepare_point_lio_intel_ros2.sh`：可从已验证六补丁 lock 升级到七补丁，并在五/四/三补丁升级及 pristine 初始化路径中按 0006→0007 顺序应用；lock 记录 0007 pin。已扩展 `scripts/build_point_lio_jazzy.sh`，要求七补丁 lock、commit pin 与七个提交。脚本提交：prepare `73cd183900023ef702acb4707207465b66f99a05`；build `85342aba1ebb0c28249de3a44e5df2c7787f3448`。Runtime Facade Contract 更新提交 `501e24ca04a00399cb3a0c341f8ccf75fd907de0`。
+- 补丁静态 unified-diff hunk 行数审计通过；prepare/build 脚本静态核对确认七补丁 pin、七提交计数、各升级分支的 patch 0007 应用入口存在。尚未在 VM 执行 `git apply --check`、prepare、ON/OFF build 或 CTest；静态检查不替代真实 patch application。
+- 下一步：先让用户 fast-forward pull 最新 `nav`，只在既有干净六补丁隔离 runtime checkout 上运行 prepare 升级；核验 HEAD 七个提交、lock 和 clean worktree。若 patch 0007 应用成功，再做 Profiling ON build 与新增 facade CTest；OFF build 随后安排。原始 dirty Point-LIO checkout 不触碰；不要重复已通过的 localization adapter tests。
