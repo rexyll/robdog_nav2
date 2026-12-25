@@ -3970,3 +3970,11 @@
 - 已扩展 `scripts/prepare_point_lio_intel_ros2.sh`：可从已验证六补丁 lock 升级到七补丁，并在五/四/三补丁升级及 pristine 初始化路径中按 0006→0007 顺序应用；lock 记录 0007 pin。已扩展 `scripts/build_point_lio_jazzy.sh`，要求七补丁 lock、commit pin 与七个提交。脚本提交：prepare `73cd183900023ef702acb4707207465b66f99a05`；build `85342aba1ebb0c28249de3a44e5df2c7787f3448`。Runtime Facade Contract 更新提交 `501e24ca04a00399cb3a0c341f8ccf75fd907de0`。
 - 补丁静态 unified-diff hunk 行数审计通过；prepare/build 脚本静态核对确认七补丁 pin、七提交计数、各升级分支的 patch 0007 应用入口存在。尚未在 VM 执行 `git apply --check`、prepare、ON/OFF build 或 CTest；静态检查不替代真实 patch application。
 - 下一步：先让用户 fast-forward pull 最新 `nav`，只在既有干净六补丁隔离 runtime checkout 上运行 prepare 升级；核验 HEAD 七个提交、lock 和 clean worktree。若 patch 0007 应用成功，再做 Profiling ON build 与新增 facade CTest；OFF build 随后安排。原始 dirty Point-LIO checkout 不触碰；不要重复已通过的 localization adapter tests。
+
+
+## Point-LIO build script：修复 patch 0007 lock grep 参数（2026-12-25 / v0.3.480）
+
+- 用户在七补丁隔离 runtime checkout 上成功应用 patch 0007：HEAD 为 `38c34c4`，lock 记录 0001–0007 与正确的 0007 immutable pin，source worktree clean。
+- 首次调用七补丁构建脚本时，脚本在 lock 校验阶段输出 `grep: \\: No such file or directory`。原因是 `project_patch_0007_commit` 对应 grep 命令行末尾误有两个反斜杠，shell 将多余反斜杠作为 grep 的文件参数；由于用户在读取退出码前执行了空行 `echo`，显示的 `build_rc=0` 只是 echo 的状态，不能作为构建结果。实际构建尚未开始。
+- 已将 `scripts/build_point_lio_jazzy.sh` 中该行修正为单个 shell continuation 反斜杠，提交 `b32e535fe57eb12b460eac7ad75db9b64bec5c98`。本次只修复 lock 校验命令，不改变构建参数或 Point-LIO 源码。
+- 下一步：用户 fast-forward pull 最新 `nav` 后重新运行七补丁 Profiling ON build，并立即保存脚本退出码（在脚本调用后第一条命令执行 `BUILD_RC=$?`）。仅在真实 build 成功后运行新增 `pointlio_runtime_facade_test` 与相关 CTest；Profiling OFF build 后续再做。不可把当前输出记为 build/test PASS。
