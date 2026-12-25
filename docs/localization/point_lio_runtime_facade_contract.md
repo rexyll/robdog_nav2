@@ -1,6 +1,6 @@
 # Point-LIO Same-Process Runtime Facade Contract
 
-- Status: **partial source implementation: typed state layout/readback tests and typed LiDAR-frame profiling association; reset facade and production backend are not implemented**
+- Status: **partial source implementation: typed state layout, LiDAR-frame metadata, canonical codec, and an owner-thread live-filter replace/readback primitive are implemented; physical all-output gating and production reset backend are not implemented**
 - Scope: project-owned reset/readback/evidence boundary inside the pinned Point-LIO ROS 2 process
 - Point-LIO base: `hku-mars/Point-LIO@97b0042e397ec71c327966abebff9b4b7e2c154a`
 - ROS 2 port and patches: `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`, patches 0001–0003; project patch 0004 is pinned in `rexyll/robdog_nav2@206f15aad3ae14296ce6e63f160d49bd5aced59c`; project patch 0005 is pinned in `rexyll/robdog_nav2@f3b380151277c756a3220855f552ba3d2a146836`
@@ -90,7 +90,7 @@ The pinned implementation does not currently expose a validated estimator conver
 
 1. Continue the separate project patch series after Intel patches 0001–0003. Patch 0004 adds typed layout assertions and live filter readback tests; patch 0005 binds LiDAR frame metadata to each frame and removes unbounded/write-only timing arrays. The complete facade remains future work. Never hand-edit the user's generated Point-LIO checkout.
 2. Implement explicit 24D/30D state conversion with tests for every manifold field and covariance index. Do not assume a flat vector is the same as the ESEKF's storage layout.
-3. Add same-thread reset/readback tests and fault injection after each transaction stage. Verify no output publication during reset or after any partial failure.
+3. Patch 0007 adds a runtime owner-thread guard and a typed 24D/30D live-filter x/P replace/readback primitive. Its caller contract requires outputs to have been physically closed first; this patch does not itself gate publishers or perform a reset transaction. Next, wire a fail-closed gate through every odometry, TF, path, world/body/init-cloud publication site, with tests proving all paths remain closed on startup and on every failure.
 4. Add generation-tagged ingress and source-clock-to-host-monotonic mapping. Test pre-reset DDS-queued samples, callback reordering, reconnect/session changes, clock rewind, mapping expiry and uncertainty rejection.
 5. Instrument actual update/correspondence/residual evidence. Keep the word “converged” unavailable until a validated convergence criterion exists.
 6. Only after facade tests pass should the project ROS adapter be colocated/integrated with this process. The public reset request may select a locally approved profile; it must not submit state, covariance, thresholds or a caller-asserted quality pass.
@@ -336,3 +336,17 @@ The existing `pointlio_state_layout_test` target is extended rather than adding 
 The prepare script recognizes a clean, exact five-patch lock and upgrades it by applying 0006; it also applies 0006 after the existing supported four-patch, three-patch and pristine-upstream preparation paths. The build script now requires the six-patch lock and exact patch 0006 pin. Script commits: prepare `90ba7267b545d82e36412a11de28ee43d7cfa165`, build `c02e9763d5aec2b82b1e31b21e7a5328182f035d`.
 
 **Verification status (2026-12-24):** the user applied patch 0006 in the isolated runtime checkout; HEAD `35de2d7` is the patch-0006 commit, the lock records patches 0001–0006 and the exact pin above, and the source worktree is clean. On the user's x86_64 / ROS 2 Jazzy VM, both Profiling ON and Profiling OFF Release builds succeeded with `BUILD_TESTING=ON`; `pointlio_state_layout_test` and `pointlio_lidar_frame_test` passed in each configuration (2/2 per configuration). The OFF build required sourcing the existing `livox_ros_driver2` install overlay. These results verify codec compilation/serialization tests and the existing LiDAR-frame metadata tests only. The codec is not yet connected to a production ResetBackend; live ESEKF mutation/readback, complete context reset, physical publisher gating, epoch ingress fencing, bag replay after integration, and hardware behavior remain unverified. No output or motion path is enabled by patch 0006.
+
+
+## 9.7 Patch 0007 owner-thread filter primitive
+
+Project patch 0007 adds `robodog_point_lio_runtime::OwnerThread`. It captures the constructing thread ID and rejects a filter replacement call from every other thread before accessing the filter. It does not schedule work or create a worker thread.
+
+The guarded primitive:
+- accepts an explicit candidate manifold state and fixed-size covariance;
+- validates the candidate through the canonical 24D/30D state codec and row-major covariance codec;
+- calls `change_x` and `change_P` on the supplied live ESEKF object;
+- reads both values back through `get_x()` and `get_P()` and compares the canonical representation within the supplied tolerance;
+- returns false on wrong-thread access, invalid input, exception, or readback mismatch.
+
+The primitive is deliberately not a complete reset backend. The caller must already have closed every physical output path before calling it. If state mutation succeeds but covariance mutation or readback fails, the filter may be partially changed; the transaction owner must treat that as terminal, keep outputs closed, and fault the backend. Patch 0007's unit test exercises both filter dimensions and a foreign-thread rejection path. It does not yet prove the production Point-LIO loop is using this primitive, and it does not establish a physical publisher/TF gate.
