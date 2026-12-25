@@ -3949,3 +3949,13 @@
 - 用户 VM 执行 `ctest --test-dir build/robodog_localization_ros --output-on-failure`：四项 launch tests 全部通过（adapter 基础启动、fake backend、fake context failure、reset failure matrix），`100% tests passed, 0 tests failed out of 4`，`TEST_RC=0`。
 - 本轮证据确认 core/ROS adapter 包装层可构建，且 fake-backend 驱动的 ROS launch/failure-path 集成通过；不证明 Point-LIO concrete backend 已存在或真实 estimator reset 已执行。当前 adapter 仍是 reset-control shell；Point-LIO 的 live x/P、全量 epoch context 清理、DDS ingress generation/time fence、真实输出 gate、质量证据与生产 covariance profile 仍未实现/验证。无 Odometry/TF 生产输出许可，不连接 Nav2，不启动运动。
 - 下一步工作转向同进程 Point-LIO reset facade：先在固定六补丁源码上实现可审计的 owner-thread reset seam、全输出 fail-closed gate 与最小可验证的 live filter x/P readback/reset transaction；再按上下文清单分批补齐 IMU/LiDAR 队列、processor、map staging、timestamp cursor 与 generation-tagged ingress。任何未完成的 context clear 或 freshness fence 都必须导致 reset 拒绝/输出保持关闭，不能把局部 reset 宣称为完整 epoch reset。VM 现阶段无需重复运行已通过的 adapter tests；下一次 VM 验证应针对新增 Point-LIO patch 0007 的真实应用、ON/OFF build 和 CTest。
+
+## Point-LIO patch 0007：运行时 facade 实施边界冻结（2026-12-25 / v0.3.478）
+
+- 已复核固定上游 97b0042e397ec71c327966abebff9b4b7e2c154a 与六补丁设计证据：kf_input 为 24D，kf_output 为 30D；两者提供 get_x/get_P/change_x/change_P。这些 API 仅在 Point-LIO 进程内可用，必须在 estimator owner thread 串行化的主循环/处理屏障内调用。
+- Intel ROS 2 Patch 0001 的真实调用路径是 estimator 主循环同步调用 MultiThreadedExecutor::spin_some()，不是后台 spin()；因此当前 callback 执行与 estimator mutation 处于同一调用线程的证据成立，但这是调用方式约束，不是 executor 类型保证。后续 patch 必须把 owner-thread 身份检查做成运行时约束，禁止 detached reset worker 或独立 ROS adapter 线程直接触碰滤波器。
+- 输出边界必须覆盖全部估计器输出：Odometry、TF、Path、world/body/init clouds。默认启动状态必须是关闭；只有 reset transaction 完成且可信初始化 gate 明确批准时才可开启。单独 gating Odometry 而遗漏 TF/cloud 不合格。
+- 24D/30D canonical codec 已在 patch 0006；下一步可以用其 decode 输入向量、编码 readback，但不得使用 P_init / P_init_output 或单位阵作为未经批准的生产 covariance profile。reset transaction 必须要求显式候选 x/P，先关闭所有输出，再更新 active filter x 与 P，最后做 readback；任何失败都保持输出关闭并进入不可恢复故障路径。
+- 重要范围收窄：patch 0007 先实现并测试 Point-LIO 进程内 owner-thread facade + all-output fail-closed gate + 24D/30D x/P replace/readback 原语。它不宣称完成整个 epoch reset；IMU processor 重建、IMU/LiDAR middleware ingress generation fence、队列/时间游标/scan accumulator/map staging 全量清理，以及初始化质量证据采集仍须分阶段实现。在这些 context clear/freshness fence 完成前，ResetBackend 的 reset_context 必须失败，协调器不得进入等待初始化或开放输出。
+- 不应把当前 ROS adapter 作为跨进程 RPC client 直接连到 Point-LIO globals。后续 production bridge 必须在 Point-LIO estimator owner thread 创建并同步执行；跨进程控制接口另行设计，不能绕过 facade/barrier。
+- 当前工作只完成 source audit 与 patch scope freeze；patch 0007 尚未创建、应用或构建。没有新增 VM 验证。上一轮 localization core/ROS adapter 的 build 与 4/4 launch tests 仍保持已验证状态。
