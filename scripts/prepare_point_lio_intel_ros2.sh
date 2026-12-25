@@ -13,6 +13,14 @@ UPSTREAM_COMMIT="97b0042e397ec71c327966abebff9b4b7e2c154a"
 INTEL_BASE="https://raw.githubusercontent.com/open-edge-platform/edge-ai-suites/decbb06fc1b746b229957b66b92ab972e1f05609/robotics-ai-suite/pipelines/point-lio-demo/patches"
 LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
 intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
+patches=0001,0002,0003,0004,0005,0006,0007
+project_patch_repo=rexyll/robdog_nav2
+project_patch_0004_commit=206f15aad3ae14296ce6e63f160d49bd5aced59c
+project_patch_0005_commit=f3b380151277c756a3220855f552ba3d2a146836
+project_patch_0006_commit=d27c1279e8107dc5c14878425a8e16be0e1836ae
+project_patch_0007_commit=b9eaa9c7932db8ef6c1662d4b0a8efc024c30f8e"
+SIX_PATCH_LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
+intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
 patches=0001,0002,0003,0004,0005,0006
 project_patch_repo=rexyll/robdog_nav2
 project_patch_0004_commit=206f15aad3ae14296ce6e63f160d49bd5aced59c
@@ -35,6 +43,7 @@ patches=0001,0002,0003"
 PROJECT_PATCH_0004_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/206f15aad3ae14296ce6e63f160d49bd5aced59c/patches/point_lio/0004-Add-typed-state-layout-and-filter-readback-test.patch"
 PROJECT_PATCH_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/f3b380151277c756a3220855f552ba3d2a146836/patches/point_lio/0005-Bind-LiDAR-frame-profiling-metadata.patch"
 PROJECT_PATCH_0006_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/d27c1279e8107dc5c14878425a8e16be0e1836ae/patches/point_lio/0006-Add-canonical-state-codec-and-covariance-mapping.patch"
+PROJECT_PATCH_0007_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/b9eaa9c7932db8ef6c1662d4b0a8efc024c30f8e/patches/point_lio/0007-Add-owner-thread-filter-runtime-facade.patch"
 
 apply_project_patch_0005() {
   local patch_path="$1"
@@ -52,6 +61,15 @@ apply_project_patch_0006() {
     -c user.name="RobDog Nav2 Patch Preparation" \
     -c user.email="robodog-nav2-patch-prep@users.noreply.github.com" \
     commit -m "Add canonical Point-LIO state codec"
+}
+
+apply_project_patch_0007() {
+  local patch_path="$1"
+  git -C "$POINTLIO_DIR" apply --index "$patch_path"
+  git -C "$POINTLIO_DIR" \
+    -c user.name="RobDog Nav2 Patch Preparation" \
+    -c user.email="robodog-nav2-patch-prep@users.noreply.github.com" \
+    commit -m "Add owner-thread Point-LIO filter facade"
 }
 
 mkdir -p "$WORKSPACE/src"
@@ -76,7 +94,30 @@ if [[ -f "$LOCK_FILE" ]]; then
       exit 3
     fi
     echo "Point-LIO source and six-patch series already prepared."
-    git -C "$POINTLIO_DIR" log -6 --oneline
+    git -C "$POINTLIO_DIR" log -7 --oneline
+    exit 0
+  fi
+  if [[ "$EXISTING_LOCK" == "$SIX_PATCH_LOCK_CONTENT" ]]; then
+    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 6 ]] ||
+       [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
+      echo "ERROR: six-patch lock does not match a clean six-commit Point-LIO tree." >&2
+      echo "Refusing to alter an unknown or dirty checkout." >&2
+      exit 3
+    fi
+    echo "Upgrading the verified six-patch Point-LIO checkout with project patch 0007."
+    TMP_UPGRADE="$(mktemp -d)"
+    trap 'rm -rf "$TMP_UPGRADE"' EXIT
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \
+      --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
+    apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
+    if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 7 ]]; then
+      echo "ERROR: project patch 0007 did not leave the expected clean seven-patch tree." >&2
+      exit 6
+    fi
+    printf '%s\\n' "$LOCK_CONTENT" > "$LOCK_FILE"
+    echo "Point-LIO project patch 0007 applied successfully."
+    git -C "$POINTLIO_DIR" log -7 --oneline
     exit 0
   fi
   if [[ "$EXISTING_LOCK" == "$FIVE_PATCH_LOCK_CONTENT" ]]; then
@@ -118,9 +159,12 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
       --output "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
     apply_project_patch_0006 "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \\
+      --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
+    apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
-       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 6 ]]; then
-      echo "ERROR: project patches 0005/0006 did not leave the expected clean six-patch tree." >&2
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 7 ]]; then
+      echo "ERROR: project patches 0005/0006/0007 did not leave the expected clean seven-patch tree." >&2
       exit 6
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
@@ -147,9 +191,12 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
       --output "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
     apply_project_patch_0006 "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \\
+      --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
+    apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
-       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 6 ]]; then
-      echo "ERROR: project patches 0004/0005/0006 did not leave the expected clean six-patch tree." >&2
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 7 ]]; then
+      echo "ERROR: project patches 0004/0005/0006/0007 did not leave the expected clean seven-patch tree." >&2
       exit 6
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
