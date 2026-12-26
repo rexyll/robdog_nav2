@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.476
+- 文档版本：v0.3.479
 - 更新日期：2026-12-24
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4221,3 +4221,13 @@
 - **未验证事项：**该新 pin 尚未在用户 VM 执行 `git apply --check`、应用、构建或 CTest；上一版 pin 的 4/4 CTest 与 100 次重复结果不能作为本版证据。必须在新的独立验证源码副本测试，不能覆盖已通过的 `point_lio_patch0009_verify` 或原 runtime。
 - Gate 仍默认 Closed；未开放 estimator 输出、未连接 Nav2、未发送运动命令。
 - 下一步：用户 fast-forward pull 后，在新的独立验证源码副本上执行 patch 0009 的 `git apply --check`，重点确认修改后的 Odometry/TF 与 main() hunk 能正确应用；通过后再独立构建和 CTest。
+
+
+## Point-LIO patch 0009：TF endpoint 修订版构建与单元测试通过（2026-12-26 / v0.3.479）
+
+- 用户在独立源码副本 `point_lio_patch0009_tf_endpoint_verify`（固定八补丁基线 `14050f8fafccae95bc46b462d18944d29524cb22`）上，对 patch 0009 immutable pin `64b5d84ebef95a6260ca56423b10a1d41c31c95e` 完成 `git apply --check --verbose`、实际 `git apply` 与 `git diff --check`，均返回 0。旧验证目录与原 runtime checkout 未覆盖。
+- 源码复核确认 OutputGate 默认 `Closed`；生产 `laserMapping.cpp` 无 `open_after_quality_gate()` 调用；五处 `run_if_enabled()` 覆盖三类点云、Odometry+TF、Path 发布路径。TF broadcaster 在 `g_node` 创建后立即构造，`sendTransform()` 仍在 gate callback 内；这样 Gate Closed 时 /tf publisher endpoint 可发现但不发 TF 消息。
+- 用户在全新构建目录 `pointlio_patch0009_tf_endpoint_build_ws_20261226` 完成 point_lio 构建：`BUILD_RC=0`，`ENABLE_PROFILING=ON`、`PROFILING_CSV_CPU=-1`。构建 stderr 只有 PCL/CMake policy 开发警告和 Boost bind 弃用提示，未阻断构建。
+- 完整 CTest **4/4 PASS**：`pointlio_state_layout_test`、`pointlio_lidar_frame_test`、`pointlio_runtime_facade_test`、`pointlio_output_gate_test`。`pointlio_output_gate_test` 随后 `ctest --repeat until-fail:100` **100/100 PASS**。
+- 证据范围仅为用户 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 的独立构建与 ROS-independent 单元测试；不代表 ARM64/Jetson、真实 Livox、ROS graph endpoint/零消息 E2E、生产 reset backend 或真机安全已验证。Gate 继续默认 Closed；未连接 Nav2、未启用运动。
+- 下一步：先从用户当前已构建的安装空间核实 Point-LIO 实际 executable、参数文件路径/名称，以及 Office1 bag 的可访问路径；据此编写可参数化的隔离 ROS Domain graph monitor，要求确认 Point-LIO 节点存活、六个输出 publisher endpoint 全部发现、输入 bag 数据确实送达，并在 replay 期间六类输出消息计数均为零。不得仅凭无输出消息而 PASS，也不得连接 Nav2 或启用运动。
