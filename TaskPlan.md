@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.530
+- 文档版本：v0.3.531
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4839,3 +4839,11 @@
 - 对照 SDK pin 源码确认问题不在 upstream 文件漂移，而在 Patch 0002 将 `StopAllLogger()` 的修改与位于文件后部的 `LoggerManager::Destory()` / `PrepareForShutdown()` 修改错误地合并进同一 hunk，并残留一段顺序错误的重复 StopAllLogger 删除 hunk。
 - 已重新拆分为独立 hunk：只在 `StopAllLogger()` 内快照设备 handle；在真实 `Destory()` 定义前单独插入 `PrepareForShutdown()`；在 `Destory()` 开头调用 Prepare；在 handlers 清理后正确移除旧的 `StopAllLogger()` 调用。重新核对各 hunk 的增删/上下文行数，修订提交 `503efde3f4bcffa9325378ced96cff949e1ab29b`。
 - 此修订仍未由用户 VM 验证。下一步只拉取 `nav` 并执行 `git apply --stat` 与 `git apply --check`；只有两者均通过，才 apply Patch 0002、`git diff --check` 并审阅实际源码 diff。**不得在补丁应用和源码复核前 build。**
+
+## Livox SDK2 callback-drain patch source review correction（2026-12-26）
+
+- 用户 VM 已确认 Patch 0002 可解析并可应用（此前 git apply --stat 与 git apply --check 均 rc=0），但应用后 git diff --check 因 logger_manager.cpp EOF 空行返回 rc=2。
+- 对应用后的实际 diff 进行审查，发现 LoggerManager::PrepareForShutdown() 被插入 namespace livox::lidar 结束之后，属于成员函数定义命名空间错误，不能进入构建。已修订 patch：把函数定义移到 LoggerManager::Destory() 之前的 namespace 内，并移除新增源文件/补丁尾部多余空行。
+- 回归测试的 stopper 启动同步改为 mutex/condition_variable 握手，并采用 50ms bounded wait 观察阻塞回调期间 StopAndJoin() 是否提前完成。该测试仍属于有界时序回归检查，不是形式化的调度证明；实际执行结果待 VM。
+- 修订提交：739db8b8fde824a178d127e6f0dfe91334e7da21（namespace/EOF 修正）；4bc0d0766157cd463eb000134040f3ed21f180d3（测试同步与 hunk 计数修正）。
+- 当前状态：最新补丁尚未由用户 VM 拉取、检查或应用；没有构建/测试证据。下一步用户 pull 最新 nav 后，在已应用 Patch 0001+旧版 Patch 0002 的隔离 SDK clone 中，先检查工作区与新旧 patch 的差异。因为旧版 Patch 0002 已应用，不能直接对同一工作区重复 apply 新版；应先在独立 clone 或用 git diff 回退仅 Patch 0002 的改动（保留 Patch 0001），再按最新 Patch 0002 重新 git apply --check、apply、git diff --check 和审阅。未经审阅不构建。SDK callback-drain 是否完整覆盖所有 SDK 回调路径仍未证明，Point-LIO OutputGate 保持 Closed，sample_admission_allowed=false。
