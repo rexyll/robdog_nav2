@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.501
+- 文档版本：v0.3.505
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4558,3 +4558,13 @@
 - 动态库符号检查确认导出 `QueryLivoxLidarInternalInfoWithSize` 及对应 `CommandImpl::QueryLivoxLidarInternalInfoWithSize(...)`；`symbol_check_rc=0`。
 - 证据范围：这是固定 SDK 源码补丁在当前 VM/编译器环境下的 fresh-clone apply/build/单项 CTest/导出符号验证。编译日志仍有上游 spdlog/rapidjson 兼容性 warning，但不影响本轮成功退出。没有执行 ASan/UBSan，没有做 callback 运行时端到端/并发测试，没有连接 MID-360；没有证明 powerup_cnt 跨重启语义、设备 session epoch 或 LiDAR/IMU 样本原子绑定。
 - 下一步：把注意力转到 size-aware callback 的运行时 dispatch 测试覆盖（尤其各 handler ACK 成功路径、timeout/send-failure 长度为 0、callback 内深拷贝和 response 生命周期），并评估对新 API 的 ABI/API 兼容性。保持 SDK2 为可选独立依赖，不引入主 colcon；Point-LIO 输出 gate 保持 Closed，不做自动 reset/re-arm。硬件到位后另行执行 MID-360 重启/断网/掉电和双流关联矩阵。
+
+
+## Livox SDK2 verify12 sanitizer result and callback regression expansion（2026-12-26 / v0.3.505）
+
+- 用户在全新固定 pin checkout `livox_sdk2_patch0001_verify12_20261226` 上完成补丁 apply、CMake configure、protocol-boundary test target 编译，并在 ASan/UBSan 环境运行 `ctest --test-dir "$BUILD/sdk_core" --output-on-failure`：1/1 PASS；本轮未出现此前 FastCRC32 非对齐 8-byte load 的 UBSan 报告。补丁中 `FastCRCsw.cpp` 的 Linux/non-Arduino `pgm_read_dword` 已改为 `std::uint32_t` + `memcpy` 精确读取 4 bytes，修复了原先将 32-bit CRC table entry 以 64-bit `unsigned long` 解引用的问题。verify12 的这项结果仅代表该单项测试在 sanitizer 环境通过，不等同于完整 SDK normal build。
+- `log/log177.txt` 静态调用点审计确认：General direct ACK、HAP、MID360、MID360s 四处 success ACK dispatch 均传递 `command.packet.data_len`；这些 handler 的 null-data timeout、General timeout 与各 SendFailed 路径仍通过旧三参数接口，size-aware adapter 将无可信长度的旧接口调用转换为 `response_size=0`。这是 source-level call-site audit，不是实际 UDP/设备 ACK runtime test。
+- 发现既有 synthetic callback test 的覆盖缺口：原测试只验证 size-aware success + 直接调用旧三参数 timeout adapter，没有明确验证 SendFailed 状态、status/handle 传递，也没有验证旧 `CommandCallback` 派生类通过统一 dispatcher 时仍保留原三参数语义。
+- 已在项目补丁的 `sdk_core/tests/sdk_protocol_bounds_test.cpp` 扩展 regression coverage：size-aware success 检查 status/handle/data/length；显式 SendFailed 路径检查 null data + length 0；timeout 通过旧虚函数调用检查 length 0；另新增 legacy callback fake，验证 `DispatchCommandCallbackWithSize` 对非 size-aware callback 仍调用原三参数接口，且直接 failure callback 兼容。README 同步说明新增覆盖范围。
+- **新增测试尚未在 VM 验证。** 当前仓库补丁 hunk 计数已按 191 行修正，但尚未在 fresh verify clone 上重新 `git apply --check`、编译或运行 CTest。不得把 verify12 旧版本 1/1 sanitizer PASS 当作新测试的 PASS。verify12 原始工作树不要叠加修改；下一步使用全新 verify13 clone，先验证补丁 apply-check/apply，再分别跑 normal full SDK build/CTest/symbol check 与 ASan/UBSan CTest。原始 pinned SDK checkout 必须保持 clean。
+- 验证范围仍不包括实际 MID-360 ACK、真实设备响应、回调并发/重入、驱动侧 response 深拷贝、powerup_cnt 跨重启语义、LiDAR/IMU 同 session 证明或 Point-LIO reset/re-arm。Point-LIO 输出 gate 保持 Closed；SDK2 仍是独立可选依赖，不加入主 colcon build。
