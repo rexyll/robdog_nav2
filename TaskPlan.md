@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.480
+- 文档版本：v0.3.482
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4252,3 +4252,14 @@
 - 用户的 Point-LIO launch 文件确认参数名为 `config`，且节点名为 `pointlio_mapping`；使用 mid360_ros2.yaml 的启动参数形式正确。Point-LIO 日志显示已完成 IMU 初始化，但这不代表收到了本次 monitor 统计窗口内的有效输入，也不代表输出 gate 验收通过。
 - **验证状态：**monitor 修复已提交，尚未由用户 VM 拉取或执行；patch 0009 六个输出 endpoint 的 graph 发现、输入消息计数和零输出计数仍全部未验证。Gate 继续 Closed，不连接 Nav2、不开放输出、不启用运动。
 - 下一步：用户 fast-forward pull 至上述修复提交后，使用 ROS Jazzy + runtime install + build install 的明确环境，在 Domain 100 重新启动 monitor、Point-LIO 与 Office1 bag；先确认三个 source 路径均存在，再执行 graph 验收并回传完整输出。
+
+
+## Point-LIO patch 0009：Office1 rosbag 驱动六路输出 fail-closed ROS graph E2E 通过（2026-12-26 / v0.3.482）
+
+- 用户 VM 在独立 ROS Domain 100 完成有效的 Point-LIO + Office1 rosbag + graph monitor 运行。运行环境显式 source ROS Jazzy、Point-LIO runtime install（提供 `livox_ros_driver2` 类型支持）与 patch 0009 独立 build install；没有 source 不存在的 robodog data workspace install。
+- 监视器成功发现节点 `/pointlio_mapping`；两路输入订阅 `/livox/lidar`、`/livox/imu` 和对应 rosbag publisher 均存在。六路输出 publisher endpoint 全部存在：`/Laser_map`、`/cloud_registered`、`/cloud_registered_body`、`/aft_mapped_to_init`、`/tf`、`/path`；每个输出 topic 的 publisher owner 均严格为 `['/pointlio_mapping']`。
+- 监视窗口为 105.000 秒；输入消息计数：LiDAR 4,706、IMU 18,824。六路输出消息计数全部为 0。监视器报告 `PASS: Point-LIO graph endpoints exist; both inputs were observed; all six gated output topics remained silent.`，`MONITOR_RC=0`。rosbag player 正常打开 Office1 SQLite3 数据库并返回 `BAG_PLAY_RC=0`；Point-LIO 日志显示 IMU 初始化达到 100%。
+- 因此，当前 patch 0009 的六个 gated ROS 输出在 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 中，已通过真实 ROS graph endpoint ownership + rosbag 输入计数 + 105 秒六路零消息观察的 E2E 验证。此前 monitor 的 `subscriptions` 属性冲突已修复；本次完整运行也验证修复后的 monitor 可实际执行。
+- **证据边界：**这是固定 Point-LIO patch 0009 构建产物在 VM 上的 rosbag 驱动 fail-closed 图级验证；不是 ARM64/Jetson、真实 MID-360、Lite3 真机或安全认证证据。它不证明估计器输出质量、生产 ResetBackend、完整 epoch reset、质量门控后安全开放输出或故障恢复。生产 Gate 仍默认 Closed，当前代码没有 quality-gate 后的 open 调用；不得把该结果解释为 Point-LIO 已可提供导航定位，也不得连接 Nav2 或启用运动。
+- 本轮未修改 Point-LIO patch 内容；仅记录用户实际验证结果。监视器修复提交为 `1cedb6209a485cb0025344170ccd0e95815555ac`，此前 TaskPlan 更新提交为 `a361fb7e96d0b44361e92a98b29a87f64a53dc49`。
+- **下一步：**进入 Point-LIO production runtime integration 设计/实现：将 owner-thread runtime facade 真正实例化并绑定 estimator 主线程，随后设计完整 reset transaction 与输入 epoch fence；在 ResetBackend、freshness/quality gate 和安全恢复条件全部有测试证据之前，继续保持六路输出 fail-closed。
