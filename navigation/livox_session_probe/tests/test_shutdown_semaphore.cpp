@@ -18,7 +18,13 @@ void test_signal_and_counting() {
   ShutdownSemaphore semaphore;
   std::atomic<bool> woke{false};
   std::thread waiter([&] { woke.store(semaphore.wait()); });
-  std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (semaphore.waiting_count() != 1U &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::yield();
+  }
+  require(semaphore.waiting_count() == 1U,
+          "worker did not reach the blocking wait");
   semaphore.signal();
   waiter.join();
   require(woke.load(), "signal did not release waiter");
