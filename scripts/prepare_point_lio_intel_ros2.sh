@@ -143,7 +143,7 @@ if [[ -f "$LOCK_FILE" ]]; then
       echo "Refusing to alter an unknown or dirty checkout." >&2
       exit 3
     fi
-    echo "Upgrading the verified nine-patch Point-LIO checkout with project patch 0009."
+    echo "Upgrading the verified eight-patch Point-LIO checkout with project patch 0009."
     TMP_UPGRADE="$(mktemp -d)"
     trap 'rm -rf "$TMP_UPGRADE"' EXIT
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0009_URL" \
