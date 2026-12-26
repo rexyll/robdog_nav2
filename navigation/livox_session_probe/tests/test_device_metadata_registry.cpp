@@ -74,10 +74,6 @@ void test_valid_metadata_is_not_sample_admission() {
   require(!pending.sample_admission_allowed,
           "pending query incorrectly admits samples");
 
-  const auto owned = copy_callback_response(
-      make_valid_response().data(), make_valid_response().size());
-  // The temporary expression above is intentionally not used as callback
-  // storage: construct a stable owned vector for the completion path.
   const auto response = make_valid_response();
   const auto result = registry.complete_mid360_query(17, begin.request_generation,
                                                        response);
@@ -94,7 +90,6 @@ void test_valid_metadata_is_not_sample_admission() {
   require(validated.time_sync_type == 2, "time sync type not retained");
   require(!validated.sample_admission_allowed,
           "metadata query incorrectly authorized sample admission");
-  (void)owned;
 }
 
 void test_stale_completion_cannot_overwrite_new_query() {
