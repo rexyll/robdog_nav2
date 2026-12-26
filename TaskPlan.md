@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.506
+- 文档版本：v0.3.507
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,15 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Livox SDK2 handler ACK 测试目标 opt-in 范围修正（2026-12-26 / v0.3.507）
+
+- 用户在 Verify14 隔离 checkout 上确认：SDK2 固定 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`，补丁应用检查与 `git diff --check` 通过，完整 SDK 静态/动态库及 samples 构建成功；CTest 仅注册并通过 `livox_sdk_protocol_bounds_test`（1/1）。
+- 关键反证：`sdk_core/tests/command_handler_ack_dispatch_test.cpp` 不存在，`sdk_core/CMakeLists.txt` 未注册 `livox_sdk_command_handler_ack_test`。因此 Verify14 使用的是用户本地较旧 patch 文件，不能作为新 handler ACK 测试的应用、编译或运行证据；不能把 1/1 描述为两项回归测试通过。Verify14 configure/build 成功只覆盖当时实际存在的旧 patch 内容。
+- 已核对 GitHub `nav` 当前 patch：handler ACK 测试源文件确实已包含，但其 CMake target 原先落在 `if(LIVOX_SDK_BUILD_TESTS)` 之外，违反 opt-in 约定。已将该 target 移入同一条件块，并将选项描述改为 SDK regression tests；修正提交 `e58372cdf80f5862709a6a4b2ffaa03ad12f258f`。README 状态同步提交 `b946cf08bb5ecd3b6e4cfb1039e4388713d32935`。
+- **当前验证状态：handler 测试仍未验证。** 远端 patch 已修正，但用户本地 `robdog_nav2` 工作树尚未证明包含上述提交；Verify14 也不能通过重新 configure/build 自动获得缺失的补丁文件，因为其 SDK checkout 已经应用了旧版 patch。不得在 Verify14 手工补文件或编辑 SDK 源码来伪造当前补丁验证。
+- 下一步：用户先只读检查 `robdog_nav2` 分支、工作树状态与 patch 文件中是否包含 `command_handler_ack_dispatch_test.cpp` 及 CMake opt-in 块；确认本地工作树可安全快进后，拉取 `nav`。随后使用一个全新、未存在的 SDK verify 目录，重新从固定 pin clone，应用当前 patch，检查新增源文件与 CMake 注册，执行完整 normal build 和两个 CTest；通过后再对两个测试执行 ASan/UBSan。原始 SDK checkout 必须保持 clean。
+- 本轮没有修改原始 Livox SDK checkout、Point-LIO、ROS driver 或输出 gate；没有连接 MID-360、没有真实 UDP 传输测试，也没有开放任何输出或自动 re-arm。
 
 ## Point-LIO 固定源码状态布局与 reset 缺口审计（2026-12-22 / v0.3.445）
 
