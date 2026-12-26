@@ -4862,3 +4862,7 @@
 - 用户 VM 已确认修订版 Patch 0002 可由 git apply --stat 解析，但 git apply --check 仅在 logger_manager.cpp:335 失败；补丁没有应用。
 - 对照精确 SDK2 pin 的原始 logger_manager.cpp，定位为上下文字符串中的换行转义多了一层反斜杠：补丁写成双反斜杠，而上游源码是单反斜杠，导致该行无法匹配。已修复 Patch 0002，提交 0a14427184fd5f9f15485f0a80203fc5a05f7192。
 - 下一步用户 pull 后，在仍处于 Patch 0001-only 的隔离 clone 上重跑 git apply --stat 与 git apply --check。若通过，再 apply 并执行 git diff --check 与源码审查；尚无 Patch 0002 应用/构建/测试证据。
+
+### Patch 0002 logger hunk context correction
+- VM verification confirmed SDK checkout's `logger_manager.cpp` exactly matches pinned HEAD and Patch 0001 does not touch it. `git apply --check --verbose` reached only the Patch 0002 logger callback context and failed while matching the escaped C++ string literal at line 335; `--recount` is not applicable to the new-file patch and reports a dependency error.
+- Corrected Patch 0002 to insert `PrepareForShutdown()` immediately before the unique `LoggerManager::Destory()` definition, avoiding the escaped string literal entirely. This is a patch-context-only correction; Patch 0002 remains unapplied and unbuilt pending VM re-check.
