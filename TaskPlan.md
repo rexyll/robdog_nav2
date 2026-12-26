@@ -4123,3 +4123,12 @@
 - 已修复 hunk：保留函数签名、左花括号和右花括号作为 3 行上下文，只替换函数内部内容；旧/新行数仍为 15/18。复核所有 hunk 的声明行数；laserMapping.cpp 中每个 hunk 均含上下文。文件开头的完整头文件/测试文件替换 hunk 保持原样。
 - 新 patch immutable pin：c45b6960e0cef873e4a3ccd7729921ed92e6f3fe。prepare 脚本与 build 脚本均已同步该 pin。
 - 尚未验证：修订版 patch 尚未由用户 VM 下载或执行 git apply --check；没有 apply、build、CTest 或 ROS graph 零输出证据。下一步用户 pull 最新 nav，下载该 immutable pin，并先在干净八补丁源码目录执行只读 git apply --check --verbose。通过后再运行 prepare 升级。继续保持 Point-LIO ROS 输出默认关闭，不连接 Nav2，不开启机器人运动。
+
+
+## Point-LIO patch 0009：修复 odometry hunk 空白上下文（2026-12-26）
+
+- 用户 VM 在固定八补丁源码 HEAD `14050f8` 上完成只读诊断，确认 `publish_odometry()` 源码中 `set_posestamp(odomAftMapped.pose.pose);` 与 `pubOdomAftMapped->publish(odomAftMapped);` 之间存在一个空行；此前 patch 0009 的第二个 odometry hunk 漏掉该空白上下文，导致旧文本无法匹配。不是源码变更，也不是行号偏移。
+- 已在 patch 0009 的 odometry hunk 中将该空行补为 unified-diff context，并同步更新 hunk 计数（旧侧 16 行、新侧 17 行）；不改变实际 C++ 逻辑。
+- 新 patch immutable pin：`966df4fcc3d80d22e305b3d73cb40946596953ec`。prepare 脚本 `scripts/prepare_point_lio_intel_ros2.sh` 与 build 脚本 `scripts/build_point_lio_jazzy.sh` 已同步该 pin。
+- 当前源码仍未应用 patch 0009。此前用户 VM 的完整 `git apply --check --verbose` 在 odometry hunk 失败；**新版本尚未由用户 VM 验证**，不得声称 apply/build/CTest 通过。
+- 下一步：用户 fast-forward pull 最新 `nav`，从本地 Git 对象导出新 pin 的 patch 文件，核对 SHA/行数，并在固定八补丁源码目录只执行 `git apply --check --verbose`。通过前不运行 prepare、不应用补丁。继续保持 Point-LIO ROS 输出默认 Closed，不连接 Nav2，不启用机器人运动。
