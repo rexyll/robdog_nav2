@@ -4704,3 +4704,10 @@
 - 复核 CMake 后发现新建的 `test_shutdown_semaphore` 与 `test_mutex_ring_queue` 不链接 parser library，因此原有 sanitizer PUBLIC flags 不会自动传递到这两个目标。已在 CMake 为这两个 standalone concurrency tests 显式加入 ASan/UBSan compile + link flags；原 parser/registry/association targets 继续通过 parser target 继承 sanitizer flags。
 - 将 shutdown semaphore 的 signal 测试也改为先轮询 `waiting_count()==1` 再 signal；close 测试同样确认 6 个 waiter 都已进入 wait 后再 close，两个测试不再依赖固定 sleep 判定线程是否已阻塞。
 - 这些改动仍未在用户 VM 运行。下一次 sanitizer CTest 结果才可作为新增两个并发原语的 ASan/UBSan 证据。注意 ASan/UBSan 不等同 ThreadSanitizer；mutex queue 的并发正确性仍需实际 driver runtime/stress 证据。
+
+## Livox driver patch artifact correction（2026-12-26 / v0.3.521）
+
+- 复核手工编写的 unified diff 后，发现其 hunk 尚未经过真实 `git apply --check`，不应以可应用 patch 的形式交付。已删除 `patches/0002-driver-mutex-queue-and-shutdown.patch`，改为 `navigation/livox_session_probe/DRIVER_QUEUE_SHUTDOWN_PLAN.md` 作为实现设计与验证步骤；README 同步更正。**没有任何 upstream driver patch 被应用或构建**。
+- 计划明确选用 mutex-protected bounded queue，而非 SPSC atomics，因为 SDK per-handle producer 数量尚未证明；队列操作需在同一 mutex 下重检容量、保存/恢复 handle 与 lidar_type，并由 popped StoragePacket 提供 CustomMsg lidar_id。
+- 计划还要求队列指针/索引等成员显式初始化，Semaphore terminal Close 唤醒全部 poll waiters，Wait 返回 closed 状态，RequestExit 原子设置并关闭两个 semaphore。此 wakeup 不等于 SDK callback drain，也不构成 ingress quiesce barrier。
+- 新增独立测试代码与 CMake sanitizer instrumentation 已完成，但尚待用户 VM 验证。下一步先跑五个 standalone CTest（普通与 ASan/UBSan）；之后再在 fresh pinned driver clone 中实现并实际生成/检查 patch，禁止将草案直接应用到现有 driver checkout。
