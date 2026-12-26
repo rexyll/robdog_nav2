@@ -213,10 +213,6 @@ diff --git a/sdk_core/logger_handler/logger_manager.cpp b/sdk_core/logger_handle
 index fb1240ad442241e9541f35cb095443c151d06efb..0000000000000000000000000000000000000000 100644
 --- a/sdk_core/logger_handler/logger_manager.cpp
 +++ b/sdk_core/logger_handler/logger_manager.cpp
-@@ -69,0 +69,3 @@ bool LoggerManager::Init(std::shared_ptr<LivoxLidarLoggerCfg> lidar_logger_cfg_ptr) {
-+  shutdown_prepared_.store(false);
-+  is_destroy_.store(false);
-+  log_cycle_delete_enable_.store(false);
 @@ -27,6 +27,7 @@
  #include <chrono>
  #include <iostream>
@@ -231,6 +227,11 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
 +      shutdown_prepared_(false),
        is_destroy_(false) {
  }
+@@ -71,1 +73,4 @@
+ bool LoggerManager::Init(std::shared_ptr<LivoxLidarLoggerCfg> lidar_logger_cfg_ptr) {
++  shutdown_prepared_.store(false);
++  is_destroy_.store(false);
++  log_cycle_delete_enable_.store(false);
 @@ -126,5 +128,6 @@ bool LoggerManager::GetLogEnable() {
  }
  
@@ -300,10 +301,14 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
    log_cycle_delete_enable_.store(false);
    {
      std::lock_guard<std::mutex> lock(mutex_);
-@@ -360,8 +386,7 @@
+@@ -360,8 +386,11 @@
    if (!handlers_.empty()) {
      handlers_.clear();
    }
++  {
++    std::lock_guard<std::mutex> lock(devices_info_mutex_);
++    devices_info_.clear();
++  }
  
 -  StopAllLogger();
    if (log_enable_.load()) {
