@@ -13,7 +13,8 @@ add_executable(livox_pinned_driver_primitives_tests
   ${LIVOX_DRIVER_OVERLAY_ROOT}/src/comm/semaphore.cpp)
 target_include_directories(livox_pinned_driver_primitives_tests PRIVATE
   ${LIVOX_DRIVER_OVERLAY_ROOT}/src
-  ${LIVOX_DRIVER_SOURCE_ROOT}/src)
+  ${LIVOX_DRIVER_SOURCE_ROOT}/src
+  ${LIVOX_DRIVER_SOURCE_ROOT}/src/comm)
 target_link_libraries(livox_pinned_driver_primitives_tests PRIVATE Threads::Threads)
 enable_testing()
 add_test(NAME livox_pinned_driver_primitives_tests COMMAND livox_pinned_driver_primitives_tests)
