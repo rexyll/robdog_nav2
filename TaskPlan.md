@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.500
+- 文档版本：v0.3.501
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4521,3 +4521,14 @@
 - 更新后的兼容方案：保留现有 public callback typedef/function 不变，新增单独的 `QueryLivoxLidarInternalInfoWithSize` callback typedef/API；SDK 内部通过独立 size-aware callback adapter 派发实际 payload length，旧 callback 仍走原三参数调用。为避免破坏已有内部 CommandCallback 子类，优先使用派生 size-aware adapter + 统一 dispatch helper，而不是更改既有纯虚函数签名。callback 必须在当前同步 dispatch 栈内深拷贝响应 bytes。
 - **当前状态仍是静态审计，不是实现或验证。**尚未修改 Livox SDK vendor tree、尚未生成/应用 SDK patch、尚未编译 SDK、尚未执行 callback synthetic test，也没有 MID-360 硬件。此前 parser core 的合成测试证据仍只证明 parser 自身，不覆盖 SDK transport bounds/callback dispatch。
 - 下一步：为固定 SDK2 v1.3.1 生成可独立应用的补丁，包含 packet length 上界修复、独立 size-aware callback API/adapter、所有 ACK 结果路径统一 dispatch；增加针对 malformed packet length 与 size-aware callback 的测试或可自动化验证。补丁保持在本项目 `navigation/livox_session_probe/patches`，不改主 colcon 依赖、不改 Point-LIO、不连接 reset/re-arm/output gate。
+
+
+## Livox SDK2 v1.3.1 bounded packet + size-aware callback patch（2026-12-26 / v0.3.501）
+
+- 新增项目内独立补丁 `navigation/livox_session_probe/patches/0001-sdk2-v1.3.1-size-aware-callback-and-packet-bounds.patch`，目标严格固定为 Livox-SDK2 v1.3.1 commit `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`。补丁不把 SDK2 引入主 colcon workspace，也不修改 Point-LIO/driver。
+- 补丁增加 `QueryLivoxLidarInternalInfoWithSize` 与新 callback typedef；原 `QueryLivoxLidarInternalInfo` 和既有 callback typedef 保持原签名。内部 `SizeAwareCommandCallback` 是独立派生类型，通过 `DispatchCommandCallbackWithSize` 识别并传递实际 `CommPacket::data_len`；既有 CommandCallback 基类纯虚接口未更改。未修改的三参数失败派发会让 size-aware callback 收到长度 0，避免猜测长度。
+- ACK success dispatch 覆盖固定 pin 中实际存在的路径：GeneralCommandHandler 的直接 ACK 分支，以及 HAP、MID360、MID360s handler 的 ACK 分支。固定 pin 的 SDK CMake source list 不含后续版本的 Avia2/MID360L handler，因此本补丁不加入那些不属于该 pin 的路径。
+- 补丁同时修复 pinned SDK 的 packet bounds：`CheckPreamble` 在 CRC32 payload 读取之前检查 `packet->length <= buf_size`，并要求声明长度至少覆盖 packet wrapper；`ParsePacket` 独立重复声明长度下界/上界检查。此前 v0.3.499 误称 CheckPreamble 已做上界检查，现已更正；这项防御检查是安全传递 response length 的前置条件。
+- 增加 opt-in SDK CTest target `LIVOX_SDK_BUILD_TESTS=ON`，覆盖有效 packet round-trip、datagram 截断、声明长度大于接收 buffer、声明长度小于 wrapper，以及 size-aware callback 收到原始 payload 指针和实际长度/失败回调长度 0。默认关闭，不影响普通 SDK build。
+- **验证状态：未验证。** 补丁文件已写入本项目 GitHub `nav`，但还没有在固定 SDK checkout 上执行 `git apply --check` / `git apply`，没有 SDK 编译、CTest 或 ASan 运行证据。不得宣称 patch 已应用或 SDK 已通过测试。测试 target 的 include/link/build 兼容性仍待 VM 实测；若 apply/build 失败，应根据完整日志修正补丁。
+- 用户下一步先拉取项目 `nav` 更新，然后在 VM 只读定位 SDK2 source checkout（不要修改或覆盖任何现有 SDK tree）。确认其 HEAD 精确等于 pin 且 worktree clean 后，运行 `git apply --check`；通过后才在独立干净 SDK checkout 应用补丁、使用独立 build 目录配置 `-DLIVOX_SDK_BUILD_TESTS=ON`、build 并运行 `ctest --test-dir <build>/sdk_core --output-on-failure`。保持 Point-LIO output gate closed，不启动 Nav2/运动。
