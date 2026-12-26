@@ -4287,3 +4287,13 @@
 - **验证状态：**本次仅完成脚本逻辑修改与 GitHub 提交；尚未在用户 VM 拉取或执行新脚本，未验证恢复、下载、patch apply、build 或 CTest。恢复分支目前有意只接受本次实际观测到的精确 patch-0001 中断点，不会猜测或自动接管其他未知/部分提交状态。
 - **下一步：**用户 fast-forward pull 后，在现有 clean patch-0001 工作区先运行更新后的 prepare 脚本一次；预期它下载并应用 patch 0002–0009、写入九补丁 lock。完成后再运行第二次以按既有流程升级 patch 0010。若第一轮失败，回传完整输出与只读 Git 状态，不手工 reset、clean 或重建目录。
 - 安全边界保持不变：Point-LIO ROS output gate 默认 Closed；不连接 Nav2、不开放输出、不启用机器人运动。
+
+
+## Point-LIO prepare 恢复分支顺序修正（2026-12-26 / v0.3.485）
+
+- 用户拉取 prepare 恢复逻辑后再次执行，脚本仍以状态码 4 退出：原始 upstream HEAD guard 位于新增 patch-0001 recovery block 之前，导致恢复分支不可达。用户输出确认脚本在检查到 HEAD `d956f37b254f46da3014c1dc4aeff51d7cd186cf` 后提前退出；未开始下载或应用补丁。
+- 已修复 `scripts/prepare_point_lio_intel_ros2.sh` 并提交 `7228b4c32f828faeb2cf7672568e486e24c2b4bf`：先解析 HEAD 并检查工作树干净，再优先匹配严格限定的 patch-0001 恢复状态；只有恢复分支不匹配时才执行 pristine upstream HEAD 检查。恢复条件仍要求精确 HEAD、upstream..HEAD 提交数为 1、预期 commit subject，且无 dirty files。另修正恢复分支 lock 写入的 printf 换行格式。
+- 上一版提交 `06d49e6a7e56910502e2ab826f3aa46cb52a29e8` 的恢复分支由于顺序错误不可达；不将其视为成功修复。
+- **验证状态：**本次完成脚本静态编辑并提交；尚未由用户 VM 拉取、执行或验证恢复路径。尚无 patch 0002–0009 下载/apply、九补丁 lock、patch 0010 apply、build 或 CTest 新证据。
+- **下一步：**用户只需 fast-forward pull 至最新 `nav`，在原有干净 patch-0001 工作区再次运行 prepare 一次；不要 reset、clean、删除或重建目录。回传完整输出后核验提交链和 lock。任何下载/应用错误均先读取 Git 状态再决定恢复方式。
+- 安全边界不变：Point-LIO ROS outputs 默认 Closed；不连接 Nav2、不开放输出、不启用机器人运动。
