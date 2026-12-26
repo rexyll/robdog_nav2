@@ -4242,3 +4242,13 @@
 - 验证必须使用独立 ROS Domain（建议 Domain 100，先确认无现存进程使用），只启动 Point-LIO 与 Office1 bag player；先启动监视器，再启动 bag replay，确保输入 publisher 可被发现。监视器需在同时 source ROS Jazzy、Point-LIO build install 与提供 `livox_ros_driver2` Python message type support 的工作区环境后运行。若 Python 无法导入 CustomMsg，先修正 overlay sourcing，不可将输入未观察到解释为 Gate PASS。
 - 验收边界：此项仅验证当前 fail-closed gate 在 x86_64 VM ROS graph 中的 endpoint 可发现性与 replay 输入下零 ROS 输出；不证明 Point-LIO estimator 产生可信定位、不证明 reset backend/质量门控完成、不代表 ARM64/Orin、真实 MID-360 或真机安全。Gate 继续 Closed；不连接 Nav2、不开放输出、不启用运动。
 - 下一步：用户安全快进拉取 `nav` 最新提交后，在 Domain 100 运行独立 Point-LIO + Office1 bag + graph monitor；回传完整日志后再分析 endpoint owner、输入计数和六路输出计数。
+
+
+## Point-LIO patch 0009：修复 ROS graph monitor 初始化冲突（2026-12-26 / v0.3.481）
+
+- 用户首次启动隔离 ROS graph monitor 时，Domain 100 初始节点列表为空；监视器在构造阶段失败，异常为 `AttributeError: property 'subscriptions' of 'FailClosedGraphMonitor' object has no setter`。根因是脚本把订阅句柄列表命名为 `self.subscriptions`，与 `rclpy.node.Node` 的只读属性冲突；因此本次没有进入 graph readiness 或消息观察阶段，不能据此评价六路输出门。
+- 已将监视器句柄列表重命名为 `self._topic_subscriptions`，仅改变 Python 对象内部属性名，不改变 ROS topic、QoS、graph 条件或计数逻辑。修复提交：`1cedb6209a485cb0025344170ccd0e95815555ac`。
+- 用户终端 1/2/3 均尝试 source `~/workspace/robodog_pointlio_workspace/install/setup.bash`，但该文件不存在。shell 未因 source 失败而停止；终端 2 仍启动 Point-LIO 并完成 IMU 初始化，终端 3 仍打开并播放 Office1 bag。由于该次进程环境未按预期显式 source，且监视器提前崩溃，不能将其视为有效 ROS graph E2E。既有检查曾确认 `livox_ros_driver2` 安装前缀位于 `~/workspace/pointlio_raii_runtime_20261223_P0A6Pi/install/livox_ros_driver2`，后续命令应 source runtime workspace 和独立 build install，不再 source 不存在的 robodog_pointlio_workspace/install/setup.bash；bag 数据路径仍位于 robodog_pointlio_workspace/datasets。
+- 用户的 Point-LIO launch 文件确认参数名为 `config`，且节点名为 `pointlio_mapping`；使用 mid360_ros2.yaml 的启动参数形式正确。Point-LIO 日志显示已完成 IMU 初始化，但这不代表收到了本次 monitor 统计窗口内的有效输入，也不代表输出 gate 验收通过。
+- **验证状态：**monitor 修复已提交，尚未由用户 VM 拉取或执行；patch 0009 六个输出 endpoint 的 graph 发现、输入消息计数和零输出计数仍全部未验证。Gate 继续 Closed，不连接 Nav2、不开放输出、不启用运动。
+- 下一步：用户 fast-forward pull 至上述修复提交后，使用 ROS Jazzy + runtime install + build install 的明确环境，在 Domain 100 重新启动 monitor、Point-LIO 与 Office1 bag；先确认三个 source 路径均存在，再执行 graph 验收并回传完整输出。
