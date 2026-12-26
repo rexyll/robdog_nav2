@@ -1,0 +1,247 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+Subject: [PATCH] livox_ros_driver2: preserve queued identity and wake pollers on shutdown
+
+Target: Livox-SDK/livox_ros_driver2
+Base: 13eb05e4e6dd7a765b934d0c5fd6236676a57b49
+
+This patch is intentionally limited to queue identity, queue synchronization,
+and poll-thread shutdown wakeup. It does not add metadata messages or SDK query
+integration. The point-cloud queue uses a mutex rather than assuming that the
+SDK delivers callbacks from exactly one producer thread per device.
+
+diff --git a/src/comm/comm.h b/src/comm/comm.h
+--- a/src/comm/comm.h
++++ b/src/comm/comm.h
+@@ -30,6 +30,7 @@
+ #include <iostream>
+ #include <string>
+ #include <vector>
+ #include <memory>
+ #include <map>
++#include <mutex>
+@@ -179,6 +180,7 @@ typedef struct {
+   StoragePacket *storage_packet;
+   volatile uint32_t rd_idx;
+   volatile uint32_t wr_idx;
++  std::mutex queue_mutex;
+   uint32_t mask;
+   uint32_t size; /**< must be power of 2. */
+ } LidarDataQueue;
+diff --git a/src/comm/ldq.cpp b/src/comm/ldq.cpp
+--- a/src/comm/ldq.cpp
++++ b/src/comm/ldq.cpp
+@@ -28,6 +28,7 @@
+ #include <stdio.h>
+ #include <string.h>
++#include <mutex>
+ 
+ #include "ldq.h"
+@@ -36,6 +37,7 @@ bool InitQueue(LidarDataQueue *queue, uint32_t queue_size) {
+     return false;
+   }
++  std::lock_guard<std::mutex> lock(queue->queue_mutex);
+ 
+   if (!IsPowerOf2(queue_size)) {
+@@ -63,10 +65,12 @@ bool DeInitQueue(LidarDataQueue *queue) {
+     return false;
+   }
++  std::lock_guard<std::mutex> lock(queue->queue_mutex);
+ 
+   if (queue->storage_packet) {
+     delete[] queue->storage_packet;
++    queue->storage_packet = nullptr;
+   }
+@@ -81,6 +85,7 @@ bool DeInitQueue(LidarDataQueue *queue) {
+ void ResetQueue(LidarDataQueue *queue) {
++  std::lock_guard<std::mutex> lock(queue->queue_mutex);
+   queue->rd_idx = 0;
+   queue->wr_idx = 0;
+ }
+@@ -91,6 +96,7 @@ bool QueuePrePop(LidarDataQueue *queue, StoragePacket *storage_packet) {
+     return false;
+   }
++  std::lock_guard<std::mutex> lock(queue->queue_mutex);
+ 
+   if (queue->rd_idx == queue->wr_idx) {
+@@ -102,6 +108,8 @@ bool QueuePrePop(LidarDataQueue *queue, StoragePacket *storage_packet) {
+ 
+   storage_packet->base_time = queue->storage_packet[rd_idx].base_time;
++  storage_packet->handle = queue->storage_packet[rd_idx].handle;
++  storage_packet->lidar_type = queue->storage_packet[rd_idx].lidar_type;
+   storage_packet->points_num = queue->storage_packet[rd_idx].points_num;
+@@ -111,6 +119,7 @@ bool QueuePrePop(LidarDataQueue *queue, StoragePacket *storage_packet) {
+ 
+ void QueuePopUpdate(LidarDataQueue *queue) {
++  std::lock_guard<std::mutex> lock(queue->queue_mutex);
+   queue->rd_idx++;
+ }
+@@ -129,6 +138,7 @@ bool QueuePop(LidarDataQueue *queue, StoragePacket *storage_packet) {
+ 
+ uint32_t QueueUsedSize(LidarDataQueue *queue) {
++  std::lock_guard<std::mutex> lock(queue->queue_mutex);
+   return queue->wr_idx - queue->rd_idx;
+ }
+@@ -139,6 +149,7 @@ bool QueueIsFull(LidarDataQueue *queue) {
++  std::lock_guard<std::mutex> lock(queue->queue_mutex);
+   return ((queue->wr_idx - queue->rd_idx) > queue->mask);
+ }
+ 
+ bool QueueIsEmpty(LidarDataQueue *queue) {
++  std::lock_guard<std::mutex> lock(queue->queue_mutex);
+   return (queue->rd_idx == queue->wr_idx);
+ }
+@@ -150,8 +161,13 @@ uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time) {
++  std::lock_guard<std::mutex> lock(queue->queue_mutex);
++  if ((queue->wr_idx - queue->rd_idx) >= queue->size) {
++    return 0;
++  }
+   uint32_t wr_idx = queue->wr_idx & queue->mask;
+   PointPacket* lidar_point_data = reinterpret_cast<PointPacket*>(data);
+   queue->storage_packet[wr_idx].base_time = base_time;
++  queue->storage_packet[wr_idx].handle = lidar_point_data->handle;
++  queue->storage_packet[wr_idx].lidar_type =
++      static_cast<LidarProtoType>(lidar_point_data->lidar_type);
+   queue->storage_packet[wr_idx].points_num = lidar_point_data->points_num;
+diff --git a/src/comm/semaphore.h b/src/comm/semaphore.h
+--- a/src/comm/semaphore.h
++++ b/src/comm/semaphore.h
+@@ -34,15 +34,18 @@ class Semaphore {
+   explicit Semaphore(int count = 0) : count_(count) {
+   }
+   void Signal();
+-  void Wait();
+-  int GetCount() {
+-    return count_;
+-  }
++  bool Wait();
++  int GetCount();
++  void Close();
++  void Reopen();
+ 
+  private:
+   std::mutex mutex_;
+   std::condition_variable cv_;
+-  volatile int count_;
++  int count_;
++  bool closed_{false};
+ };
+diff --git a/src/comm/semaphore.cpp b/src/comm/semaphore.cpp
+--- a/src/comm/semaphore.cpp
++++ b/src/comm/semaphore.cpp
+@@ -27,14 +27,43 @@ namespace livox_ros {
+ 
+ void Semaphore::Signal() {
+   std::unique_lock<std::mutex> lock(mutex_);
+-  ++count_;
+-  cv_.notify_one();
++  if (closed_) return;
++  // Binary wakeup: each poll cycle drains the complete device queue.
++  if (count_ == 0) {
++    count_ = 1;
++    cv_.notify_one();
++  }
+ }
+ 
+-void Semaphore::Wait() {
++bool Semaphore::Wait() {
+   std::unique_lock<std::mutex> lock(mutex_);
+-  cv_.wait(lock, [=] { return count_ > 0; });
++  cv_.wait(lock, [this] { return closed_ || count_ > 0; });
++  if (closed_) return false;
+   --count_;
++  return true;
++}
++
++int Semaphore::GetCount() {
++  std::lock_guard<std::mutex> lock(mutex_);
++  return count_;
++}
++
++void Semaphore::Close() {
++  std::lock_guard<std::mutex> lock(mutex_);
++  closed_ = true;
++  cv_.notify_all();
++}
++
++void Semaphore::Reopen() {
++  // Only valid before poll threads start; this is not a live queue reset.
++  std::lock_guard<std::mutex> lock(mutex_);
++  count_ = 0;
++  closed_ = false;
+ }
+ 
+ } // namespace livox_ros
+diff --git a/src/lds.h b/src/lds.h
+--- a/src/lds.h
++++ b/src/lds.h
+@@ -24,6 +24,7 @@
+ #define LIVOX_ROS_DRIVER_LDS_H_
+ 
+ #include <map>
++#include <atomic>
+@@ -46,8 +47,14 @@ class Lds {
+   void RequestExit();
+@@
+-  void CleanRequestExit() { request_exit_ = false; }
+-  bool IsRequestExit() { return request_exit_; }
++  void CleanRequestExit() {
++    request_exit_.store(false, std::memory_order_release);
++    pcd_semaphore_.Reopen();
++    imu_semaphore_.Reopen();
++  }
++  bool IsRequestExit() {
++    return request_exit_.load(std::memory_order_acquire);
++  }
+@@
+-  volatile bool request_exit_;
++  std::atomic<bool> request_exit_;
+ };
+diff --git a/src/lds.cpp b/src/lds.cpp
+--- a/src/lds.cpp
++++ b/src/lds.cpp
+@@ -83,7 +83,10 @@ void Lds::RequestExit() {
+-  request_exit_ = true;
++  request_exit_.store(true, std::memory_order_release);
++  pcd_semaphore_.Close();
++  imu_semaphore_.Close();
+@@ -128,12 +131,7 @@ void Lds::StorageImuData(ImuData* imu_data) {
+   LidarImuDataQueue* imu_queue = &p_lidar->imu_data;
+   imu_queue->Push(imu_data);
+-  if (!imu_queue->Empty()) {
+-    if (imu_semaphore_.GetCount() <= 0) {
+-      imu_semaphore_.Signal();
+-    }
+-  }
++  imu_semaphore_.Signal();
+@@ -190,19 +188,10 @@ void Lds::PushLidarData(PointPacket* lidar_data, const uint8_t index, const uint64_t base_time) {
+-  if (!QueueIsFull(queue)) {
+-    QueuePushAny(queue, (uint8_t *)lidar_data, base_time);
+-    if (!QueueIsEmpty(queue)) {
+-      if (pcd_semaphore_.GetCount() <= 0) {
+-        pcd_semaphore_.Signal();
+-      }
+-    }
+-  } else {
+-    if (pcd_semaphore_.GetCount() <= 0) {
+-        pcd_semaphore_.Signal();
+-    }
+-  }
++  QueuePushAny(queue, reinterpret_cast<uint8_t *>(lidar_data), base_time);
++  pcd_semaphore_.Signal();
+ }
+diff --git a/src/lddc.cpp b/src/lddc.cpp
+--- a/src/lddc.cpp
++++ b/src/lddc.cpp
+@@ -127,7 +127,9 @@ void Lddc::DistributePointCloudData(void) {
+-  lds_->pcd_semaphore_.Wait();
++  if (!lds_->pcd_semaphore_.Wait() || lds_->IsRequestExit()) return;
+@@ -148,7 +150,9 @@ void Lddc::DistributeImuData(void) {
+-  lds_->imu_semaphore_.Wait();
++  if (!lds_->imu_semaphore_.Wait() || lds_->IsRequestExit()) return;
+@@ -315,8 +317,8 @@ void Lddc::InitCustomMsg(CustomMsg& livox_msg, const StoragePacket& pkg, uint8_t index) {
+-  if (lds_->lidars_[index].lidar_type == kLivoxLidarType) {
+-    livox_msg.lidar_id = lds_->lidars_[index].handle;
++  if (pkg.lidar_type == kLivoxLidarType) {
++    livox_msg.lidar_id = pkg.handle;
+   } else {
+*** End Patch
