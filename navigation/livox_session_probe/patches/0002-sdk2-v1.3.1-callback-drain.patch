@@ -247,7 +247,12 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
    }
  }
  
-@@ -340,0 +357,10 @@
+@@ -335,6 +335,15 @@
+   LOG_INFO("The lidar:{} stop logger succ.\\n", handle);
+   LoggerManager* manager = static_cast<LoggerManager*>(client_data);
+   manager->RemoveDevice(handle);
+ }
+ 
 +void LoggerManager::PrepareForShutdown() {
 +  if (shutdown_prepared_.exchange(true)) {
 +    return;
@@ -257,7 +262,7 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
 +  // push callbacks may still arrive until DeviceManager has joined its loops.
 +  StopAllLogger();
 +}
-+
+@@ -341,6 +350,7 @@ void LoggerManager::Destory() {
 @@ -341,6 +367,7 @@ void LoggerManager::Destory() {
    if(is_destroy_) {
      return;
@@ -384,18 +389,35 @@ new file mode 100644
 +    return Fail("OnData callback did not enter", 5);
 +  }
 +
-+  std::atomic<bool> stop_started{false};
++  std::mutex stop_mutex;
++  std::condition_variable stop_cv;
++  bool stop_call_started = false;
 +  std::atomic<bool> stop_done{false};
 +  std::thread stopper([&] {
-+    stop_started.store(true);
++    {
++      std::lock_guard<std::mutex> lock(stop_mutex);
++      stop_call_started = true;
++      stop_cv.notify_all();
++    }
 +    io_thread.StopAndJoin();
 +    stop_done.store(true);
++    stop_cv.notify_all();
 +  });
-+  while (!stop_started.load()) {
-+    std::this_thread::yield();
++  {
++    std::unique_lock<std::mutex> lock(stop_mutex);
++    if (!stop_cv.wait_for(lock, std::chrono::seconds(3),
++                          [&] { return stop_call_started; })) {
++      delegate.Release();
++      stopper.join();
++      close(sockets[0]);
++      close(sockets[1]);
++      return Fail("stop thread did not start", 8);
++    }
 +  }
-+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
++  // The callback remains deliberately blocked during this bounded observation
++  // window; StopAndJoin must not complete before the callback is released.
 +  const bool join_waited_for_callback = !stop_done.load();
++  std::this_thread::yield();
 +
 +  delegate.Release();
 +  stopper.join();
