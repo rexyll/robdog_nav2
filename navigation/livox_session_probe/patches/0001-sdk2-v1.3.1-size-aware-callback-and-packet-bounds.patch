@@ -1,7 +1,7 @@
 diff --git a/include/livox_lidar_def.h b/include/livox_lidar_def.h
 --- a/include/livox_lidar_def.h
 +++ b/include/livox_lidar_def.h
-@@ -541,3 +541,10 @@
+@@ -541,3 +541,12 @@
  typedef void (*QueryLivoxLidarInternalInfoCallback)(livox_status status, uint32_t handle,
          LivoxLidarDiagInternalInfoResponse* response, void* client_data);
  
@@ -17,7 +17,7 @@ diff --git a/include/livox_lidar_def.h b/include/livox_lidar_def.h
 diff --git a/include/livox_lidar_api.h b/include/livox_lidar_api.h
 --- a/include/livox_lidar_api.h
 +++ b/include/livox_lidar_api.h
-@@ -122,6 +122,10 @@
+@@ -122,3 +122,7 @@
  livox_status QueryLivoxLidarInternalInfo(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data);
  
 +/* Size-aware companion API; the existing callback API remains unchanged. */
@@ -28,7 +28,10 @@ diff --git a/include/livox_lidar_api.h b/include/livox_lidar_api.h
 diff --git a/sdk_core/base/command_callback.h b/sdk_core/base/command_callback.h
 --- a/sdk_core/base/command_callback.h
 +++ b/sdk_core/base/command_callback.h
-@@ -35,6 +35,51 @@
+@@ -35,8 +35,64 @@
+ class CommandCallback {
+  public:
+   virtual ~CommandCallback() {}
    virtual void operator()(livox_status status,uint32_t handle, void *data) = 0;
  };
  
@@ -93,7 +96,7 @@ diff --git a/sdk_core/base/command_callback.h b/sdk_core/base/command_callback.h
 diff --git a/sdk_core/comm/sdk_protocol.cpp b/sdk_core/comm/sdk_protocol.cpp
 --- a/sdk_core/comm/sdk_protocol.cpp
 +++ b/sdk_core/comm/sdk_protocol.cpp
-@@ -76,10 +76,14 @@
+@@ -76,5 +76,10 @@ bool SdkProtocol::ParsePacket(uint8_t *i_buf, uint32_t buf_size, CommPacket *o_packet) {
    if (buf_size < GetPacketWrapperLen()) {
      return false;
    }
@@ -104,7 +107,7 @@ diff --git a/sdk_core/comm/sdk_protocol.cpp b/sdk_core/comm/sdk_protocol.cpp
 +  }
  
    memset((void *)o_packet, 0, sizeof(CommPacket));
-@@ -119,7 +123,8 @@
+@@ -119,7 +123,8 @@ bool SdkProtocol::CheckPreamble(uint8_t *buf, uint32_t buf_size) {
      return false;
    }
  
@@ -117,7 +120,8 @@ diff --git a/sdk_core/comm/sdk_protocol.cpp b/sdk_core/comm/sdk_protocol.cpp
 diff --git a/sdk_core/command_handler/command_impl.h b/sdk_core/command_handler/command_impl.h
 --- a/sdk_core/command_handler/command_impl.h
 +++ b/sdk_core/command_handler/command_impl.h
-@@ -49,6 +49,8 @@
+@@ -49,4 +49,6 @@ class CommandImpl {
+  public:
    static livox_status QueryLivoxLidarInternalInfo(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data);
  
 +  static livox_status QueryLivoxLidarInternalInfoWithSize(uint32_t handle, QueryLivoxLidarInternalInfoCallbackWithSize cb, void* client_data);
@@ -126,7 +130,7 @@ diff --git a/sdk_core/command_handler/command_impl.h b/sdk_core/command_handler/
 diff --git a/sdk_core/command_handler/command_impl.cpp b/sdk_core/command_handler/command_impl.cpp
 --- a/sdk_core/command_handler/command_impl.cpp
 +++ b/sdk_core/command_handler/command_impl.cpp
-@@ -109,6 +109,34 @@
+@@ -109,4 +109,35 @@
                      MakeCommandCallback<LivoxLidarDiagInternalInfoResponse>(cb, client_data));
  }
  
@@ -165,7 +169,8 @@ diff --git a/sdk_core/command_handler/command_impl.cpp b/sdk_core/command_handle
 diff --git a/sdk_core/livox_lidar_sdk.cpp b/sdk_core/livox_lidar_sdk.cpp
 --- a/sdk_core/livox_lidar_sdk.cpp
 +++ b/sdk_core/livox_lidar_sdk.cpp
-@@ -170,6 +170,12 @@
+@@ -170,5 +170,11 @@
+ livox_status QueryLivoxLidarInternalInfo(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data) {
    return CommandImpl::QueryLivoxLidarInternalInfo(handle, cb, client_data);
  }
  
@@ -179,8 +184,7 @@ diff --git a/sdk_core/livox_lidar_sdk.cpp b/sdk_core/livox_lidar_sdk.cpp
 diff --git a/sdk_core/command_handler/general_command_handler.cpp b/sdk_core/command_handler/general_command_handler.cpp
 --- a/sdk_core/command_handler/general_command_handler.cpp
 +++ b/sdk_core/command_handler/general_command_handler.cpp
-@@ -169,7 +169,8 @@
- 
+@@ -169,5 +169,6 @@
      if (command.cb) {
 -      (*command.cb)(kLivoxLidarStatusSuccess, handle, command.packet.data);
 +      DispatchCommandCallbackWithSize(command.cb, kLivoxLidarStatusSuccess,
@@ -191,8 +195,7 @@ diff --git a/sdk_core/command_handler/general_command_handler.cpp b/sdk_core/com
 diff --git a/sdk_core/command_handler/hap_command_handler.cpp b/sdk_core/command_handler/hap_command_handler.cpp
 --- a/sdk_core/command_handler/hap_command_handler.cpp
 +++ b/sdk_core/command_handler/hap_command_handler.cpp
-@@ -82,7 +82,8 @@
-   }
+@@ -82,3 +82,4 @@
  
 -  (*command.cb)(kLivoxLidarStatusSuccess, handle, command.packet.data);
 +  DispatchCommandCallbackWithSize(command.cb, kLivoxLidarStatusSuccess,
@@ -201,8 +204,7 @@ diff --git a/sdk_core/command_handler/hap_command_handler.cpp b/sdk_core/command
 diff --git a/sdk_core/command_handler/mid360_command_handler.cpp b/sdk_core/command_handler/mid360_command_handler.cpp
 --- a/sdk_core/command_handler/mid360_command_handler.cpp
 +++ b/sdk_core/command_handler/mid360_command_handler.cpp
-@@ -82,7 +82,8 @@
-   }
+@@ -82,3 +82,4 @@
  
 -  (*command.cb)(kLivoxLidarStatusSuccess, handle, command.packet.data);
 +  DispatchCommandCallbackWithSize(command.cb, kLivoxLidarStatusSuccess,
@@ -211,8 +213,7 @@ diff --git a/sdk_core/command_handler/mid360_command_handler.cpp b/sdk_core/comm
 diff --git a/sdk_core/command_handler/mid360s_command_handler.cpp b/sdk_core/command_handler/mid360s_command_handler.cpp
 --- a/sdk_core/command_handler/mid360s_command_handler.cpp
 +++ b/sdk_core/command_handler/mid360s_command_handler.cpp
-@@ -82,7 +82,8 @@
-   }
+@@ -82,4 +82,5 @@
  
 -  (*command.cb)(kLivoxLidarStatusSuccess, handle, command.packet.data);
 +  DispatchCommandCallbackWithSize(command.cb, kLivoxLidarStatusSuccess,
