@@ -25,7 +25,9 @@ class ShutdownSemaphore final {
 
   bool wait() {
     std::unique_lock<std::mutex> lock(mutex_);
+    ++waiters_;
     condition_.wait(lock, [this] { return closed_ || count_ > 0U; });
+    --waiters_;
     if (closed_) return false;
     --count_;
     return true;
@@ -37,6 +39,11 @@ class ShutdownSemaphore final {
     condition_.notify_all();
   }
 
+  std::size_t waiting_count() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return waiters_;
+  }
+
   bool closed() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return closed_;
@@ -46,6 +53,7 @@ class ShutdownSemaphore final {
   mutable std::mutex mutex_;
   std::condition_variable condition_;
   unsigned int count_{0U};
+  std::size_t waiters_{0U};
   bool closed_{false};
 };
 
