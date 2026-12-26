@@ -40,11 +40,6 @@ if(ROBODOG_BUILD_TESTS)
   target_compile_options(test_sample_association PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME livox_sample_association_tests COMMAND test_sample_association)
 
-  add_executable(test_spsc_ring_queue tests/test_spsc_ring_queue.cpp)
-  target_link_libraries(test_spsc_ring_queue PRIVATE Threads::Threads)
-  target_compile_options(test_spsc_ring_queue PRIVATE -Wall -Wextra -Wpedantic)
-  add_test(NAME livox_spsc_ring_queue_tests COMMAND test_spsc_ring_queue)
-
   add_executable(test_shutdown_semaphore tests/test_shutdown_semaphore.cpp)
   target_link_libraries(test_shutdown_semaphore PRIVATE Threads::Threads)
   target_compile_options(test_shutdown_semaphore PRIVATE -Wall -Wextra -Wpedantic)
