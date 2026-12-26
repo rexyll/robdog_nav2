@@ -4780,3 +4780,11 @@
 - `ctest --repeat until-fail:20`：`livox_pinned_driver_primitives_tests` **20/20 PASS**，总耗时约 0.50 秒，rc=0。覆盖队列 identity/capacity/wraparound、多 producer/consumer、semaphore binary signal 与 Close 唤醒 waiter。
 - 这是 x86 VM 上 standalone 原语测试证据，不是 ThreadSanitizer；不代表完整 ROS2 Jazzy driver package build、运行时无数据 shutdown、SDK callback in-flight drain、设备 epoch/metadata 传播或真实 MID-360 设备验证。
 - 下一步：先对该 standalone harness 做独立 ASan/UBSan configure/build/CTest；通过后，在同一 fresh pinned clone、隔离 install/build/log base 下执行完整 ROS2 Jazzy driver build，保留原始 driver checkout 不变。若 full build 通过，再设计 no-data poll-thread shutdown runtime test，并审查 SDK uninit callback drain contract。`sample_admission_allowed=false`，Point-LIO OutputGate 继续 Closed，不 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox pinned driver overlay ASan/UBSan verification pass（2026-12-26）
+
+- 用户在固定 upstream driver clone（HEAD `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`）对应的 overlay standalone harness 上完成独立 Debug sanitizer 验证：CMake configure 成功（rc=0），测试目标构建成功（rc=0）；启用 AddressSanitizer、LeakSanitizer 与 UndefinedBehaviorSanitizer halt-on-error 后，`livox_pinned_driver_primitives_tests` **1/1 PASS**（rc=0），未报告 sanitizer 错误。
+- 与此前 Release `ctest --repeat until-fail:20` 的 **20/20 PASS** 合并记录：当前实际 overlay 的 queue/semaphore primitives 已有 Release 重复测试及 ASan/UBSan 证据。证据范围仍是独立 CMake harness 编译实际 overlay 的 `ldq.cpp` / `semaphore.cpp`，不是完整 ROS2 driver build、ThreadSanitizer、SDK callback drain、no-data driver runtime shutdown 或真实 MID-360 验证。
+- 用户执行 `colcon list --base-paths`，识别出 `livox_ros_driver2`（CMake）；该 pinned checkout 没有标准 `package.xml`，但有顶层 `CMakeLists.txt` 与 `build.sh`。因此不能直接假设普通 colcon package build 路径，需先只读审阅 CMake、`build.sh`、`package_ROS2.xml` 与 ROS2/SDK 依赖，再确定隔离构建命令。
+- 下一步：只读打印上述构建入口和依赖配置；随后在当前 fresh clone 中使用独立 build/install/log base 构建 ROS2 Jazzy driver。不要运行会覆盖默认 `/usr/local` 或修改系统 SDK 的未经审阅脚本；两个既有 driver checkout 与原始 SDK checkout 保持不变。SDK callback in-flight drain contract 仍未确认；`sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不 reset/re-arm，不启动 Nav2 motion。
