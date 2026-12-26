@@ -4847,3 +4847,11 @@
 - 回归测试的 stopper 启动同步改为 mutex/condition_variable 握手，并采用 50ms bounded wait 观察阻塞回调期间 StopAndJoin() 是否提前完成。该测试仍属于有界时序回归检查，不是形式化的调度证明；实际执行结果待 VM。
 - 修订提交：739db8b8fde824a178d127e6f0dfe91334e7da21（namespace/EOF 修正）；4bc0d0766157cd463eb000134040f3ed21f180d3（测试同步与 hunk 计数修正）。
 - 当前状态：最新补丁尚未由用户 VM 拉取、检查或应用；没有构建/测试证据。下一步用户 pull 最新 nav 后，在已应用 Patch 0001+旧版 Patch 0002 的隔离 SDK clone 中，先检查工作区与新旧 patch 的差异。因为旧版 Patch 0002 已应用，不能直接对同一工作区重复 apply 新版；应先在独立 clone 或用 git diff 回退仅 Patch 0002 的改动（保留 Patch 0001），再按最新 Patch 0002 重新 git apply --check、apply、git diff --check 和审阅。未经审阅不构建。SDK callback-drain 是否完整覆盖所有 SDK 回调路径仍未证明，Point-LIO OutputGate 保持 Closed，sample_admission_allowed=false。
+
+
+## Livox SDK2 callback-drain patch unified-diff parser repair（2026-12-26）
+
+- 用户已成功撤销此前应用的旧版 Patch 0002；git apply --reverse --check 与 reverse apply 均 rc=0，当前隔离 SDK clone 保留 Patch 0001 的修改与测试文件，Patch 0002 未应用。
+- 新版 Patch 0002 在用户 VM 的 git apply --stat / --check 均于第 266 行报告 corrupt patch；检查发现残留一个空的 no-op hunk，且部分 hunk 行数需重新核对。
+- 已删除 no-op hunk，并逐个按 unified-diff context/add/delete 行重新计算 hunk 头计数；最新修订提交 f6613407faa07c41af08965ae7a82f6096e4e9d1。重新解析确认所有 hunk 的声明行数与实际内容一致。
+- 此次修订尚待用户 VM 拉取后验证 git apply --stat 与 git apply --check。检查通过、apply、git diff --check 和源代码复核完成前，不开始构建或测试。
