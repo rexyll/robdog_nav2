@@ -177,7 +177,7 @@ if [[ -f "$LOCK_FILE" ]]; then
       echo "ERROR: project patch 0010 did not leave the expected clean ten-patch tree." >&2
       exit 6
     fi
-    printf '%s\\n' "$TEN_PATCH_LOCK_CONTENT" > "$LOCK_FILE"
+    printf '%s\n' "$TEN_PATCH_LOCK_CONTENT" > "$LOCK_FILE"
     echo "Point-LIO project patch 0010 applied successfully."
     git -C "$POINTLIO_DIR" log -10 --oneline
     exit 0
