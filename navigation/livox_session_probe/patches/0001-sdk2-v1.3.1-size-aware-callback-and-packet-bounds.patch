@@ -219,3 +219,147 @@ diff --git a/sdk_core/command_handler/mid360s_command_handler.cpp b/sdk_core/com
 +  DispatchCommandCallbackWithSize(command.cb, kLivoxLidarStatusSuccess,
 +      handle, command.packet.data, command.packet.data_len);
  }
+diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
+--- a/sdk_core/CMakeLists.txt
++++ b/sdk_core/CMakeLists.txt
+@@ -122,0 +123,18 @@
+
++
++option(LIVOX_SDK_BUILD_TESTS "Build Livox SDK protocol-boundary tests" OFF)
++if(LIVOX_SDK_BUILD_TESTS)
++  enable_testing()
++  add_executable(livox_sdk_protocol_bounds_test
++          tests/sdk_protocol_bounds_test.cpp
++          comm/sdk_protocol.cpp
++          ../3rdparty/FastCRC/FastCRCsw.cpp
++          )
++  target_include_directories(livox_sdk_protocol_bounds_test PRIVATE
++          .
++          ../3rdparty
++          )
++  target_compile_options(livox_sdk_protocol_bounds_test PRIVATE
++          -Wall -Wextra -Wpedantic
++          )
++  add_test(NAME livox_sdk_protocol_bounds_test
++          COMMAND livox_sdk_protocol_bounds_test)
++endif()
+diff --git a/sdk_core/tests/sdk_protocol_bounds_test.cpp b/sdk_core/tests/sdk_protocol_bounds_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/sdk_core/tests/sdk_protocol_bounds_test.cpp
+@@ -0,0 +1,114 @@
++#include "base/command_callback.h"
++#include "comm/sdk_protocol.h"
++
++#include <array>
++#include <cstdint>
++#include <cstring>
++
++namespace {
++
++struct CallbackCapture {
++  const uint8_t* data{nullptr};
++  uint32_t size{0};
++  uint32_t calls{0};
++};
++
++void capture_internal_info(livox_status, uint32_t,
++                           const uint8_t* data, uint32_t size,
++                           void* client_data) {
++  auto* capture = static_cast<CallbackCapture*>(client_data);
++  capture->data = data;
++  capture->size = size;
++  ++capture->calls;
++}
++
++int test_packet_bounds() {
++  using namespace livox::lidar;
++  SdkProtocol protocol;
++  const uint8_t payload[] = {0x11, 0x22, 0x33};
++  std::array<uint8_t, 64> bytes{};
++
++  CommPacket outgoing{};
++  outgoing.protocol = kLidarSdk;
++  outgoing.version = kSdkVer;
++  outgoing.seq_num = 7;
++  outgoing.cmd_id = 0x1234;
++  outgoing.cmd_type = 1;
++  outgoing.sender_type = 0;
++  outgoing.data = const_cast<uint8_t*>(payload);
++  outgoing.data_len = sizeof(payload);
++
++  uint32_t packet_size = 0;
++  if (protocol.Pack(bytes.data(), bytes.size(), &packet_size, outgoing) != 0) {
++    return 1;
++  }
++  if (packet_size != protocol.GetPacketWrapperLen() + sizeof(payload)) {
++    return 2;
++  }
++  if (!protocol.CheckPreamble(bytes.data(), packet_size)) {
++    return 3;
++  }
++
++  CommPacket parsed{};
++  if (!protocol.ParsePacket(bytes.data(), packet_size, &parsed) ||
++      parsed.data_len != sizeof(payload)) {
++    return 4;
++  }
++
++  if (protocol.CheckPreamble(bytes.data(), packet_size - 1)) {
++    return 5;
++  }
++  if (protocol.ParsePacket(bytes.data(), packet_size - 1, &parsed)) {
++    return 6;
++  }
++
++  const uint16_t oversized = static_cast<uint16_t>(packet_size + 8);
++  std::memcpy(bytes.data() + 2, &oversized, sizeof(oversized));
++  if (protocol.CheckPreamble(bytes.data(), packet_size)) {
++    return 7;
++  }
++  if (protocol.ParsePacket(bytes.data(), packet_size, &parsed)) {
++    return 8;
++  }
++
++  const uint16_t undersized =
++      static_cast<uint16_t>(protocol.GetPacketWrapperLen() - 1);
++  std::memcpy(bytes.data() + 2, &undersized, sizeof(undersized));
++  if (protocol.CheckPreamble(bytes.data(), packet_size)) {
++    return 9;
++  }
++  if (protocol.ParsePacket(bytes.data(), packet_size, &parsed)) {
++    return 10;
++  }
++  return 0;
++}
++
++int test_size_aware_callback() {
++  using namespace livox::lidar;
++  const uint8_t response[] = {0x00, 0x01, 0x00, 0xAA};
++  CallbackCapture capture;
++  auto callback = MakeCommandCallbackWithSize(capture_internal_info, &capture);
++  DispatchCommandCallbackWithSize(callback, kLivoxLidarStatusSuccess,
++                                  42, const_cast<uint8_t*>(response),
++                                  sizeof(response));
++  if (capture.calls != 1 || capture.data != response ||
++      capture.size != sizeof(response)) {
++    return 20;
++  }
++
++  (*callback)(kLivoxLidarStatusTimeout, 42, nullptr);
++  if (capture.calls != 2 || capture.data != nullptr || capture.size != 0) {
++    return 21;
++  }
++  return 0;
++}
++
++}  // namespace
++
++int main() {
++  const int packet_result = test_packet_bounds();
++  if (packet_result != 0) {
++    return packet_result;
++  }
++  return test_size_aware_callback();
++}
++
