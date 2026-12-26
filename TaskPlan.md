@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.526
+- 文档版本：v0.3.527
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4788,3 +4788,13 @@
 - 与此前 Release `ctest --repeat until-fail:20` 的 **20/20 PASS** 合并记录：当前实际 overlay 的 queue/semaphore primitives 已有 Release 重复测试及 ASan/UBSan 证据。证据范围仍是独立 CMake harness 编译实际 overlay 的 `ldq.cpp` / `semaphore.cpp`，不是完整 ROS2 driver build、ThreadSanitizer、SDK callback drain、no-data driver runtime shutdown 或真实 MID-360 验证。
 - 用户执行 `colcon list --base-paths`，识别出 `livox_ros_driver2`（CMake）；该 pinned checkout 没有标准 `package.xml`，但有顶层 `CMakeLists.txt` 与 `build.sh`。因此不能直接假设普通 colcon package build 路径，需先只读审阅 CMake、`build.sh`、`package_ROS2.xml` 与 ROS2/SDK 依赖，再确定隔离构建命令。
 - 下一步：只读打印上述构建入口和依赖配置；随后在当前 fresh clone 中使用独立 build/install/log base 构建 ROS2 Jazzy driver。不要运行会覆盖默认 `/usr/local` 或修改系统 SDK 的未经审阅脚本；两个既有 driver checkout 与原始 SDK checkout 保持不变。SDK callback in-flight drain contract 仍未确认；`sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox ROS2 driver full Release build + no-device shutdown verification（2026-12-26 / v0.3.527）
+
+- 用户在独立 staging 工作区 `~/workspace/livox_driver2_patch0001_staging_20261226`，以固定 upstream driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 和 queue/shutdown overlay 完成 ROS 2 Jazzy Release 全包构建：`colcon build --packages-select livox_ros_driver2` 成功（1 package，约 24.2s，rc=0）。构建使用隔离 build/install/log base 与 `/usr/local` SDK；CMakeCache 确认 SDK include/library 来自 `/usr/local`。生成 shared library 与 ROS2 node executable。
+- 已验证 staging install overlay 可被 ROS2 正确解析；`ros2 pkg prefix livox_ros_driver2` 指向 staging install。driver .so 的 `ldd` 中 SDK 解析到 `/usr/local/lib/liblivox_lidar_sdk_shared.so`，ROS 与 generated message typesupport 依赖均解析到预期 Jazzy/staging 路径，没有观察到旧 underlay driver library 被加载。该 /usr/local SDK 未导出 Verify18 的 `QueryLivoxLidarInternalInfoWithSize` 扩展符号，但当前 driver 构建路径只使用普通 SDK init/uninit API。
+- 对配置解析、LdsLidar Init/Start/DeInit、Lds constructor、DriverNode destructor、Lddc poll/PrepareExit 与析构进行源码核查：最小配置只需 `lidar_summary_info.lidar_type`；当值为 0 时跳过 Livox SDK init/start/uninit 分支。DriverNode destructor 调用 RequestExit、设置 exit promise 并 join 两个 poll threads；Lds::RequestExit 设置退出标志并 Close 两个 semaphore；poll 的 Wait 返回 closed 后退出。
+- 用户在 staging 目录创建 `no_device_config.json`（`lidar_type: 0`），使用 `ROS_DOMAIN_ID=101` 启动 staging ROS2 node，运行约 8 秒后由 GNU timeout 发出 SIGINT。日志确认 `config lidar type: 0`、`Init lds lidar success!`、rclcpp SIGINT handler，以及随后 `lddc destory` 和 `lds destory`；没有出现 SDK init/uninit 或 DeInit “not initialized”错误日志。命令返回 `timeout_run_rc=124`，这是 timeout 到达期限的返回码，不能单独解释为进程异常；析构日志紧随 SIGINT，支持 graceful destructor path 完成。
+- **验证范围**：Ubuntu 24.04 / x86-64 / ROS 2 Jazzy / Release staging install；完整 ROS2 driver package build 与一次 no-device SIGINT shutdown 路径通过。尚未进行多轮运行压力测试、ThreadSanitizer、真实设备断连/数据流 shutdown、SDK callback in-flight drain 语义验证或 MID-360 实机测试。SDK `LivoxLidarSdkUninit()` 是否等待全部 callback 完成仍未知；driver ingress mutex 屏障不能代替 SDK 全局 callback quiescence。LdsLidar::DeInitLdsLidar 未将 `is_initialized_` 复位，重复 DeInit/重新初始化语义仍需审查。
+- 下一步：审阅 SDK pinned source 中 `LivoxLidarSdkUninit` 到 callback worker/UDP receive threads 的停止与 join 路径，明确回调排空保证；再设计 deterministic in-flight callback shutdown test。暂不接入 metadata sample association / companion ROS2 messages，除非 SDK 生命周期与 ingress barrier 的安全边界明确。metadata admission 仍关闭（`sample_admission_allowed=false`），Point-LIO OutputGate 保持 Closed，不 reset/re-arm，不启动 Nav2 motion；VM 证据不替代 ARM64/Orin、真实 MID-360 或 Lite3 硬件验证。
