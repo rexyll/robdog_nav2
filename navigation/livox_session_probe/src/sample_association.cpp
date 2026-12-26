@@ -7,13 +7,15 @@ namespace robodog_livox_session {
 
 CaptureAssociationResult SampleAssociationTracker::capture(
     std::uint32_t handle, SampleAssociation& output) {
+  // Serialize snapshot acquisition with sequence assignment so the sequence
+  // order also orders the metadata observations made by this tracker.
+  std::lock_guard<std::mutex> lock(mutex_);
   MetadataSnapshot snapshot;
   if (!registry_.snapshot(handle, snapshot)) {
     return {false, AssociationError::MetadataUnavailable,
             "no metadata registry entry exists for this SDK handle"};
   }
 
-  std::lock_guard<std::mutex> lock(mutex_);
   std::uint64_t& sequence = next_sequence_[handle];
   if (sequence == std::numeric_limits<std::uint64_t>::max()) {
     return {false, AssociationError::SequenceExhausted,
