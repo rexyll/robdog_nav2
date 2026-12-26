@@ -125,3 +125,11 @@ directories report exactly two registered tests. This remains synthetic
 host-side evidence only; it does not validate a physical device, the ROS driver
 adapter, stream epoch fencing, or sample admission. `sample_admission_allowed`
 remains false.
+
+## Per-sample metadata association core
+
+`sample_association.hpp/.cpp` adds a ROS/SDK-independent projection for the driver storage boundary. The driver can call `SampleAssociationTracker::capture(handle, out)` separately from its point-cloud and IMU ingress callbacks, before either enters its independent queue. Each captured record contains the SDK handle, the query request generation, the immutable metadata values/state observed by that capture, and a monotonically increasing process-local ingress sequence per handle.
+
+The sequence is a local diagnostic ordering aid only. It is not a hardware reboot epoch, cannot reject delayed UDP packets or DDS samples from an earlier device lifetime, and is not a session ID. Query generation only correlates an asynchronous metadata request. Both values must remain distinct in any ROS message contract. Metadata validation and fault states are propagated to both sample types, while `sample_admission_allowed` remains false unconditionally.
+
+The new standalone test target covers common metadata association for point and IMU samples, unknown-handle rejection, fault propagation, and concurrent sequence uniqueness. It does not yet modify or build the upstream ROS driver; the driver adapter/queue/message patch remains a separate integration step.
