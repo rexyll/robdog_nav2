@@ -2,7 +2,7 @@ diff --git a/sdk_core/base/thread_base.cpp b/sdk_core/base/thread_base.cpp
 index 52c7785765782cb9b43e8c46ff441dc9a2e78ca0..0000000000000000000000000000000000000000 100644
 --- a/sdk_core/base/thread_base.cpp
 +++ b/sdk_core/base/thread_base.cpp
-@@ -43,16 +43,12 @@ ThreadBase::~ThreadBase() {
+@@ -43,14 +43,13 @@ ThreadBase::~ThreadBase() {
  
  void ThreadBase::Join() {
    quit_ = true;
@@ -26,7 +26,7 @@ diff --git a/sdk_core/base/io_thread.h b/sdk_core/base/io_thread.h
 index 0302d9d47f755ad843f5ceebfd9d6ca775273d04..0000000000000000000000000000000000000000 100644
 --- a/sdk_core/base/io_thread.h
 +++ b/sdk_core/base/io_thread.h
-@@ -23,17 +23,20 @@ namespace lidar {
+@@ -23,15 +23,19 @@ namespace lidar {
  
  class IOThread : public ThreadBase {
   public:
@@ -66,7 +66,7 @@ index 22188f162fbe4db1467b89c3950ac87faa92dafd..00000000000000000000000000000000
  }
  
  void IOThread::ThreadFunc() {
-@@ -42,8 +46,9 @@ void IOThread::ThreadFunc() {
+@@ -42,12 +46,14 @@ void IOThread::ThreadFunc() {
  
  bool IOThread::Init(bool enable_timer, bool enable_wake) {
    loop_ = std::make_shared<IOLoop>(enable_timer, enable_wake);
@@ -87,7 +87,7 @@ diff --git a/sdk_core/device_manager.cpp b/sdk_core/device_manager.cpp
 index ad6801f62d1ec63ac07af7b63ead7a288d48864e..0000000000000000000000000000000000000000 100644
 --- a/sdk_core/device_manager.cpp
 +++ b/sdk_core/device_manager.cpp
-@@ -810,7 +810,13 @@ bool DeviceManager::GetLoggerCmdChannel(const uint8_t dev_type, const uint32_t h
+@@ -810,7 +810,14 @@ bool DeviceManager::GetLoggerCmdChannel(const uint8_t dev_type, const uint32_t h
  }
  
  void DeviceManager::Destory() {
@@ -118,7 +118,7 @@ index ad6801f62d1ec63ac07af7b63ead7a288d48864e..00000000000000000000000000000000
    for (socket_t& sock : socket_vec_) {
      util::CloseSock(sock);
      sock = -1;
-@@ -857,20 +871,18 @@ void DeviceManager::Destory() {
+@@ -857,20 +871,13 @@ void DeviceManager::Destory() {
    }
    vec_broadcast_socket_.clear();
  
@@ -158,21 +158,21 @@ diff --git a/sdk_core/logger_handler/logger_manager.h b/sdk_core/logger_handler/
 index def3b8f85f2837dbed70bc1db8b7106530864430..0000000000000000000000000000000000000000 100644
 --- a/sdk_core/logger_handler/logger_manager.h
 +++ b/sdk_core/logger_handler/logger_manager.h
-@@ -43,6 +43,7 @@ class LoggerManager {
+@@ -43,5 +43,6 @@ class LoggerManager {
    void AddDevice(const uint32_t handle, const DetectionData* detection_data);
    void RemoveDevice(const uint32_t handle);
 +  void PrepareForShutdown();
    void Destory();
  
    livox_status StartLogger(const uint32_t handle, const LivoxLidarLogType log_type, LivoxLidarLoggerCallback cb, void* client_data);
-@@ -77,6 +78,8 @@ private:
+@@ -77,5 +78,6 @@ private:
    std::condition_variable cv_;
  
 +  std::mutex devices_info_mutex_;
    std::map<uint32_t, LidarDeviceInfo> devices_info_;
    std::map<uint32_t, std::shared_ptr<LoggerHandler>> handlers_;
  
-@@ -84,6 +87,7 @@ private:
+@@ -84,5 +87,6 @@ private:
    std::multimap<std::string, std::string> exception_files_;
  
 +  std::atomic<bool> shutdown_prepared_;
@@ -191,27 +191,27 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
  #ifdef WIN32
  #include<winsock2.h>
  #else
-@@ -44,6 +45,7 @@ LoggerManager::LoggerManager()
+@@ -44,4 +45,5 @@ LoggerManager::LoggerManager()
        cycle_delete_thread_(nullptr),
        cond_(false),
 +      shutdown_prepared_(false),
        is_destroy_(false) {
  }
-@@ -126,7 +128,9 @@ bool LoggerManager::GetLogEnable() {
+@@ -126,5 +128,6 @@ bool LoggerManager::GetLogEnable() {
  }
  
  void LoggerManager::AddDevice(const uint32_t handle, const DetectionData* detection_data) {
 +  std::lock_guard<std::mutex> lock(devices_info_mutex_);
    if (devices_info_.find(handle) == devices_info_.end()) {
      devices_info_[handle].sn = detection_data->sn;
-@@ -139,6 +143,7 @@ void LoggerManager::AddDevice(const uint32_t handle, const DetectionData* detect
+@@ -139,5 +143,6 @@ void LoggerManager::AddDevice(const uint32_t handle, const DetectionData* detect
  
  void LoggerManager::RemoveDevice(const uint32_t handle) {
 +  std::lock_guard<std::mutex> lock(devices_info_mutex_);
    if (devices_info_.find(handle) != devices_info_.end()) {
      devices_info_.erase(handle);
    }
-@@ -212,13 +217,20 @@ void LoggerManager::OnLoggerCreate(const uint32_t handle, DeviceLoggerFilePushRe
+@@ -212,9 +217,16 @@ void LoggerManager::OnLoggerCreate(const uint32_t handle, DeviceLoggerFilePushRe
  }
  
  void LoggerManager::OnLoggerCreate(const uint32_t handle, DeviceLoggerFilePushRequest* data) {
@@ -230,7 +230,7 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
        handlers_[handle] = std::make_shared<LoggerHandler>(log_root_path_, serial_num);
        handlers_[handle]->Init();
      }
-@@ -284,13 +296,32 @@ void LoggerManager::StopAllLogger() {
+@@ -284,14 +296,31 @@ void LoggerManager::StopAllLogger() {
    if (!log_enable_.load()) {
      return;
    }
@@ -276,7 +276,7 @@ diff --git a/sdk_core/livox_lidar_sdk.cpp b/sdk_core/livox_lidar_sdk.cpp
 index fcd69d7217dcdd1b6bbde87d5755e6dc8af6c610..0000000000000000000000000000000000000000 100644
 --- a/sdk_core/livox_lidar_sdk.cpp
 +++ b/sdk_core/livox_lidar_sdk.cpp
-@@ -107,15 +107,15 @@ void LivoxLidarSdkUninit() {
+@@ -107,12 +107,13 @@ void LivoxLidarSdkUninit() {
      return;
    }
  
