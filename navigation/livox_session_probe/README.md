@@ -84,8 +84,9 @@ It targets exactly Livox-SDK2 commit
   a size-aware callback reached through a legacy failure path receives length
   zero rather than a guessed value.
 - An opt-in SDK regression target that checks valid packets, truncated
-  datagrams, oversized/undersized declared lengths, and callback length
-  forwarding. It is disabled by default.
+  datagrams, oversized/undersized declared lengths, size-aware success and
+  zero-length failure/timeout callbacks, and legacy callback compatibility.
+  It is disabled by default.
 
 Apply only to a clean checkout at the exact pin. First run
 `git apply --check`; do not apply it over an unknown or modified SDK tree.
