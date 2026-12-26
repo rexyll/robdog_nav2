@@ -1,0 +1,561 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: RobDog Nav2 <robodog-nav2-patch-prep@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 10:30:00 +0000
+Subject: [PATCH 9/9] Wire fail-closed output gate into Point-LIO publishers
+
+---
+ include/robodog_point_lio_output_gate.hpp | updated
+ src/laserMapping.cpp | updated
+ tests/pointlio_output_gate_test.cpp | updated
+
+diff --git a/include/robodog_point_lio_output_gate.hpp b/include/robodog_point_lio_output_gate.hpp
+index 0000000..0000000 100644
+--- a/include/robodog_point_lio_output_gate.hpp
++++ b/include/robodog_point_lio_output_gate.hpp
+@@ -1,90 +1,109 @@
+-#pragma once
+-
+-#include <atomic>
+-#include <cstdint>
+-#include <thread>
+-
+-namespace robodog_point_lio_runtime
+-{
+-
+-// A process-local, owner-thread gate for estimator ROS publications.
+-// It is deliberately independent of ROS so its transition semantics can be
+-// tested without starting publishers or an executor.
+-class OutputGate
+-{
+-public:
+-  enum class State : std::uint8_t
+-  {
+-    Closed = 0,
+-    Enabled = 1,
+-    Faulted = 2
+-  };
+-
+-  OutputGate() noexcept
+-  : owner_(std::this_thread::get_id()), state_(State::Closed)
+-  {}
+-
+-  OutputGate(const OutputGate &) = delete;
+-  OutputGate & operator=(const OutputGate &) = delete;
+-
+-  bool is_owner_thread() const noexcept
+-  {
+-    return std::this_thread::get_id() == owner_;
+-  }
+-
+-  // Closing is permitted from the owner thread only. A foreign-thread call
+-  // faults the gate rather than risking a concurrent partial transition.
+-  bool close() noexcept
+-  {
+-    if (!is_owner_thread()) {
+-      fault();
+-      return false;
+-    }
+-    if (state_.load(std::memory_order_acquire) == State::Faulted) {
+-      return false;
+-    }
+-    state_.store(State::Closed, std::memory_order_release);
+-    return true;
+-  }
+-
+-  // This method is called only after the external initialization-quality
+-  // policy has accepted the current epoch. The gate itself does not claim to
+-  // measure or validate estimator quality.
+-  bool open_after_quality_gate(bool approved) noexcept
+-  {
+-    if (!is_owner_thread()) {
+-      fault();
+-      return false;
+-    }
+-    if (!approved) {
+-      state_.store(State::Closed, std::memory_order_release);
+-      return false;
+-    }
+-    State expected = State::Closed;
+-    return state_.compare_exchange_strong(
+-      expected, State::Enabled, std::memory_order_acq_rel, std::memory_order_acquire);
+-  }
+-
+-  // Fault is sticky and may be asserted by any thread. No in-process API can
+-  // clear it; recovery requires reconstructing the gate with a new process.
+-  void fault() noexcept
+-  {
+-    state_.store(State::Faulted, std::memory_order_release);
+-  }
+-
+-  bool allows_output() const noexcept
+-  {
+-    return state_.load(std::memory_order_acquire) == State::Enabled;
+-  }
+-
+-  State state() const noexcept
+-  {
+-    return state_.load(std::memory_order_acquire);
+-  }
+-
+-private:
+-  const std::thread::id owner_;
+-  std::atomic<State> state_;
+-};
+-
+-}  // namespace robodog_point_lio_runtime
++#pragma once
++
++#include <atomic>
++#include <cstdint>
++#include <mutex>
++#include <thread>
++#include <utility>
++
++namespace robodog_point_lio_runtime
++{
++
++// A process-local, owner-thread gate for estimator ROS publications.
++// State transitions and publication callbacks share a mutex: once fault()
++// returns, no later callback can pass the gate.
++class OutputGate
++{
++public:
++  enum class State : std::uint8_t
++  {
++    Closed = 0,
++    Enabled = 1,
++    Faulted = 2
++  };
++
++  OutputGate() noexcept
++  : owner_(std::this_thread::get_id()), state_(State::Closed)
++  {}
++
++  OutputGate(const OutputGate &) = delete;
++  OutputGate & operator=(const OutputGate &) = delete;
++
++  bool is_owner_thread() const noexcept
++  {
++    return std::this_thread::get_id() == owner_;
++  }
++
++  bool close() noexcept
++  {
++    if (!is_owner_thread()) {
++      fault();
++      return false;
++    }
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (state_.load(std::memory_order_acquire) == State::Faulted) {
++      return false;
++    }
++    state_.store(State::Closed, std::memory_order_release);
++    return true;
++  }
++
++  bool open_after_quality_gate(bool approved) noexcept
++  {
++    if (!is_owner_thread()) {
++      fault();
++      return false;
++    }
++    std::lock_guard<std::mutex> lock(mutex_);
++    const State current = state_.load(std::memory_order_acquire);
++    if (!approved) {
++      if (current == State::Faulted) {
++        return false;
++      }
++      state_.store(State::Closed, std::memory_order_release);
++      return false;
++    }
++    if (current != State::Closed) {
++      return false;
++    }
++    state_.store(State::Enabled, std::memory_order_release);
++    return true;
++  }
++
++  // The callback runs while holding the same mutex used by fault()/close().
++  // Thus a concurrent fault waits for an in-flight publish to finish, and
++  // after fault() returns no subsequent publication callback can run.
++  template<typename Function>
++  bool run_if_enabled(Function && function)
++  {
++    std::lock_guard<std::mutex> lock(mutex_);
++    if (state_.load(std::memory_order_acquire) != State::Enabled) {
++      return false;
++    }
++    std::forward<Function>(function)();
++    return true;
++  }
++
++  void fault() noexcept
++  {
++    std::lock_guard<std::mutex> lock(mutex_);
++    state_.store(State::Faulted, std::memory_order_release);
++  }
++
++  bool allows_output() const noexcept
++  {
++    return state_.load(std::memory_order_acquire) == State::Enabled;
++  }
++
++  State state() const noexcept
++  {
++    return state_.load(std::memory_order_acquire);
++  }
++
++private:
++  const std::thread::id owner_;
++  mutable std::mutex mutex_;
++  std::atomic<State> state_;
++};
++
++}  // namespace robodog_point_lio_runtime
+diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
+--- a/src/laserMapping.cpp
++++ b/src/laserMapping.cpp
+@@ -12,6 +12,7 @@
+ #include <iostream>
+ #include <utility>
+ #include <nav_msgs/msg/odometry.hpp>
+ #include <nav_msgs/msg/path.hpp>
++#include "robodog_point_lio_output_gate.hpp"
+ #include "robodog_point_lio_state_layout.hpp"
+@@ -191,6 +192,7 @@
+ std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
++std::unique_ptr<robodog_point_lio_runtime::OutputGate> g_output_gate;
+ 
+ static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+@@ -281,6 +283,9 @@ void publish_init_map()
+ {
++  if (!g_output_gate || !g_output_gate->allows_output()) return;
+   int size_init_map = init_feats_world->size();
+@@ -293,7 +298,9 @@ void publish_init_map()
+   laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
+   laserCloudmsg.header.frame_id = "camera_init";
+-  pubLaserCloudMap->publish(laserCloudmsg);
++  g_output_gate->run_if_enabled([&]() {
++    pubLaserCloudMap->publish(laserCloudmsg);
++  });
+@@ -302,6 +309,7 @@ void publish_frame_world()
+ {
+   if (scan_pub_en) {
++    if (!g_output_gate || !g_output_gate->allows_output()) return;
+     PointCloudXYZI::Ptr laserCloudFullRes(feats_down_body);
+@@ -327,7 +335,9 @@ void publish_frame_world()
+     laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
+     laserCloudmsg.header.frame_id = "camera_init";
+-    pubLaserCloudFullRes->publish(laserCloudmsg);
++    g_output_gate->run_if_enabled([&]() {
++      pubLaserCloudFullRes->publish(laserCloudmsg);
++    });
+@@ -358,6 +368,7 @@ void publish_frame_body()
+ {
++  if (!g_output_gate || !g_output_gate->allows_output()) return;
+   int size = feats_undistort->points.size();
+@@ -377,7 +388,9 @@ void publish_frame_body()
+   laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
+   laserCloudmsg.header.frame_id = "body";
+-  pubLaserCloudFullRes_body->publish(laserCloudmsg);
++  g_output_gate->run_if_enabled([&]() {
++    pubLaserCloudFullRes_body->publish(laserCloudmsg);
++  });
+@@ -400,6 +413,7 @@ void publish_odometry()
+ {
++  if (!g_output_gate || !g_output_gate->allows_output()) return;
+   odomAftMapped.header.frame_id = "camera_init";
+@@ -412,19 +426,22 @@ void publish_odometry()
+   }
+   set_posestamp(odomAftMapped.pose.pose);
+-  pubOdomAftMapped->publish(odomAftMapped);
+-
+-  if (!g_tf_broadcaster) {
+-    g_tf_broadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
+-  }
+-  geometry_msgs::msg::TransformStamped t;
+-  t.header = odomAftMapped.header;
+-  t.child_frame_id = "body";
+-  t.transform.translation.x = odomAftMapped.pose.pose.position.x;
+-  t.transform.translation.y = odomAftMapped.pose.pose.position.y;
+-  t.transform.translation.z = odomAftMapped.pose.pose.position.z;
+-  t.transform.rotation = odomAftMapped.pose.pose.orientation;
+-  g_tf_broadcaster->sendTransform(t);
++  g_output_gate->run_if_enabled([&]() {
++    pubOdomAftMapped->publish(odomAftMapped);
++    if (!g_tf_broadcaster) {
++      g_tf_broadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
++    }
++    geometry_msgs::msg::TransformStamped t;
++    t.header = odomAftMapped.header;
++    t.child_frame_id = "body";
++    t.transform.translation.x = odomAftMapped.pose.pose.position.x;
++    t.transform.translation.y = odomAftMapped.pose.pose.position.y;
++    t.transform.translation.z = odomAftMapped.pose.pose.position.z;
++    t.transform.rotation = odomAftMapped.pose.pose.orientation;
++    g_tf_broadcaster->sendTransform(t);
++  });
+@@ -431,15 +448,19 @@ void publish_path()
+ {
++  if (!g_output_gate || !g_output_gate->allows_output()) return;
+   set_posestamp(msg_body_pose.pose);
+   msg_body_pose.header.stamp = stamp_from_sec(lidar_end_time);
+   msg_body_pose.header.frame_id = "camera_init";
+-
+-  // Keep the Path header synchronized with its newest pose.
+-  path.header.stamp = msg_body_pose.header.stamp;
+-  path.header.frame_id = msg_body_pose.header.frame_id;
+-
+-  // Bound visualization history to avoid unbounded memory and message growth.
+-  constexpr size_t max_path_poses = 2000;
+-  path.poses.emplace_back(msg_body_pose);
+-  while (path.poses.size() > max_path_poses) {
+-    path.poses.erase(path.poses.begin());
+-  }
+-
+-  pubPath->publish(path);
++  g_output_gate->run_if_enabled([&]() {
++    path.header.stamp = msg_body_pose.header.stamp;
++    path.header.frame_id = msg_body_pose.header.frame_id;
++    constexpr size_t max_path_poses = 2000;
++    path.poses.emplace_back(msg_body_pose);
++    while (path.poses.size() > max_path_poses) {
++      path.poses.erase(path.poses.begin());
++    }
++    pubPath->publish(path);
++  });
+@@ -457,6 +478,7 @@ int main(int argc, char ** argv)
+     std::signal(SIGTERM, SigHandle);
+     g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
++    g_output_gate = std::make_unique<robodog_point_lio_runtime::OutputGate>();
+     executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
+     executor->add_node(g_node);
+diff --git a/tests/pointlio_output_gate_test.cpp b/tests/pointlio_output_gate_test.cpp
+index 0000000..0000000 100644
+--- a/tests/pointlio_output_gate_test.cpp
++++ b/tests/pointlio_output_gate_test.cpp
+@@ -1,86 +1,138 @@
+-#include "robodog_point_lio_output_gate.hpp"
+-
+-#include <atomic>
+-#include <iostream>
+-#include <thread>
+-
+-using robodog_point_lio_runtime::OutputGate;
+-
+-namespace
+-{
+-
+-bool test_default_closed_and_approval()
+-{
+-  OutputGate gate;
+-  if (gate.allows_output() || gate.state() != OutputGate::State::Closed) {
+-    return false;
+-  }
+-  if (gate.open_after_quality_gate(false) || gate.allows_output()) {
+-    return false;
+-  }
+-  return gate.open_after_quality_gate(true) && gate.allows_output();
+-}
+-
+-bool test_close_and_sticky_fault()
+-{
+-  OutputGate gate;
+-  if (!gate.open_after_quality_gate(true) || !gate.close() || gate.allows_output()) {
+-    return false;
+-  }
+-  gate.fault();
+-  if (gate.state() != OutputGate::State::Faulted || gate.allows_output()) {
+-    return false;
+-  }
+-  return !gate.close() && !gate.open_after_quality_gate(true) && !gate.allows_output();
+-}
+-
+-bool test_foreign_thread_transition_faults_closed()
+-{
+-  OutputGate gate;
+-  std::atomic<bool> accepted{true};
+-  std::thread foreign([&]() {
+-    accepted.store(gate.open_after_quality_gate(true), std::memory_order_release);
+-  });
+-  foreign.join();
+-  return !accepted.load(std::memory_order_acquire) &&
+-         gate.state() == OutputGate::State::Faulted && !gate.allows_output();
+-}
+-
+-bool test_foreign_thread_close_faults()
+-{
+-  OutputGate gate;
+-  if (!gate.open_after_quality_gate(true)) {
+-    return false;
+-  }
+-  std::atomic<bool> accepted{true};
+-  std::thread foreign([&]() {
+-    accepted.store(gate.close(), std::memory_order_release);
+-  });
+-  foreign.join();
+-  return !accepted.load(std::memory_order_acquire) &&
+-         gate.state() == OutputGate::State::Faulted && !gate.allows_output();
+-}
+-
+-}  // namespace
+-
+-int main()
+-{
+-  if (!test_default_closed_and_approval()) {
+-    std::cerr << "output gate did not default closed or enforce approval\n";
+-    return 1;
+-  }
+-  if (!test_close_and_sticky_fault()) {
+-    std::cerr << "output gate close/sticky-fault transition failed\n";
+-    return 2;
+-  }
+-  if (!test_foreign_thread_transition_faults_closed()) {
+-    std::cerr << "foreign-thread open was not rejected fail-closed\n";
+-    return 3;
+-  }
+-  if (!test_foreign_thread_close_faults()) {
+-    std::cerr << "foreign-thread close was not rejected fail-closed\n";
+-    return 4;
+-  }
+-  std::cout << "output gate state transitions passed\n";
+-  return 0;
+-}
++#include "robodog_point_lio_output_gate.hpp"
++
++#include <atomic>
++#include <iostream>
++#include <thread>
++
++using robodog_point_lio_runtime::OutputGate;
++
++namespace
++{
++
++bool test_default_closed_and_approval()
++{
++  OutputGate gate;
++  if (gate.allows_output() || gate.state() != OutputGate::State::Closed) {
++    return false;
++  }
++  if (gate.open_after_quality_gate(false) || gate.allows_output()) {
++    return false;
++  }
++  return gate.open_after_quality_gate(true) && gate.allows_output();
++}
++
++bool test_close_and_sticky_fault()
++{
++  OutputGate gate;
++  if (!gate.open_after_quality_gate(true) || !gate.close() || gate.allows_output()) {
++    return false;
++  }
++  gate.fault();
++  if (gate.state() != OutputGate::State::Faulted || gate.allows_output()) {
++    return false;
++  }
++  return !gate.close() && !gate.open_after_quality_gate(true) && !gate.allows_output();
++}
++
++bool test_foreign_thread_transition_faults_closed()
++{
++  OutputGate gate;
++  std::atomic<bool> accepted{true};
++  std::thread foreign([&]() {
++    accepted.store(gate.open_after_quality_gate(true), std::memory_order_release);
++  });
++  foreign.join();
++  return !accepted.load(std::memory_order_acquire) &&
++         gate.state() == OutputGate::State::Faulted && !gate.allows_output();
++}
++
++bool test_foreign_thread_close_faults()
++{
++  OutputGate gate;
++  if (!gate.open_after_quality_gate(true)) {
++    return false;
++  }
++  std::atomic<bool> accepted{true};
++  std::thread foreign([&]() {
++    accepted.store(gate.close(), std::memory_order_release);
++  });
++  foreign.join();
++  return !accepted.load(std::memory_order_acquire) &&
++         gate.state() == OutputGate::State::Faulted && !gate.allows_output();
++}
++
++bool test_all_six_output_channels_fail_closed()
++{
++  OutputGate gate;
++  int calls[6] = {0, 0, 0, 0, 0, 0};
++  auto emit = [&](int channel) {
++    return gate.run_if_enabled([&]() { ++calls[channel]; });
++  };
++
++  for (int i = 0; i < 6; ++i) {
++    if (emit(i)) return false;
++  }
++  for (int i = 0; i < 6; ++i) {
++    if (calls[i] != 0) return false;
++  }
++
++  if (!gate.open_after_quality_gate(true)) return false;
++  for (int i = 0; i < 6; ++i) {
++    if (!emit(i)) return false;
++  }
++  for (int i = 0; i < 6; ++i) {
++    if (calls[i] != 1) return false;
++  }
++
++  gate.fault();
++  for (int i = 0; i < 6; ++i) {
++    if (emit(i)) return false;
++  }
++  for (int i = 0; i < 6; ++i) {
++    if (calls[i] != 1) return false;
++  }
++  return true;
++}
++
++bool test_foreign_thread_fault_is_sticky()
++{
++  OutputGate gate;
++  if (!gate.open_after_quality_gate(true)) return false;
++  std::thread foreign([&]() { gate.fault(); });
++  foreign.join();
++  return gate.state() == OutputGate::State::Faulted &&
++         !gate.run_if_enabled([]() {}) &&
++         !gate.open_after_quality_gate(true);
++}
++
++}  // namespace
++
++int main()
++{
++  if (!test_default_closed_and_approval()) {
++    std::cerr << "output gate did not default closed or enforce approval\n";
++    return 1;
++  }
++  if (!test_close_and_sticky_fault()) {
++    std::cerr << "output gate close/sticky-fault transition failed\n";
++    return 2;
++  }
++  if (!test_foreign_thread_transition_faults_closed()) {
++    std::cerr << "foreign-thread open was not rejected fail-closed\n";
++    return 3;
++  }
++  if (!test_foreign_thread_close_faults()) {
++    std::cerr << "foreign-thread close was not rejected fail-closed\n";
++    return 4;
++  }
++  if (!test_all_six_output_channels_fail_closed()) {
++    std::cerr << "one or more output channels bypassed the fail-closed gate\n";
++    return 5;
++  }
++  if (!test_foreign_thread_fault_is_sticky()) {
++    std::cerr << "foreign-thread fault was not sticky and fail-closed\n";
++    return 6;
++  }
++  std::cout << "output gate transitions and six-channel suppression passed\n";
++  return 0;
++}
