@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.511
+- 文档版本：v0.3.512
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -12,15 +12,13 @@
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
 
-## Livox SDK2 handler ACK dispatch tests: Verify18 Release pass（2026-12-26 / v0.3.511）
+## Livox SDK2 handler ACK dispatch tests: Verify18 Release + ASan/UBSan pass（2026-12-26 / v0.3.512）
 
-- 用户上传的 `log/log181.txt` 记录 Verify18 在全新目录 `livox_sdk2_patch0001_verify18_20261226` 对固定 SDK2 v1.3.1 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 的验证。主仓库仅快进拉取 `nav`；SDK 通过 fresh clone 检查，没有复用 Verify15–17 的 checkout/build。
-- 最新项目补丁在 fresh clone 上 `git apply --check`、`git apply`、`git diff --check` 均成功。应用后的 `command_handler_ack_dispatch_test.cpp` 包含 16-bit 合法序列号 `0x2468`，timeout fixture 使用后继序号；修复了 Verify17 中 ACK key 与协议 16-bit `seq_num` 不匹配导致的 “can not find command”。
-- Release CMake configure 成功；完整 SDK build 成功（`build_rc=0`），静态库、共享库、samples、`livox_sdk_protocol_bounds_test` 与 `livox_sdk_command_handler_ack_test` 均完成构建。CTest 在正确目录 `build-release/sdk_core` 注册两个测试，运行结果 **2/2 PASS**（`ctest_rc=0`）。
-- 这是固定上游源码在当前 VM 的 fresh-clone patch/apply、完整 Release build 和 synthetic protocol/handler ACK dispatch CTest 证据。构建中仍有 bundled spdlog/rapidjson 对当前 GCC 的兼容性 warning；未影响构建成功。
-- **尚未完成本版补丁的 ASan/UBSan 验证。** Verify13 的旧 patch/旧测试版本 sanitizer 1/1 PASS 不能替代 Verify18 当前两个测试的 sanitizer 证据。也没有执行真实 UDP/device ACK、真实 MID-360 查询、response callback 深拷贝集成、并发/重入压力测试、powerup_cnt 跨重启语义或 LiDAR/IMU 同 session 绑定。
-- 下一步：在 Verify18 同一 fresh checkout 的独立 `build-asan` 目录配置 sanitizer flags，构建两个测试目标并运行 sdk_core CTest 2/2；不要改动 Release build 或原始 SDK checkout。若 sanitizer 通过，再检查 Verify18 shared/static 库的 size-aware API 导出符号（若本轮尚未有对应证据）。SDK2 保持独立可选依赖，不加入主 colcon；Point-LIO OutputGate 继续 Closed，不 reset/re-arm，不启动 Nav2 motion。
-
+- 用户在全新目录 `livox_sdk2_patch0001_verify18_20261226` 对固定 SDK2 v1.3.1 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 完成 fresh-clone patch 验证。Release configure/full SDK build 成功，`livox_sdk_protocol_bounds_test` 与 `livox_sdk_command_handler_ack_test` 两项 CTest **2/2 PASS**；具体修正 Verify17 的 16-bit `seq_num` fixture 为 `0x2468`，timeout fixture 使用后继序号。
+- 随后在同一 fresh checkout 的独立 `build-asan` 目录完成 Debug sanitizer configure（`configure_rc=0`），两个测试目标构建成功（`build_rc=0`），并在 `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`、`UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1` 下运行 sdk_core CTest：**2/2 PASS，`ctest_rc=0`**。测试运行没有报告 AddressSanitizer、LeakSanitizer 或 UndefinedBehaviorSanitizer 错误。
+- 构建日志仍有 bundled spdlog/rapidjson 与当前 GCC 的兼容性 warnings，以及 CMake minimum-version deprecation warnings；这些 warning 未阻止构建或测试。用户粘贴的命令片段在终端回显中间有截断/拼接，但最终完整出现 sanitizer CTest 的两个测试、100% pass 和 `ctest_rc=0`，因此以实际构建/测试结果为准。
+- 这是固定 SDK2 v1.3.1 补丁在当前 x86 VM 上的 fresh-clone Release build、synthetic handler/protocol CTest、ASan/UBSan CTest 证据。没有真实 UDP/device ACK、MID-360 实机查询、response callback 深拷贝集成、并发/重入压力测试、`powerup_cnt` 跨重启语义或 LiDAR/IMU 同 session 绑定证据；不能据此宣称设备 session 识别或硬件行为已验证。
+- 下一步：检查 Verify18 Release shared/static libraries 中 size-aware API 的导出符号，并审查 driver 侧查询回调是否立即深拷贝 borrowed response、是否正确解析 TLV 长度/重复键/缺失键/错误长度/ret_code。SDK2 继续作为独立可选依赖，不加入主 colcon；Point-LIO OutputGate 继续 Closed，不 reset/re-arm，不启动 Nav2 motion。
 
 ## Livox SDK2 handler ACK 测试：修正测试序列号宽度（2026-12-26 / v0.3.508）
 
