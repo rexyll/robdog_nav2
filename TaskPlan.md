@@ -4095,3 +4095,12 @@
 - 已同步更新 prepare 脚本中的 patch 0009 URL/lock pin（提交 `24b3cb7f751ee4a48157e0b14fef7d5591d08a92`）和 build 脚本中的 lock pin（提交 `4f4285c42e78f77e9d434a7c1c4264260a4737cb`）。
 - **验证状态：**本次只根据源码行号修正补丁；新 pin 尚未由用户下载并执行 `git apply --check`，没有实际应用、build 或 CTest 证据。后续 hunk 可能仍需按真实源码行号校准；不将本次修正记为 apply PASS。
 - 下一步：用户 fast-forward pull 最新 `nav`，重新下载 patch 0009 新 pin，在八补丁干净源码目录执行只读 `git apply --check --verbose`。只有所有文件/hunk 检查通过，才运行 prepare 脚本实际应用。
+
+## Point-LIO patch 0009：合并 world publisher 连续 hunk（2026-12-26 / v0.3.487）
+
+- 用户 VM 再次确认固定八补丁源码基线干净：HEAD `14050f8`，`git status --short` 无输出；patch 0009 尚未应用。
+- 用户提供的真实源码片段确认 `publish_frame_world()` 从第 305 行开始，函数体第 306 行为 `{`、第 307 行为 `if (scan_pub_en)`，world cloud 发布位于第 324 行。此前 patch 0009 将入口条件与 publish callback 分成两个相邻 hunk，前一个 hunk 的行偏移导致后一个 hunk 搜索失败；单纯调整绝对行号不足以解决。
+- 已将 `publish_frame_world()` 入口条件和 world cloud gated publish 合并为单个连续 hunk，并带入该函数内从声明到发布结束的原始上下文，避免相邻 hunk 重新定位。仅改变 unified-diff 匹配结构，不改变 gate 行为。
+- 新 patch 0009 immutable pin：`1bb5276698b3ce85af1ec775937575d7e5823567`。prepare 脚本已同步 URL 与 lock pin（提交 `9dfb87db0cc2ce86f8a1f248a8b14229ffad3226`）；build 脚本已同步 lock pin（提交 `44b861eeee64a89142fdc7d9d5f3aaa511742443`）。
+- **尚未验证：**新 patch 尚未由用户 VM 下载或执行 `git apply --check`；没有应用、build、CTest 或真实 ROS publisher 零输出证据。此前的 patch pin `44b8d90...` 已被本次替代，不应再用于后续验证。
+- 下一步：用户 fast-forward pull 最新 `nav`，下载新 pin 并在八补丁源码目录只运行 `git apply --check --verbose`；通过后再运行 prepare 升级。继续保持输出默认 Closed，不连接 Nav2、不启用机器人运动。
