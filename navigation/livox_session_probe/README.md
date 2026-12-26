@@ -111,4 +111,17 @@ After applying, configure with
 `ctest --test-dir build/sdk_core --output-on-failure` (adjust the build
 directory to the chosen SDK build path).
 
-**Status:** the earlier patch revision was applied to a fresh isolated checkout at the exact pin (verify13), passed a full normal SDK build, and passed the protocol/callback synthetic CTest (1/1). The same test passed in a separate ASan/UBSan build (1/1, no sanitizer reports). The shared and static libraries both exported `QueryLivoxLidarInternalInfoWithSize` and its internal `CommandImpl` implementation symbol. A subsequent handler-level test was added for General direct ACK and HAP/MID360/MID360s handler `Handle()` ACK/timeout branches using synthetic in-process commands. Review found its CMake target was outside the opt-in `LIVOX_SDK_BUILD_TESTS` block; this has now been corrected so both test targets are opt-in. **The corrected current patch has not yet been applied, compiled, or run in a fresh VM checkout.** The user's Verify14 checkout was created from a stale local patch: it built the SDK and passed only the protocol test (1/1); the handler test source and CTest target were absent, so that run is not handler-level evidence. None of these results validates a physical MID-360, real UDP transport, callback concurrency/reentrancy, or LiDAR/IMU session association. The patch does not modify Point-LIO, the Livox ROS driver, or any output-gate/re-arm behavior.
+**Status:** the corrected SDK patch was applied to a fresh isolated checkout at the exact pin (Verify18). Full Release SDK build succeeded; protocol and command-handler ACK synthetic CTests passed (2/2). A separate Debug ASan/UBSan build also passed both tests (2/2, no sanitizer reports). Shared and static libraries both exported `QueryLivoxLidarInternalInfoWithSize` and the internal `CommandImpl` implementation symbol. These are synthetic x86 VM tests, not physical MID-360 or real UDP evidence. None of these results validates a physical MID-360, real UDP transport, callback concurrency/reentrancy, or LiDAR/IMU session association. The patch does not modify Point-LIO, the Livox ROS driver, or any output-gate/re-arm behavior.
+
+
+## Current metadata registry verification
+
+The ROS-independent parser + per-device metadata registry were built in a clean
+standalone `/tmp` build directory on the user's VM after the CMake source-list
+correction. Normal CMake configure/build succeeded and both CTest targets passed
+(2/2). A separate ASan/UBSan configure/build also succeeded and both tests
+passed (2/2) with leak detection and halt-on-error enabled. Both build
+directories report exactly two registered tests. This remains synthetic
+host-side evidence only; it does not validate a physical device, the ROS driver
+adapter, stream epoch fencing, or sample admission. `sample_admission_allowed`
+remains false.
