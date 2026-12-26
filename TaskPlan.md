@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.515
+- 文档版本：v0.3.516
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,14 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Livox metadata registry VM build + ASan/UBSan verification pass（2026-12-26 / v0.3.516）
+
+- 用户已将 `nav` 快进至 `9687b5612664f96c59e17d3535db7bb148ba0a30`，确认修复后的 `navigation/livox_session_probe/CMakeLists.txt` 配置成功，registry source 正确加入独立静态库，两个 CTest target 均注册。
+- 普通独立构建：CMake configure `0`、build `0`；`livox_internal_info_parser_tests` 与 `livox_device_metadata_registry_tests` **2/2 PASS**。
+- 独立 ASan/UBSan 构建：configure `0`、build `0`；在 `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` 与 `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1` 下两个 CTest **2/2 PASS**，未见 sanitizer 报告。`ctest -N` 在两个 build dir 均确认注册 2 项测试。
+- 这验证的是 x86 VM 上 ROS-independent C++17 parser/registry 合成测试；未验证真实 MID-360、真实 SDK query callback/driver 集成、固件 `powerup_cnt` 跨重启语义、数据包/IMU ingress epoch 原子性或 Point-LIO re-arm。`sample_admission_allowed` 仍固定为 false；Point-LIO OutputGate 继续 Closed。
+- 下一步：实现针对固定 Livox ROS2 driver commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 的独立 adapter/消息契约与可审阅 patch。SDK callback 必须在回调内按 size-aware API 的确切长度深拷贝 response；异步 query pending/failure/timeout 一律 fail-closed。点云与 IMU 必须携带同一明确的 metadata/session association，不能把查询 generation 或 `powerup_cnt` 当作已证明的 ingress epoch。先在全新 driver clone + patched SDK prefix 验证，不修改两个原始 driver checkout 或原始 SDK checkout；不纳入主 colcon。
 
 ## Livox per-device metadata registry and callback-owned response core（2026-12-26 / v0.3.515）
 
