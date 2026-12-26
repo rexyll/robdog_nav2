@@ -113,10 +113,12 @@ bool ResetCoordinator::reset(const ResetCandidate & candidate)
   output_enabled_ = false;
   phase_ = ResetPhase::Resetting;
   if (!backend_.set_output_enabled(false)) {
+    backend_.fault_outputs();
     phase_ = ResetPhase::Faulted;
     return false;
   }
   if (!validate_candidate(candidate)) {
+    backend_.fault_outputs();
     phase_ = ResetPhase::Faulted;
     return false;
   }
@@ -129,6 +131,7 @@ bool ResetCoordinator::reset(const ResetCandidate & candidate)
       reset_barrier_stamp_ns == 0U ||
       !backend_.verify_readback(candidate.mode, candidate.state,
         candidate.covariance, next_epoch)) {
+    backend_.fault_outputs();
     phase_ = ResetPhase::Faulted;
     return false;
   }
@@ -321,6 +324,7 @@ InitializationGateResult ResetCoordinator::complete_initialization(
     return result;
   }
   if (!backend_.set_output_enabled(true)) {
+    backend_.fault_outputs();
     phase_ = ResetPhase::Faulted;
     output_enabled_ = false;
     return InitializationGateResult{
