@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.514
+- 文档版本：v0.3.515
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,16 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Livox per-device metadata registry and callback-owned response core（2026-12-26 / v0.3.515）
+
+- 在 `navigation/livox_session_probe` 已有 ROS-independent TLV parser 上新增 `device_metadata_registry.hpp/.cpp`：per-handle mutex-protected state、异步 query generation、MID-360 dev_type=9 限定、discovered serial 与 response SN 精确比对、过期 completion 拒绝、查询失败/错误响应/设备 fault fail-closed。
+- 新增 `copy_callback_response(ptr,size)`，限定最大 64 KiB，拒绝 null/empty/oversized response，并在 SDK callback 动态范围内复制 SDK 提供的确切 response length 到自有 vector。Registry completion 只接受 owned vector；未来 driver callback 必须先调用该 copy helper，再把 owned bytes 交给 registry。
+- MetadataValidated 仅表示内部信息 response 成功解析且 SN 与 discovery info 匹配。明确将 `sample_admission_allowed` 固定为 false；query response 不构成点云/IMU ingress 原子屏障，不能证明排队/在途 UDP 样本同属新 epoch。该 registry 不提供 reset/re-arm 或 sample admission authority。
+- 新增 `test_device_metadata_registry.cpp`，覆盖 callback buffer deep-copy、null/empty/oversized response、pending/validated/faulted、powerup/time 字段保存、serial mismatch、MID360s dev_type=35 拒绝、stale completion、malformed response、query timeout/failure。CMake 已把 registry source 和第二个 CTest target 接入 standalone C++17 工程；README 已记录安全边界与测试内容。
+- **当前状态：仅已提交 GitHub nav 的源码/测试/文档，尚未由用户 VM 构建或运行。** 新增 registry 测试组数为 7；既有 parser 测试组数为 10。不得把源码提交描述为 compile/test pass。
+- 最新连续实现提交：`ccbb8a9a10fb75abda7a32dc7b3ca346b5e862e7`、`5c74e065f00ec48d3ed3a792c11ba13bc91e977a`、`b5c9b7f636f22d690d8bfde5c4357490e207001a`、`d76f22eef2b3724b3a5cec3ed6005ea7032b872e`、`17aa726b69590fde1ec98fd892e6ff529b84b61d`、`9a728c2e8b7278bfc9c490ca015b4c4311d52869`、`b9f784de3b7f45f4d0a95360c76e7456d93898b4`、`fe0e7d548f07de1e4f0f89ea07de79611b5629c0`、`04cb73f7ea0f890da9dad69fe13486213948bf1a`（均为 `nav` 连续提交）。
+- 下一步：用户先安全快进主仓库 `nav`，在 `/tmp` 独立 build dir 对 standalone parser+registry 执行 CMake build、CTest，再执行 ASan/UBSan CTest。若通过，再写固定 driver commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 的 size-aware callback adapter/metadata topic patch；不能把当前 metadata query 误称为已建立真实 sensor stream epoch。原始 driver checkout、SDK checkout 不修改；Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
 
 ## Livox ROS2 driver pinned-source audit and session propagation design（2026-12-26 / v0.3.514）
 
