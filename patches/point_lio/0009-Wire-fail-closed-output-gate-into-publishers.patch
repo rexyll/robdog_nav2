@@ -303,7 +303,7 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +    pubLaserCloudFullRes_body->publish(laserCloudmsg);
 +  });
  }
-@@ -395,25 +408,27 @@ void publish_odometry()
+@@ -395,25 +408,24 @@ void publish_odometry()
  void publish_odometry()
  {
 +  if (!g_output_gate || !g_output_gate->allows_output()) return;
@@ -318,9 +318,6 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
  
 -  pubOdomAftMapped->publish(odomAftMapped);
 -
--  if (!g_tf_broadcaster) {
--    g_tf_broadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
--  }
 -  geometry_msgs::msg::TransformStamped t;
 -  t.header = odomAftMapped.header;
 -  t.child_frame_id = "body";
@@ -376,9 +373,10 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +    pubPath->publish(path);
 +  });
  }
-@@ -457,4 +478,5 @@ int main(int argc, char ** argv)
+@@ -457,4 +475,6 @@ int main(int argc, char ** argv)
      std::signal(SIGTERM, SigHandle);
      g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
++    g_tf_broadcaster = std::make_unique<tf2_ros::TransformBroadcaster>(g_node);
 +    g_output_gate = std::make_unique<robodog_point_lio_runtime::OutputGate>();
      executor = std::make_shared<rclcpp::executors::MultiThreadedExecutor>();
      executor->add_node(g_node);
