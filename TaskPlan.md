@@ -4211,3 +4211,13 @@
 - 以上证据仅覆盖用户 x86_64 / Ubuntu 24.04 / ROS 2 Jazzy VM 上的独立编译与 ROS-independent 单元测试；不代表 ARM64/Jetson、真实 Livox、真实 ROS graph 六路输出零发布或真机安全验证。
 - Gate 仍默认 Closed，生产代码没有 quality-gate 后的 open 调用；Point-LIO ROS estimator 输出因此继续保持 fail-closed。PCD 持久化仍为独立非 ROS side effect。未连接 Nav2、未发送运动命令。
 - **下一步：**审查修订版六路 publisher gate 在真实 ROS 进程中的可观测性与零输出验证方案；在设计并加入隔离的 ROS graph 测试前，不宣称六路 ROS 输出已完成 E2E 验证，也不开放 gate。
+
+
+## Point-LIO patch 0009：确保 Gate 关闭时 TF publisher endpoint 仍存在（2026-12-26 / v0.3.478）
+
+- 对六路 ROS 输出的真实 ROS graph 验收设计进行代码审查时发现：旧修订版在 `publish_odometry()` 的 gated callback 内懒创建 `tf2_ros::TransformBroadcaster`。由于 OutputGate 默认 Closed，启动期间该 callback 永不执行，因此 `/tf` publisher endpoint 本身也不会创建；此时仅观察 `/tf` 无消息不能区分“被 Gate 拦截”与“publisher 不存在”。
+- 已修订 patch 0009：在 `main()` 创建 `g_node` 后立即创建 `g_tf_broadcaster`，使 /tf publisher endpoint 在 Gate Closed 状态下也可发现；`sendTransform()` 仍只在 `run_if_enabled()` 的互斥保护 callback 内执行。移除 gated callback 中的懒初始化。
+- 新 patch immutable pin：`64b5d84ebef95a6260ca56423b10a1d41c31c95e`；blob SHA：`19120a616d36e178fb87933661f1fab73ef88e1f`。prepare / build scripts 已同步新 pin，脚本 pin 数分别为 2 和 1；所有 10 个 unified-diff hunk 的声明行数已通过本地程序化核对。
+- **未验证事项：**该新 pin 尚未在用户 VM 执行 `git apply --check`、应用、构建或 CTest；上一版 pin 的 4/4 CTest 与 100 次重复结果不能作为本版证据。必须在新的独立验证源码副本测试，不能覆盖已通过的 `point_lio_patch0009_verify` 或原 runtime。
+- Gate 仍默认 Closed；未开放 estimator 输出、未连接 Nav2、未发送运动命令。
+- 下一步：用户 fast-forward pull 后，在新的独立验证源码副本上执行 patch 0009 的 `git apply --check`，重点确认修改后的 Odometry/TF 与 main() hunk 能正确应用；通过后再独立构建和 CTest。
