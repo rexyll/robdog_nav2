@@ -1,7 +1,7 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.479
-- 更新日期：2026-12-24
+- 文档版本：v0.3.480
+- 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
 - 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
@@ -4231,3 +4231,14 @@
 - 完整 CTest **4/4 PASS**：`pointlio_state_layout_test`、`pointlio_lidar_frame_test`、`pointlio_runtime_facade_test`、`pointlio_output_gate_test`。`pointlio_output_gate_test` 随后 `ctest --repeat until-fail:100` **100/100 PASS**。
 - 证据范围仅为用户 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 的独立构建与 ROS-independent 单元测试；不代表 ARM64/Jetson、真实 Livox、ROS graph endpoint/零消息 E2E、生产 reset backend 或真机安全已验证。Gate 继续默认 Closed；未连接 Nav2、未启用运动。
 - 下一步：先从用户当前已构建的安装空间核实 Point-LIO 实际 executable、参数文件路径/名称，以及 Office1 bag 的可访问路径；据此编写可参数化的隔离 ROS Domain graph monitor，要求确认 Point-LIO 节点存活、六个输出 publisher endpoint 全部发现、输入 bag 数据确实送达，并在 replay 期间六类输出消息计数均为零。不得仅凭无输出消息而 PASS，也不得连接 Nav2 或启用运动。
+
+
+## Point-LIO patch 0009：新增隔离 ROS graph fail-closed 监视器（2026-12-26 / v0.3.480）
+
+- 根据用户 VM 的实际安装空间与源码检查，确认启动入口为 `ros2 launch point_lio mapping.launch.py config:=...`，可执行节点 `pointlio_mapping`，配置文件 `mid360_ros2.yaml`。Office1 bag 路径为 `~/workspace/robodog_pointlio_workspace/datasets/elevator_lio/Office1_ros2_jazzy_20261204/Office1`，sqlite3、94.118731717 秒、23,530 条消息：`/livox/lidar` 4,706 条 `livox_ros_driver2/msg/CustomMsg`，`/livox/imu` 18,824 条 `sensor_msgs/msg/Imu`。
+- 源码确认 Point-LIO 对上述输入 topic 建立订阅；发布端点包括五个普通 publisher（`/Laser_map`、`/cloud_registered`、`/cloud_registered_body`、`/aft_mapped_to_init`、`/path`）和在 gate 默认 Closed 时仍可发现的 `/tf` TransformBroadcaster endpoint。mid360_ros2.yaml 的 LiDAR preprocess 参数为 lidar_type=1、scan_line=4、scan_rate=10、timestamp_unit=2；`publish.scan_bodyframe_pub_en=false` 不影响对应 publisher endpoint 的创建，但预期该通道不发布消息。
+- 新增 `scripts/verify_pointlio_fail_closed_graph.py`：只读 ROS graph 监视器，等待 Point-LIO 节点、两条输入订阅、bag 输入 publisher 与六条输出 publisher endpoint；要求六条输出 publisher 均由 `/pointlio_mapping` 独占；订阅两路输入和六路输出，统计观察窗口内消息数。默认观察 105 秒，要求至少观察到 10 条 LiDAR 与 40 条 IMU 输入，同时六条 gated output 均为零，否则 FAIL。此监视器不发布 ROS 消息、不发送 Action/速度命令、不连接 Nav2。
+- 代码与 TaskPlan 已提交到 `nav`：监视器初始提交 `62a79641f30a435ea1f0602d5a00c8814d8caf1d`，修正 node graph snapshot 后为 `e87b89940790f0d182d87ee2e64f2d4a8e0c7c26`；TaskPlan 本次提交随后更新。当前仅完成代码编写和静态逻辑审阅，**尚未在用户 VM 执行 py_compile、ROS graph 运行或 bag replay 验证**，不得标记 PASS。
+- 验证必须使用独立 ROS Domain（建议 Domain 100，先确认无现存进程使用），只启动 Point-LIO 与 Office1 bag player；先启动监视器，再启动 bag replay，确保输入 publisher 可被发现。监视器需在同时 source ROS Jazzy、Point-LIO build install 与提供 `livox_ros_driver2` Python message type support 的工作区环境后运行。若 Python 无法导入 CustomMsg，先修正 overlay sourcing，不可将输入未观察到解释为 Gate PASS。
+- 验收边界：此项仅验证当前 fail-closed gate 在 x86_64 VM ROS graph 中的 endpoint 可发现性与 replay 输入下零 ROS 输出；不证明 Point-LIO estimator 产生可信定位、不证明 reset backend/质量门控完成、不代表 ARM64/Orin、真实 MID-360 或真机安全。Gate 继续 Closed；不连接 Nav2、不开放输出、不启用运动。
+- 下一步：用户安全快进拉取 `nav` 最新提交后，在 Domain 100 运行独立 Point-LIO + Office1 bag + graph monitor；回传完整日志后再分析 endpoint owner、输入计数和六路输出计数。
