@@ -4297,3 +4297,6 @@
 - **验证状态：**本次完成脚本静态编辑并提交；尚未由用户 VM 拉取、执行或验证恢复路径。尚无 patch 0002–0009 下载/apply、九补丁 lock、patch 0010 apply、build 或 CTest 新证据。
 - **下一步：**用户只需 fast-forward pull 至最新 `nav`，在原有干净 patch-0001 工作区再次运行 prepare 一次；不要 reset、clean、删除或重建目录。回传完整输出后核验提交链和 lock。任何下载/应用错误均先读取 Git 状态再决定恢复方式。
 - 安全边界不变：Point-LIO ROS outputs 默认 Closed；不连接 Nav2、不开放输出、不启用机器人运动。
+
+
+- 后续静态复核发现恢复分支 lock 写入格式仍含双反斜杠，可能把字面量 `\n` 写入 lock 而非换行；已进一步修正为标准 `printf '%s\\n'` 格式，提交 `040f27108d0b30c74653387242fed123af48c98b`。这仍属于未在 VM 执行的脚本修正。
