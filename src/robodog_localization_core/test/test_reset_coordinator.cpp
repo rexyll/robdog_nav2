@@ -25,8 +25,7 @@ void check(bool condition, const std::string & name)
 struct FakeBackend final : ResetBackend
 {
   std::string fail_at;
-  bool state_called{false};
-  bool covariance_called{false};
+  bool filter_called{false};
   bool context_called{false};
   bool readback_called{false};
   bool mismatch_state{false};
@@ -51,20 +50,16 @@ struct FakeBackend final : ResetBackend
     backend_output_enabled = enabled;
     return true;
   }
-  bool reset_filter_state(EstimatorMode mode, const std::vector<double> & state) override
+  bool reset_filter(
+    EstimatorMode mode, const std::vector<double> & state,
+    const std::vector<double> & covariance) override
   {
-    state_called = true;
-    events.emplace_back("state");
+    filter_called = true;
+    events.emplace_back("filter");
     actual_mode = mode;
     actual_state = state;
-    return fail_at != "state";
-  }
-  bool reset_covariance(EstimatorMode, const std::vector<double> & covariance) override
-  {
-    covariance_called = true;
-    events.emplace_back("covariance");
     actual_covariance = covariance;
-    return fail_at != "covariance";
+    return fail_at != "filter";
   }
   bool reset_context(std::uint64_t epoch, std::uint64_t & reset_barrier_stamp_ns) override
   {
@@ -191,8 +186,8 @@ void reset_failure_test(const std::string & stage)
     "failure remains fail-closed: " + stage);
   check(!coordinator.reset(candidate()), "faulted coordinator rejects retry: " + stage);
   if (stage == "output_close") {
-    check(!backend.state_called && !backend.covariance_called && !backend.context_called &&
-      !backend.readback_called, "no estimator mutation after output-close failure");
+    check(!backend.filter_called && !backend.context_called && !backend.readback_called,
+      "no estimator mutation after output-close failure");
   }
 }
 }
@@ -221,7 +216,7 @@ int main()
       "typed initialization evidence opens gate");
     check(backend.backend_output_enabled, "backend output gate opens after accepted initialization");
     check(backend.events == std::vector<std::string>{
-      "output_close", "state", "covariance", "context", "readback", "output_open"},
+      "output_close", "filter", "context", "readback", "output_open"},
       "backend output gate encloses the complete reset and initialization transaction");
     check(coordinator.accepts_generation(s.epoch), "current epoch accepted");
     check(!coordinator.accepts_generation(s.epoch - 1U), "stale epoch rejected");
@@ -250,7 +245,7 @@ int main()
   }
 
   // RST-04: failures at each sequential commit/readback boundary fault closed.
-  for (const auto & stage : {"output_close", "state", "covariance", "context", "readback"}) {
+  for (const auto & stage : {"output_close", "filter", "context", "readback"}) {
     reset_failure_test(stage);
   }
 
@@ -304,14 +299,14 @@ int main()
 
 
   // Context lifecycle contract: every epoch-scoped processor, cursor, queue,
-  // and map sentinel must be cleared between covariance commit and readback.
+  // and map sentinel must be cleared after atomic filter replacement and before readback.
   {
     FakeBackend backend;
     ResetCoordinator coordinator(backend);
     check(coordinator.reset(candidate()), "context sentinel reset succeeds");
     check(backend.events == std::vector<std::string>(
-      {"output_close", "state", "covariance", "context", "readback"}),
-      "context reset ordering is state/covariance/context/readback");
+      {"output_close", "filter", "context", "readback"}),
+      "context reset follows atomic filter replacement");
     check(backend.imu_processor_generation == 0 &&
       backend.timestamp_cursor == 0 &&
       backend.initialization_window_generation == 0 &&
@@ -335,7 +330,7 @@ int main()
       backend.map_generation == 222,
       "partial cleanup leaves observable stale sentinels for diagnosis");
     check(backend.events == std::vector<std::string>(
-      {"output_close", "state", "covariance", "context"}),
+      {"output_close", "filter", "context"}),
       "readback is not attempted after partial context cleanup failure");
   }
 
