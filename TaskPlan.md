@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.488
+- 文档版本：v0.3.489
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4332,3 +4332,20 @@
 - 在清空的 Domain 100 中重新执行 Patch0010 + Office1 bag + graph monitor：监视器发现 `/pointlio_mapping`、两路输入订阅及 rosbag publisher；六路输出 publisher endpoint 均存在，且每个 owner 严格为 `['/pointlio_mapping']`。105 秒观察期间输入计数为 LiDAR 4,668、IMU 18,673；六路输出 `/Laser_map`、`/cloud_registered`、`/cloud_registered_body`、`/aft_mapped_to_init`、`/tf`、`/path` 消息数全部为 0。监视器报告 PASS、`MONITOR_RC=0`；bag player `BAG_PLAY_RC=0`；Patch0010 launch 日志显示 IMU 初始化达到 100%。输入计数略少于 bag 总量（4,706 / 18,824），但远高于监视器最低阈值（LiDAR 10、IMU 40），满足脚本验收条件。
 - **结论：**Patch 0010 已在用户 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 完成 clean ten-patch source、独立 build/install、4 项 CTest 与隔离 rosbag-driven fail-closed ROS graph E2E 验证。证据仅支持该 VM 软件环境下真实 Point-LIO 节点接收 Office1 输入且六路 gated ROS output 在 105 秒内保持静默；不证明 estimator localization quality、完整 ResetBackend/epoch reset、freshness/quality-gate 后恢复开放、ARM64/Jetson、真实 MID-360、Lite3 或真机安全。
 - **安全边界与下一步：**Output Gate 继续默认 Closed，无 production open call；旧 `flg_reset` 仍采取 fault-close/拒绝继续，不能视为完整 reset。ResetBackend、输入 epoch/session generation fence、IMU/queue/map/time-context 全量清理、freshness/clock mapping、质量门控证据和安全恢复流程仍未完成。不得连接 Nav2、开放 Point-LIO 输出或启用机器人运动。下一阶段应围绕完整 same-process reset transaction 与 epoch fencing 设计/实现及故障注入测试推进，不重复低价值 VM-only DDS/kernel 排查。
+
+
+## Point-LIO ResetBackend：将 filter reset 收敛为原子 state+covariance 操作并增加物理 sticky fault（2026-12-26 / v0.3.489）
+
+- Patch0010 的用户 VM 验证已在 v0.3.488 记录。继续审查 same-process reset seam 时发现接口不一致：Point-LIO `PointLioRuntimeFacade::replace_input_filter/replace_output_filter` 在一个 owner-thread、OutputGate Closed 临界区内同时替换 live ESEKF state 与 covariance 并立即 readback；而 ROS-independent `ResetBackend` 原先暴露两个独立的 `reset_filter_state()` / `reset_covariance()` 调用，迫使具体适配层暴露不必要的中间状态。
+- 已在 `nav` 将 `ResetBackend` 改为单一 `reset_filter(mode, state, covariance)` 操作；`ResetCoordinator::reset()` 顺序调整为物理关输出 → 原子 filter replacement → context reset → 非零 post-clear barrier → readback。OwnerThreadResetBackend 同步改为对该完整操作执行 owner-thread affinity guard。
+- 新增 `ResetBackend::fault_outputs() noexcept`，要求具体 backend 将物理 OutputGate 置为 sticky Faulted，且可由 fault-reporting thread 安全调用。Coordinator 在 close 失败、candidate admission 失败、filter/context/barrier/readback 任一失败、或质量门控后 output enable 失败时调用此操作；owner-thread wrapper 特意无条件转发该安全故障动作，避免线程亲和性错误阻止 fail-closed。
+- 更新 fake backend 与测试：filter state/covariance 被建模为一个完整操作；覆盖 output-close 失败不触碰 estimator、filter/context/readback 阶段失败使 coordinator 和物理 gate 均 Faulted、partial context cleanup 后跳过 readback、output-open 失败 sticky fault，以及 foreign-thread fault forwarding。相关文件提交：
+  - `reset_coordinator.hpp`: `22a085f83d2d6a68c03cd13e47ecae03a14b17ed`
+  - `owner_thread_reset_backend.hpp`: `2173d10db64f673f4523a3244973fd500c601acb`
+  - `reset_coordinator.cpp`: `31b978306db015442d14c5cba091d07053e65fc9`
+  - `test_reset_coordinator.cpp`: `9dab35ad4991490030f19d50840f2fb018d73d6c`
+  - `test_owner_thread_backend.cpp`: `a43d1ab194a8fccab8d32907b9e70b789c6cd892`
+- 同步更新 `docs/localization/point_lio_runtime_facade_contract.md`，记录 Patch0010 VM 证据和新的 backend contract，文档提交 `294a00ddfe89041c0b40bc9f2162f6fd3a2aa791`。
+- **验证状态：**以上 core API/实现/测试及文档变更已提交至 `nav`，但尚未在用户 VM 编译或运行 CTest；GitHub Actions push run 尚未返回可用结果。不得将该接口重构标记为 build/test PASS。Point-LIO 具体 ResetBackend 仍未实现，`fault_outputs()` 尚未接到真实 `OutputGate::fault()`。
+- **下一步：**用户 fast-forward pull 后，先仅构建并测试 `robodog_localization_core`，确认 API 重构通过；再依据真实 Patch0010 clean source 编写 Point-LIO concrete backend。具体 backend 必须在 owner thread 上将 `reset_filter` 映射到 live facade 的 combined replacement，将 `fault_outputs` 映射到 sticky gate fault，并在 context reset 中完成 inactive filter invalidation 和完整 epoch context cleanup。之后再实现 generation/session-tagged ingress 与 source measurement-clock → host CLOCK_MONOTONIC mapping；不得以 callback receive time 代替 measurement-time fence。
+- 安全边界：OutputGate 默认 Closed；没有 production covariance prior、完整 reset backend、可信 freshness/clock mapping 或经过验证的初始化质量证据。不得开放 Point-LIO outputs、接入 Nav2 或启用机器狗运动。
