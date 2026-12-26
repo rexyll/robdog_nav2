@@ -23,13 +23,19 @@ not part of the primary colcon build.
 
 ## Important SDK callback boundary limitation
 
-The SDK2 v1.3.1 query callback provides a response pointer but no explicit
-response byte length. The parser therefore requires a caller-supplied actual
-byte length and does not provide an unsafe adapter that guesses the size from
-param_num or reads beyond the callback buffer. A future SDK integration must
-obtain a trustworthy bounded response length at the SDK transport/packet
-boundary, or remain unimplemented. Callback memory must be copied while the
-callback is active; this core does not retain SDK pointers.
+The public SDK2 v1.3.1 query callback provides a response pointer but no
+explicit response byte length. A source audit found that the length is not
+actually lost inside the SDK: DeviceManager::OnData receives the UDP datagram
+length; SdkProtocol::ParsePacket validates the packet against that datagram
+and sets CommPacket::data_len; GeneralCommandHandler::Handler retains that
+length in the parsed ACK packet, but its current CommandCallback interface
+invokes the application callback with only status, handle, and data pointer.
+Thus a safe SDK integration is feasible only by adding a size-aware callback
+path (or equivalent SDK-internal bridge) that forwards the already validated
+CommPacket::data_len alongside the response pointer. Do not infer the length
+from param_num or sizeof(LivoxLidarDiagInternalInfoResponse). The parser
+continues to require the actual payload byte length. Callback memory must be
+copied while the callback is active; this core does not retain SDK pointers.
 
 The parser does not establish that a query response is atomically associated
 with any LiDAR or IMU sample. It does not create a session token, restart a
