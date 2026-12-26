@@ -20,7 +20,7 @@ project_patch_0005_commit=f3b380151277c756a3220855f552ba3d2a146836
 project_patch_0006_commit=d27c1279e8107dc5c14878425a8e16be0e1836ae
 project_patch_0007_commit=fc446cc2c6a71de764c7f5da66ff7c7e08735f0b
 project_patch_0008_commit=bcdd4e0ac360e71d5d913130891e41bcd1404a0c
-project_patch_0009_commit=c3b68eb654532b7f6527d1d611f9fd214dd03223"
+project_patch_0009_commit=4969c59925d5ae781bf881eb303b7bb409b58949"
 EIGHT_PATCH_LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
 intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
 patches=0001,0002,0003,0004,0005,0006,0007,0008
@@ -64,7 +64,7 @@ PROJECT_PATCH_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/f3b38015
 PROJECT_PATCH_0006_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/d27c1279e8107dc5c14878425a8e16be0e1836ae/patches/point_lio/0006-Add-canonical-state-codec-and-covariance-mapping.patch"
 PROJECT_PATCH_0007_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/fc446cc2c6a71de764c7f5da66ff7c7e08735f0b/patches/point_lio/0007-Add-owner-thread-filter-runtime-facade.patch"
 PROJECT_PATCH_0008_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/bcdd4e0ac360e71d5d913130891e41bcd1404a0c/patches/point_lio/0008-Add-owner-thread-fail-closed-output-gate.patch"
-PROJECT_PATCH_0009_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/c3b68eb654532b7f6527d1d611f9fd214dd03223/patches/point_lio/0009-Wire-fail-closed-output-gate-into-publishers.patch"
+PROJECT_PATCH_0009_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/4969c59925d5ae781bf881eb303b7bb409b58949/patches/point_lio/0009-Wire-fail-closed-output-gate-into-publishers.patch"
 
 apply_project_patch_0005() {
   local patch_path="$1"
