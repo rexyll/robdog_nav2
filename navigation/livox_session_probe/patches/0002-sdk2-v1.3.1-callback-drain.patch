@@ -278,6 +278,146 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
    if (!handlers_.empty()) {
      handlers_.clear();
    }
+diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
+--- a/sdk_core/CMakeLists.txt
++++ b/sdk_core/CMakeLists.txt
+@@ -169,4 +169,15 @@ if(LIVOX_SDK_BUILD_TESTS)
+   add_test(NAME livox_sdk_command_handler_ack_test
+           COMMAND livox_sdk_command_handler_ack_test)
++
++  if(UNIX)
++    add_executable(livox_sdk_io_thread_shutdown_test
++            tests/io_thread_shutdown_test.cpp)
++    target_include_directories(livox_sdk_io_thread_shutdown_test PRIVATE
++            . ../include ../3rdparty ../3rdparty/spdlog)
++    target_link_libraries(livox_sdk_io_thread_shutdown_test PRIVATE
++            ${SDK_LIBRARY_SHARED})
++    add_test(NAME livox_sdk_io_thread_shutdown_test
++            COMMAND livox_sdk_io_thread_shutdown_test)
++  endif()
+ endif()
+diff --git a/sdk_core/tests/io_thread_shutdown_test.cpp b/sdk_core/tests/io_thread_shutdown_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/sdk_core/tests/io_thread_shutdown_test.cpp
+@@ -0,0 +1,107 @@
++#include "base/io_thread.h"
++
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <iostream>
++#include <mutex>
++#include <thread>
++
++#include <sys/socket.h>
++#include <unistd.h>
++
++namespace {
++
++class BlockingDelegate : public livox::lidar::IOLoop::IOLoopDelegate {
++ public:
++  void OnData(livox::lidar::socket_t, void*) override {
++    std::unique_lock<std::mutex> lock(mutex_);
++    entered_ = true;
++    cv_.notify_all();
++    cv_.wait(lock, [this] { return released_; });
++  }
++
++  bool WaitUntilEntered(std::chrono::milliseconds timeout) {
++    std::unique_lock<std::mutex> lock(mutex_);
++    return cv_.wait_for(lock, timeout, [this] { return entered_; });
++  }
++
++  void Release() {
++    std::lock_guard<std::mutex> lock(mutex_);
++    released_ = true;
++    cv_.notify_all();
++  }
++
++ private:
++  std::mutex mutex_;
++  std::condition_variable cv_;
++  bool entered_{false};
++  bool released_{false};
++};
++
++int Fail(const char* message, int code) {
++  std::cerr << message << std::endl;
++  return code;
++}
++
++}  // namespace
++
++int main() {
++  int sockets[2] = {-1, -1};
++  if (socketpair(AF_UNIX, SOCK_DGRAM, 0, sockets) != 0) {
++    return Fail("socketpair failed", 1);
++  }
++
++  livox::lidar::IOThread io_thread;
++  if (!io_thread.Init(true, false) || !io_thread.Start()) {
++    close(sockets[0]);
++    close(sockets[1]);
++    return Fail("IOThread init/start failed", 2);
++  }
++
++  BlockingDelegate delegate;
++  const auto loop = io_thread.GetLoop().lock();
++  if (!loop) {
++    io_thread.StopAndJoin();
++    close(sockets[0]);
++    close(sockets[1]);
++    return Fail("IO loop unavailable", 3);
++  }
++  loop->AddDelegate(sockets[0], &delegate, nullptr);
++
++  const char payload = 'x';
++  if (send(sockets[1], &payload, sizeof(payload), 0) != sizeof(payload)) {
++    io_thread.StopAndJoin();
++    close(sockets[0]);
++    close(sockets[1]);
++    return Fail("socket send failed", 4);
++  }
++
++  if (!delegate.WaitUntilEntered(std::chrono::seconds(3))) {
++    io_thread.StopAndJoin();
++    close(sockets[0]);
++    close(sockets[1]);
++    return Fail("OnData callback did not enter", 5);
++  }
++
++  std::atomic<bool> stop_started{false};
++  std::atomic<bool> stop_done{false};
++  std::thread stopper([&] {
++    stop_started.store(true);
++    io_thread.StopAndJoin();
++    stop_done.store(true);
++  });
++  while (!stop_started.load()) {
++    std::this_thread::yield();
++  }
++  std::this_thread::sleep_for(std::chrono::milliseconds(30));
++  const bool join_waited_for_callback = !stop_done.load();
++
++  delegate.Release();
++  stopper.join();
++  const bool stop_completed = stop_done.load();
++
++  // The public stop operation and destructor path must both be idempotent.
++  io_thread.StopAndJoin();
++  close(sockets[0]);
++  close(sockets[1]);
++
++  if (!join_waited_for_callback) {
++    return Fail("StopAndJoin returned while OnData was still executing", 6);
++  }
++  if (!stop_completed) {
++    return Fail("StopAndJoin did not complete after callback release", 7);
++  }
++  return 0;
++}
+
 diff --git a/sdk_core/livox_lidar_sdk.cpp b/sdk_core/livox_lidar_sdk.cpp
 index fcd69d7217dcdd1b6bbde87d5755e6dc8af6c610..0000000000000000000000000000000000000000 100644
 --- a/sdk_core/livox_lidar_sdk.cpp
