@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.498
+- 文档版本：v0.3.499
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4495,3 +4495,18 @@
   echo "ctest_rc=$TEST_RC"
   ```
 - 下一步根据 VM 的编译/CTest 结果修正 parser；通过后再研究 SDK2 callback 实际可用的 bounded response length 传递路径，仍不接 Point-LIO reset 或输出 gate。
+
+
+## Livox SDK2 response length forwarding path audit（2026-12-26 / v0.3.499）
+
+- 对固定 SDK2 v1.3.1 commit `c0796f04c143143899c87a773d9f6b7136453c0b` 继续沿真实 ACK callback 路径审计，修正 v0.3.498 的表述：**public query callback 确实没有 length 参数，但 SDK 内部并没有丢失真实 payload length；长度在到达 callback 之前仍然可用。**
+- 源码路径与证据：
+  1. `DeviceManager::OnData()` 通过 `RecvFrom(..., kMaxBufferSize,...)` 获得 UDP datagram 的实际 `size`，再传给 `GeneralCommandHandler::Handler(..., buf, buf_size)`。
+  2. `CommPort::ParseCommStream(buf, buf_size, &packet)` 调用 `SdkProtocol::CheckPreamble()`，其中检查 packet length 不超过接收 buffer size，并校验 CRC；`SdkProtocol::ParsePacket()` 将 `o_packet->data_len = sdk_packet->length - GetPacketWrapperLen()`。
+  3. `GeneralCommandHandler::Handler()` 在 ACK 分支把完整 parsed `packet` 复制到 `command.packet`，因此 `command.packet.data_len` 仍是 SDK response payload 的边界长度。
+  4. 当前代码只调用 `(*command.cb)(status, handle, command.packet.data)`；`CommandCallback::operator()` 形参也只有 status/handle/data，故最终 public callback 无法看到 length。也就是说，length 是在 SDK 的 ACK dispatch -> callback adapter 这一层被接口丢弃，而不是 UDP/协议解析层没有长度。
+- 设计结论：可通过 SDK2 fork 增加 size-aware callback dispatch，将已经解析/验证的 `command.packet.data_len` 一起传给特定 callback；优先增加兼容性新接口/新 callback 类型，避免无差别破坏现有全部 callback ABI。诊断 callback 收到指针和长度后必须在 callback 期间深拷贝，再调用本项目 parser。不能使用 `sizeof(LivoxLidarDiagInternalInfoResponse)`（flexible-tail 的 `data[1]` 结构不表示完整响应长度），也不能由 `param_num` 单独推导总长度。
+- 生命周期：`DeviceManager::OnData()` 的 UDP buffer 是局部 `unique_ptr<char[]> buf`，parsed packet 的 `data` 指向该 buffer；ACK dispatch 同步执行 callback。因此 response bytes 仅在当前 callback/dispatch 调用栈中借用，callback 必须立即深拷贝，禁止保存原始指针供异步线程后续读取。该判断来自 pinned SDK source call path，不是 SDK API 对外承诺。
+- 解析器本身继续保持正确边界：它只接收 caller-supplied payload pointer + payload length；本轮没有实现 SDK adapter 或修改 SDK2 upstream/vendor tree。README 已更新为上述精确长度转发路径。
+- **验证边界：**本轮是 pinned SDK2 v1.3.1 源码静态追踪；没有实际 SDK fork/build、没有 callback runtime test、没有 MID-360 硬件、没有 packet CRC/UDP 实机测试。不能宣称 SDK adapter 已实现或真实硬件 callback 已验证。
+- 下一步：在独立 SDK adapter 设计中定义一个只用于 internal-info query 的 size-aware callback，沿 `GeneralCommandHandler` ACK dispatch 传递 `data_len`，保留原有 API ABI；增加 adapter-level synthetic callback test，确认 callback 收到的 size 与 parser input size 完全一致，并验证 callback 内深拷贝。SDK2 仍作为可选固定版本依赖，不进入主 colcon build；不连接 Point-LIO reset/re-arm。
