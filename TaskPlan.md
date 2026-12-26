@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.532
+- 文档版本：v0.3.533
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4874,3 +4874,13 @@
 - 用户 VM 拉取 commit `cdd6bdcbf` 后，Patch 0002 的 `git apply --stat` 与 `git apply --check` 均在第 262 行报告 `corrupt patch`；Patch 0002 没有应用，SDK 工作区没有因该操作产生变化。
 - 对 Patch 0002 的全部 unified-diff hunks 重新逐行核对，发现 `logger_manager.cpp` 中 `PrepareForShutdown()` 插入 hunk 声明新增 10 行，实际新增 11 行。已将 hunk header 从 `@@ -340,1 +340,10 @@` 修正为 `@@ -340,1 +340,11 @@`。
 - 修订提交：`26481c86f64aae18dc2f21de657f5cfe70f0ed51`。下一步用户 pull 后只重跑 `git apply --stat` 与 `git apply --check --verbose`；若解析与上下文检查通过，再进行 apply、diff-check 和完整源码审查。仍未构建或测试 Patch 0002。
+
+
+## Livox SDK2 callback-drain patch: failed-init rollback and discovery ordering（2026-12-26 / v0.3.533）
+
+- 固定 SDK2 pin f5d9375f84efe2b15bc0a052d3e18482ed13adf4 的源码审计确认：LivoxLidarSdkInit() 在配置参数无效、配置解析失败、参数校验失败或 DeviceManager::Init() 失败时直接返回；is_initialized 只在完整成功后置 true，原 Uninit() 因而提前返回，可能遗留部分初始化 manager / IO threads。
+- Patch 0002 增加 CleanupSdkAfterInitFailure()：停止并 join discovery worker，best-effort 准备 logger 停止请求，销毁 DeviceManager（排空 IO loops），随后销毁 LoggerManager、DataHandler、GeneralCommandHandler 并释放 SDK logger；Windows 路径在 WSAStartup 成功后也执行 WSACleanup。所有 Init 失败出口均走该回滚。
+- 新增 DeviceManager::StopDetection()；两个 Init 路径均先清除停止标志再创建 discovery worker；正常 Uninit() 先停止 discovery，再发送 logger stop 请求，避免 discovery 在 logger 设备快照后继续注册设备。
+- LoggerManager::Init() 重置 shutdown/destroy/cycle-delete 状态，支持失败回滚后的重新初始化。
+- 该变更仍只是补丁源码，尚未在用户隔离 SDK clone 中 reverse/apply、编译或测试。必须先验证 git apply --stat / --check、实际 apply、git diff --check 和逐文件审阅，再进入构建。
+- SDK 外部调用方仍须在 LivoxLidarSdkUninit() 前停止其他 SDK API 调用；本补丁不承诺并发 Uninit/API 调用安全。Point-LIO admission 仍关闭，sample_admission_allowed=false，OutputGate 保持 Closed。
