@@ -247,6 +247,28 @@ diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
 +  add_test(NAME livox_sdk_protocol_bounds_test
 +          COMMAND livox_sdk_protocol_bounds_test)
 +endif()
+diff --git a/3rdparty/FastCRC/FastCRCsw.cpp b/3rdparty/FastCRC/FastCRCsw.cpp
+--- a/3rdparty/FastCRC/FastCRCsw.cpp
++++ b/3rdparty/FastCRC/FastCRCsw.cpp
+@@ -29,11 +29,15 @@
+ #if !defined(ARDUINO)
+ #define PROGMEM
+ #define pgm_read_byte(addr) (*(const unsigned char *)(addr))
++#include <cstring>
+ template <typename T>
+ static constexpr unsigned short pgm_read_word(T addr) noexcept {
+ 	return *(const unsigned short *)(addr);
+ };
+ template <typename T>
+-static constexpr unsigned long pgm_read_dword(T addr) noexcept {
+-	return *(const unsigned long *)(addr);
++static inline uint32_t pgm_read_dword(T addr) noexcept {
++	uint32_t value = 0;
++	std::memcpy(&value, addr, sizeof(value));
++	return value;
+ };
+ #endif
+ 
 diff --git a/sdk_core/tests/sdk_protocol_bounds_test.cpp b/sdk_core/tests/sdk_protocol_bounds_test.cpp
 new file mode 100644
 --- /dev/null
