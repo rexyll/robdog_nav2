@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.529
+- 文档版本：v0.3.530
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4831,3 +4831,11 @@
 
 
 - 后续复查发现前次计数修正仍保留一个没有任何新增/删除行的 context-only hunk（仅用于定位 `DeviceManager::Destory()` 中未修改的尾部代码），该 hunk 没有补丁意义且触发 Git parser 在下一个 `diff --git` 边界报告 corrupt patch。已从 Patch 0002 删除该 no-op hunk，提交 `8ea3193d013ae7c25b1c350a0f422e5abd2bf71f`。此修订仍待用户 VM `git apply --check` 验证；不得视为补丁已通过。
+
+
+## Livox SDK2 callback-drain patch logger hunk correction（2026-12-26）
+
+- 用户拉取 `e60e732f1` 后，Patch 0002 的 `git apply --stat` 已通过，说明 unified-diff 文件可解析；但 `git apply --check` 在固定 SDK pin 的 `sdk_core/logger_handler/logger_manager.cpp:284` 失败，补丁未应用、未构建。
+- 对照 SDK pin 源码确认问题不在 upstream 文件漂移，而在 Patch 0002 将 `StopAllLogger()` 的修改与位于文件后部的 `LoggerManager::Destory()` / `PrepareForShutdown()` 修改错误地合并进同一 hunk，并残留一段顺序错误的重复 StopAllLogger 删除 hunk。
+- 已重新拆分为独立 hunk：只在 `StopAllLogger()` 内快照设备 handle；在真实 `Destory()` 定义前单独插入 `PrepareForShutdown()`；在 `Destory()` 开头调用 Prepare；在 handlers 清理后正确移除旧的 `StopAllLogger()` 调用。重新核对各 hunk 的增删/上下文行数，修订提交 `503efde3f4bcffa9325378ced96cff949e1ab29b`。
+- 此修订仍未由用户 VM 验证。下一步只拉取 `nav` 并执行 `git apply --stat` 与 `git apply --check`；只有两者均通过，才 apply Patch 0002、`git diff --check` 并审阅实际源码 diff。**不得在补丁应用和源码复核前 build。**
