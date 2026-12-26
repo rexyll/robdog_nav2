@@ -4021,3 +4021,14 @@
 - Profiling ON CTest：`pointlio_state_layout_test`、`pointlio_lidar_frame_test`、`pointlio_runtime_facade_test`，3/3 PASS，`TEST_RC=0`。
 - 已有 Profiling OFF 证据：构建 PASS，以上 3 项 CTest 3/3 PASS（见 v0.3.483/前序记录）。因此当前矩阵为 OFF build/test PASS、ON build/test PASS。
 - 验证边界：这只证明当前构建配置及注册测试通过；不等价于真实 Livox 硬件输入、完整 ROS 运行时、端到端定位、reset transaction 或物理输出 fail-closed 已验证。
+
+
+## Point-LIO patch 0008：owner-thread fail-closed output gate primitive（2026-12-26 / implementation pending VM verification）
+
+- 新增项目 patch `patches/point_lio/0008-Add-owner-thread-fail-closed-output-gate.patch`，最终 immutable pin：`bcdd4e0ac360e71d5d913130891e41bcd1404a0c`。增加 ROS-independent `robodog_point_lio_runtime::OutputGate` 和 CTest `pointlio_output_gate_test`。
+- Gate 状态为 `Closed`（构造默认）、`Enabled`、`Faulted`。只有 owner thread 可以 close/open；foreign-thread transition 会 fault；fault 可从任意线程触发且不可进程内清除。open 必须由调用方传入初始化质量策略批准，并且只允许从 Closed 转为 Enabled；gate 本身不计算定位质量。close 使用 CAS，避免并发 fault 被覆盖。
+- 新测试覆盖默认关闭、拒绝未批准开启、批准开启、关闭、sticky fault、foreign-thread open/close 拒绝。Patch CMake 注册一个新 CTest。
+- **重要边界：patch 0008 尚未把 gate 实例接入 `laserMapping.cpp`，也未保护六个物理 ROS 发布路径。** 因此它目前只是状态机原语，不是已生效的物理输出 gate。下一阶段必须把同一个实例接到 Odometry、TF、Path、world cloud、body cloud、initial-map cloud 的每个 publish 入口，并证明 gate 关闭时无任何一条输出可见。
+- 更新 `scripts/prepare_point_lio_intel_ros2.sh`：支持 clean seven-patch lock 升级到 eight-patch；并把 patch 0008 纳入从 six/five/four/legacy/pristine 路径准备的序列。最终脚本提交：`6487bd7c841674e26d1285cf5a576fd628405530`。更新 `scripts/build_point_lio_jazzy.sh` 要求 eight-patch lock 与 patch 0008 pin，提交：`a2d6a12835b5d584e6abd4628f1c804de011d122`。
+- 文档 `docs/localization/point_lio_runtime_facade_contract.md` 增加 §14 明确 gate 语义与集成边界，提交：`df30acaaa0fbc0d4063d9b94cd6aa8f5dc515690`。
+- 当前尚未在用户 VM 对 patch 0008 执行 `git apply --check`、prepare、build 或 CTest；不可标记 PASS。下一步用户 fast-forward pull 最新 `nav`，在既有 clean seven-patch runtime 上执行准备脚本升级，确认八个提交、lock 与 clean worktree；成功后 Profiling ON 编译并运行四项 CTest（原三项 + 新 gate test）。
