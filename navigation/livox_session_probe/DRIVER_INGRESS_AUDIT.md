@@ -1,0 +1,74 @@
+# Livox ROS2 driver ingress and shutdown audit
+
+## Scope and pinned source
+
+Read-only audit of the official `Livox-SDK/livox_ros_driver2` source at:
+
+`13eb05e4e6dd7a765b934d0c5fd6236676a57b49`
+
+No upstream driver checkout or SDK checkout was modified. This document records source-level findings only; it is not a driver build, runtime, shutdown stress, or hardware test.
+
+## Sample ingress and queue propagation
+
+The SDK callbacks enter the driver through:
+
+- `LidarCommonCallback::OnLidarPointClounCb()` -> `Lds::StoragePointData()` -> `PushLidarData()` -> `QueuePushAny()`.
+- `LidarCommonCallback::LidarImuDataCallback()` -> `Lds::StorageImuData()` -> `LidarImuDataQueue::Push()`.
+
+This confirms that metadata association must be captured at these ingress/storage callbacks, before point-cloud and IMU data enter their independent queues. Reading the current registry state during ROS publication would allow metadata changes during queue delay to be attached to an older sample.
+
+### Critical point-cloud identity loss
+
+At this pinned revision, `QueuePushAny()` copies only `base_time`, `points_num`, and point bytes into `StoragePacket`; it does not copy `PointPacket::handle` or `lidar_type`. `QueuePrePop()` likewise does not restore those fields into the popped `StoragePacket`. Although `StoragePacket` declares `handle` and `lidar_type`, they are not populated by this queue path.
+
+The ROS2 `InitCustomMsg()` then obtains `lidar_id` from the live `lds_->lidars_[index].handle`, not from the queued packet. This is not a stable per-sample identity if a handle/index mapping changes while data is queued. The integration patch must preserve handle and lidar type in both queue push and pop, and use the queued identity for all per-sample metadata and message construction.
+
+### IMU queue
+
+`LidarImuDataQueue::Push()` copies the IMU handle, lidar type, timestamp, and measurements into its queue object. The new association record must be copied in this same operation; publication-time registry lookup is too late. The existing ROS2 output remains `sensor_msgs/Imu`, which has no fields for SDK handle or session metadata.
+
+### Queue synchronization needs explicit treatment
+
+The point-cloud ring queue uses `volatile` read/write indices without a mutex or C++ atomics. The producer writes packet contents and increments `wr_idx`; the poll thread reads the queue and advances `rd_idx`. `volatile` does not establish inter-thread synchronization in C++. Before adding variable-sized association data to this queue, the driver patch must either establish and test a strict single-producer/single-consumer atomic protocol or use a mutex-protected queue. Queue reset/deinit must occur only after producers and consumers are quiesced.
+
+The IMU queue already uses a mutex and copies each `ImuData` value. `CacheIndex::GetIndex()` also performs a map lookup before acquiring its mutex; concurrent device registration and callback lookup need review before claiming thread safety.
+
+## Shutdown / quiesce blocker
+
+`DriverNode::~DriverNode()` calls `lds_->RequestExit()`, signals its exit promise, then joins the point-cloud and IMU poll threads. Both distribution functions can block in `Semaphore::Wait()`. At this revision, `Semaphore::Wait()` waits indefinitely until `count_ > 0`, while `Lds::RequestExit()` only sets a flag and does not signal either semaphore. Therefore, if a poll thread is already asleep in `Wait()` when destruction begins and no further sensor data arrives, the join can wait indefinitely. The exit promise does not wake these semaphore waits.
+
+A driver integration patch must make the waits shutdown-aware (preferred: close/wake semantics in the semaphore) or otherwise guarantee both waits are woken on exit, and add a deterministic no-data shutdown regression test. Do not claim clean SDK callback drain or a safe ingress barrier from the current destructor ordering alone.
+
+## Message contract recommendation
+
+Keep existing ROS topics and message types compatible. Publish a companion per-sample association message for both point-cloud and IMU samples, populated from the association copied into the queue entry. It should carry at least:
+
+- sample kind (point cloud or IMU), SDK handle, and the exact sensor sample timestamp;
+- process-local ingress sequence and metadata query request generation as separate fields;
+- metadata state, serial number, powerup counter, time-sync type, and metadata-validated flag;
+- an explicit `sample_admission_allowed` field that remains false.
+
+The side-channel must be emitted from the same popped queue item as its corresponding sensor message. Timestamp alone is not a session ID; consumers should use the explicit handle and ingress sequence for correlation. Existing `CustomMsg.lidar_id` and `sensor_msgs/Imu.header` are not sufficient session identity. A companion topic also covers the PointCloud2 output path without changing its standard message type.
+
+## Trust boundary retained
+
+`SampleAssociationTracker` sequence is process-local callback/storage ordering only. Metadata query generation correlates an asynchronous query only. Neither proves that delayed UDP data belongs to a new device lifetime. MID-360 `powerup_cnt` persistence/increment semantics are not established by the protocol source alone. The SDK discovery/query flow and ROS driver queue drain do not yet establish a trusted sensor ingress epoch.
+
+Accordingly:
+
+- metadata pending, unavailable, malformed, timeout, mismatch, or fault remains untrusted;
+- `sample_admission_allowed` remains false;
+- no Point-LIO reset/re-arm or output-gate opening is authorized;
+- if stale in-flight packets cannot be distinguished, require a controlled driver/SDK process restart and external sensor-session re-establishment, or remain fail-closed.
+
+## Next implementation slice
+
+1. Add an SDK query callback adapter to the pinned ROS2 driver using the patched size-aware SDK API. Deep-copy exactly the reported response bytes inside the callback before parsing.
+2. Register each discovered device as pending before data admission; validate device type and discovery serial against the parsed response.
+3. Capture `SampleAssociation` in both storage callbacks and copy it through `StoragePacket` and `ImuData` queue operations.
+4. Preserve point-cloud handle/type through the ring queue and eliminate the publication-time live-handle substitution.
+5. Add a ROS2 companion association message/topic for point-cloud and IMU samples.
+6. Fix and test shutdown wake-up and point queue synchronization before claiming an ingress quiesce barrier.
+7. Build/test only in a fresh driver clone against the patched SDK install prefix. Keep the original two driver checkouts and original SDK checkout untouched.
+
+All of the above are pending implementation and verification.
