@@ -6,7 +6,8 @@ option(ROBODOG_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorS
 
 add_library(robodog_livox_session_parser
   src/internal_info_parser.cpp
-  src/device_metadata_registry.cpp\n  src/sample_association.cpp)
+  src/device_metadata_registry.cpp
+  src/sample_association.cpp)
 target_include_directories(robodog_livox_session_parser PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_compile_features(robodog_livox_session_parser PUBLIC cxx_std_17)
@@ -30,5 +31,7 @@ if(ROBODOG_BUILD_TESTS)
   add_executable(test_device_metadata_registry tests/test_device_metadata_registry.cpp)
   target_link_libraries(test_device_metadata_registry PRIVATE robodog_livox_session_parser)
   target_compile_options(test_device_metadata_registry PRIVATE -Wall -Wextra -Wpedantic)
-  add_test(NAME livox_device_metadata_registry_tests COMMAND test_device_metadata_registry)\n\n  add_executable(test_sample_association tests/test_sample_association.cpp)\n  target_link_libraries(test_sample_association PRIVATE robodog_livox_session_parser)\n  target_compile_options(test_sample_association PRIVATE -Wall -Wextra -Wpedantic)\n  add_test(NAME livox_sample_association_tests COMMAND test_sample_association)
+  add_test(NAME livox_device_metadata_registry_tests COMMAND test_device_metadata_registry)
+
+  add_executable(test_sample_association tests/test_sample_association.cpp)\n  target_link_libraries(test_sample_association PRIVATE robodog_livox_session_parser)\n  target_compile_options(test_sample_association PRIVATE -Wall -Wextra -Wpedantic)\n  add_test(NAME livox_sample_association_tests COMMAND test_sample_association)
 endif()
