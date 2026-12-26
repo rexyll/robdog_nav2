@@ -1,6 +1,6 @@
 # Point-LIO Same-Process Runtime Facade Contract
 
-- Status: **partial source implementation: typed state layout, LiDAR-frame metadata, canonical codec, and an owner-thread live-filter replace/readback primitive are implemented; physical all-output gating and production reset backend are not implemented**
+- Status: **partial source implementation: typed state layout, LiDAR-frame metadata, canonical codec, physical fail-closed output gate, and a same-process owner-thread live-filter facade are present in the patch series; VM verification of patch 0010 and the production reset backend remain pending**
 - Scope: project-owned reset/readback/evidence boundary inside the pinned Point-LIO ROS 2 process
 - Point-LIO base: `hku-mars/Point-LIO@97b0042e397ec71c327966abebff9b4b7e2c154a`
 - ROS 2 port and patches: `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`, patches 0001–0003; project patch 0004 is pinned in `rexyll/robdog_nav2@206f15aad3ae14296ce6e63f160d49bd5aced59c`; project patch 0005 is pinned in `rexyll/robdog_nav2@f3b380151277c756a3220855f552ba3d2a146836`; project patch 0006 is pinned at `d27c1279e8107dc5c14878425a8e16be0e1836ae`; project patch 0007 is pinned at `fc446cc2c6a71de764c7f5da66ff7c7e08735f0b`
@@ -387,3 +387,18 @@ Patch 0008's original atomic load/store transitions had a race: a concurrent `fa
 The expanded ROS-independent CTest simulates six output channels and checks Closed (zero callbacks), Enabled (one callback per channel), and Faulted (no further callbacks), plus foreign-thread sticky fault. This does not replace an actual ROS graph test. Source audit and VM validation must still confirm that every direct publisher `publish()` and TF `sendTransform()` call is inside the gated callback and that closed-gate ROS topics/TF remain silent.
 
 **Verification status:** patch 0009, the prepare-script nine-patch migration, and the build-script nine-patch lock check are committed to `nav`, but have not yet been applied or built in the user's VM. No production publisher gating is considered verified until the user reports successful preparation, build, CTest, and a ROS graph zero-output check. Do not connect Nav2 or enable robot motion.
+
+## 17. Patch 0010: bind the live ESEKF filters to the estimator owner thread
+
+Project patch 0010 is pinned to `rexyll/robdog_nav2@00fe465a8b524b823c06befc063083074ce9afe7` and maintained at `patches/point_lio/0010-Bind-live-filters-to-owner-thread-runtime-facade.patch`. It follows patch 0009 and the fixed eight-patch source baseline.
+
+The patch extends the Point-LIO process-local runtime facade and physically instantiates it in `laserMapping.cpp`:
+- `PointLioRuntimeFacade` captures the thread that constructs it and provides typed 24D/30D active-filter snapshots through the authoritative ESEKF `get_x()` / `get_P()` accessors, encoded with the canonical state and row-major covariance codec.
+- Typed live-filter replacement is permitted only through `OutputGate::run_if_closed()`. That gate operation holds the same transition mutex used by publication and `fault()`, so a concurrent fault waits for an in-progress mutation and no later mutation can start after the fault completes. A failed state/covariance replacement makes the output gate sticky Faulted.
+- The facade is constructed on the Point-LIO main/estimator thread after both filter models and their initial covariance matrices are configured. The active 24D or 30D filter is snapshotted once at startup; the main processing loop checks that it is still running on the captured owner thread.
+- The legacy `flg_reset` branch is changed from a partial reset (temporary state assignment plus covariance-only mutation and incomplete context clearing) to a terminal fail-closed rejection. It faults the output gate and stops processing rather than mutating the active estimator with an incomplete reset. This is not a ResetBackend and does not make reset requests available.
+- The existing `pointlio_runtime_facade_test` is extended to cover 24D and 30D live filter snapshot/readback, replacement while the gate is Closed, mutation rejection while Enabled, and foreign-thread snapshot rejection with a sticky gate fault.
+
+**Important limitations:** the startup snapshot reads the existing Point-LIO filter initialization state; it does not approve the upstream `P_init` / `P_init_output` matrices as production covariance priors. No production reset candidate factory, static calibration resolver, input generation/session fence, full context clear/rebuild, post-barrier evidence collector, or quality-gate-to-output-open integration is added. The gate remains Closed by default and no production open call is introduced. The patch is not yet applied, built, or tested in the user's VM; only patch hunk declarations have been programmatically counted in the repository. VM `git apply --check`, build, CTest, and a source audit are still required before any implementation PASS is recorded.
+
+Next: apply patch 0010 in a clean, verified nine-patch Point-LIO checkout, then build and run the full Point-LIO CTest suite. Do not connect the process to Nav2 or enable motion.
