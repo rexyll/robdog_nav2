@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.513
+- 文档版本：v0.3.514
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,18 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Livox ROS2 driver pinned-source audit and session propagation design（2026-12-26 / v0.3.514）
+
+- 用户只读定位确认实际驱动仓库为官方 `https://github.com/Livox-SDK/livox_ros_driver2.git`；两个源码 checkout（`pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2` 与 `robodog_pointlio_workspace/src/livox_ros_driver2`）均为 commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`，`git status --short` 均无输出。搜索结果还包含大量 build/install/log 生成目录，均不是源码基线，不得误用。用户对 SDK checkout 执行了 `git status --short`，输出为空；该条命令没有打印 SDK HEAD，因此本轮不新增 SDK HEAD 证明，仍以 Verify18 已记录的固定 pin 证据为准。
+- 已通过 GitHub 固定 commit 源码审计 ROS2 driver：`src/driver_node.h/.cpp`、`src/livox_ros_driver2.cpp`、`src/lds_lidar.cpp/.h`、`src/lddc.cpp/.h`、`src/call_back/livox_lidar_callback.cpp`、`src/call_back/lidar_common_callback.cpp`、`src/lds.cpp/.h`、`src/comm/lidar_imu_data_queue.*`、`CMakeLists.txt`、`package_ROS2.xml` 与 ROS2 message definitions。
+- SDK discovery callback `LivoxLidarCallback::LidarInfoChangeCallback(handle, info, client_data)` 是触发设备内部信息异步查询的自然接入点；必须先核对 `info`、已配置设备与 handle，再发起查询。设备身份/会话状态只能在查询回调成功、立即深拷贝 borrowed response bytes、TLV 完整校验后提交；异步 query pending、失败、超时、格式错误、重复 key、缺失 key、错误长度都必须保持该设备 session untrusted/closed。不能在 discovery callback 中把设备直接标为可信。
+- 驱动 ROS2 的点云与 IMU 分别由独立 poll thread 分发。SDK callback 经 `LidarCommonCallback` 进入 `Lds::StoragePointData` / `StorageImuData`；点云缓存为 `StoragePacket`，IMU 缓存为 `ImuData`，二者均已有设备 handle。当前 `CustomMsg.lidar_id` 被赋值为 SDK handle，但 IMU 发布转换 `InitImuMsg()` 未把 `ImuData.handle` 带入标准 `sensor_msgs/Imu`；ROS2 IMU topic 也没有可与点云消息直接关联的显式 session id。标准消息时间戳与 frame_id 不能替代设备会话身份。
+- 当前 `CustomMsg.msg` 包含 Header、timebase、point_num、lidar_id、reserved 与 points；没有 device serial、powerup counter、SDK handle 语义标记或 session generation。新增 session 元数据必须显式定义 ID/来源/可信状态/设备 handle/serial/epoch marker 与有效性边界，不能复用 `lidar_id` 或 timestamp 假装 session ID。点云与 IMU 应在 SDK 数据入队时读取同一 per-device immutable session snapshot，并通过一致的 session envelope/side-channel 发布；若只扩展点云 CustomMsg，IMU 仍需独立关联元数据。
+- 驱动关闭路径源码顺序：`DriverNode::~DriverNode()` 请求 LDS 退出、设置 exit promise 并 join 两个 poll threads；随后成员析构使 `Lddc::~Lddc()` 调用 `PrepareExit()`，再到 `LdsLidar::PrepareExit()/DeInitLdsLidar()` 执行 `LivoxLidarSdkUninit()`。这是源码静态顺序，不是并发/关闭压力测试。需进一步检查 semaphore wait 是否可被 RequestExit 唤醒、SDK Uninit 对 callback drain/join 的保证，以及失败初始化路径的资源回收；在确认前不得宣称 shutdown 无竞态。
+- 驱动 CMake ROS2 分支通过 `find_library(liblivox_lidar_sdk_shared.so /usr/local/lib)` 和 `find_path(livox_lidar_api.h)` 链接 SDK；ROS2 message 由 `rosidl_generate_interfaces(livox_interfaces2 ...)` 生成。SDK2 新增 size-aware API 需要对应 patched SDK headers + shared library，故 driver integration patch 必须显式检查 API availability/version，并保持 SDK2 独立可选依赖，不污染主导航 colcon 或原始 SDK checkout。
+- 当前状态：完成 pinned driver source audit 与 session propagation design；尚未修改 driver repo、尚未新增 driver adapter/ROS messages、尚未集成 patched SDK API、尚未运行 driver build/CTest/ROS graph、没有 MID-360 实机。SDK2 Verify18 的 synthetic tests 与符号验证不能替代 driver integration 验证。
+- 下一步：先在项目仓库 `navigation/livox_session_probe` 中实现可独立单测的 TLV parser/session-state core 和 ROS message/interface contract，再生成针对精确 driver commit 的可审阅 patch；先验证 parser/session state，随后在全新 driver clone + Verify18 SDK install prefix 上构建/测试。原始 driver 两个 checkout 与 SDK checkout保持 clean；Point-LIO OutputGate 继续 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
 
 ## Livox SDK2 handler ACK dispatch tests: Verify18 Release + ASan/UBSan pass（2026-12-26 / v0.3.512）
 
