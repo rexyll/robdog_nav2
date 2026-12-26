@@ -3996,3 +3996,11 @@
 - 用户执行 `ctest --test-dir build/point_lio --output-on-failure`，三项测试全部 Passed；CTest 汇总 `100% tests passed, 0 tests failed out of 3`，实际 `TEST_RC=0`，总耗时 0.01 秒。
 - 结合 v0.3.481 的实际 `BUILD_RC=0`，确认七补丁 Point-LIO 在当前 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 上 Profiling ON build 与当前三个注册单元测试均通过。该证据不覆盖真实 Livox/IMU 运行、production owner-thread bridge 接线、完整 epoch reset、all-output physical fail-closed gate 或硬件安全验证。
 - 下一步：在同一七补丁 runtime checkout 执行 Profiling OFF build，保存真实脚本退出码；成功后再运行 CTest，验证编译宏关闭配置没有破坏三个单元测试。不要重复 Profiling ON build/CTest。
+
+
+## Point-LIO Profiling 配置证据纠正（2026-12-26 / v0.3.483）
+
+- 用户检查七补丁 runtime checkout 的 `build/point_lio/CMakeCache.txt`，发现 `ENABLE_PROFILING:BOOL=OFF`。源码 `CMakeLists.txt` 中 option 默认值为 OFF；当前 `livox_ros_driver2/build.sh` 的 Jazzy colcon 命令只传 `ROS_EDITION` 与 `DISTRO_ROS`，没有传 `-DENABLE_PROFILING=ON`。
+- 因此 v0.3.481 所记录的 `BUILD_RC=0` 是有效的构建成功证据，但构建配置实际为 Profiling OFF；v0.3.482 的 3/3 CTest（`TEST_RC=0`）同样是在 OFF 配置下运行。撤销此前“Profiling ON build/CTest 通过”的结论，不丢弃构建与测试本身的通过结果。
+- 目前已证明：Profiling OFF 配置 build 成功、三个已注册 CTest 全部通过。Profiling ON 尚未构建/测试。
+- 下一步：不重跑 Livox SDK/Driver 构建；在已有依赖安装基础上，对 `point_lio` 单包使用 `--cmake-clean-cache` 和明确 `-DENABLE_PROFILING=ON -DPROFILING_CSV_CPU=-1` 重新配置构建，核对 CMakeCache 与实际 compile flags 后，再运行三个 CTest。
