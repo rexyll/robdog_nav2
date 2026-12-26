@@ -4306,7 +4306,7 @@
 
 - 用户在独立 clean checkout `pointlio_patch0010_clean_20261226` 上确认九补丁基线为 HEAD `900b63ded371c8de2e001e3bce54a5b97b8dcfc6`、相对 upstream 提交数为 9、工作树干净；先前 patch 0010 的 `git apply --check` 未修改该工作树，但报告 OutputGate 与 `laserMapping.cpp` 主循环 hunk 不匹配。
 - 对照用户提供的实际源码上下文，定位 OutputGate hunk 把空白行错误编码为含空格的上下文；主循环 hunk 仍采用旧版 `while` / 左花括号换行布局，reset hunk 也未按当前主循环中 `if (...)` 与花括号同行的格式定位。
-- 已修订 patch 0010：OutputGate hunk 不再依赖有歧义的空白上下文；主循环 owner-thread 检查改为匹配当前 `while (rclcpp::ok()) {`；reset 拒绝逻辑改为匹配当前 `executor->spin_some()`、`sync_packages(Measures)` 与 reset block 的实际结构。新 immutable pin：`ff7b6d5f46260df8097f2b1b8ad4214ca0da3a83`；patch blob SHA：`33c405a0a02a637ffb64517214325509bec92a6f`。
-- prepare 脚本 `scripts/prepare_point_lio_intel_ros2.sh` 与 build guard `scripts/build_point_lio_jazzy.sh` 已同步 patch 0010 pin；提交分别为 `bee5a80421876be7c96e7270d1f9585c0c54cf03` 与 `59f4a2051ba52cfc0f95159bed3496f59be34c47`。
+- 已修订 patch 0010：OutputGate hunk 不再依赖有歧义的空白上下文；主循环 owner-thread 检查改为匹配当前 `while (rclcpp::ok()) {`；reset 拒绝逻辑改为匹配当前 `executor->spin_some()`、`sync_packages(Measures)` 与 reset block 的实际结构。新 immutable pin：`e258cc2d8817851bafc264f364612a5c613f5dcb`；patch blob SHA：`6b409e8f9c837e64cd64c72d2e904325fb5054b3`。
+- prepare 脚本 `scripts/prepare_point_lio_intel_ros2.sh` 与 build guard `scripts/build_point_lio_jazzy.sh` 已同步 patch 0010 pin；提交分别为 `401bde9ef35892092a1404db1915a2fe73855e9f` 与 `fc822d3945f8299c6028e7372fe3662b88f38011`。
 - **验证状态：**以上仅为按用户九补丁源码上下文进行的 patch 文本修订与 GitHub 文件提交；尚未在用户 VM 执行新 pin 的 `git apply --check`、实际 apply、prepare upgrade、编译或 CTest。此前失败的旧 pin `00fe465a...` 不可继续使用；新 pin 也尚不能标记为可应用。
 - **下一步：**用户 fast-forward pull 最新 `nav` 后，仅下载新 pin 并在现有 clean nine-patch checkout 执行 `git apply --check --verbose`。只有所有 hunk 通过后，才运行 prepare 脚本升级；不得 reset、clean、重建或覆盖该目录。继续保持 Point-LIO ROS output gate 默认 Closed，不连接 Nav2、不开放输出、不启用运动。
