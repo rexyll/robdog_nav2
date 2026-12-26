@@ -41,11 +41,15 @@ if(ROBODOG_BUILD_TESTS)
   add_test(NAME livox_sample_association_tests COMMAND test_sample_association)
 
   add_executable(test_shutdown_semaphore tests/test_shutdown_semaphore.cpp)
+  target_include_directories(test_shutdown_semaphore PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(test_shutdown_semaphore PRIVATE Threads::Threads)
   target_compile_options(test_shutdown_semaphore PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME livox_shutdown_semaphore_tests COMMAND test_shutdown_semaphore)
 
   add_executable(test_mutex_ring_queue tests/test_mutex_ring_queue.cpp)
+  target_include_directories(test_mutex_ring_queue PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(test_mutex_ring_queue PRIVATE Threads::Threads)
   target_compile_options(test_mutex_ring_queue PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME livox_mutex_ring_queue_tests COMMAND test_mutex_ring_queue)
