@@ -425,7 +425,7 @@ if [[ "$CURRENT_HEAD" == "d956f37b254f46da3014c1dc4aeff51d7cd186cf" ]]; then
     echo "ERROR: resumed preparation did not leave the expected clean nine-patch tree." >&2
     exit 6
   fi
-  printf '%s\\n' "$LOCK_CONTENT" > "$LOCK_FILE"
+  printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
   echo "Resumed Point-LIO preparation completed: nine-patch lock written."
   git -C "$POINTLIO_DIR" log -9 --oneline
   exit 0
