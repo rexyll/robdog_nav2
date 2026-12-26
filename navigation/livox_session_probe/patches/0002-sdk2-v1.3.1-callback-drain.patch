@@ -103,7 +103,7 @@ index ad6801f62d1ec63ac07af7b63ead7a288d48864e..00000000000000000000000000000000
  
    if (detection_socket_ > 0) {
      detection_io_thread_->GetLoop().lock()->RemoveDelegate(detection_socket_, this);
-@@ -843,6 +849,14 @@ void DeviceManager::Destory() {
+@@ -843,6 +849,23 @@ void DeviceManager::Destory() {
      }
    }
  
@@ -111,9 +111,18 @@ index ad6801f62d1ec63ac07af7b63ead7a288d48864e..00000000000000000000000000000000
 +  // callback-drain barrier: no OnData/OnTimer callback can remain in flight
 +  // after StopAndJoin returns. Keep DeviceManager state and handlers alive
 +  // until all three workers have stopped.
-+  if (detection_io_thread_) detection_io_thread_->StopAndJoin();
-+  if (cmd_io_thread_) cmd_io_thread_->StopAndJoin();
-+  if (data_io_thread_) data_io_thread_->StopAndJoin();
++  if (detection_io_thread_) {
++    detection_io_thread_->StopAndJoin();
++    detection_io_thread_.reset();
++  }
++  if (cmd_io_thread_) {
++    cmd_io_thread_->StopAndJoin();
++    cmd_io_thread_.reset();
++  }
++  if (data_io_thread_) {
++    data_io_thread_->StopAndJoin();
++    data_io_thread_.reset();
++  }
 +
    for (socket_t& sock : socket_vec_) {
      util::CloseSock(sock);
