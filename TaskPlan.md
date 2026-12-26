@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.525
+- 文档版本：v0.3.526
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4754,3 +4754,12 @@
 - 新增实际上游 queue/semaphore 源码的 standalone test harness：根目录 `CMakeLists.txt` 编译 overlay 中的 `ldq.cpp` 与 `semaphore.cpp`，测试样本 handle/type/base_time/point 保留、满/空/环回、4 producer + 1 consumer 共 10,000 项唯一性、6 waiter Close 唤醒、binary signal。测试使用 CHECK 而非 assert，Release/NDEBUG 下仍执行。
 - **验证状态：候选代码尚未在本地或用户 VM 编译**。当前运行环境无法联网 clone upstream，因此不能声称 `git apply --check`、standalone CTest、ROS2 driver build 或 runtime shutdown 已通过。下一步用户只在新建独立目录 clone 固定 pin，copy overlay 后先运行 standalone CMake/CTest（建议 repeat 20），再做完整 ROS2 Jazzy package build；失败先回传首个编译错误。现有 SDK callback in-flight drain contract 仍未知，因此该 ingress mutex 只建立 driver Storage 方法级屏障，不代表 Livox SDK 全局 callback quiescence。
 - 当前 overlay 还未包含 per-sample metadata association propagation、companion ROS2 messages、trusted source epoch fence；`sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不 reset/re-arm，不启用 Nav2 motion。VM 后续通过也不能替代 MID-360/Orin/ARM64/Lite3 实机验证。
+
+
+## Pinned driver primitive test harness added（2026-12-26 / v0.3.526）
+
+- 在 overlay 根目录新增独立 `CMakeLists.txt`，直接编译 overlay 的真实 `src/comm/ldq.cpp` 与 `src/comm/semaphore.cpp`，并引用 pinned checkout 中未修改的 `lidar_imu_data_queue.h`。测试源新增：队列身份/容量/环回，4 producer + 1 consumer 共 10,000 样本唯一性，6 个 waiter 的 Close 唤醒，以及 binary signal 行为。
+- 测试断言统一改为自定义 `CHECK`，确保 Release/NDEBUG 构建时测试表达式仍会执行。复查确认测试文件中已无 `assert(...)`。
+- 对 overlay 再次逐文件静态检查，修正 `StoragePointData` 在持有 ingress mutex 时误调用会二次加锁的公共 `PushLidarData` 问题，改为调用内部 `PushLidarDataLocked`；LVX 路径同样使用 locked helper。格式化日志字符串的换行转义也已修正。
+- README 给出 standalone CMake/CTest 命令。当前仅完成 GitHub 文件静态检查；本地执行环境无法联网 clone 上游，**测试 harness 尚未编译运行，overlay 也未进行 ROS2 Jazzy 全包构建**。不得记录为 PASS。下一步用户在新路径 clone pin 后应用 overlay，先 standalone configure/build/CTest，再 driver colcon build。
+- 保持 SDK callback drain 未证实、metadata/session 尚未传播、Point-LIO OutputGate Closed 的限制。
