@@ -4052,3 +4052,9 @@
 - 更新 prepare 脚本支持 clean eight-patch checkout 升级到 nine-patch，并将 0009 纳入既有七/六/五/四/三补丁迁移及 pristine 初始化路径；lock pin 为 `823111910158f5d201561d0faeef6fbbcaaa3afd`。更新 build 脚本要求九补丁 lock、0009 pin 与九个提交。
 - **尚未验证：**没有在本环境执行 `git apply --check`、shell syntax check 或用户 VM prepare/build/CTest。尤其必须让用户 VM 的 prepare 脚本验证 patch 0009 能否干净应用到其固定 Intel + project patch 0001–0008 源码。未完成此验证前不得宣称实际六条 ROS 发布路径已生效。
 - 下一步：用户 pull 最新 `nav` 后在现有 clean 八补丁 runtime checkout 运行 prepare 升级，核验九提交、lock 与 clean source；成功后 Profiling ON 单包 build 和四项 CTest。之后再做实际 ROS graph 的 closed-gate topic/TF 零输出验证。当前禁止连接 Nav2、开启机器人运动或宣称完整 reset 已实现。
+
+
+### Patch 0009 下载重试（2026-12-26）
+- 用户 VM 已成功 fast-forward 到 nav 提交 `2c5fa3df3`，但 prepare 脚本下载 patch 0009 时收到 HTTP 503，退出码 22；失败发生在 `git apply` 之前，尚未应用 patch 0009。
+- 已通过 GitHub 文件接口确认 patch 0009 文件存在于 `nav`，随后更新 prepare 脚本，对 patch 0009 下载增加最多 5 次 curl retry（含 transient HTTP errors），避免单次 503 直接终止。
+- 新脚本提交：`60c715be328236046664e84579ed6e30ee402764`。待用户再次 pull 并运行 prepare；在 VM 成功应用前不记录 patch 0009 apply/build/test PASS。
