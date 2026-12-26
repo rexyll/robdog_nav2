@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.494
+- 文档版本：v0.3.495
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4409,3 +4409,34 @@
 - **架构决策仍保持保守：**目前没有可直接从现有 ROS topics 验证的新旧会话 token。建议后续先做独立的 Livox session supervisor/driver envelope 设计，不改 Point-LIO estimator；先验证 SN + powerup_cnt + time_type + packet timestamp 的端到端关联、驱动停止后 socket/DDS backlog 排空，以及 IMU/LiDAR 同源会话一致性。只有这些证据和 estimator freshness/quality gate 全部建立后，才重新评估是否支持 same-process reset；否则采用 restart-only recovery 并保持 sticky Faulted/Closed。
 - **验证边界：**本轮使用 Livox 官方协议文档与 SDK2 API/结构静态核对，并核对 Point-LIO 订阅默认 topic/type；没有真实 MID-360 实验，没有修改 Point-LIO 源码，没有 Patch0011，没有 VM build/CTest/E2E 新证据。官方字段定义不是硬件重启行为验证。
 - **下一步：**先建立一份可执行的 MID-360 session validation plan（正常启动、软件 reboot、断电重启、网络断连重连、PTP/GPS 同步丢失/恢复、计数器边界/异常），采集 SN、powerup_cnt、time_sync_type、last_sync_time、time_offset、packet time_type/timestamp、ROS receive monotonic 与 bag/DDS backlog 证据；未完成该验证前不实现自动 reset/reopen。
+
+
+## MID-360 session validation plan（硬件验证前置 Gate，不是自动恢复实现）（2026-12-26 / v0.3.495）
+
+### 目标与原则
+- 目标是判断 SN + powerup_cnt + packet clock 元数据能否可靠区分设备会话，并验证 ROS LiDAR/IMU 数据与该会话的绑定关系；不是证明 Point-LIO 可安全原地 reset。
+- 试验期间 Point-LIO 六路输出必须保持 Faulted/Closed；不启动 Nav2，不发运动命令，不允许测试脚本调用输出 gate open。所有测试先在 driver/session metadata 层进行。
+- 每个 case 使用独立记录目录，记录 UTC wall time、host CLOCK_MONOTONIC_RAW、主机 boot ID、driver PID/start time、设备 SN、SDK handle、powerup_cnt、time_sync_type、last_sync_time、time_offset、原始 packet time_type/timestamp/udp_cnt/frame_cnt、ROS header stamp、CustomMsg timebase/lidar_id、IMU header stamp、bag receive 时间、DDS endpoint/QoS 和丢包/队列统计。记录原始响应字节或完整结构化响应，避免只保留解析后的字段。
+- 试验设备与软件版本固定并记录：MID-360 序列号/固件、Livox SDK2 与 livox_ros_driver2 commit、配置文件、网络/PTP/GPS 配置、ROS 发行版/RMW/DDS 配置。先确认该 MID-360 固件实际支持查询 0x8008 和 0x8000。
+### 测试矩阵
+1. **基线启动（至少 3 次独立启动）**：每次启动前后查询 SN/powerup_cnt/时钟状态；确认 SN 恒定、powerup_cnt 变化规律、packet timestamp 单调性、ROS LiDAR 与 IMU 均持续输出；建立 host monotonic ↔ device measurement time 的映射与残差分布。
+2. **SDK/driver 软件停止与重启（至少 3 次）**：不重启 LiDAR，仅停止并确认 driver/SDK 进程退出，再重新启动。预期设备 SN 与 powerup_cnt 不变；新 driver handle 可能变化，不能当设备 epoch。验证旧 socket、进程内队列、ROS endpoints 和 DDS reader/writer 已消失后才允许新实例启动；确认新旧 ROS 消息不会跨实例混流。
+3. **网络断连/恢复（至少 3 次）**：保持设备供电，断开/恢复数据链路；观察设备 SN/powerup_cnt、time_sync_type、packet timestamp、SDK handle 和 ROS topic 的行为。若驱动自动重连，必须明确重连前缓存数据是否可能在恢复后继续投递；若不能证明则判定该恢复路径不具备自动 re-arm 资格。
+4. **设备软件 reboot（仅使用厂商支持的受控方式）**：记录 reboot 前后 SN/powerup_cnt 和时钟字段。验证 powerup_cnt 是否递增、何时递增、查询是否可能返回旧缓存；不能假定软件 reboot 与断电重启语义相同。
+5. **断电重启（由硬件/厂商安全流程执行）**：记录断电前后设备信息；至少重复 3 次，确认 powerup_cnt 的持久性、递增、回绕/复位异常与查询时序。若计数器不变、复位或无法在新数据发布前取得一致读数，则不能作为可靠 epoch token。
+6. **时钟同步扰动**：分别测试无同步（time_type 0）、PTP/gPTP（1）、GPS（2）中设备实际支持的模式；执行同步丢失、恢复、master 切换或 GPS lock 丢失/恢复。观察 time_type、time_sync_type、last_sync_time、time_offset、packet timestamp 跳变与 host monotonic 映射。任何时钟回退、模式变化或 offset 超界都必须触发 session invalidation，不能用 callback 接收时间掩盖。
+7. **DDS backlog 与旧消息隔离**：在高队列/延迟/网络拥塞条件下停止 publisher/driver，再重启；通过带源 session envelope 的原始 ingress 记录识别旧数据。必须证明新 driver instance 不会消费或发布旧 session 样本；只观察“topic 停顿一段时间”或连续收到 N 条消息不算通过。
+8. **LiDAR/IMU 同源绑定**：验证两路输出来自相同 SN/powerup_cnt/time epoch；如果 IMU 数据路径不携带可关联的设备身份/代次，必须在 driver 内部同一设备 callback 路径生成不可伪造的共同 session envelope，不能仅按时间接近或 topic 同名推断同源。
+### 判定与停止条件
+- **PASS（仅代表 session metadata 可用）**：设备 SN 可稳定识别；powerup_cnt 的递增/持久/回绕规则经厂商资料和重复实机试验确认；每个 LiDAR 与 IMU 样本均能绑定到同一设备会话；packet clock 类型/同步状态与 host monotonic 映射可检测回退/跳变；停止/重启后没有旧实例数据混入；证据可复现且原始日志完整。
+- **FAIL / INCONCLUSIVE**：powerup_cnt 语义不确定或查询竞态；IMU 无法绑定同一代次；driver reconnect 可能重放缓存；时钟同步切换无法可靠检测；DDS backlog 无法隔离；设备/固件不支持所需查询。任何一项失败或证据不足，自动 session re-arm 不得启用，继续使用人工确认的 restart-only recovery，输出保持 Faulted/Closed。
+- 任意字段缺失、设备查询失败、SN 改变、powerup_cnt 非预期回退/复位、时钟类型未知、timestamp 不单调/映射异常、LiDAR/IMU 会话不一致、旧消息无法排除，立即停止该 case 并标记 FAIL/INCONCLUSIVE；禁止以降级忽略方式继续。
+### 实施顺序
+- S0：先从 SDK/driver 增加只读诊断采集原型或独立工具，输出原始设备内部信息和 packet metadata；不得改 Point-LIO estimator/reset/gate。
+- S1：验证 SDK 回调与设备内部信息查询并发/缓存语义，明确查询结果与具体 SDK handle、SN 和 packet 接收窗口的绑定方式。
+- S2：在 driver 边界生成 session envelope，至少包含 driver_instance_id（主机生成）、device_sn、powerup_cnt、time_type、device timestamp、host monotonic receive timestamp；IMU 与 LiDAR 通过同一设备会话上下文绑定。driver_instance_id 仅用于进程隔离，不可代替设备 epoch。
+- S3：执行上述硬件测试矩阵并审查原始日志；由独立 reviewer 复核 PASS/FAIL。
+- S4：只有 session contract 全部 PASS，才单独设计 restart supervisor 状态机及 estimator freshness/quality gate；session PASS 仍不授权打开 Point-LIO 输出，也不证明完整 reset 正确。
+### 当前限制
+- 用户当前没有确认已采购/接入真实 MID-360；因此本计划目前是待硬件到位后的验证规范，不应在 VM/bag 回放中伪造设备重启或 powerup_cnt 证据。
+- 不在本阶段实现 driver 修改、自动重连、自动 reset、gate open 或 Nav2 集成；先完成 SDK/driver 可观测性和协议语义确认。
