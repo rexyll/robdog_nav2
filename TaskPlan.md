@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.531
+- 文档版本：v0.3.532
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4866,3 +4866,11 @@
 ### Patch 0002 logger hunk context correction
 - VM verification confirmed SDK checkout's `logger_manager.cpp` exactly matches pinned HEAD and Patch 0001 does not touch it. `git apply --check --verbose` reached only the Patch 0002 logger callback context and failed while matching the escaped C++ string literal at line 335; `--recount` is not applicable to the new-file patch and reports a dependency error.
 - Corrected Patch 0002 to insert `PrepareForShutdown()` immediately before the unique `LoggerManager::Destory()` definition, avoiding the escaped string literal entirely. This is a patch-context-only correction; Patch 0002 remains unapplied and unbuilt pending VM re-check.
+
+
+
+## Livox SDK2 callback-drain patch parser correction (2026-12-26 / v0.3.532)
+
+- 用户 VM 拉取 commit `cdd6bdcbf` 后，Patch 0002 的 `git apply --stat` 与 `git apply --check` 均在第 262 行报告 `corrupt patch`；Patch 0002 没有应用，SDK 工作区没有因该操作产生变化。
+- 对 Patch 0002 的全部 unified-diff hunks 重新逐行核对，发现 `logger_manager.cpp` 中 `PrepareForShutdown()` 插入 hunk 声明新增 10 行，实际新增 11 行。已将 hunk header 从 `@@ -340,1 +340,10 @@` 修正为 `@@ -340,1 +340,11 @@`。
+- 修订提交：`26481c86f64aae18dc2f21de657f5cfe70f0ed51`。下一步用户 pull 后只重跑 `git apply --stat` 与 `git apply --check --verbose`；若解析与上下文检查通过，再进行 apply、diff-check 和完整源码审查。仍未构建或测试 Patch 0002。
