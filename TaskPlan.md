@@ -4540,3 +4540,10 @@
 - 用户执行 ctest --test-dir "$BUILD" 时得到 No tests were found。该测试通过 sdk_core/CMakeLists.txt 注册，正确测试目录应为 "$BUILD/sdk_core"（README 中已有此路径）；根 build 目录没有对应 test registration。test_rc=0 不代表任何测试通过。
 - 当前证据：patch apply PASS、configure PASS、protocol test target compile PASS；static library BUILD FAIL（缺少 file_manager.h 的 cstdint，补丁已更新但未验证）；CTest NOT RUN（路径错误）。shared library 未构建完成；没有符号检查、ASan 或真实设备测试。
 - 下一步：在全新 verify5 clone 上应用更新补丁；build protocol test + static + shared targets；无论完整 build 结果如何，均单独运行 ctest --test-dir "$BUILD/sdk_core" --output-on-failure。检查两种库是否包含 QueryLivoxLidarInternalInfoWithSize 导出符号。不得在旧 verify4 工作树上叠加更新补丁；不得修改原始 SDK checkout。若 packet-boundary 测试通过，仍需加强用有效 CRC16 的 oversized-length fixture，避免当前修改长度字段同时破坏 CRC16、未独立证明 bounds check 先于 CRC32。
+
+## Livox SDK2 patch verify5 failure and hunk correction（2026-12-26 / v0.3.503）
+
+- verify5 fresh clone 上补丁未应用：git apply --check 在 sdk_core/logger_handler/file_manager.h:30 失败；后续 configure 实际针对未打补丁的 upstream source，故 LIVOX_SDK_BUILD_TESTS 未识别、test target 不存在、CTest 无 tests、符号检查为空。这些都不是 patched SDK build/test 结果。
+- 根因：追加的 file_manager.h hunk 错把 cstdint 插在 map 后，且上下文未对应 pinned source。根据上游 SDK issue/PR 提供的兼容 diff，正确位置是在 header guard 后的空行之后、#include <string> 之前；本轮已将补丁 hunk 改为完整 guard/include 上下文：@@ -25,6 +25,7 @@，新增 cstdint。
+- verify5 原始 SDK checkout status 无输出，保持干净。verify5 是失败的临时 clone，不要在其上手工修补或继续验证。
+- 当前最新补丁尚待重新应用验证；下一步使用全新 verify6 clone，首先只做 git apply --check，通过后才 apply/configure/build。配置后检查 LIVOX_SDK_BUILD_TESTS 不再提示 unused；确认 build/sdk_core 存在 test registration，再构建测试和 static/shared libraries。测试必须从 ctest --test-dir "$BUILD/sdk_core" 执行。
