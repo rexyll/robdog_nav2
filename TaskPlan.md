@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.489
+- 文档版本：v0.3.490
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4349,3 +4349,13 @@
 - **验证状态：**以上 core API/实现/测试及文档变更已提交至 `nav`，但尚未在用户 VM 编译或运行 CTest；GitHub Actions push run 尚未返回可用结果。不得将该接口重构标记为 build/test PASS。Point-LIO 具体 ResetBackend 仍未实现，`fault_outputs()` 尚未接到真实 `OutputGate::fault()`。
 - **下一步：**用户 fast-forward pull 后，先仅构建并测试 `robodog_localization_core`，确认 API 重构通过；再依据真实 Patch0010 clean source 编写 Point-LIO concrete backend。具体 backend 必须在 owner thread 上将 `reset_filter` 映射到 live facade 的 combined replacement，将 `fault_outputs` 映射到 sticky gate fault，并在 context reset 中完成 inactive filter invalidation 和完整 epoch context cleanup。之后再实现 generation/session-tagged ingress 与 source measurement-clock → host CLOCK_MONOTONIC mapping；不得以 callback receive time 代替 measurement-time fence。
 - 安全边界：OutputGate 默认 Closed；没有 production covariance prior、完整 reset backend、可信 freshness/clock mapping 或经过验证的初始化质量证据。不得开放 Point-LIO outputs、接入 Nav2 或启用机器狗运动。
+
+
+## ResetBackend 接口重构首轮 VM 编译发现遗漏 fake backend，已修复（2026-12-26 / v0.3.490）
+
+- 用户 fast-forward pull 成功，VM 当前 HEAD 为 `b0a0157bf`，分支 `nav`。本地仅保留既有 `log/latest_build`、`log/latest_list`、`log/latest_test`、`log/latest_test-result` 修改；未被覆盖。
+- 用户执行 `colcon build --packages-select robodog_localization_core --cmake-args -DROBODOG_LOCALIZATION_BUILD_TESTS=ON` 时失败（BUILD_RC=2）。编译器指出 `test_covariance_psd.cpp` 内的 `AcceptingBackend` 仍实现旧的 `reset_filter_state()` / `reset_covariance()`，且未实现新纯虚接口 `fault_outputs()` / `reset_filter()`。这是 API 变更后漏改一个 test fake，不是 production coordinator 编译错误；但当前 core build 尚未通过。
+- 用户随后运行的 3 项 CTest 显示 3/3 Passed，但这是失败 build 之前已有的旧测试二进制，**不能作为新接口版本的验证证据**，必须在修复后成功重建再运行。
+- 已提交修复 `src/robodog_localization_core/test/test_covariance_psd.cpp`：AcceptingBackend 改为实现原子 `reset_filter(mode,state,covariance)`，并实现 `fault_outputs() noexcept`。提交：`b8d348d7ce5ff9f7cad1ef981ae38474fc403592`。
+- 下一步：用户 `git pull --ff-only origin nav`，确认 HEAD 包含 `b8d348d7c`；重新执行 core build。只有 BUILD_RC=0 后，才执行 CTest 并将结果作为当前代码证据。colcon 的 merged-underlay override warning 是工作区 overlay 提醒；本次真正失败原因是 test fake 未实现纯虚方法。
+- 不应在当前 build 未通过时开始 Point-LIO concrete backend；先完成 core contract 编译与测试闭环。
