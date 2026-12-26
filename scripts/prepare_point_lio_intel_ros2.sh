@@ -117,7 +117,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     exit 0
   fi
   if [[ "$EXISTING_LOCK" == "$SEVEN_PATCH_LOCK_CONTENT" ]]; then
-    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 8 ]] ||
+    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 7 ]] ||
        [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
       echo "ERROR: seven-patch lock does not match a clean seven-commit Point-LIO tree." >&2
       echo "Refusing to alter an unknown or dirty checkout." >&2
@@ -156,8 +156,8 @@ if [[ -f "$LOCK_FILE" ]]; then
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
-       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 7 ]]; then
-      echo "ERROR: project patch 0007 did not leave the expected clean eight-patch tree." >&2
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 8 ]]; then
+      echo "ERROR: project patches 0007/0008 did not leave the expected clean eight-patch tree." >&2
       exit 6
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
@@ -182,13 +182,13 @@ if [[ -f "$LOCK_FILE" ]]; then
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
-       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 7 ]]; then
-      echo "ERROR: project patches 0006/0007 did not leave the expected clean seven-patch tree." >&2
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 8 ]]; then
+      echo "ERROR: project patches 0006/0007/0008 did not leave the expected clean eight-patch tree." >&2
       exit 6
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
-    echo "Point-LIO project patches 0006 and 0007 applied successfully."
-    git -C "$POINTLIO_DIR" log -7 --oneline
+    echo "Point-LIO project patches 0006, 0007 and 0008 applied successfully."
+    git -C "$POINTLIO_DIR" log -8 --oneline
     exit 0
   fi
   if [[ "$EXISTING_LOCK" == "$FOUR_PATCH_LOCK_CONTENT" ]]; then
@@ -211,12 +211,12 @@ if [[ -f "$LOCK_FILE" ]]; then
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
-       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 7 ]]; then
-      echo "ERROR: project patches 0005/0006/0007 did not leave the expected clean seven-patch tree." >&2
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 8 ]]; then
+      echo "ERROR: project patches 0005/0006/0007/0008 did not leave the expected clean eight-patch tree." >&2
       exit 6
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
-    echo "Point-LIO project patches 0005, 0006 and 0007 applied successfully."
+    echo "Point-LIO project patches 0005, 0006, 0007 and 0008 applied successfully."
     git -C "$POINTLIO_DIR" log -7 --oneline
     exit 0
   fi
@@ -243,12 +243,12 @@ if [[ -f "$LOCK_FILE" ]]; then
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
-       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 7 ]]; then
-      echo "ERROR: project patches 0004/0005/0006/0007 did not leave the expected clean seven-patch tree." >&2
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 8 ]]; then
+      echo "ERROR: project patches 0004/0005/0006/0007/0008 did not leave the expected clean eight-patch tree." >&2
       exit 6
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
-    echo "Point-LIO project patches 0004, 0005, 0006 and 0007 applied successfully."
+    echo "Point-LIO project patches 0004, 0005, 0006, 0007 and 0008 applied successfully."
     git -C "$POINTLIO_DIR" log -7 --oneline
     exit 0
   fi
@@ -319,7 +319,7 @@ apply_project_patch_0008 "$TMP_DIR/0008-pointlio-output-gate.patch"
 
 if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
    [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 8 ]]; then
-  echo "ERROR: patch application did not leave the expected clean seven-patch worktree." >&2
+  echo "ERROR: patch application did not leave the expected clean eight-patch worktree." >&2
   exit 6
 fi
 
