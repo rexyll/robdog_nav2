@@ -200,3 +200,22 @@ SDK's `LivoxLidarSdkUninit()` callback-drain contract remains unverified.
 It also does not yet add metadata to either queue or publish the companion
 association messages. No ingress epoch or sample-admission authority is
 created; `sample_admission_allowed` remains false.
+
+
+## SDK2 callback-drain shutdown patch candidate (patch 0002)
+
+`patches/0002-sdk2-v1.3.1-callback-drain.patch` targets the same exact SDK2 pin as patch 0001 and is intended to be applied **after** patch 0001 to a fresh clone. It adds:
+
+- Idempotent `ThreadBase::Join()` and `IOThread::StopAndJoin()`; poll resources are destroyed only after the worker has joined.
+- `DeviceManager::Destory()` stops/joins the discovery worker and all three IO workers before clearing DeviceManager state or allowing SDK callback handlers to be destroyed. Joined IOThread owners are reset so the singleton's later destructor does not enqueue removals into an already-uninitialized loop.
+- `LoggerManager::PrepareForShutdown()` sends best-effort stop-logger requests while command sockets and IO loops are still available, but leaves logger state alive until DeviceManager has drained callbacks. Device metadata map access used by this phase is mutex-protected.
+- `LivoxLidarSdkUninit()` now performs logger prepare -> DeviceManager IO drain -> Logger destroy -> DataHandler destroy -> GeneralCommandHandler destroy.
+- A deterministic POSIX socketpair regression test blocks inside an actual IO-loop `OnData()` callback and checks that `StopAndJoin()` does not return until that callback is released; it also checks repeated StopAndJoin.
+
+Apply order on a **fresh** checkout at the exact SDK pin:
+
+1. Apply `patches/0001-sdk2-v1.3.1-size-aware-callback-and-packet-bounds.patch`.
+2. Apply `patches/0002-sdk2-v1.3.1-callback-drain.patch`.
+3. Configure with `-DLIVOX_SDK_BUILD_TESTS=ON`, build, and run all CTests.
+
+This is an implementation candidate, **not yet applied or built on the user's VM**. The regression test proves the IOThread join barrier for a synthetic in-flight callback; it does not by itself prove every SDK callback path, hardware UDP shutdown, Windows behavior, or ThreadSanitizer cleanliness. The SDK API still requires callers to stop invoking public SDK functions and call `LivoxLidarSdkUninit()` before process teardown. No sample-admission or Point-LIO reset authority is introduced.
