@@ -57,11 +57,6 @@ class FailClosedGraphMonitor(Node):
             )
 
     def graph_snapshot(self):
-        node_pairs = set(zip(
-            self.get_node_names(),
-            self.get_node_names_and_namespaces()[1],
-        ))
-        # Use the full node-name/namespace tuples from the graph API.
         node_pairs = set(self.get_node_names_and_namespaces())
         pointlio_present = ("pointlio_mapping", "/") in node_pairs
 
