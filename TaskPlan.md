@@ -4579,3 +4579,13 @@
 - 本轮日志没有包含 ASan/UBSan 对这版新增 callback regression 的执行结果，也没有包含 shared/static 库导出符号检查结果；不要将 verify12 旧测试版本的 sanitizer PASS 或 verify9 旧补丁版本的符号检查，误记为 verify13 当前补丁的证据。应在 verify13 上补做独立 sanitizer 测试目标和符号检查。
 - 本轮仍只验证 synthetic callback adapter/helper，不是四个 handler 的真实 ACK dispatch runtime test；四条 ACK 成功调用点传递 `command.packet.data_len` 的依据仍是 `log/log177.txt` 静态源码审计。没有真实 UDP/设备 ACK、并发/重入/回调生命周期压力测试、MID-360 实机、powerup_cnt 跨重启语义或 LiDAR/IMU 同 session 证明。
 - 下一步：在 verify13 的独立 `build-asan` 目录以 ASan/UBSan 构建并运行同一 CTest；对 normal build 的 shared/static 库执行 `nm` 符号检查；确认原始 pinned SDK checkout 仍 clean。之后再考虑实际 handler dispatch test harness，不能把 helper unit test 扩大表述为 transport ACK 已验证。Point-LIO 输出 gate 继续保持 Closed；SDK2 仍为独立可选依赖，不进入主 colcon build。
+
+
+## Livox SDK2 patch verify13 sanitizer and exported-symbol verification（2026-12-26 / v0.3.507）
+
+- 用户在同一隔离 verify13 checkout 上补做独立 ASan/UBSan build：build-asan CMake configure 成功，livox_sdk_protocol_bounds_test 编译成功；使用 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 与 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 运行 ctest --test-dir "$ASAN_BUILD/sdk_core" --output-on-failure，1/1 PASS，未报告 AddressSanitizer、LeakSanitizer 或 UndefinedBehaviorSanitizer 错误。
+- 对 verify13 build-normal/sdk_core/liblivox_lidar_sdk_shared.so 执行 nm -D -C，确认导出 public QueryLivoxLidarInternalInfoWithSize 和 livox::lidar::CommandImpl::QueryLivoxLidarInternalInfoWithSize(...)；对 liblivox_lidar_sdk_static.a 执行 nm -C，同样确认 public API 与内部实现符号存在。此前 verify13 normal full SDK build 和 CTest 1/1 PASS 证据保持有效。
+- 原始 SDK checkout ~/workspace/pointlio_raii_runtime_20261223_P0A6Pi_external/Livox-SDK2 HEAD 仍为固定 pin f5d9375f84efe2b15bc0a052d3e18482ed13adf4，git status --short 无输出；所有 patch/build/sanitizer 操作均在隔离 verify13 clone/build 目录完成。
+- 当前结论：项目补丁在固定 SDK2 v1.3.1 源码上已具备 fresh-clone apply、完整 normal SDK build、packet/callback synthetic CTest、ASan/UBSan CTest、shared/static API 符号导出这组 VM 验证证据。该结论不包含 MID-360 实机行为或 ABI 兼容性跨平台验证。
+- 尚未覆盖：当前 synthetic callback test 只验证统一 callback adapter/helper 的分派语义，不会驱动 General、HAP、MID360、MID360s handler 的真实 ACK transport 路径；四处 ACK success 传递 command.packet.data_len 目前仍来自源码静态审计。还没有验证真实 UDP response、callback 并发/重入/生命周期压力、response 深拷贝集成、MID-360 powerup_cnt 跨重启语义、LiDAR/IMU 同一 session 绑定或设备断网/重启/掉电矩阵。
+- 下一步：为 pinned SDK2 构建可自动化的 handler ACK dispatch test harness，逐一覆盖 General direct ACK、HAP、MID360、MID360s 的成功长度传递，以及 timeout/SendFailed 长度为 0 和 legacy callback 兼容；如果固定 SDK 架构不便于安全注入 handler，先评估最小测试 seam，不要为测试大幅重构生产 SDK。保持 SDK2 为独立可选依赖，不引入主 colcon；Point-LIO OutputGate 继续 Closed，不触发 reset/re-arm，不发送机器人运动命令。
