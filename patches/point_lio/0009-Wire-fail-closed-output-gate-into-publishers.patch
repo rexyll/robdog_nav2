@@ -243,17 +243,32 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +    pubLaserCloudMap->publish(laserCloudmsg);
 +  });
  }
-@@ -306,2 +311,2 @@ void publish_frame_world()
+@@ -305,21 +309,23 @@ void publish_frame_world()
+ void publish_frame_world()
  {
 -  if (scan_pub_en) {
 +  if (scan_pub_en && g_output_gate && g_output_gate->allows_output()) {
-@@ -322,3 +327,5 @@ void publish_frame_world()
+     PointCloudXYZI::Ptr laserCloudFullRes(feats_down_body);
+     int size = laserCloudFullRes->points.size();
+
+     PointCloudXYZI::Ptr laserCloudWorld(new PointCloudXYZI(size, 1));
+
+     for (int i = 0; i < size; i++) {
+       laserCloudWorld->points[i].x = feats_down_world->points[i].x;
+       laserCloudWorld->points[i].y = feats_down_world->points[i].y;
+       laserCloudWorld->points[i].z = feats_down_world->points[i].z;
+       laserCloudWorld->points[i].intensity = feats_down_world->points[i].intensity;
+     }
+     sensor_msgs::msg::PointCloud2 laserCloudmsg;
+     pcl::toROSMsg(*laserCloudWorld, laserCloudmsg);
+
      laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
      laserCloudmsg.header.frame_id = "camera_init";
 -    pubLaserCloudFullRes->publish(laserCloudmsg);
 +    g_output_gate->run_if_enabled([&]() {
 +      pubLaserCloudFullRes->publish(laserCloudmsg);
 +    });
+   }
 @@ -358,2 +368,3 @@ void publish_frame_body()
  {
 +  if (!g_output_gate || !g_output_gate->allows_output()) return;
