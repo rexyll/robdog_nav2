@@ -139,7 +139,7 @@ if [[ -f "$LOCK_FILE" ]]; then
   if [[ "$EXISTING_LOCK" == "$EIGHT_PATCH_LOCK_CONTENT" ]]; then
     if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 8 ]] ||
        [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
-      echo "ERROR: nine-patch lock does not match a clean eight-commit Point-LIO tree." >&2
+      echo "ERROR: eight-patch lock does not match a clean eight-commit Point-LIO tree." >&2
       echo "Refusing to alter an unknown or dirty checkout." >&2
       exit 3
     fi
@@ -177,7 +177,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     apply_project_patch_0009 "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
        [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 9 ]]; then
-      echo "ERROR: project patch 0008 did not leave the expected clean nine-patch tree." >&2
+      echo "ERROR: project patches 0008/0009 did not leave the expected clean nine-patch tree." >&2
       exit 6
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
@@ -201,6 +201,9 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0009_URL" \
+      --output "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
+    apply_project_patch_0009 "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
        [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 9 ]]; then
       echo "ERROR: project patches 0007/0008/0009 did not leave the expected clean nine-patch tree." >&2
@@ -230,6 +233,9 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0009_URL" \
+      --output "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
+    apply_project_patch_0009 "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
        [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 9 ]]; then
       echo "ERROR: project patches 0006/0007/0008/0009 did not leave the expected clean nine-patch tree." >&2
@@ -262,6 +268,9 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0009_URL" \
+      --output "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
+    apply_project_patch_0009 "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
        [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 9 ]]; then
       echo "ERROR: project patches 0005/0006/0007/0008/0009 did not leave the expected clean nine-patch tree." >&2
@@ -297,6 +306,9 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0009_URL" \
+      --output "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
+    apply_project_patch_0009 "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
        [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 9 ]]; then
       echo "ERROR: project patches 0004/0005/0006/0007/0008/0009 did not leave the expected clean nine-patch tree." >&2
