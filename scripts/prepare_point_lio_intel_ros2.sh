@@ -181,6 +181,9 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
+      --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
+    apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
        [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 8 ]]; then
       echo "ERROR: project patches 0006/0007/0008 did not leave the expected clean eight-patch tree." >&2
@@ -210,6 +213,9 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
+      --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
+    apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
        [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 8 ]]; then
       echo "ERROR: project patches 0005/0006/0007/0008 did not leave the expected clean eight-patch tree." >&2
@@ -217,7 +223,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
     echo "Point-LIO project patches 0005, 0006, 0007 and 0008 applied successfully."
-    git -C "$POINTLIO_DIR" log -7 --oneline
+    git -C "$POINTLIO_DIR" log -8 --oneline
     exit 0
   fi
   if [[ "$EXISTING_LOCK" == "$LEGACY_LOCK_CONTENT" ]]; then
@@ -242,6 +248,9 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
+    curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
+      --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
+    apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
        [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 8 ]]; then
       echo "ERROR: project patches 0004/0005/0006/0007/0008 did not leave the expected clean eight-patch tree." >&2
