@@ -317,6 +317,15 @@ new file mode 100644
 +
 +  const uint16_t oversized = static_cast<uint16_t>(packet_size + 8);
 +  std::memcpy(bytes.data() + 2, &oversized, sizeof(oversized));
++
++  // Keep the header CRC16 valid so rejection specifically exercises the
++  // declared-length bound before CheckPreamble() can read the CRC32 payload.
++  FastCRC16 crc16;
++  const uint16_t oversized_header_crc =
++      crc16.ccitt(bytes.data(), 18);
++  std::memcpy(bytes.data() + 18, &oversized_header_crc,
++              sizeof(oversized_header_crc));
++
 +  if (protocol.CheckPreamble(bytes.data(), packet_size)) {
 +    return 7;
 +  }
