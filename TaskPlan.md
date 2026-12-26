@@ -4180,3 +4180,14 @@
 - 新 patch pin：`229a3aa135b1ebd9a3a1c91a49c2a0a4a3ecc20a`；prepare/build 脚本的 immutable pin 已同步。
 - **验证状态：**此前成功的是用户本地生成的 Path 单 hunk 标准 diff；本次新完整 patch 尚未由 VM 验证。Patch 0009 仍未应用、构建或 CTest。
 - 下一步：用户 pull 最新 `nav`，导出新 pin，先运行完整只读 `git apply --check --verbose`。全部 hunk 通过后才升级源码。输出默认 Closed，不连接 Nav2，不启用机器人运动。
+
+
+## Point-LIO patch 0009：强制发布回调 owner-thread 并补充并发故障测试（2026-12-26）
+
+- 用户 VM 已在固定 Point-LIO 八补丁源码基线应用 patch 0009：git apply 返回 0，git diff --check 返回 0；改动仅涉及 OutputGate 头文件、laserMapping.cpp 与 OutputGate 测试。
+- 用户随后实际构建 point_lio 成功（BUILD_RC=0），Profiling 配置为 ENABLE_PROFILING=ON、PROFILING_CSV_CPU=-1；CTest 4/4 PASS（state layout、LiDAR frame、runtime facade、output gate）。这仅证明 x86_64 / ROS 2 Jazzy VM 构建与当前单元测试通过，不代表 ARM64/Orin、真实 Livox 或 ROS 图级验证。
+- 审查发现 run_if_enabled() 原先虽在 mutex 下执行回调，但没有自行验证 owner thread；现已在该入口增加 owner-thread 检查，非 owner 调用会触发 sticky fault() 并拒绝回调。
+- 扩充 OutputGate 测试：非 owner 线程发布回调被拒绝且不执行；在 owner 回调持锁期间由另一线程调用 fault()，验证故障调用必须等待回调退出，随后 gate 进入 Faulted 且拒绝后续回调。
+- 新 patch 0009 immutable pin：e80fcb05c264d17d902692df1aec1079c5ee575e。patch 内容 blob SHA：893ee3a1c2472a35dd8c5548a8cf192274441ca9。prepare/build 脚本已同步该 pin。
+- **尚未验证：**本次修订版 patch 尚未由用户 VM 下载并 apply-check；未应用、build 或 CTest。此前 4/4 PASS 对应的是前一版 patch，不得移植为新版本的测试证据。
+- 继续保持 gate 默认 Closed；当前生产代码没有质量门控通过后的 open 调用，因此 Point-LIO ROS 输出仍被抑制。不得连接 Nav2、启用机器人运动或宣称生产定位输出可用。
