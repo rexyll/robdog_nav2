@@ -503,7 +503,7 @@ diff --git a/sdk_core/tests/command_handler_ack_dispatch_test.cpp b/sdk_core/tes
 new file mode 100644
 --- /dev/null
 +++ b/sdk_core/tests/command_handler_ack_dispatch_test.cpp
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,147 @@
 +#include "command_handler/general_command_handler.h"
 +#include "command_handler/hap_command_handler.h"
 +#include "command_handler/mid360_command_handler.h"
@@ -514,6 +514,7 @@ new file mode 100644
 +#include <array>
 +#include <chrono>
 +#include <cstdint>
++#include <cstring>
 +
 +namespace {
 +
@@ -607,12 +608,14 @@ new file mode 100644
 +                  packet_bytes.data(), packet_size);
 +  if (success.calls != 1 || success.status != kLivoxLidarStatusSuccess ||
 +      success.handle != handle || success.size != payload_size ||
-+      success.data == nullptr) {
++      success.data == nullptr ||
++      std::memcmp(success.data, payload, payload_size) != 0) {
 +    return 52;
 +  }
 +
 +  Capture timeout;
 +  Command pending;
++  pending.handle = handle;
 +  pending.packet.seq_num = sequence + 1;
 +  pending.packet.cmd_type = kCommandTypeCmd;
 +  pending.cb = MakeCommandCallbackWithSize(capture_callback, &timeout);
@@ -620,7 +623,7 @@ new file mode 100644
 +  general.CommandsHandle(std::chrono::steady_clock::now() +
 +                         std::chrono::seconds(2));
 +  if (timeout.calls != 1 || timeout.status != kLivoxLidarStatusTimeout ||
-+      timeout.handle != 0 || timeout.data != nullptr || timeout.size != 0) {
++      timeout.handle != handle || timeout.data != nullptr || timeout.size != 0) {
 +    return 53;
 +  }
 +  return 0;
