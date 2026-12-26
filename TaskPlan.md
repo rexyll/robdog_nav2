@@ -4698,3 +4698,9 @@
 - 草案尚未经过 `git apply --check`，未应用于全新 driver clone，未编译或运行 driver；不要应用到两个现有 driver checkout。还需审查 QueuePop/QueuePrePop 与单 consumer 假设、队列初始化/销毁时机、callback in-flight 生命周期，以及 SDK `LivoxLidarSdkUninit()` 是否等待所有 callback 完成。
 - 该草案不是完整 ingress quiesce barrier：RequestExit 只能阻止检查后到达的新队列写入；已经进入的 SDK callback 可能仍在途，SDK uninit 的 drain contract 未确认。metadata registry/association 仍未接入 driver 队列，companion ROS2 metadata messages 尚未实现。
 - 下一步：用户 VM 先运行 5 项普通 + ASan/UBSan CTest，验证新 primitive 模型；随后在 fresh driver clone 对草案执行 `git apply --check`，逐个修正 hunk，再应用/构建/测试。只有 driver build 与 deterministic shutdown test 通过后，才继续 per-sample metadata ingress/queue propagation 和 ROS2 companion message。真实设备/硬件证据仍缺失，`sample_admission_allowed=false`，Point-LIO OutputGate Closed。
+
+## Livox standalone concurrency sanitizer coverage correction（2026-12-26 / v0.3.520）
+
+- 复核 CMake 后发现新建的 `test_shutdown_semaphore` 与 `test_mutex_ring_queue` 不链接 parser library，因此原有 sanitizer PUBLIC flags 不会自动传递到这两个目标。已在 CMake 为这两个 standalone concurrency tests 显式加入 ASan/UBSan compile + link flags；原 parser/registry/association targets 继续通过 parser target 继承 sanitizer flags。
+- 将 shutdown semaphore 的 signal 测试也改为先轮询 `waiting_count()==1` 再 signal；close 测试同样确认 6 个 waiter 都已进入 wait 后再 close，两个测试不再依赖固定 sleep 判定线程是否已阻塞。
+- 这些改动仍未在用户 VM 运行。下一次 sanitizer CTest 结果才可作为新增两个并发原语的 ASan/UBSan 证据。注意 ASan/UBSan 不等同 ThreadSanitizer；mutex queue 的并发正确性仍需实际 driver runtime/stress 证据。
