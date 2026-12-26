@@ -19,7 +19,7 @@ project_patch_0004_commit=206f15aad3ae14296ce6e63f160d49bd5aced59c
 project_patch_0005_commit=f3b380151277c756a3220855f552ba3d2a146836
 project_patch_0006_commit=d27c1279e8107dc5c14878425a8e16be0e1836ae
 project_patch_0007_commit=fc446cc2c6a71de764c7f5da66ff7c7e08735f0b
-project_patch_0008_commit=8eca5062b4b5e67f2ea7fd1badbdde57b8ad5f03"
+project_patch_0008_commit=d85a6c19d9844972e68826df83677235fa406e7a"
 SEVEN_PATCH_LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
 intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
 patches=0001,0002,0003,0004,0005,0006,0007
@@ -53,7 +53,7 @@ PROJECT_PATCH_0004_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/206
 PROJECT_PATCH_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/f3b380151277c756a3220855f552ba3d2a146836/patches/point_lio/0005-Bind-LiDAR-frame-profiling-metadata.patch"
 PROJECT_PATCH_0006_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/d27c1279e8107dc5c14878425a8e16be0e1836ae/patches/point_lio/0006-Add-canonical-state-codec-and-covariance-mapping.patch"
 PROJECT_PATCH_0007_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/fc446cc2c6a71de764c7f5da66ff7c7e08735f0b/patches/point_lio/0007-Add-owner-thread-filter-runtime-facade.patch"
-PROJECT_PATCH_0008_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/8eca5062b4b5e67f2ea7fd1badbdde57b8ad5f03/patches/point_lio/0008-Add-owner-thread-fail-closed-output-gate.patch"
+PROJECT_PATCH_0008_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/d85a6c19d9844972e68826df83677235fa406e7a/patches/point_lio/0008-Add-owner-thread-fail-closed-output-gate.patch"
 
 apply_project_patch_0005() {
   local patch_path="$1"
@@ -258,7 +258,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     fi
     printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
     echo "Point-LIO project patches 0004, 0005, 0006, 0007 and 0008 applied successfully."
-    git -C "$POINTLIO_DIR" log -7 --oneline
+    git -C "$POINTLIO_DIR" log -8 --oneline
     exit 0
   fi
   echo "ERROR: existing Point-LIO patch lock does not match a recognized source set." >&2
