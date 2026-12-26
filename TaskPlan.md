@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.491
+- 文档版本：v0.3.492
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4372,3 +4372,14 @@
 - **设计结论不变：**目前没有安全的 same-process full-reset implementation。除 live 24D/30D filter state+covariance 外，仍须覆盖 IVox/map staging、`p_imu` / `p_pre`、IMU/LiDAR queues 与 last/next samples、MeasureGroup、con_frame、时间游标、estimator scratch/history，以及可信 source epoch/session boundary。若无法从上游提供可验证的 stream/session identity 或可靠 measurement-clock fence，恢复策略必须保持 Faulted/Closed 并采用受控进程重启与外部传感器会话重新建立；callback receive time 或 reset 后消息计数不能证明样本属于新 epoch。
 - **验证边界：**本轮仅完成静态源码审计；没有修改 Point-LIO 源码、没有新增 patch 0011、没有运行新测试。Patch0010 的既有 VM build、4/4 CTest 与两次 fail-closed E2E 证据仍仅支持原先记录的范围，不证明 reset/recovery。
 - **下一步：**先完成 ingress source-session / measurement-clock contract 的可行性审查，并明确“可安全 in-process reset”与“必须 restart-only recovery”的分界；在此之前不实现或开放 Point-LIO reset backend，不引入 covariance prior，不连接 Nav2，不开放六路输出或启用机器人运动。
+
+
+## Point-LIO Patch0010 reset-context 审计补充：IVox 生命周期与传感器消息证据边界（2026-12-26 / v0.3.492）
+
+- 用户将完整检查输出上传至 `log/log174.txt`；已读取并核对。审计基于固定十补丁源码 checkout 与对应 Livox ROS 2 driver 源码。
+- IVox 类公开接口包含点插入、最近邻查询、点数/网格数及统计查询，没有 public `Clear()` / `Reset()`。其内部由 `grids_map_`（key 到链表迭代器）和私有 `grids_cache_`（链表节点及点存储）共同维护；节点查询结果还暂存指向 IVox 节点的指针。因此，不允许仅清空公开的 `grids_map_` 或在查询/插入并发期间替换对象。未来若确需 in-process reset，应先由 owner thread 停止所有旧实例访问、清除 estimator 中的关联查询缓存，再整体重建/替换 IVox，并以故障注入验证无旧引用存活。该方案尚未实现或验证。
+- Livox driver 源码确认 CustomMsg 的 `timebase` 从 packet base time 生成，`header.stamp` 由该 timestamp 构造，`lidar_id` 取驱动内部 lidar handle。它们可用于 measurement-time 和设备标识检查，但当前日志没有打印生成消息的完整 IDL/结构定义，也没有给出跨驱动重启时 handle、timebase 的唯一性/回绕/复位语义。因此，**不能据本次输出断言消息类型绝对没有额外字段，也不能把 timebase 或 lidar_id 当作已证明的 session generation**。还需补齐 CustomMsg IDL、Livox SDK packet timestamp 语义、MID-360 重启/掉电后时钟行为，以及 driver reconnect 生命周期的证据。
+- 本轮生成消息定义的检查只定位到生成头文件路径，没有实际打印其完整字段；executor 语义检查命令因 rg 正则解析错误而未执行成功。当前只能确认 Point-LIO 源码中的订阅使用默认 callback group，主循环存在一个 `executor->spin_some()` 调用点；尚未从 ROS 2 Jazzy rclcpp 实现核实 MultiThreadedExecutor::spin_some 的执行线程/并发语义。后续应修正检查命令并基于安装的 Jazzy 源码/头文件或官方实现确认，不把当前观察误写成严格 callback 串行保证。
+- **架构结论：**Patch0010 当前不具备安全的 same-process full-reset 证据。继续保持输出 gate sticky Faulted/Closed；不得添加生产 reset backend、不得开放六路输出、不得连接 Nav2 或启用运动。优先完成 ingress contract：明确 LiDAR 与 IMU 各自可验证的 source session identity、measurement clock epoch、重连/设备重启语义，以及 host monotonic 映射和 DDS backlog 隔离机制。若传感器/驱动链不能提供可验证的跨重启边界，则正式采用 restart-only recovery：故障后保持输出关闭，受控停止 Point-LIO 进程，重新建立传感器/driver 会话，再启动新 Point-LIO 进程；启动后仍须通过独立 freshness 与 estimator quality gate 才能考虑输出开放。
+- **验证边界：**本轮为静态源码/驱动检查；没有修改 Point-LIO 源码、没有新增 Patch0011、没有 VM build/CTest/E2E 新证据。log174 中 executor grep 命令失败、消息完整 IDL 未打印，作为待补证项保留。
+- **下一步：**只读补齐 Livox CustomMsg IDL 与 SDK timestamp/session 语义、IMU message 来源/时钟语义，并修正 rclcpp executor 检查；再形成 restart-only recovery 状态机与外部 supervisor/driver 重连契约。没有可靠 session fence 前，不实现 in-process reset 或 quality-gate open。
