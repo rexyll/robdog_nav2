@@ -4547,3 +4547,14 @@
 - 根因：追加的 file_manager.h hunk 错把 cstdint 插在 map 后，且上下文未对应 pinned source。根据上游 SDK issue/PR 提供的兼容 diff，正确位置是在 header guard 后的空行之后、#include <string> 之前；本轮已将补丁 hunk 改为完整 guard/include 上下文：@@ -25,6 +25,7 @@，新增 cstdint。
 - verify5 原始 SDK checkout status 无输出，保持干净。verify5 是失败的临时 clone，不要在其上手工修补或继续验证。
 - 当前最新补丁尚待重新应用验证；下一步使用全新 verify6 clone，首先只做 git apply --check，通过后才 apply/configure/build。配置后检查 LIVOX_SDK_BUILD_TESTS 不再提示 unused；确认 build/sdk_core 存在 test registration，再构建测试和 static/shared libraries。测试必须从 ctest --test-dir "$BUILD/sdk_core" 执行。
+
+
+## Livox SDK2 v1.3.1 packet-bounds patch verify9（2026-12-26 / v0.3.504）
+
+- 用户在全新目录 `livox_sdk2_patch0001_verify9_20261226` 对固定 SDK2 v1.3.1 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 完成独立验证。原始 SDK checkout HEAD 与 pin 一致，`git status --short` 无输出；验证使用其 clone，不修改原始 checkout。
+- 最新项目补丁 `navigation/livox_session_probe/patches/0001-sdk2-v1.3.1-size-aware-callback-and-packet-bounds.patch` 在 fresh clone 上 `git apply --check` 与 `git apply` 均成功；CMake configure 成功。
+- 完整 SDK build 成功（`sdk_build_rc=0`）：静态库 `liblivox_lidar_sdk_static.a`、动态库 `liblivox_lidar_sdk_shared.so` 及 SDK samples 均构建完成；`livox_sdk_protocol_bounds_test` target 成功编译。
+- 从正确目录 `build/sdk_core` 运行 CTest：`livox_sdk_protocol_bounds_test` 1/1 PASS（`ctest_rc=0`）。本轮 oversized declared-length fixture 在修改 packet length 后重新计算并写入有效 CRC16，因此能越过 header CRC16 校验；测试再要求 `CheckPreamble` 与 `ParsePacket` 都拒绝大于 datagram 实际长度的声明长度，覆盖 bounds check 先于 CRC32 payload read 的关键路径。
+- 动态库符号检查确认导出 `QueryLivoxLidarInternalInfoWithSize` 及对应 `CommandImpl::QueryLivoxLidarInternalInfoWithSize(...)`；`symbol_check_rc=0`。
+- 证据范围：这是固定 SDK 源码补丁在当前 VM/编译器环境下的 fresh-clone apply/build/单项 CTest/导出符号验证。编译日志仍有上游 spdlog/rapidjson 兼容性 warning，但不影响本轮成功退出。没有执行 ASan/UBSan，没有做 callback 运行时端到端/并发测试，没有连接 MID-360；没有证明 powerup_cnt 跨重启语义、设备 session epoch 或 LiDAR/IMU 样本原子绑定。
+- 下一步：把注意力转到 size-aware callback 的运行时 dispatch 测试覆盖（尤其各 handler ACK 成功路径、timeout/send-failure 长度为 0、callback 内深拷贝和 response 生命周期），并评估对新 API 的 ABI/API 兼容性。保持 SDK2 为可选独立依赖，不引入主 colcon；Point-LIO 输出 gate 保持 Closed，不做自动 reset/re-arm。硬件到位后另行执行 MID-360 重启/断网/掉电和双流关联矩阵。
