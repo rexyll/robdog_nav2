@@ -232,3 +232,84 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
          }
 -- 
 2.43.0
+diff --git a/tests/pointlio_runtime_facade_test.cpp b/tests/pointlio_runtime_facade_test.cpp
+--- a/tests/pointlio_runtime_facade_test.cpp
++++ b/tests/pointlio_runtime_facade_test.cpp
+@@ -95,5 +95,55 @@
+   return !accepted.load();
+ }
+ 
++bool test_live_facade_snapshot_and_closed_replace()
++{
++  using Covariance = Eigen::Matrix<double, 24, 24>;
++  using namespace robodog_point_lio_runtime;
++  OutputGate gate;
++  PointLioRuntimeFacade facade(gate);
++  PointLioRuntimeFacade::InputFilter filter;
++  state_input candidate, state_readback;
++  populate_state(candidate);
++  candidate.bg << 0.01, 0.02, 0.03;
++  candidate.ba << -0.01, -0.02, -0.03;
++  Covariance covariance = Covariance::Identity() * 0.02;
++  Covariance covariance_readback = Covariance::Zero();
++  std::vector<double> state_snapshot, covariance_snapshot;
++  if (!facade.snapshot_input_filter(filter, state_snapshot, covariance_snapshot) ||
++    state_snapshot.size() != 24U || covariance_snapshot.size() != 24U * 24U)
++  {
++    return false;
++  }
++  if (!facade.replace_input_filter(
++      filter, candidate, covariance, state_readback, covariance_readback) ||
++    !codec_equal(candidate, state_readback, covariance, covariance_readback) ||
++    gate.state() != OutputGate::State::Closed)
++  {
++    return false;
++  }
++
++  // Once output is enabled, the facade must refuse a filter mutation.
++  if (!gate.open_after_quality_gate(true)) return false;
++  state_input forbidden_candidate = candidate;
++  forbidden_candidate.pos(0) += 100.0;
++  state_input forbidden_readback;
++  Covariance forbidden_covariance_readback = Covariance::Zero();
++  if (facade.replace_input_filter(
++      filter, forbidden_candidate, covariance,
++      forbidden_readback, forbidden_covariance_readback))
++  {
++    return false;
++  }
++  return std::abs(filter.get_x().pos(0) - candidate.pos(0)) <= 1e-12;
++}
++
++bool test_live_facade_foreign_thread_faults_gate()
++{
++  using namespace robodog_point_lio_runtime;
++  OutputGate gate;
++  PointLioRuntimeFacade facade(gate);
++  PointLioRuntimeFacade::InputFilter filter;
++  std::vector<double> state, covariance;
++  std::atomic<bool> accepted{true};
++  std::thread foreign([&]() {
++    accepted.store(facade.snapshot_input_filter(filter, state, covariance));
++  });
++  foreign.join();
++  return !accepted.load() && gate.state() == OutputGate::State::Faulted;
++}
++
+ }  // namespace
+@@ -116,5 +166,13 @@
+   if (!test_foreign_thread_rejected()) {
+     std::cerr << "foreign-thread filter mutation was not rejected\n";
+     return 3;
+   }
++  if (!test_live_facade_snapshot_and_closed_replace()) {
++    std::cerr << "live runtime facade snapshot/closed replacement failed\n";
++    return 4;
++  }
++  if (!test_live_facade_foreign_thread_faults_gate()) {
++    std::cerr << "foreign-thread live facade access did not fault closed\n";
++    return 5;
++  }
+   std::cout << "owner-thread 24D/30D filter replace/readback passed\n";
+   return 0;
+ }
