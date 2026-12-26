@@ -3988,3 +3988,11 @@
 - 构建期间有 CMake policy/deprecation、Boost bind placeholder、Livox 第三方源码等 warning；apt update 时 Brave 源连接失败，但 rosdep 所需依赖安装成功，后续两个 ROS 包均成功构建。
 - 结论：七补丁 Point-LIO 在当前 x86_64 Ubuntu 24.04 / ROS 2 Jazzy 环境下 Profiling ON 编译通过。尚未运行 CTest；不代表运行时 reset/output gate 已实现或通过验证。
 - 下一步：检查 `build/point_lio` 中注册的测试，再运行该包 CTest；重点确认新增 `pointlio_runtime_facade_test` 以及 patch 0004/0005/0006 的既有测试。
+
+
+## Point-LIO patch 0007：Profiling ON CTest 验证（2026-12-26 / v0.3.482）
+
+- 用户在七补丁 runtime checkout `~/workspace/pointlio_raii_runtime_20261223_P0A6Pi` 执行 `ctest --test-dir build/point_lio -N`，确认注册 3 项测试：`pointlio_state_layout_test`、`pointlio_lidar_frame_test`、`pointlio_runtime_facade_test`。
+- 用户执行 `ctest --test-dir build/point_lio --output-on-failure`，三项测试全部 Passed；CTest 汇总 `100% tests passed, 0 tests failed out of 3`，实际 `TEST_RC=0`，总耗时 0.01 秒。
+- 结合 v0.3.481 的实际 `BUILD_RC=0`，确认七补丁 Point-LIO 在当前 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 上 Profiling ON build 与当前三个注册单元测试均通过。该证据不覆盖真实 Livox/IMU 运行、production owner-thread bridge 接线、完整 epoch reset、all-output physical fail-closed gate 或硬件安全验证。
+- 下一步：在同一七补丁 runtime checkout 执行 Profiling OFF build，保存真实脚本退出码；成功后再运行 CTest，验证编译宏关闭配置没有破坏三个单元测试。不要重复 Profiling ON build/CTest。
