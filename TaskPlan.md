@@ -4191,3 +4191,12 @@
 - 新 patch 0009 immutable pin：e80fcb05c264d17d902692df1aec1079c5ee575e。patch 内容 blob SHA：893ee3a1c2472a35dd8c5548a8cf192274441ca9。prepare/build 脚本已同步该 pin。
 - **尚未验证：**本次修订版 patch 尚未由用户 VM 下载并 apply-check；未应用、build 或 CTest。此前 4/4 PASS 对应的是前一版 patch，不得移植为新版本的测试证据。
 - 继续保持 gate 默认 Closed；当前生产代码没有质量门控通过后的 open 调用，因此 Point-LIO ROS 输出仍被抑制。不得连接 Nav2、启用机器人运动或宣称生产定位输出可用。
+
+
+## Point-LIO patch 0009：修正测试 hunk 行数并更新 immutable pin（2026-12-26）
+
+- 用户 VM 对上一版 pin `e80fcb05c264d17d902692df1aec1079c5ee575e` 执行完整只读 `git apply --check --verbose` 时，Git 报告 `corrupt patch at line 665`；隔离 worktree 创建成功，基线为 `14050f8`。原 runtime 源码未触碰。
+- 对 patch 全部 hunk 进行程序化 old/new 行数核对，定位测试文件末尾 hunk 声明 `@@ -1,87 +1,190 @@`，实际只有 86 行旧内容和 189 行新内容。已修正为 `@@ -1,86 +1,189 @@`，未改动 C++ 源码或测试逻辑。
+- 修正后 patch commit / immutable pin：`8d879ba8e9636294f14640928ce8b0683f11c97f`；patch blob SHA：`c362675165321408c2e622a5fb3b1a2b16ce3ef6`。prepare 与 build 脚本已同步新 pin。
+- **验证状态：**尚未由用户 VM 对修正版执行完整 `git apply --check`，未应用、构建或 CTest。此前旧版 4/4 PASS 不代表本修订通过。
+- 下一步：用户 fast-forward pull 后，在现有隔离 worktree 导出新 pin 并重跑完整只读 apply check；保持原 runtime 源码不变，gate 默认 Closed，不连接 Nav2、不启用机器人运动。
