@@ -25,27 +25,27 @@ void TestIdentityAndCapacity() {
   packet.lidar_type = kLivoxLidarType;
   packet.points_num = 1;
   packet.points = &point;
-  assert(QueuePushAny(&queue, reinterpret_cast<uint8_t *>(&packet), 111) == 1);
-  assert(QueuePushAny(&queue, reinterpret_cast<uint8_t *>(&packet), 222) == 1);
-  assert(QueueIsFull(&queue));
-  assert(QueuePushAny(&queue, reinterpret_cast<uint8_t *>(&packet), 333) == 0);
+  CHECK(QueuePushAny(&queue, reinterpret_cast<uint8_t *>(&packet), 111) == 1);
+  CHECK(QueuePushAny(&queue, reinterpret_cast<uint8_t *>(&packet), 222) == 1);
+  CHECK(QueueIsFull(&queue));
+  CHECK(QueuePushAny(&queue, reinterpret_cast<uint8_t *>(&packet), 333) == 0);
   StoragePacket out{};
-  assert(QueuePop(&queue, &out));
-  assert(out.handle == packet.handle);
-  assert(out.lidar_type == static_cast<LidarProtoType>(packet.lidar_type));
-  assert(out.base_time == 111 && out.points_num == 1 && out.points.size() == 1);
-  assert(out.points[0].x == point.x);
-  assert(QueuePushAny(&queue, reinterpret_cast<uint8_t *>(&packet), 444) == 1);
-  assert(QueuePop(&queue, &out) && out.base_time == 222);
-  assert(QueuePop(&queue, &out) && out.base_time == 444);
-  assert(!QueuePop(&queue, &out) && QueueIsEmpty(&queue));
-  assert(DeInitQueue(&queue) && queue.storage_packet == nullptr);
+  CHECK(QueuePop(&queue, &out));
+  CHECK(out.handle == packet.handle);
+  CHECK(out.lidar_type == static_cast<LidarProtoType>(packet.lidar_type));
+  CHECK(out.base_time == 111 && out.points_num == 1 && out.points.size() == 1);
+  CHECK(out.points[0].x == point.x);
+  CHECK(QueuePushAny(&queue, reinterpret_cast<uint8_t *>(&packet), 444) == 1);
+  CHECK(QueuePop(&queue, &out) && out.base_time == 222);
+  CHECK(QueuePop(&queue, &out) && out.base_time == 444);
+  CHECK(!QueuePop(&queue, &out) && QueueIsEmpty(&queue));
+  CHECK(DeInitQueue(&queue) && queue.storage_packet == nullptr);
 }
 void TestConcurrentProducersAndConsumer() {
   constexpr uint32_t kProducers = 4, kPerProducer = 2500;
   constexpr uint64_t kTotal = static_cast<uint64_t>(kProducers) * kPerProducer;
   LidarDataQueue queue{};
-  assert(InitQueue(&queue, 64));
+  CHECK(InitQueue(&queue, 64));
   std::atomic<uint32_t> producers_done{0};
   std::atomic<uint64_t> consumed{0};
   std::mutex seen_mutex;
@@ -55,10 +55,10 @@ void TestConcurrentProducersAndConsumer() {
     StoragePacket out{};
     while (consumed.load(std::memory_order_relaxed) < kTotal) {
       if (!QueuePop(&queue, &out)) { std::this_thread::yield(); continue; }
-      assert(out.points_num == 1 && out.points.size() == 1);
-      assert(out.lidar_type == kLivoxLidarType && out.handle < kProducers);
+      CHECK(out.points_num == 1 && out.points.size() == 1);
+      CHECK(out.lidar_type == kLivoxLidarType && out.handle < kProducers);
       std::lock_guard<std::mutex> lock(seen_mutex);
-      assert(seen.insert(out.base_time).second);
+      CHECK(seen.insert(out.base_time).second);
       consumed.fetch_add(1, std::memory_order_relaxed);
     }
   });
@@ -82,10 +82,10 @@ void TestConcurrentProducersAndConsumer() {
   }
   for (auto &producer : producers) producer.join();
   consumer.join();
-  assert(producers_done.load(std::memory_order_acquire) == kProducers);
-  assert(consumed.load() == kTotal && seen.size() == kTotal);
-  assert(QueueIsEmpty(&queue));
-  assert(DeInitQueue(&queue));
+  CHECK(producers_done.load(std::memory_order_acquire) == kProducers);
+  CHECK(consumed.load() == kTotal && seen.size() == kTotal);
+  CHECK(QueueIsEmpty(&queue));
+  CHECK(DeInitQueue(&queue));
 }
 void TestCloseWakesAllWaiters() {
   Semaphore semaphore(0);
@@ -99,19 +99,19 @@ void TestCloseWakesAllWaiters() {
   while (entered.load(std::memory_order_acquire) != kWaiters) std::this_thread::yield();
   semaphore.Close();
   for (auto &waiter : waiters) waiter.join();
-  assert(released.load() == kWaiters);
-  assert(!semaphore.Wait());
+  CHECK(released.load() == kWaiters);
+  CHECK(!semaphore.Wait());
   semaphore.Signal();
-  assert(!semaphore.Wait());
+  CHECK(!semaphore.Wait());
 }
 void TestBinarySignal() {
   Semaphore semaphore(0);
   semaphore.Signal();
   semaphore.Signal();
-  assert(semaphore.GetCount() == 1);
-  assert(semaphore.Wait() && semaphore.GetCount() == 0);
+  CHECK(semaphore.GetCount() == 1);
+  CHECK(semaphore.Wait() && semaphore.GetCount() == 0);
   semaphore.Close();
-  assert(!semaphore.Wait());
+  CHECK(!semaphore.Wait());
 }
 }
 int main() {
