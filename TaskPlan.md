@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.495
+- 文档版本：v0.3.496
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4440,3 +4440,17 @@
 ### 当前限制
 - 用户当前没有确认已采购/接入真实 MID-360；因此本计划目前是待硬件到位后的验证规范，不应在 VM/bag 回放中伪造设备重启或 powerup_cnt 证据。
 - 不在本阶段实现 driver 修改、自动重连、自动 reset、gate open 或 Nav2 集成；先完成 SDK/driver 可观测性和协议语义确认。
+
+
+
+## Livox SDK2 internal-info 查询路径与 driver 双流队列关联审计（2026-12-26 / v0.3.496）
+
+- 固定检查的 Livox-SDK2 commit：c0796f04c143143899c87a773d9f6b7136453c0b。GeneralCommandHandler::GetQueryLidarInternalInfoKeys() 对 MID-360 (kLivoxLidarTypeMid360) 的 key set 明确包含 kKeySn (0x8000)、kKeyPowerUpCnt (0x8008)、kKeyLocalTimeNow (0x8009)、kKeyLastSyncTime (0x800A)、kKeyTimeOffset (0x800B)、kKeyTimeSyncType (0x800C)，以及设备工作状态/固件/诊断字段。该列表按 SDK 已发现的 handle -> dev_type 选择；MID-360 与 MID-360s/MID-360l 是不同分支，不能只凭产品家族名假定字段集合完全一致。
+- CommandImpl::QueryLivoxLidarInternalInfo() 先按 handle 取得该型号 key set，组装 kCommandIDLidarGetInternalInfo 请求，再调用 GeneralCommandHandler::SendCommand() 并注册 MakeCommandCallback。公开 API 返回 livox_status 表示请求提交状态；设备数据在后续 QueryLivoxLidarInternalInfoCallback 中返回。因此它是异步 query，不是同步读取/本地缓存 getter。当前代码路径未见该 API 自带 periodic refresh/cache；用户若需要刷新必须显式发起查询并按 callback 结果/时间戳记录。
+- callback response 是 LivoxLidarDiagInternalInfoResponse*，内部为 ret_code、param_num 和 packed KV byte array。SDK 示例在 callback 中检查 status、response、ret_code 后逐项遍历 KV；生产采集器必须在 callback 执行期间校验每项 key/length/边界并立即深拷贝所需字段和原始 KV bytes，不能把 response 指针或其中 data 指针留到 callback 之后。SDK API 注释未提供 response 指针生命周期保证，因此按 callback-only 临时借用处理。
+- SDK 解析代码将 kKeyPowerUpCnt 的 value memcpy 到 uint32_t powerup_cnt，将 SN 与时间同步字段解析进设备状态结构。查询 API 的设备 key set 已包含所需字段，但 SDK 自带 info_get 示例的 PrintKey 当前只打印部分字段（SN、work state、core temp、firmware 等），没有打印 powerup_cnt/time_sync_type/time_offset/last_sync_time；示例输出缺项不代表查询响应缺字段。应自行实现完整 KV 解码并校验实际 MID-360 固件返回的 key 集合、长度和 ret_code。
+- SDK 的 LivoxLidarInfoChangeCallback 给出 handle 和 LivoxLidarInfo（含 SN/dev_type/IP）；query callback 也返回 handle。建议诊断工具把 query 发起前后 host monotonic 时间、SDK handle、discovery SN/dev_type/IP、callback status/ret_code、完整 KV、接收时间一起落盘。由于查询响应与 packet stream 没有共同 sequence/barrier，单次 query 只能证明设备在查询响应时报告该状态，不能证明任一已排队 ROS sample 属于同一时刻/代次；启动后需重复查询并与 packet clock/driver instance 关联，且重连/设备状态变化立即使 session invalid。
+- livox_ros_driver2 的 Lds::StoragePointData() 与 StorageImuData() 都以 SDK handle 通过 CacheIndex 查找同一个 LidarDevice/index；point 与 IMU 分别进入该设备的 data / imu_data 队列。Lddc 使用独立 DistributePointCloudData 与 DistributeImuData polling paths，再分别 PublishCustomPointcloud / PublishImuData。由此 SDK/driver 内部在入队前仍知道同一设备 handle，具备在 driver 边界关联两路流的基础；但当前 ROS CustomMsg 只写入 handle 作为 lidar_id，sensor_msgs/Imu 则不包含 handle/SN/powerup_cnt，且两个发布队列独立，ROS 消费者无法仅凭标准消息证明共同 session。未来 envelope 应在 Storage 入队或发布前附加不可混淆的同一 session token，并保留各流独立 packet timestamp 与 host monotonic receive time。
+- 新的设计判断：独立 SDK2 诊断采集器在技术上可先行实现，不必修改 Point-LIO；但只可做只读 telemetry，不能自动重连/复位/开 gate。更完整的 session bridge 需要 driver fork/adapter，使 discovery、query response、point callback 和 IMU callback 在同一 handle/session registry 中绑定，并在 ROS 边界为 LiDAR/IMU 两路发布共同的 session metadata。Query result 必须在 callback 内复制，不能与缓存 sample 做未经验证的“最近时间匹配”。
+- 验证边界：本轮为固定 SDK2 commit 与 livox_ros_driver2 源码静态审计；没有 MID-360 实机、没有 SDK callback 时序实验、没有 driver 修改、没有 Point-LIO 修改、没有 build/CTest/E2E 新证据。不能据此宣称 powerup_cnt 持久性、query 实时性上界或数据与查询原子绑定已经验证。
+- 下一步：设计并实现一个独立只读 livox_session_probe 原型（先在 SDK2 官方 sample/独立工作区，不碰 Point-LIO）：设备发现时记录 SN/dev_type/handle；异步查询完整内部 KV；callback 中严格解码/深拷贝；周期性重新查询并记录 host monotonic；同时保存原始 packet callback 的 handle/time_type/timestamp 与 host monotonic。先做编译/静态单测与模拟响应解析测试；只有真实 MID-360 到位后才能做 reboot/powerup_cnt 及数据流关联实验。再评估 driver envelope adapter。
