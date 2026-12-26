@@ -4045,10 +4045,10 @@
 
 ## Point-LIO patch 0009：接入 ROS 发布路径的 fail-closed gate（2026-12-26 / implementation pending VM verification）
 
-- 新增项目 patch `patches/point_lio/0009-Wire-fail-closed-output-gate-into-publishers.patch`，immutable pin：`6e640aa8e2468a17cfa86a41e382d4d66116633b`。目标是在 patch 0008 的同一 OutputGate 实例上保护 Point-LIO 实际 ROS 输出：initial map cloud、registered world cloud、body cloud、Odometry、TF、Path。
+- 新增项目 patch `patches/point_lio/0009-Wire-fail-closed-output-gate-into-publishers.patch`，immutable pin：`823111910158f5d201561d0faeef6fbbcaaa3afd`。目标是在 patch 0008 的同一 OutputGate 实例上保护 Point-LIO 实际 ROS 输出：initial map cloud、registered world cloud、body cloud、Odometry、TF、Path。
 - `laserMapping.cpp` 在 estimator main thread 创建唯一 gate，创建时默认 Closed；没有加入任何 open 调用，因此当前生产启动路径不会开放任何 ROS 输出。Odometry 与 TF 被放进同一个 gated callback；Path 历史更新与发布同样处于 gated callback，避免 gate 关闭期间积累旧 pose。World cloud 的 ROS 发布受 gate 保护，PCD 保存仍作为独立非 ROS side effect 保留。
 - 代码复核发现 patch 0008 原始 `close()` 和未批准 open 分支以 load/store 实现，可能与任意线程的 `fault()` 竞争并覆盖 sticky Faulted。Patch 0009 改为以 mutex 串行化状态迁移，并提供 `run_if_enabled()`：发布 callback 与 fault/close 使用同一把锁；`fault()` 返回后不会再启动新的 gated publish callback，已经进入的单次 callback 会先完成。该同步边界避免单纯 atomic check 与 publish 之间的 TOCTOU。
 - 扩展 `pointlio_output_gate_test`：模拟六个输出通道，验证 Closed 状态调用数为 0、获批 Enabled 时每通道调用一次、Faulted 后调用数不再增加；并覆盖 foreign-thread fault sticky 行为。它是 ROS-independent callback seam，不等同于启动 ROS graph 的端到端 publisher 测试。
-- 更新 prepare 脚本支持 clean eight-patch checkout 升级到 nine-patch，并将 0009 纳入既有七/六/五/四/三补丁迁移及 pristine 初始化路径；lock pin 为 `6e640aa8e2468a17cfa86a41e382d4d66116633b`。更新 build 脚本要求九补丁 lock、0009 pin 与九个提交。
+- 更新 prepare 脚本支持 clean eight-patch checkout 升级到 nine-patch，并将 0009 纳入既有七/六/五/四/三补丁迁移及 pristine 初始化路径；lock pin 为 `823111910158f5d201561d0faeef6fbbcaaa3afd`。更新 build 脚本要求九补丁 lock、0009 pin 与九个提交。
 - **尚未验证：**没有在本环境执行 `git apply --check`、shell syntax check 或用户 VM prepare/build/CTest。尤其必须让用户 VM 的 prepare 脚本验证 patch 0009 能否干净应用到其固定 Intel + project patch 0001–0008 源码。未完成此验证前不得宣称实际六条 ROS 发布路径已生效。
 - 下一步：用户 pull 最新 `nav` 后在现有 clean 八补丁 runtime checkout 运行 prepare 升级，核验九提交、lock 与 clean source；成功后 Profiling ON 单包 build 和四项 CTest。之后再做实际 ROS graph 的 closed-gate topic/TF 零输出验证。当前禁止连接 Nav2、开启机器人运动或宣称完整 reset 已实现。
