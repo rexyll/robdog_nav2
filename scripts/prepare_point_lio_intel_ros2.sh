@@ -134,7 +134,7 @@ if [[ -f "$LOCK_FILE" ]]; then
       echo "ERROR: project patch 0008 did not leave the expected clean eight-patch tree." >&2
       exit 6
     fi
-    printf '%s\\n' "$LOCK_CONTENT" > "$LOCK_FILE"
+    printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
     echo "Point-LIO project patch 0008 applied successfully."
     git -C "$POINTLIO_DIR" log -8 --oneline
     exit 0
@@ -334,4 +334,4 @@ fi
 
 printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE"
 echo "Pinned Intel ROS 2 and eight-patch project series applied successfully."
-git -C "$POINTLIO_DIR" log -7 --oneline
+git -C "$POINTLIO_DIR" log -8 --oneline
