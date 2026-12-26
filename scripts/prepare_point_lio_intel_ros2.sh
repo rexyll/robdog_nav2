@@ -21,6 +21,17 @@ project_patch_0006_commit=d27c1279e8107dc5c14878425a8e16be0e1836ae
 project_patch_0007_commit=fc446cc2c6a71de764c7f5da66ff7c7e08735f0b
 project_patch_0008_commit=bcdd4e0ac360e71d5d913130891e41bcd1404a0c
 project_patch_0009_commit=64b5d84ebef95a6260ca56423b10a1d41c31c95e"
+TEN_PATCH_LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
+intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
+patches=0001,0002,0003,0004,0005,0006,0007,0008,0009,0010
+project_patch_repo=rexyll/robdog_nav2
+project_patch_0004_commit=206f15aad3ae14296ce6e63f160d49bd5aced59c
+project_patch_0005_commit=f3b380151277c756a3220855f552ba3d2a146836
+project_patch_0006_commit=d27c1279e8107dc5c14878425a8e16be0e1836ae
+project_patch_0007_commit=fc446cc2c6a71de764c7f5da66ff7c7e08735f0b
+project_patch_0008_commit=bcdd4e0ac360e71d5d913130891e41bcd1404a0c
+project_patch_0009_commit=64b5d84ebef95a6260ca56423b10a1d41c31c95e
+project_patch_0010_commit=00fe465a8b524b823c06befc063083074ce9afe7"
 EIGHT_PATCH_LOCK_CONTENT="upstream=97b0042e397ec71c327966abebff9b4b7e2c154a
 intel_repo=decbb06fc1b746b229957b66b92ab972e1f05609
 patches=0001,0002,0003,0004,0005,0006,0007,0008
@@ -65,6 +76,7 @@ PROJECT_PATCH_0006_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/d27
 PROJECT_PATCH_0007_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/fc446cc2c6a71de764c7f5da66ff7c7e08735f0b/patches/point_lio/0007-Add-owner-thread-filter-runtime-facade.patch"
 PROJECT_PATCH_0008_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/bcdd4e0ac360e71d5d913130891e41bcd1404a0c/patches/point_lio/0008-Add-owner-thread-fail-closed-output-gate.patch"
 PROJECT_PATCH_0009_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/64b5d84ebef95a6260ca56423b10a1d41c31c95e/patches/point_lio/0009-Wire-fail-closed-output-gate-into-publishers.patch"
+PROJECT_PATCH_0010_URL="https://raw.githubusercontent.com/rexyll/robdog_nav2/00fe465a8b524b823c06befc063083074ce9afe7/patches/point_lio/0010-Bind-live-filters-to-owner-thread-runtime-facade.patch"
 
 apply_project_patch_0005() {
   local patch_path="$1"
@@ -111,6 +123,15 @@ apply_project_patch_0009() {
     commit -m "Wire fail-closed gate into Point-LIO publishers"
 }
 
+apply_project_patch_0010() {
+  local patch_path="$1"
+  git -C "$POINTLIO_DIR" apply --index "$patch_path"
+  git -C "$POINTLIO_DIR" \
+    -c user.name="RobDog Nav2 Patch Preparation" \
+    -c user.email="robodog-nav2-patch-prep@users.noreply.github.com" \
+    commit -m "Bind live Point-LIO filters to owner-thread facade"
+}
+
 mkdir -p "$WORKSPACE/src"
 CLONED_NEW_TREE=0
 if [[ ! -e "$POINTLIO_DIR" ]]; then
@@ -127,13 +148,38 @@ fi
 LOCK_FILE="$POINTLIO_DIR/.git/robodog-intel-patches.lock"
 if [[ -f "$LOCK_FILE" ]]; then
   EXISTING_LOCK="$(cat "$LOCK_FILE")"
-  if [[ "$EXISTING_LOCK" == "$LOCK_CONTENT" ]]; then
-    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 9 ]]; then
-      echo "ERROR: patch lock says nine patches, but the Point-LIO commit count differs." >&2
+  if [[ "$EXISTING_LOCK" == "$TEN_PATCH_LOCK_CONTENT" ]]; then
+    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 10 ]] ||
+       [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
+      echo "ERROR: ten-patch lock does not match a clean ten-commit Point-LIO tree." >&2
       exit 3
     fi
-    echo "Point-LIO source and nine-patch series already prepared."
-    git -C "$POINTLIO_DIR" log -9 --oneline
+    echo "Point-LIO source and ten-patch series already prepared."
+    git -C "$POINTLIO_DIR" log -10 --oneline
+    exit 0
+  fi
+  if [[ "$EXISTING_LOCK" == "$LOCK_CONTENT" ]]; then
+    if [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 9 ]] ||
+       [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
+      echo "ERROR: nine-patch lock does not match a clean nine-commit Point-LIO tree." >&2
+      echo "Refusing to alter an unknown or dirty checkout." >&2
+      exit 3
+    fi
+    echo "Upgrading the verified nine-patch Point-LIO checkout with project patch 0010."
+    TMP_UPGRADE="$(mktemp -d)"
+    trap 'rm -rf "$TMP_UPGRADE"' EXIT
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0010_URL" \
+      --output "$TMP_UPGRADE/0010-pointlio-runtime-facade.patch"
+    git -C "$POINTLIO_DIR" apply --check "$TMP_UPGRADE/0010-pointlio-runtime-facade.patch"
+    apply_project_patch_0010 "$TMP_UPGRADE/0010-pointlio-runtime-facade.patch"
+    if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
+       [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 10 ]]; then
+      echo "ERROR: project patch 0010 did not leave the expected clean ten-patch tree." >&2
+      exit 6
+    fi
+    printf '%s\\n' "$TEN_PATCH_LOCK_CONTENT" > "$LOCK_FILE"
+    echo "Point-LIO project patch 0010 applied successfully."
+    git -C "$POINTLIO_DIR" log -10 --oneline
     exit 0
   fi
   if [[ "$EXISTING_LOCK" == "$EIGHT_PATCH_LOCK_CONTENT" ]]; then
