@@ -144,6 +144,10 @@ public:
   // enable attempt fails, the backend must leave all outputs closed before
   // returning false; a failed close forbids all subsequent estimator mutation.
   virtual bool set_output_enabled(bool enabled) = 0;
+  // Sticky physical fault: suppress all outputs and prohibit any later reopen.
+  // Safe to call from a fault-reporting thread; implementations must serialize
+  // this transition against in-flight publication callbacks.
+  virtual void fault_outputs() noexcept = 0;
   // Replace the selected live filter's complete state and covariance as one
   // owner-thread operation. Implementations must use the pinned model's typed
   // tangent ordering and verify immediate readback before returning true.
