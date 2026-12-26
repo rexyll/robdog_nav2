@@ -46,15 +46,16 @@ callback ABI.
 **A second safety issue was found in the pinned SDK source:**
 SdkProtocol::CheckPreamble checks the minimum preamble length and CRCs, but does
 not check that the packet's declared length is <= the actual received
-buf_size before computing payload CRC32. ParsePacket also lacks an independent
-upper-bound check. The SDK patch must reject an oversized declared packet
-before any payload read/CRC operation, and repeat the bound check in
-ParsePacket. DeviceManager::OnData passes the actual positive RecvFrom datagram
-size, which is the available bound. Only after that check is CommPacket::data_len
-safe to forward to a size-aware callback. Do not infer the length
-from param_num or sizeof(LivoxLidarDiagInternalInfoResponse). The parser
-continues to require the actual payload byte length. Callback memory must be
-copied while the callback is active; this core does not retain SDK pointers.
+buf_size before computing payload CRC32. ParsePacket also lacks an
+independent upper-bound check. The SDK patch must reject an oversized
+declared packet before any payload read/CRC operation, and repeat the bound
+check in ParsePacket. DeviceManager::OnData passes the actual positive RecvFrom
+datagram size, which is the available bound. Only after that check is
+CommPacket::data_len safe to forward to a size-aware callback. Do not infer
+the length from param_num or sizeof(LivoxLidarDiagInternalInfoResponse).
+The parser continues to require the actual payload byte length. Callback
+memory must be copied while the callback is active; this core does not retain
+SDK pointers.
 
 The parser does not establish that a query response is atomically associated
 with any LiDAR or IMU sample. It does not create a session token, restart a
@@ -68,13 +69,13 @@ cmake -S navigation/livox_session_probe -B /tmp/livox_session_probe_build \
 cmake --build /tmp/livox_session_probe_build --parallel 2
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 \
   ctest --test-dir /tmp/livox_session_probe_build --output-on-failure
+```
 
 The standalone test suite includes parser tests and metadata-registry tests
 for borrowed-buffer deep-copy behavior, null/empty/oversized response rejection,
 pending/validated/faulted transitions, serial mismatch, wrong device type,
 stale async completions, query failure, and the invariant that metadata
 validation never enables sample admission.
-```
 
 Tests use synthetic byte fixtures only. They do not validate a physical MID-360,
 firmware behavior, SDK callback lifetime, packet-to-query association, or
@@ -133,3 +134,34 @@ remains false.
 The sequence is a local diagnostic ordering aid only. It is not a hardware reboot epoch, cannot reject delayed UDP packets or DDS samples from an earlier device lifetime, and is not a session ID. Query generation only correlates an asynchronous metadata request. Both values must remain distinct in any ROS message contract. Metadata validation and fault states are propagated to both sample types, while `sample_admission_allowed` remains false unconditionally.
 
 The new standalone test target covers common metadata association for point and IMU samples, unknown-handle rejection, fault propagation, and concurrent sequence uniqueness. It does not yet modify or build the upstream ROS driver; the driver adapter/queue/message patch remains a separate integration step.
+
+## Pinned driver ingress and shutdown audit
+
+Read-only audit of Livox ROS2 driver commit
+`13eb05e4e6dd7a765b934d0c5fd6236676a57b49` found two integration blockers:
+
+- The point-cloud ring queue drops `PointPacket::handle` and `lidar_type` in
+  `QueuePushAny()` and does not restore them in `QueuePrePop()`. The ROS2
+  CustomMsg path later reads the live handle from the current device index,
+  not from the queued sample. The patch must preserve per-sample identity
+  through the queue.
+- The point-cloud queue uses `volatile` indices rather than C++ atomics or a
+  mutex. The producer and poll thread therefore have no C++ synchronization
+  guarantee. The IMU queue is mutex-protected and copies its sample fields.
+- The poll threads can block indefinitely in `Semaphore::Wait()`. The current
+  `RequestExit()` only sets a flag; it does not wake either semaphore, while
+  `DriverNode::~DriverNode()` joins both poll threads. A no-data shutdown can
+  therefore hang if a poll thread is already waiting. A shutdown-aware wake
+  mechanism and a deterministic regression test are required before claiming
+  an ingress quiesce barrier.
+- Per-sample metadata must be captured at the point/IMU storage callback and
+  copied through the corresponding queue. Keep existing ROS topics compatible
+  and publish a companion association message for both point cloud and IMU;
+  this also covers PointCloud2 without changing its standard message type.
+
+The detailed audit and pending implementation checklist are in
+`DRIVER_INGRESS_AUDIT.md`. These are static source findings, not runtime or
+shutdown stress-test results. No upstream driver source has been modified or
+built. The SDK2 patch and this parser/association core still do not establish
+a trusted ingress epoch; sample admission remains false and Point-LIO output
+gates remain closed.
