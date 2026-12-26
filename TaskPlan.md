@@ -4276,3 +4276,14 @@
 - **当前验证状态：**patch 0010 的 unified-diff hunk old/new 行数已程序化核对；尚未在用户 VM 对九补丁源码执行 `git apply --check`、应用、编译或 CTest。不得将 patch 编写/静态 hunk 检查记为应用或构建 PASS。
 - **安全边界：**本 patch 不实现 ResetBackend、输入 epoch/session generation fence、完整 queues/IMU/map/time-context 清理、freshness/clock mapping 或质量门控证据收集；也不引入 covariance production profile。启动 snapshot 读取现有 Point-LIO filter 初始化状态，不等于批准 upstream `P_init` / `P_init_output`。六路 ROS output gate 继续默认 Closed，无 production open call；不连接 Nav2、不启用运动。
 - **下一步：**用户 fast-forward pull 后，在 clean nine-patch Point-LIO checkout 上运行 prepare 脚本升级到 patch 0010，再在隔离 build workspace 编译并运行完整 CTest；回传 apply/build/test 输出后再修复或推进下一阶段。
+
+
+
+## Point-LIO prepare 脚本：恢复 patch 0001 后的 HTTP 中断（2026-12-26 / v0.3.484）
+
+- 用户在全新工作区 `pointlio_patch0010_clean_20261226` 中运行 prepare 脚本时，clone 与 Intel patch 0001 成功；下载 patch 0002 遇到 HTTP 503，脚本以状态码 22 中止。随后只读检查确认源码 HEAD 为 `d956f37b254f46da3014c1dc4aeff51d7cd186cf`（patch 0001），相对 upstream 提交数为 1，工作树干净、没有进行中的 rebase/am 状态，patch lock 不存在。
+- 已在 `nav` 更新 `scripts/prepare_point_lio_intel_ros2.sh`，提交 `06d49e6a7e56910502e2ab826f3aa46cb52a29e8`。新增严格限定的 patch-0001 恢复路径：必须同时匹配精确 HEAD、提交数 1、预期提交 subject 和 clean worktree；否则拒绝修改。恢复时先下载 Intel patch 0002/0003 与项目 patch 0004–0009 的全部文件，再开始应用，避免下载阶段的临时 HTTP 故障将源码留在新的半完成提交位置；下载统一启用 curl 重试（最多 5 次、retry-all-errors、2 秒间隔）。完成后验证 clean worktree 与九个提交，再写入九补丁 lock。
+- 脚本其余下载调用也统一增加上述 curl retry 参数。现有九补丁到十补丁升级逻辑与 patch 0010 immutable pin 未改变。
+- **验证状态：**本次仅完成脚本逻辑修改与 GitHub 提交；尚未在用户 VM 拉取或执行新脚本，未验证恢复、下载、patch apply、build 或 CTest。恢复分支目前有意只接受本次实际观测到的精确 patch-0001 中断点，不会猜测或自动接管其他未知/部分提交状态。
+- **下一步：**用户 fast-forward pull 后，在现有 clean patch-0001 工作区先运行更新后的 prepare 脚本一次；预期它下载并应用 patch 0002–0009、写入九补丁 lock。完成后再运行第二次以按既有流程升级 patch 0010。若第一轮失败，回传完整输出与只读 Git 状态，不手工 reset、clean 或重建目录。
+- 安全边界保持不变：Point-LIO ROS output gate 默认 Closed；不连接 Nav2、不开放输出、不启用机器人运动。
