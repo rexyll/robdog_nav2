@@ -350,3 +350,16 @@ The guarded primitive:
 - returns false on wrong-thread access, invalid input, exception, or readback mismatch.
 
 The primitive is deliberately not a complete reset backend. The caller must already have closed every physical output path before calling it. If state mutation succeeds but covariance mutation or readback fails, the filter may be partially changed; the transaction owner must treat that as terminal, keep outputs closed, and fault the backend. Patch 0007's unit test exercises both filter dimensions and a foreign-thread rejection path. It does not yet prove the production Point-LIO loop is using this primitive, and it does not establish a physical publisher/TF gate.
+
+
+## 14. Patch 0008: owner-thread fail-closed output gate primitive
+
+Project patch 0008 is maintained at `patches/point_lio/0008-Add-owner-thread-fail-closed-output-gate.patch`, pinned to repository commit `bcdd4e0ac360e71d5d913130891e41bcd1404a0c`. It adds `include/robodog_point_lio_output_gate.hpp` and the `pointlio_output_gate_test` CTest target.
+
+The `OutputGate` state machine has three states: `Closed` (constructor default), `Enabled`, and sticky `Faulted`. Only the construction/owner thread may perform close/open transitions. A foreign-thread transition attempt faults the gate; `fault()` may be asserted from any thread. The atomic state is read by publication call sites, and `allows_output()` returns true only in `Enabled`. Opening requires an explicit positive result from the caller's initialization-quality policy and a transition from `Closed`; the gate does not calculate or validate estimator quality itself. Closing uses compare/exchange so a concurrent fault cannot be overwritten by a later close. Faulted cannot be cleared in-process.
+
+The new CTest covers default-closed behavior, rejection of an unapproved open, approved open, close, sticky fault, foreign-thread open rejection, and foreign-thread close rejection. The gate header is ROS-independent so these transition semantics can be tested without publishers or an executor.
+
+**Critical integration boundary:** patch 0008 adds only the reusable gate primitive and its unit test. It does **not** yet instantiate the gate in `laserMapping.cpp`, and it does not add checks to any of the six ROS publication paths listed in §12.4. Therefore it does not yet physically suppress Odometry, TF, Path, world/body clouds or initial-map cloud publication. It is not a production output gate until a subsequent patch wires the same gate instance into every publication function and every direct publish call site, including both Odometry and TF within `publish_odometry`. Do not enable Point-LIO output or connect it to Nav2 on the strength of this primitive alone.
+
+Preparation/build scripts now pin an eight-patch source series and support upgrading a clean seven-patch checkout with patch 0008. Static script edits and patch review are not evidence of patch application or compilation; the user's VM must run the preparation script and the new CTest before any PASS is recorded.
