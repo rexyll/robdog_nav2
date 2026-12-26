@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.512
+- 文档版本：v0.3.513
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -18,7 +18,9 @@
 - 随后在同一 fresh checkout 的独立 `build-asan` 目录完成 Debug sanitizer configure（`configure_rc=0`），两个测试目标构建成功（`build_rc=0`），并在 `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1`、`UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1` 下运行 sdk_core CTest：**2/2 PASS，`ctest_rc=0`**。测试运行没有报告 AddressSanitizer、LeakSanitizer 或 UndefinedBehaviorSanitizer 错误。
 - 构建日志仍有 bundled spdlog/rapidjson 与当前 GCC 的兼容性 warnings，以及 CMake minimum-version deprecation warnings；这些 warning 未阻止构建或测试。用户粘贴的命令片段在终端回显中间有截断/拼接，但最终完整出现 sanitizer CTest 的两个测试、100% pass 和 `ctest_rc=0`，因此以实际构建/测试结果为准。
 - 这是固定 SDK2 v1.3.1 补丁在当前 x86 VM 上的 fresh-clone Release build、synthetic handler/protocol CTest、ASan/UBSan CTest 证据。没有真实 UDP/device ACK、MID-360 实机查询、response callback 深拷贝集成、并发/重入压力测试、`powerup_cnt` 跨重启语义或 LiDAR/IMU 同 session 绑定证据；不能据此宣称设备 session 识别或硬件行为已验证。
-- 下一步：检查 Verify18 Release shared/static libraries 中 size-aware API 的导出符号，并审查 driver 侧查询回调是否立即深拷贝 borrowed response、是否正确解析 TLV 长度/重复键/缺失键/错误长度/ret_code。SDK2 继续作为独立可选依赖，不加入主 colcon；Point-LIO OutputGate 继续 Closed，不 reset/re-arm，不启动 Nav2 motion。
+- Verify18 Release 符号检查已由用户实际执行：`build-release/sdk_core/liblivox_lidar_sdk_shared.so` 的 `nm -D -C` 找到公开 `QueryLivoxLidarInternalInfoWithSize` 与内部 `CommandImpl::QueryLivoxLidarInternalInfoWithSize(...)`，`shared_nm_rc=0`；`liblivox_lidar_sdk_static.a` 的 `nm -C` 同样找到公开符号和内部实现（含对象未定义引用及定义），`static_nm_rc=0`。因此 Verify18 已完成 fresh-clone patch apply/build、Release CTest 2/2、ASan/UBSan CTest 2/2、shared/static 符号检查。
+- 当前证据仍限于 SDK2 v1.3.1 固定源码在 x86 VM 的构建、合成测试和符号导出；不代表 ROS driver 已集成此 API，也不代表真实 MID-360 查询、borrowed response 生命周期、TLV 解析、设备 session 或 LiDAR/IMU 同源绑定已验证。
+- 下一步：从实际使用的 Livox ROS driver 源码开始审计集成边界，先确认 driver 仓库/固定 commit 与 SDK 链接方式，再设计独立的 query callback adapter：回调内立即深拷贝 response bytes，之后在拥有数据的上下文解析 TLV，并对 ret_code、param_num、每个 key/length/value 边界、重复/缺失/错误长度键执行 fail-closed 校验。不要在尚未定位并固定 driver 源码前臆造文件修改。SDK2 继续作为独立可选依赖，不加入主 colcon；Point-LIO OutputGate 继续 Closed，不 reset/re-arm，不启动 Nav2 motion。
 
 ## Livox SDK2 handler ACK 测试：修正测试序列号宽度（2026-12-26 / v0.3.508）
 
