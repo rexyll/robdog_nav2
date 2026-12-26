@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.482
+- 文档版本：v0.3.483
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4263,3 +4263,16 @@
 - **证据边界：**这是固定 Point-LIO patch 0009 构建产物在 VM 上的 rosbag 驱动 fail-closed 图级验证；不是 ARM64/Jetson、真实 MID-360、Lite3 真机或安全认证证据。它不证明估计器输出质量、生产 ResetBackend、完整 epoch reset、质量门控后安全开放输出或故障恢复。生产 Gate 仍默认 Closed，当前代码没有 quality-gate 后的 open 调用；不得把该结果解释为 Point-LIO 已可提供导航定位，也不得连接 Nav2 或启用运动。
 - 本轮未修改 Point-LIO patch 内容；仅记录用户实际验证结果。监视器修复提交为 `1cedb6209a485cb0025344170ccd0e95815555ac`，此前 TaskPlan 更新提交为 `a361fb7e96d0b44361e92a98b29a87f64a53dc49`。
 - **下一步：**进入 Point-LIO production runtime integration 设计/实现：将 owner-thread runtime facade 真正实例化并绑定 estimator 主线程，随后设计完整 reset transaction 与输入 epoch fence；在 ResetBackend、freshness/quality gate 和安全恢复条件全部有测试证据之前，继续保持六路输出 fail-closed。
+
+## Point-LIO patch 0010：将真实 ESEKF filter 绑定到 estimator owner-thread runtime facade（2026-12-26 / v0.3.483）
+
+- 现有项目已有 ROS-independent `ResetCoordinator`、24D/30D 状态与协方差验证、typed initialization quality gate，以及 adapter 侧 `OwnerThreadResetBackend` 包装器；但这些对象尚未连接到 Point-LIO 进程内的真实 `kf_input` / `kf_output`。本轮继续推进 same-process integration，而不是重复实现协调器。
+- 新增 Point-LIO project patch 0010，immutable pin：`00fe465a8b524b823c06befc063083074ce9afe7`；patch blob SHA：`21718109bc7ffa34534b51b819be1da3c7e9135e`；路径 `patches/point_lio/0010-Bind-live-filters-to-owner-thread-runtime-facade.patch`。
+- Patch 0010 扩展 `OutputGate`，新增 `run_if_closed()`，在 gate transition/publication 共用 mutex 下执行 estimator mutation，保证并发 fault 等待已进入的 mutation 完成，并阻止 fault 完成后的后续 mutation。
+- 新增 `PointLioRuntimeFacade`，由其 owner thread 访问实际 24D/30D ESEKF 的 `get_x()` / `get_P()`，经 canonical codec 形成 state/covariance snapshot；filter replacement 仅允许在 gate Closed 时执行，readback/替换失败会 sticky-fault gate。
+- `laserMapping.cpp` 在 filter 模型和初始矩阵配置完成后，于 estimator main thread 构造 facade，并对当前 active 24D/30D filter 做启动快照；主循环检查 owner-thread 身份。旧 `flg_reset` 分支不再执行不完整的临时 state assignment + covariance-only reset，而是 fault-close 并拒绝继续，直到完整 ResetBackend 接入。
+- 扩展 `pointlio_runtime_facade_test`：覆盖 24D/30D live filter snapshot/replacement/readback、Gate Enabled 时拒绝 replacement、foreign-thread snapshot 拒绝并使 gate 进入 Faulted。
+- prepare 脚本新增从 clean nine-patch lock 安全升级到 ten-patch lock 的路径；build 脚本要求十补丁 pin 与十个 source commits。相关脚本提交：prepare `41fc3a573add69811bd44fffb20b0826f0418f66`；build `afd08f22c326b4f2eeaf7c764b21b4a7b9c1c79c`。runtime facade contract 同步提交：`11ff532a626d0f98fa030d87fb318fa5b47ce1b2`。
+- **当前验证状态：**patch 0010 的 unified-diff hunk old/new 行数已程序化核对；尚未在用户 VM 对九补丁源码执行 `git apply --check`、应用、编译或 CTest。不得将 patch 编写/静态 hunk 检查记为应用或构建 PASS。
+- **安全边界：**本 patch 不实现 ResetBackend、输入 epoch/session generation fence、完整 queues/IMU/map/time-context 清理、freshness/clock mapping 或质量门控证据收集；也不引入 covariance production profile。启动 snapshot 读取现有 Point-LIO filter 初始化状态，不等于批准 upstream `P_init` / `P_init_output`。六路 ROS output gate 继续默认 Closed，无 production open call；不连接 Nav2、不启用运动。
+- **下一步：**用户 fast-forward pull 后，在 clean nine-patch Point-LIO checkout 上运行 prepare 脚本升级到 patch 0010，再在隔离 build workspace 编译并运行完整 CTest；回传 apply/build/test 输出后再修复或推进下一阶段。
