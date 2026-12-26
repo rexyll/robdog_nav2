@@ -124,8 +124,7 @@ bool ResetCoordinator::reset(const ResetCandidate & candidate)
   const std::uint64_t next_epoch = epoch_ + 1U;
   std::uint64_t reset_barrier_stamp_ns = 0U;
   if (next_epoch == 0U ||
-      !backend_.reset_filter_state(candidate.mode, candidate.state) ||
-      !backend_.reset_covariance(candidate.mode, candidate.covariance) ||
+      !backend_.reset_filter(candidate.mode, candidate.state, candidate.covariance) ||
       !backend_.reset_context(next_epoch, reset_barrier_stamp_ns) ||
       reset_barrier_stamp_ns == 0U ||
       !backend_.verify_readback(candidate.mode, candidate.state,
