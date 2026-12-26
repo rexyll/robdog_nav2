@@ -215,7 +215,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     echo "Upgrading the verified seven-patch Point-LIO checkout with project patch 0008."
     TMP_UPGRADE="$(mktemp -d)"
     trap 'rm -rf "$TMP_UPGRADE"' EXIT
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0009_URL" \
@@ -241,10 +241,10 @@ if [[ -f "$LOCK_FILE" ]]; then
     echo "Upgrading the verified six-patch Point-LIO checkout with project patch 0007."
     TMP_UPGRADE="$(mktemp -d)"
     trap 'rm -rf "$TMP_UPGRADE"' EXIT
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0007_URL" \
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0009_URL" \
@@ -270,13 +270,13 @@ if [[ -f "$LOCK_FILE" ]]; then
     echo "Upgrading the verified five-patch Point-LIO checkout with project patch 0006."
     TMP_UPGRADE="$(mktemp -d)"
     trap 'rm -rf "$TMP_UPGRADE"' EXIT
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0006_URL" \
       --output "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
     apply_project_patch_0006 "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0007_URL" \
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0009_URL" \
@@ -302,16 +302,16 @@ if [[ -f "$LOCK_FILE" ]]; then
     echo "Upgrading the verified four-patch Point-LIO checkout with project patch 0005."
     TMP_UPGRADE="$(mktemp -d)"
     trap 'rm -rf "$TMP_UPGRADE"' EXIT
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_URL" \
       --output "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
     apply_project_patch_0005 "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0006_URL" \
       --output "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
     apply_project_patch_0006 "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0007_URL" \
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0009_URL" \
@@ -337,19 +337,19 @@ if [[ -f "$LOCK_FILE" ]]; then
     echo "Upgrading the verified three-patch Point-LIO checkout with project patches 0004 and 0005."
     TMP_UPGRADE="$(mktemp -d)"
     trap 'rm -rf "$TMP_UPGRADE"' EXIT
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0004_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0004_URL" \
       --output "$TMP_UPGRADE/0004-pointlio-state-layout.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_URL" \
       --output "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
     git -C "$POINTLIO_DIR" am --keep-cr "$TMP_UPGRADE/0004-pointlio-state-layout.patch"
     apply_project_patch_0005 "$TMP_UPGRADE/0005-pointlio-lidar-frame.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0006_URL" \
       --output "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
     apply_project_patch_0006 "$TMP_UPGRADE/0006-pointlio-state-codec.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0007_URL" \
       --output "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
     apply_project_patch_0007 "$TMP_UPGRADE/0007-pointlio-runtime-facade.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0009_URL" \
@@ -381,6 +381,62 @@ if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
   exit 5
 fi
 
+# Recover the known interruption point after Intel patch 0001. Download the
+# entire remaining nine-patch preparation series before changing HEAD, so a
+# transient HTTP failure cannot strand the checkout halfway through git am.
+PATCH_COUNT="$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)"
+if [[ "$CURRENT_HEAD" == "d956f37b254f46da3014c1dc4aeff51d7cd186cf" ]]; then
+  if [[ "$PATCH_COUNT" -ne 1 ]] ||
+     [[ "$(git -C "$POINTLIO_DIR" show -s --format=%s HEAD)" != "Port Point-LIO to ROS2 and add benchmarking instrumentation" ]]; then
+    echo "ERROR: patch-0001 recovery candidate does not match the pinned first commit." >&2
+    exit 7
+  fi
+
+  echo "Resuming the verified clean checkout after Intel patch 0001."
+  git -C "$POINTLIO_DIR" config user.name "RobDog Nav2 Patch Preparation"
+  git -C "$POINTLIO_DIR" config user.email "robodog-nav2-patch-prep@users.noreply.github.com"
+  TMP_RESUME="$(mktemp -d)"
+  trap 'rm -rf "$TMP_RESUME"' EXIT
+
+  download_patch() {
+    local url="$1"
+    local output="$2"
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 \
+      "$url" --output "$output"
+  }
+
+  echo "Downloading all remaining pinned patches before applying any."
+  download_patch "$INTEL_BASE/0002-Reformat-sources-to-match-the-project-s-real-clang-f.patch" "$TMP_RESUME/0002.patch"
+  download_patch "$INTEL_BASE/0003-Fix-early-loop-exit-and-a-distance-threshold-typo.patch" "$TMP_RESUME/0003.patch"
+  download_patch "$PROJECT_PATCH_0004_URL" "$TMP_RESUME/0004.patch"
+  download_patch "$PROJECT_PATCH_URL" "$TMP_RESUME/0005.patch"
+  download_patch "$PROJECT_PATCH_0006_URL" "$TMP_RESUME/0006.patch"
+  download_patch "$PROJECT_PATCH_0007_URL" "$TMP_RESUME/0007.patch"
+  download_patch "$PROJECT_PATCH_0008_URL" "$TMP_RESUME/0008.patch"
+  download_patch "$PROJECT_PATCH_0009_URL" "$TMP_RESUME/0009.patch"
+
+  echo "Applying pinned Intel patches 0002 and 0003."
+  git -C "$POINTLIO_DIR" am --keep-cr "$TMP_RESUME/0002.patch"
+  git -C "$POINTLIO_DIR" am --keep-cr "$TMP_RESUME/0003.patch"
+  echo "Applying pinned project patch 0004."
+  git -C "$POINTLIO_DIR" am --keep-cr "$TMP_RESUME/0004.patch"
+  apply_project_patch_0005 "$TMP_RESUME/0005.patch"
+  apply_project_patch_0006 "$TMP_RESUME/0006.patch"
+  apply_project_patch_0007 "$TMP_RESUME/0007.patch"
+  apply_project_patch_0008 "$TMP_RESUME/0008.patch"
+  apply_project_patch_0009 "$TMP_RESUME/0009.patch"
+
+  if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
+     [[ "$(git -C "$POINTLIO_DIR" rev-list --count "$UPSTREAM_COMMIT"..HEAD)" -ne 9 ]]; then
+    echo "ERROR: resumed preparation did not leave the expected clean nine-patch tree." >&2
+    exit 6
+  fi
+  printf '%s\\n' "$LOCK_CONTENT" > "$LOCK_FILE"
+  echo "Resumed Point-LIO preparation completed: nine-patch lock written."
+  git -C "$POINTLIO_DIR" log -9 --oneline
+  exit 0
+fi
+
 # git am needs a committer identity. Keep this scoped to the disposable
 # Point-LIO clone; never alter the user's global Git configuration.
 git -C "$POINTLIO_DIR" config user.name "RobDog Nav2 Patch Preparation"
@@ -395,7 +451,7 @@ for patch in \
   "0003-Fix-early-loop-exit-and-a-distance-threshold-typo.patch"
 do
   echo "Downloading pinned patch: $patch"
-  curl --fail --location --silent --show-error \
+  curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 \
     "$INTEL_BASE/$patch" \
     --output "$TMP_DIR/$patch"
   echo "Applying patch: $patch"
@@ -403,29 +459,29 @@ do
 done
 
 echo "Downloading pinned project patch 0004"
-curl --fail --location --silent --show-error "$PROJECT_PATCH_0004_URL" \
+curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0004_URL" \
   --output "$TMP_DIR/0004-pointlio-state-layout.patch"
 echo "Applying project patch 0004"
 git -C "$POINTLIO_DIR" am --keep-cr "$TMP_DIR/0004-pointlio-state-layout.patch"
 
 echo "Downloading pinned project patch 0005"
-curl --fail --location --silent --show-error "$PROJECT_PATCH_URL" \
+curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_URL" \
   --output "$TMP_DIR/0005-pointlio-lidar-frame.patch"
 echo "Applying project patch 0005"
 apply_project_patch_0005 "$TMP_DIR/0005-pointlio-lidar-frame.patch"
 
 echo "Downloading pinned project patch 0006"
-curl --fail --location --silent --show-error "$PROJECT_PATCH_0006_URL" \
+curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0006_URL" \
   --output "$TMP_DIR/0006-pointlio-state-codec.patch"
 echo "Applying project patch 0006"
 apply_project_patch_0006 "$TMP_DIR/0006-pointlio-state-codec.patch"
 echo "Downloading project patch 0007"
-curl --fail --location --silent --show-error "$PROJECT_PATCH_0007_URL" \
+curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0007_URL" \
   --output "$TMP_DIR/0007-pointlio-runtime-facade.patch"
 echo "Applying project patch 0007"
 apply_project_patch_0007 "$TMP_DIR/0007-pointlio-runtime-facade.patch"
 echo "Downloading project patch 0008"
-curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
+curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0008_URL" \
   --output "$TMP_DIR/0008-pointlio-output-gate.patch"
 echo "Applying project patch 0008"
 apply_project_patch_0008 "$TMP_DIR/0008-pointlio-output-gate.patch"
