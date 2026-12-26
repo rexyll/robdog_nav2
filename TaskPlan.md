@@ -4821,3 +4821,10 @@
 - Added opt-in POSIX regression test `sdk_core/tests/io_thread_shutdown_test.cpp`: a socketpair event enters a blocking OnData callback; a concurrent StopAndJoin must wait until release; repeated StopAndJoin is checked. Test is wired under existing `LIVOX_SDK_BUILD_TESTS` option added by patch 0001.
 - Patch is **not yet applied, built, or tested**. It is an implementation candidate only. Next verification must use a fresh isolated clone at the exact pin, apply patch 0001 then 0002 with `git apply --check`, build Release and Debug ASan/UBSan, and run all SDK CTests repeatedly. Then run ThreadSanitizer if available and an isolated no-device / synthetic callback shutdown stress harness. No real MID-360 evidence.
 - Static audit limitations remain: this barrier covers callbacks executed on DeviceManager's three IOThread loops and discovery worker; it does not establish safety for concurrent external API calls during Uninit or unrelated SDK-managed worker threads. Application must stop public API calls and call Uninit before process teardown. `sample_admission_allowed=false`; Point-LIO OutputGate remains Closed.
+
+
+## Livox SDK2 callback-drain patch format correction（2026-12-26）
+
+- 用户在全新 SDK2 clone 上确认固定 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`，Patch 0001 检查与应用成功；Patch 0002 首次 `git apply --check` 在第 165 行报 `corrupt patch`，因此没有应用 Patch 0002，也没有开始构建。
+- 根因定位为 Patch 0002 多个 unified-diff hunk header 的旧/新行数与实际 hunk 内容不一致。已按每个 hunk 的 context/add/delete 行重新计算计数，并更新 `0002-sdk2-v1.3.1-callback-drain.patch`；修复提交 `f830e0cc5431aee30fe4bc01fc736ab29c11cb38`。
+- **修复后尚未由用户 VM 重新执行 `git apply --check`**。下一步先拉取该提交，在现有隔离 clone（已应用 Patch 0001、未应用 Patch 0002）仅执行 Patch 0002 check；若通过再 apply、`git diff --check`，并复核完整 diff。此阶段不 build，直到补丁应用与源码审查通过。
