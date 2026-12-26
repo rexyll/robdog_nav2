@@ -20,6 +20,16 @@ not part of the primary colcon build.
 - Unknown TLVs are retained as raw key/value records for forward-compatible
   diagnostics; duplicate keys are rejected even when unknown.
 - No Livox SDK, ROS 2, Eigen, or third-party test framework dependency.
+- A thread-safe per-handle metadata registry with request-generation
+  correlation, exact discovered-serial matching, MID-360 device-type gating,
+  stale async completion rejection, and fail-closed query/parse failure state.
+- A callback-boundary copy helper that rejects null/empty/oversized responses
+  and deep-copies the exact SDK-reported response length into owned storage.
+- A validated metadata state is explicitly **not** a trusted sample session:
+  `sample_admission_allowed` remains false because this query is not atomic
+  with point-cloud/IMU ingress and does not fence stale in-flight datagrams or
+  queued samples. The registry is diagnostic metadata only; no reset/re-arm
+  authority is exposed.
 
 ## Important SDK callback boundary limitation
 
@@ -58,6 +68,12 @@ cmake -S navigation/livox_session_probe -B /tmp/livox_session_probe_build \
 cmake --build /tmp/livox_session_probe_build --parallel 2
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 \
   ctest --test-dir /tmp/livox_session_probe_build --output-on-failure
+
+The standalone test suite includes parser tests and metadata-registry tests
+for borrowed-buffer deep-copy behavior, null/empty/oversized response rejection,
+pending/validated/faulted transitions, serial mismatch, wrong device type,
+stale async completions, query failure, and the invariant that metadata
+validation never enables sample admission.
 ```
 
 Tests use synthetic byte fixtures only. They do not validate a physical MID-360,
