@@ -4085,3 +4085,13 @@
 - 继续保持九补丁升级未完成状态；不得标记 apply/build/CTest PASS，不连接 Nav2，不开启机器人运动，不宣称生产定位输出可用。
 
 - 补丁复核时又发现合并 hunk 的 closing brace 必须保留为上下文而非新增行；已修正，最终 immutable pin 为 `58b46877e7d714ee63f236679b393c641266a237`。prepare/build 脚本均已同步到此最终 pin。
+
+## Point-LIO patch 0009：修正 world publisher hunk 定位（2026-12-26）
+
+- 用户在正确的 Point-LIO 源码目录执行只读 `git apply --check --verbose`，确认 OutputGate 头文件及 `laserMapping.cpp` 前三个 hunk 可匹配，失败发生于 `publish_frame_world()` 入口 hunk。
+- 对照用户实际源码：`publish_init_map()` 结束于第 301 行；其后第 303–304 行有两个 `pcl_wait_*` 指针声明；`publish_frame_world()` 的函数体左花括号和 `if (scan_pub_en)` 分别位于第 306、307 行。原补丁错误地把入口 hunk 标为旧行 302，漏计中间声明，导致 Git 在错误位置搜索。
+- 同时根据用户实际源码，world cloud 的 stamp/frame/publish 三行位于 322–324 行；原补丁将该 hunk 标为旧行 327，位置也不符合当前八补丁基线。
+- 已修正 patch 0009 的两个 hunk header：`publish_frame_world()` 入口改为 `@@ -306,2 +311,2`，world publish block 改为 `@@ -322,3 +327,5`。补丁新 immutable pin/commit：`44b8d90b62ff69f68256d0f0b87b5bd1f313b1fe`。
+- 已同步更新 prepare 脚本中的 patch 0009 URL/lock pin（提交 `24b3cb7f751ee4a48157e0b14fef7d5591d08a92`）和 build 脚本中的 lock pin（提交 `4f4285c42e78f77e9d434a7c1c4264260a4737cb`）。
+- **验证状态：**本次只根据源码行号修正补丁；新 pin 尚未由用户下载并执行 `git apply --check`，没有实际应用、build 或 CTest 证据。后续 hunk 可能仍需按真实源码行号校准；不将本次修正记为 apply PASS。
+- 下一步：用户 fast-forward pull 最新 `nav`，重新下载 patch 0009 新 pin，在八补丁干净源码目录执行只读 `git apply --check --verbose`。只有所有文件/hunk 检查通过，才运行 prepare 脚本实际应用。
