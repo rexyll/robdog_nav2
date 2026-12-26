@@ -4855,3 +4855,10 @@
 - 新版 Patch 0002 在用户 VM 的 git apply --stat / --check 均于第 266 行报告 corrupt patch；检查发现残留一个空的 no-op hunk，且部分 hunk 行数需重新核对。
 - 已删除 no-op hunk，并逐个按 unified-diff context/add/delete 行重新计算 hunk 头计数；最新修订提交 f6613407faa07c41af08965ae7a82f6096e4e9d1。重新解析确认所有 hunk 的声明行数与实际内容一致。
 - 此次修订尚待用户 VM 拉取后验证 git apply --stat 与 git apply --check。检查通过、apply、git diff --check 和源代码复核完成前，不开始构建或测试。
+
+
+## Livox SDK2 callback-drain patch logger context fix（2026-12-26）
+
+- 用户 VM 已确认修订版 Patch 0002 可由 git apply --stat 解析，但 git apply --check 仅在 logger_manager.cpp:335 失败；补丁没有应用。
+- 对照精确 SDK2 pin 的原始 logger_manager.cpp，定位为上下文字符串中的换行转义多了一层反斜杠：补丁写成双反斜杠，而上游源码是单反斜杠，导致该行无法匹配。已修复 Patch 0002，提交 0a14427184fd5f9f15485f0a80203fc5a05f7192。
+- 下一步用户 pull 后，在仍处于 Patch 0001-only 的隔离 clone 上重跑 git apply --stat 与 git apply --check。若通过，再 apply 并执行 git diff --check 与源码审查；尚无 Patch 0002 应用/构建/测试证据。
