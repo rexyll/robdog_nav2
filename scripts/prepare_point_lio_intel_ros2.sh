@@ -370,12 +370,6 @@ if [[ -f "$LOCK_FILE" ]]; then
 fi
 
 CURRENT_HEAD="$(git -C "$POINTLIO_DIR" rev-parse HEAD)"
-if [[ "$CURRENT_HEAD" != "$UPSTREAM_COMMIT" ]]; then
-  echo "ERROR: expected pristine upstream $UPSTREAM_COMMIT, got $CURRENT_HEAD." >&2
-  echo "Refusing to reset or overwrite an unknown Point-LIO tree." >&2
-  exit 4
-fi
-
 if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]]; then
   echo "ERROR: Point-LIO checkout is dirty; refusing to apply vendor patches." >&2
   exit 5
@@ -435,6 +429,12 @@ if [[ "$CURRENT_HEAD" == "d956f37b254f46da3014c1dc4aeff51d7cd186cf" ]]; then
   echo "Resumed Point-LIO preparation completed: nine-patch lock written."
   git -C "$POINTLIO_DIR" log -9 --oneline
   exit 0
+fi
+
+if [[ "$CURRENT_HEAD" != "$UPSTREAM_COMMIT" ]]; then
+  echo "ERROR: expected pristine upstream $UPSTREAM_COMMIT, got $CURRENT_HEAD." >&2
+  echo "Refusing to reset or overwrite an unknown Point-LIO tree." >&2
+  exit 4
 fi
 
 # git am needs a committer identity. Keep this scoped to the disposable
