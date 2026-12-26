@@ -7,7 +7,7 @@ Subject: [PATCH 10/10] Bind Point-LIO live filters to an owner-thread runtime fa
 diff --git a/include/robodog_point_lio_output_gate.hpp b/include/robodog_point_lio_output_gate.hpp
 --- a/include/robodog_point_lio_output_gate.hpp
 +++ b/include/robodog_point_lio_output_gate.hpp
-@@ -91,6 +91,24 @@
+@@ -91,5 +91,24 @@
    }
  
 +  // Execute an estimator mutation only while output is closed. The owner
@@ -42,7 +42,7 @@ diff --git a/include/robodog_point_lio_runtime_facade.hpp b/include/robodog_poin
  #include "robodog_point_lio_state_codec.hpp"
  
  #include <algorithm>
-@@ -105,6 +106,97 @@
+@@ -105,4 +106,102 @@
    const std::thread::id owner_;
  };
  
@@ -157,13 +157,13 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
  #include "robodog_point_lio_output_gate.hpp"
 +#include "robodog_point_lio_runtime_facade.hpp"
  #include "robodog_point_lio_state_layout.hpp"
-@@ -190,6 +192,7 @@
+@@ -190,4 +192,5 @@
  std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
  std::unique_ptr<robodog_point_lio_runtime::OutputGate> g_output_gate;
 +std::unique_ptr<robodog_point_lio_runtime::PointLioRuntimeFacade> g_runtime_facade;
  
  static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
-@@ -365,6 +368,19 @@
+@@ -365,4 +368,20 @@
      kf_output.change_P(P_init_output);
      Eigen::Matrix<double, 24, 24> Q_input = process_noise_cov_input();
      Eigen::Matrix<double, 30, 30> Q_output = process_noise_cov_output();
@@ -184,7 +184,7 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +      throw std::runtime_error("Point-LIO active filter owner-thread snapshot failed");
 +    }
      /*** debug record ***/
-@@ -487,6 +503,11 @@
+@@ -487,5 +503,11 @@
      rclcpp::Rate loop_rate(500);
      while (rclcpp::ok())
      {
@@ -196,7 +196,7 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +        }
          if (flg_exit) break;
          executor->spin_some();
-@@ -494,27 +515,13 @@
+@@ -494,24 +515,13 @@
              if (flg_reset)
              {
 -                printf("reset when rosbag play back\n");
