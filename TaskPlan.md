@@ -4079,7 +4079,9 @@
 ## Point-LIO patch 0009：合并 init-map gate hunk，修正行偏移匹配（2026-12-26 / v0.3.486）
 
 - 用户下载并检查了 patch 0009 pin `0e20ec597a28c9fa61e617a206d183ae7bff8db0`。确认源码第 300 行确实存在 `pubLaserCloudMap->publish(laserCloudmsg);`，但前置 gate hunk 在 `publish_init_map()` 中匹配时产生行偏移，后续独立 publisher hunk 仍按旧位置 `-300` 搜索，导致 `git apply --check` 失败。此前 v0.3.485 所称“收窄上下文即可修复”未获验证，实际已被本次 VM 结果否定。
-- 将 `publish_init_map()` 的入口 gate 与 initial-map publish 包装合并为一个连续 unified-diff hunk，避免两个相邻 hunk 之间重复定位；没有改变 gate 默认 Closed、无生产 open 调用、六个输出通道保护及 PCD 独立保存的设计。
-- 新 patch immutable pin：`37aaf4cdec7f3f7f386f5bfc5a14c5bea0e78094`。同步更新 prepare 脚本 pin（提交 `6c62334c0130ce88ad5e1b7dc9ee32675051abc9`）与 build 脚本 pin（提交 `a6399d71d835574748d847865459ce4c86107170`）。
+- 将 `publish_init_map()` 的入口 gate 与 initial-map publish 包装合并为一个连续 unified-diff hunk，并保留函数原有右花括号作为上下文；避免两个相邻 hunk 之间重复定位；没有改变 gate 默认 Closed、无生产 open 调用、六个输出通道保护及 PCD 独立保存的设计。
+- 新 patch immutable pin：`58b46877e7d714ee63f236679b393c641266a237`。同步更新 prepare 脚本 pin（提交 `6c62334c0130ce88ad5e1b7dc9ee32675051abc9`）与 build 脚本 pin（提交 `a6399d71d835574748d847865459ce4c86107170`）。
 - **尚未验证：**新合并 hunk 尚未在 VM 执行 `git apply --check` 或 prepare；patch 0009 仍未应用、构建或测试。用户本次命令后半段输入有终端粘连，但只读检查未显示源码变更。下一步 pull 最新 `nav`，下载新 pin 并先运行只读 `git apply --check --verbose`；通过后再运行 prepare。
 - 继续保持九补丁升级未完成状态；不得标记 apply/build/CTest PASS，不连接 Nav2，不开启机器人运动，不宣称生产定位输出可用。
+
+- 补丁复核时又发现合并 hunk 的 closing brace 必须保留为上下文而非新增行；已修正，最终 immutable pin 为 `58b46877e7d714ee63f236679b393c641266a237`。prepare/build 脚本均已同步到此最终 pin。
