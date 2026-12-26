@@ -4066,3 +4066,11 @@
 - 复核仓库中的 patch 0009 后发现 unified diff 的 14 个 hunk 行数均匹配，但文件最后一行 `+}` 后缺少 LF 终止换行（文件共 560 行，`endsWithLF=false`）。这与 Git 报错定位在最后一行一致；HTTP 503 是重试期间的暂态错误，不是最终导致 corrupt patch 的原因。
 - 已为 patch 0009 补上文件尾 LF，新的文件内容 pin/commit：`1455e7208ee967ca36218bd50b31871cfb5b3cfa`；同步更新 prepare 脚本中的 URL/lock pin 和 build 脚本中的 patch pin。
 - 当前修复只解决补丁格式问题；尚未在 VM 下载、`git apply`、build 或 CTest。下一步用户 pull 最新 `nav` 后重新运行 prepare，并核验九补丁计数、lock 与 source clean。
+
+
+## Point-LIO patch 0009：init-map publisher hunk 上下文收窄（2026-12-26 / v0.3.485）
+- 用户 VM 已确认八补丁基线仍为固定 upstream + 8 个项目提交，HEAD 为 `14050f8`；源码工作区与暂存区均干净，patch 0009 未发生部分应用。
+- 用户使用精确 pinned patch 执行只读 `git apply --check --verbose`：OutputGate 头文件及 `laserMapping.cpp` 前三个 hunk 成功，失败集中在 `publish_init_map()` 的 publisher hunk。目标发布语句及缩进在源码中存在；原 hunk 的多行上下文未能匹配。
+- 将该 hunk 收窄为只匹配实际发布语句 `pubLaserCloudMap->publish(laserCloudmsg);`，避免无必要依赖前面的 stamp/frame 上下文。新的 patch 内容所在提交 pin：`0e20ec597a28c9fa61e617a206d183ae7bff8db0`。
+- 已同步更新 prepare 脚本的 patch URL/lock pin，以及 build 脚本的 patch pin。prepare 更新提交 `fa4c8e43b4d0b3f995768534e226b55e1282490b`；build 更新提交 `dd05bd26202702800a3309c1d0ebde4f5cbfdb19`。
+- **尚未验证：**新 patch 尚未在用户 VM 通过 `git apply --check` 或 prepare 完整应用；尚无 patch 0009 build/CTest 证据。仍须保持 Point-LIO ROS 输出默认关闭，不连接 Nav2，不宣称定位输出可用。
