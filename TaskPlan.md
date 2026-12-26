@@ -4032,3 +4032,12 @@
 - 更新 `scripts/prepare_point_lio_intel_ros2.sh`：支持 clean seven-patch lock 升级到 eight-patch；并把 patch 0008 纳入从 six/five/four/legacy/pristine 路径准备的序列。最终脚本提交：`6487bd7c841674e26d1285cf5a576fd628405530`。更新 `scripts/build_point_lio_jazzy.sh` 要求 eight-patch lock 与 patch 0008 pin，提交：`a2d6a12835b5d584e6abd4628f1c804de011d122`。
 - 文档 `docs/localization/point_lio_runtime_facade_contract.md` 增加 §14 明确 gate 语义与集成边界，提交：`df30acaaa0fbc0d4063d9b94cd6aa8f5dc515690`。
 - 当前尚未在用户 VM 对 patch 0008 执行 `git apply --check`、prepare、build 或 CTest；不可标记 PASS。下一步用户 fast-forward pull 最新 `nav`，在既有 clean seven-patch runtime 上执行准备脚本升级，确认八个提交、lock 与 clean worktree；成功后 Profiling ON 编译并运行四项 CTest（原三项 + 新 gate test）。
+
+
+## Point-LIO patch 0008：Profiling ON build 与四项 CTest 验证（2026-12-26）
+
+- 用户在八补丁 runtime checkout `~/workspace/pointlio_raii_runtime_20261223_P0A6Pi` 上确认源码工作树干净；HEAD 为 patch 0008 提交 `14050f8`，补丁计数 8，lock 精确记录 0001–0008 与 patch 0008 immutable pin。
+- 用户执行 `colcon build --packages-select point_lio --cmake-clean-cache --cmake-args -DENABLE_PROFILING=ON -DPROFILING_CSV_CPU=-1`，真实 `BUILD_RC=0`。CMakeCache 确认 `ENABLE_PROFILING:BOOL=ON`、`PROFILING_CSV_CPU:STRING=-1`；CMake CMP0144/CMP0074 开发者警告未阻断构建。
+- CTest 注册四项：`pointlio_state_layout_test`、`pointlio_lidar_frame_test`、`pointlio_runtime_facade_test`、`pointlio_output_gate_test`。用户执行 `ctest --test-dir build/point_lio --output-on-failure`，四项全部 Passed，`100% tests passed, 0 tests failed out of 4`，真实 `TEST_RC=0`。
+- 因此八补丁 Point-LIO 在当前 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 上 Profiling ON build 与四项单元测试均通过。该证据覆盖 gate 状态机原语，不覆盖 gate 与 ROS publisher 的物理接线、真实 Point-LIO 输出抑制、完整 reset/context clear、generation ingress fence、bag replay 或硬件。
+- 下一步：实现 patch 0009，将同一个 owner-thread OutputGate 接入实际 Point-LIO 的六类 ROS 输出（initial map cloud、world cloud、body cloud、Odometry、TF、Path），补充关闭/故障时无输出的测试；同时修复对任意线程 fault 的原子状态转换竞争。只有所有 publish callsites 都受同一 gate 保护并经 VM 验证，才可称为物理 all-output gate。仍禁止启用生产输出或连接 Nav2。
