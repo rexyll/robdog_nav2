@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.517
+- 文档版本：v0.3.524
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4725,3 +4725,14 @@
 - 用户在 VM 拉取修复后的 `ed3b83c9a15957793e332c274dbff58348cde60a`；standalone CMake configure 成功（rc=0），五个测试目标完整编译成功（rc=0），CTest **5/5 PASS**：internal-info parser、device metadata registry、sample association、shutdown semaphore、mutex ring queue。
 - 本轮确认先前 include-path 修复有效，新增两个并发原语已在 Ubuntu 24.04 / GCC 13.3 x86 VM 上编译并通过单轮合成测试。此结果不是 ThreadSanitizer 证据，也不是 Livox SDK/ROS driver runtime、真实设备 ingress 或 no-data shutdown 证据。
 - 下一步：先对两个并发测试执行 `--repeat until-fail:20`，再运行全套五项 ASan/UBSan build + CTest；通过后才进入 fresh pinned upstream driver clone 的真实代码集成。原始 driver/SDK checkout 保持不变；Point-LIO admission 仍关闭。
+
+
+
+## Livox standalone concurrency repeat + ASan/UBSan verification（2026-12-26 / v0.3.524）
+
+- 用户在主仓库快进至 `995c19dac68be23053967f968f479b5a724a43c4` 后，对独立普通 build dir 中的 `livox_shutdown_semaphore_tests` 与 `livox_mutex_ring_queue_tests` 执行 `ctest --repeat until-fail:20`：两项各 20 次，**40/40 次执行全部 PASS**，总耗时约 1.25 秒，`concurrency_repeat_rc=0`。
+- 在独立 ASan/UBSan build dir 完成 configure（rc=0）、五个测试目标完整构建（rc=0），启用 LeakSanitizer/ASan/UBSan halt-on-error 后 parser、metadata registry、sample association、shutdown semaphore、mutex ring queue **5/5 PASS**，`sanitizer_ctest_rc=0`，未见 sanitizer 报告。
+- 这证明 ROS-independent C++17 并发原语模型在当前 Ubuntu 24.04 / GCC 13.3 x86 VM 上通过 20 轮重复测试与 ASan/UBSan。它不是 ThreadSanitizer 证据，不覆盖 upstream driver 中的实际队列/信号量实现、SDK callback 并发与 uninit drain、ROS2 message、真实设备或 ingress quiesce。
+- 已重新审阅固定 upstream driver commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 的队列源码：`LidarDataQueue` 的 `storage_packet` 指针没有成员初始化，读写索引为 volatile；`QueuePrePop` 只复制 base_time/points_num/points，遗漏 StoragePacket 的 lidar_type/handle；`QueuePushAny` 也未保存 PointPacket 的 handle/lidar_type；QueuePop 的 pre-pop 与 index update 分离。此前静态审计结论得到直接源码复核。Semaphore 当前 Wait 无条件等待 count>0，Lds::RequestExit 只置退出标志，确有 no-data join hang 风险；但尚未做 driver runtime reproduction。
+- 下一阶段转入 pinned driver 的独立集成实现：只在全新 clone 操作，不触碰两个现有 driver checkout；先实现并验证队列身份保存/恢复、队列同步与 close-aware semaphore/no-data shutdown。SDK callback in-flight drain 未获证明前，不将 wakeup 等同完整 ingress quiesce；metadata association/ROS envelope 应在上述基础通过后再接入。
+- `sample_admission_allowed=false`，Point-LIO OutputGate 继续 Closed；不做 reset/re-arm，不启动 Nav2 motion。VM 证据不替代 ARM64/Orin、真实 MID-360 或 Lite3 硬件验证。
