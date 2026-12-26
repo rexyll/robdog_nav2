@@ -146,7 +146,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     echo "Upgrading the verified eight-patch Point-LIO checkout with project patch 0009."
     TMP_UPGRADE="$(mktemp -d)"
     trap 'rm -rf "$TMP_UPGRADE"' EXIT
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0009_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0009_URL" \
       --output "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     apply_project_patch_0009 "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
@@ -172,7 +172,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0009_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0009_URL" \
       --output "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     apply_project_patch_0009 "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
@@ -201,7 +201,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0009_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0009_URL" \
       --output "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     apply_project_patch_0009 "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
@@ -233,7 +233,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0009_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0009_URL" \
       --output "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     apply_project_patch_0009 "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
@@ -268,7 +268,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0009_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0009_URL" \
       --output "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     apply_project_patch_0009 "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
@@ -306,7 +306,7 @@ if [[ -f "$LOCK_FILE" ]]; then
     curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
       --output "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
     apply_project_patch_0008 "$TMP_UPGRADE/0008-pointlio-output-gate.patch"
-    curl --fail --location --silent --show-error "$PROJECT_PATCH_0009_URL" \
+    curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0009_URL" \
       --output "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     apply_project_patch_0009 "$TMP_UPGRADE/0009-pointlio-output-gate-publishers.patch"
     if [[ -n "$(git -C "$POINTLIO_DIR" status --porcelain)" ]] ||
@@ -383,7 +383,7 @@ curl --fail --location --silent --show-error "$PROJECT_PATCH_0008_URL" \
   --output "$TMP_DIR/0008-pointlio-output-gate.patch"
 echo "Applying project patch 0008"
 apply_project_patch_0008 "$TMP_DIR/0008-pointlio-output-gate.patch"
-curl --fail --location --silent --show-error "$PROJECT_PATCH_0009_URL" \
+curl --fail --location --silent --show-error --retry 5 --retry-all-errors --retry-delay 2 "$PROJECT_PATCH_0009_URL" \
   --output "$TMP_DIR/0009-pointlio-output-gate-publishers.patch"
 apply_project_patch_0009 "$TMP_DIR/0009-pointlio-output-gate-publishers.patch"
 
