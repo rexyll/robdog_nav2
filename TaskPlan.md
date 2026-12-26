@@ -4151,3 +4151,12 @@
 - 已同步 prepare 脚本中的 patch URL 与 lock pin（提交 `3ba416f042d4c084041da338b65ee764ef3e1fc2`），并同步 build 脚本中的 patch pin（提交 `d58aab880448a9bb7776a828c44ef2b59a190332`）。
 - **尚未验证：**新 pin 尚未由用户 VM 下载并执行完整 `git apply --check --verbose`；没有 patch 0009 apply、build、CTest 或 ROS graph 零输出证据。当前 VM 的 Point-LIO 源码应仍保持 HEAD `14050f8` 且干净。
 - 下一步：用户 fast-forward pull 最新 `nav`，从本地 Git 对象导出新 pin 的 patch，并只执行 `git apply --check --verbose`。只有全部 hunk 通过后才应用补丁。继续保持生产 ROS 输出默认 Closed，不连接 Nav2、不启用机器人运动。
+
+
+## Point-LIO patch 0009：修正 Path hunk 新文件坐标（2026-12-26）
+
+- 用户 VM 对 pin `4969c59925d5ae781bf881eb303b7bb409b58949` 的只读 apply check 仍失败于 Path hunk。用户逐字节可见空白检查确认 hunk 删除侧内容与源码第 422–438 行一致；之前仅将旧文件起始行改为 422，却错误保留新文件起始行 439。
+- 根据 unified diff 各前序 hunk 的累计新增行数（include +1、全局 gate +1、init-map +3、world-frame +2、body-frame +3、odometry +2，共 +12），Path hunk 新文件起始行应为 434，而不是 439。已修正为 `@@ -422,17 +434,15 @@ void publish_path()`。
+- 新 immutable patch pin：`93cfde36b3dbb3636145236c2ecf543cb78d79e1`；后续同步脚本已分别提交：prepare `1ef0729925095a8197c29c67887713397aa30f94`，build `4799e859f4ec0e7ee95068b276b6a491902731ca`。
+- 本次仅修正 unified-diff 坐标，不改 C++ 代码。尚未由 VM 验证新 pin 的完整 apply check；不视为通过，不应用补丁、不构建。
+- 下一步：用户 pull 最新 nav，导出新 pin，确认 Path hunk header 为 `-422,17 +434,15`，再次执行 `git apply --check --verbose`。如果仍失败，停止继续猜测坐标，改用从固定源基线生成并验证完整 unified diff 的方式。
