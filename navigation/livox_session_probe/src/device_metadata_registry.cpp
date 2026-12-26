@@ -93,8 +93,13 @@ BeginQueryResult DeviceMetadataRegistry::begin_mid360_query(
 CompletionResult DeviceMetadataRegistry::complete_mid360_query(
     std::uint32_t handle, std::uint64_t request_generation,
     const std::vector<std::uint8_t>& owned_response) {
-  ParseResult parsed =
-      parse_internal_info_response(owned_response.data(), owned_response.size());
+  const bool response_too_large =
+      owned_response.size() > kMaxInternalInfoResponseBytes;
+  ParseResult parsed;
+  if (!response_too_large) {
+    parsed = parse_internal_info_response(owned_response.data(),
+                                          owned_response.size());
+  }
 
   std::lock_guard<std::mutex> lock(mutex_);
   const auto it = entries_.find(handle);
@@ -108,6 +113,14 @@ CompletionResult DeviceMetadataRegistry::complete_mid360_query(
       snapshot.request_generation != request_generation) {
     return rejected(RegistryError::StaleCompletion,
                     "query completion does not match the pending generation");
+  }
+
+  if (response_too_large) {
+    snapshot.state = MetadataState::Faulted;
+    snapshot.last_error = RegistryError::ResponseTooLarge;
+    snapshot.detail = "internal-info response exceeds configured maximum size";
+    clear_validated_metadata(snapshot);
+    return rejected(snapshot.last_error, snapshot.detail);
   }
 
   if (!parsed) {
