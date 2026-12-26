@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.497
+- 文档版本：v0.3.498
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4468,3 +4468,30 @@
 - 当前不在 robodog_bringup 或 Point-LIO 包中加入 SDK2 链接依赖。先在 navigation/livox_session_probe 建立 ROS-independent C++17 parser/core，使用固定协议字段常量和模拟响应 fixtures 测试 malformed/truncated/duplicate/missing/incorrect-length keys；SDK callback adapter 后续单独以固定 SDK2 v1.3.1 构建。这样主导航 colcon build 不会因 SDK2 尚未安装而被破坏。
 - 本轮只完成固定 release 静态复核；未修改源代码、未执行 SDK build/CTest、未连接 MID-360。没有证明响应指针的官方生命周期，也没有证明 query response 与 packet stream 原子关联；仍按 callback-only 借用响应内存处理。
 - 下一步：新增独立 navigation/livox_session_probe parser/core 与无外部依赖 CTest；先验证 TLV parser 与事件记录模型，再增加可选 SDK2 adapter（OFF by default，显式传入 SDK2 v1.3.1 include/library），最终才做硬件诊断。不得修改主 colcon package dependency，不得向 Point-LIO 输出 gate 提供 reopen/reset 调用。
+
+
+## Livox MID-360 internal-info parser core（2026-12-26 / v0.3.498）
+
+- 在 `navigation/livox_session_probe` 新增独立 ROS-independent C++17 parser core；不是 ROS package，不进入主 colcon build，不依赖 Livox SDK、ROS 2、Eigen 或第三方测试框架。
+- 新增 `include/robodog_livox_session/internal_info_parser.hpp` 与 `src/internal_info_parser.cpp`。API 接受完整 packed response 的 byte pointer + 实际 byte length；按 ret_code(1B)、param_num(uint16 LE)、TLV(key uint16 LE / length uint16 LE / value) 逐字节解码，不做 packed struct reinterpret_cast。
+- 严格拒绝 null/短 header、设备非零 ret_code、param_num 与剩余空间不符、截断 TLV header/value、任意重复 key、声明 TLV 结束后的 trailing bytes、缺少关键字段及错误字段长度。先验证 param_num 可容纳的最小 TLV header 数量，再 reserve，避免畸形小响应触发大额无意义分配。未知 key 保留原始 key/value，重复未知 key 同样拒绝。
+- 依据固定 Livox-SDK2 v1.3.1 MID-360 定义，要求并检查：SN 0x8000/16B、powerup_cnt 0x8008/4B、local_time_now 0x8009/8B、last_sync_time 0x800A/8B、time_offset 0x800B/8B、time_sync_type 0x800C/1B。所有整数按 little-endian byte-wise 解码；time_offset 保留原始 uint64 wire bits，避免未定义/实现定义的有符号转换。
+- 新增独立 CMake/CTest、合成 fixture 测试（10 组）：正常响应/未知字段保留、null/短 header、设备拒绝、param_num 预分配边界、截断 TLV header、截断 value、重复 key、trailing bytes、缺字段、错误字段长度。测试只针对合成字节，不代表设备固件或真实 SDK callback 行为。
+- **关键限制保持显式：**SDK2 v1.3.1 query callback 提供 response 指针但不提供独立响应长度；本轮没有编写猜长度的 SDK adapter。未来必须在有可信 packet/transport length 的边界取得长度，或保持 adapter 不实现。callback 期间需要深拷贝；parser 不保存 SDK 指针，也不建立 query 与任一 LiDAR/IMU 样本的原子关联。
+- 没有修改 Point-LIO、Nav2、bringup 或主 colcon 依赖；没有 MID-360 实机、SDK callback 时序实验、硬件 session/reboot 测试，也没有自动重连/reset/gate-open 能力。
+- **VM build/CTest 尚未执行，不能标记 PASS。**用户拉取后在 VM 运行：
+  ```bash
+  cd ~/workspace/robdog_nav2
+  cmake -S navigation/livox_session_probe -B /tmp/livox_session_probe_build \
+    -DROBODOG_BUILD_TESTS=ON -DROBODOG_ENABLE_SANITIZERS=ON
+  BUILD_RC=$?
+  echo "configure_rc=$BUILD_RC"
+  cmake --build /tmp/livox_session_probe_build --parallel 2
+  BUILD_RC=$?
+  echo "build_rc=$BUILD_RC"
+  ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 \
+    ctest --test-dir /tmp/livox_session_probe_build --output-on-failure
+  TEST_RC=$?
+  echo "ctest_rc=$TEST_RC"
+  ```
+- 下一步根据 VM 的编译/CTest 结果修正 parser；通过后再研究 SDK2 callback 实际可用的 bounded response length 传递路径，仍不接 Point-LIO reset 或输出 gate。
