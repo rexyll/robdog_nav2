@@ -232,7 +232,7 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 diff --git a/tests/pointlio_runtime_facade_test.cpp b/tests/pointlio_runtime_facade_test.cpp
 --- a/tests/pointlio_runtime_facade_test.cpp
 +++ b/tests/pointlio_runtime_facade_test.cpp
-@@ -95,4 +95,59 @@
+@@ -95,4 +95,87 @@
    return !accepted.load();
  }
  
@@ -249,9 +249,37 @@ diff --git a/tests/pointlio_runtime_facade_test.cpp b/tests/pointlio_runtime_fac
 +  candidate.ba << -0.01, -0.02, -0.03;
 +  Covariance covariance = Covariance::Identity() * 0.02;
 +  Covariance covariance_readback = Covariance::Zero();
++  filter.change_x(candidate);
++  filter.change_P(covariance);
 +  std::vector<double> state_snapshot, covariance_snapshot;
 +  if (!facade.snapshot_input_filter(filter, state_snapshot, covariance_snapshot) ||
 +    state_snapshot.size() != 24U || covariance_snapshot.size() != 24U * 24U)
++  {
++    return false;
++  }
++  PointLioRuntimeFacade::OutputFilter output_filter;
++  state_output output_candidate, output_readback;
++  populate_state(output_candidate);
++  output_candidate.omg << 0.1, 0.2, 0.3;
++  output_candidate.acc << 1.1, 1.2, 1.3;
++  output_candidate.bg << 0.01, 0.02, 0.03;
++  output_candidate.ba << -0.01, -0.02, -0.03;
++  Eigen::Matrix<double, 30, 30> output_covariance =
++    Eigen::Matrix<double, 30, 30>::Identity() * 0.03;
++  Eigen::Matrix<double, 30, 30> output_covariance_readback =
++    Eigen::Matrix<double, 30, 30>::Zero();
++  output_filter.change_x(output_candidate);
++  output_filter.change_P(output_covariance);
++  std::vector<double> output_state_snapshot, output_covariance_snapshot;
++  if (!facade.snapshot_output_filter(
++      output_filter, output_state_snapshot, output_covariance_snapshot) ||
++    output_state_snapshot.size() != 30U ||
++    output_covariance_snapshot.size() != 30U * 30U ||
++    !facade.replace_output_filter(
++      output_filter, output_candidate, output_covariance, output_readback,
++      output_covariance_readback) ||
++    !codec_equal(output_candidate, output_readback,
++      output_covariance, output_covariance_readback))
 +  {
 +    return false;
 +  }
