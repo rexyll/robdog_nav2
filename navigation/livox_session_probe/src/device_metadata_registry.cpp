@@ -21,6 +21,23 @@ void clear_validated_metadata(MetadataSnapshot& snapshot) {
 
 }  // namespace
 
+OwnedResponseCopy copy_callback_response(const std::uint8_t* borrowed_data,
+                                         std::size_t response_size) {
+  if (borrowed_data == nullptr || response_size == 0) {
+    return {false, RegistryError::InvalidResponse,
+            "SDK callback supplied a null or empty response", {}};
+  }
+  if (response_size > kMaxInternalInfoResponseBytes) {
+    return {false, RegistryError::ResponseTooLarge,
+            "SDK callback response exceeds configured maximum size", {}};
+  }
+
+  OwnedResponseCopy result;
+  result.bytes.assign(borrowed_data, borrowed_data + response_size);
+  result.accepted = true;
+  return result;
+}
+
 BeginQueryResult DeviceMetadataRegistry::begin_mid360_query(
     std::uint32_t handle, const std::string& expected_serial_number,
     std::uint8_t device_type) {
@@ -76,14 +93,8 @@ BeginQueryResult DeviceMetadataRegistry::begin_mid360_query(
 CompletionResult DeviceMetadataRegistry::complete_mid360_query(
     std::uint32_t handle, std::uint64_t request_generation,
     const std::vector<std::uint8_t>& owned_response) {
-  ParseResult parsed;
-  if (owned_response.size() > kMaxInternalInfoResponseBytes) {
-    parsed.error = ParseError::TrailingBytes;
-    parsed.detail = "response exceeds configured maximum size";
-  } else {
-    parsed = parse_internal_info_response(owned_response.data(),
-                                          owned_response.size());
-  }
+  ParseResult parsed =
+      parse_internal_info_response(owned_response.data(), owned_response.size());
 
   std::lock_guard<std::mutex> lock(mutex_);
   const auto it = entries_.find(handle);
