@@ -43,12 +43,19 @@ struct FakeBackend final : ResetBackend
   std::vector<double> actual_covariance;
   std::uint64_t actual_epoch{0};
   bool backend_output_enabled{false};
+  bool backend_faulted{false};
   bool set_output_enabled(bool enabled) override
   {
     events.emplace_back(enabled ? "output_open" : "output_close");
     if (fail_at == (enabled ? "output_open" : "output_close")) return false;
     backend_output_enabled = enabled;
     return true;
+  }
+  void fault_outputs() noexcept override
+  {
+    events.emplace_back("fault");
+    backend_output_enabled = false;
+    backend_faulted = true;
   }
   bool reset_filter(
     EstimatorMode mode, const std::vector<double> & state,
@@ -184,6 +191,8 @@ void reset_failure_test(const std::string & stage)
   const auto s = coordinator.snapshot();
   check(s.phase == ResetPhase::Faulted && !s.output_enabled,
     "failure remains fail-closed: " + stage);
+  check(backend.backend_faulted && !backend.backend_output_enabled,
+    "physical output gate is sticky-faulted: " + stage);
   check(!coordinator.reset(candidate()), "faulted coordinator rejects retry: " + stage);
   if (stage == "output_close") {
     check(!backend.filter_called && !backend.context_called && !backend.readback_called,
@@ -234,7 +243,8 @@ int main()
     check(!result.accepted && result.code == InitializationGateCode::OutputGateFailure,
       "backend output-open failure rejected");
     check(snapshot.phase == ResetPhase::Faulted && !snapshot.output_enabled &&
-      !backend.backend_output_enabled, "output-open failure remains faulted and gated");
+      !backend.backend_output_enabled && backend.backend_faulted,
+      "output-open failure remains physically faulted and gated");
   }
 
   // RST-03: no output may escape between x/P/context commit and init.
