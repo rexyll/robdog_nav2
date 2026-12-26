@@ -226,7 +226,7 @@ diff --git a/sdk_core/command_handler/mid360s_command_handler.cpp b/sdk_core/com
 diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
 --- a/sdk_core/CMakeLists.txt
 +++ b/sdk_core/CMakeLists.txt
-@@ -144,0 +145,20 @@
+@@ -144,0 +145,28 @@
 +
 +option(LIVOX_SDK_BUILD_TESTS "Build Livox SDK protocol-boundary tests" OFF)
 +if(LIVOX_SDK_BUILD_TESTS)
@@ -247,6 +247,15 @@ diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
 +  add_test(NAME livox_sdk_protocol_bounds_test
 +          COMMAND livox_sdk_protocol_bounds_test)
 +endif()
++
++  add_executable(livox_sdk_command_handler_ack_test
++          tests/command_handler_ack_dispatch_test.cpp)
++  target_include_directories(livox_sdk_command_handler_ack_test PRIVATE
++          . ../include ../3rdparty ../3rdparty/spdlog)
++  target_link_libraries(livox_sdk_command_handler_ack_test PRIVATE
++          ${SDK_LIBRARY_SHARED})
++  add_test(NAME livox_sdk_command_handler_ack_test
++          COMMAND livox_sdk_command_handler_ack_test)
 diff --git a/3rdparty/FastCRC/FastCRCsw.cpp b/3rdparty/FastCRC/FastCRCsw.cpp
 --- a/3rdparty/FastCRC/FastCRCsw.cpp
 +++ b/3rdparty/FastCRC/FastCRCsw.cpp
@@ -489,3 +498,153 @@ diff --git a/sdk_core/logger_handler/file_manager.h b/sdk_core/logger_handler/fi
  #include <string>
  #include <vector>
  #include <map>
+
+diff --git a/sdk_core/tests/command_handler_ack_dispatch_test.cpp b/sdk_core/tests/command_handler_ack_dispatch_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/sdk_core/tests/command_handler_ack_dispatch_test.cpp
+@@ -0,0 +1,144 @@
++#include "command_handler/general_command_handler.h"
++#include "command_handler/hap_command_handler.h"
++#include "command_handler/mid360_command_handler.h"
++#include "command_handler/mid360s_command_handler.h"
++#include "comm/comm_port.h"
++#include "device_manager.h"
++
++#include <array>
++#include <chrono>
++#include <cstdint>
++
++namespace {
++
++struct Capture {
++  livox_status status{kLivoxLidarStatusFailure};
++  uint32_t handle{0};
++  const uint8_t* data{nullptr};
++  uint32_t size{0};
++  uint32_t calls{0};
++};
++
++void capture_callback(livox_status status, uint32_t handle,
++                     const uint8_t* data, uint32_t size, void* context) {
++  auto* capture = static_cast<Capture*>(context);
++  capture->status = status;
++  capture->handle = handle;
++  capture->data = data;
++  capture->size = size;
++  ++capture->calls;
++}
++
++template <typename Handler>
++int test_device_handler(uint32_t handle, const uint8_t* payload,
++                        uint32_t payload_size, int success_code,
++                        int timeout_code) {
++  using namespace livox::lidar;
++  Handler handler(nullptr);
++
++  Capture success;
++  Command ack;
++  ack.packet.cmd_type = kCommandTypeAck;
++  ack.packet.data = const_cast<uint8_t*>(payload);
++  ack.packet.data_len = static_cast<uint16_t>(payload_size);
++  ack.cb = MakeCommandCallbackWithSize(capture_callback, &success);
++  handler.Handle(handle, 0, ack);
++  if (success.calls != 1 || success.status != kLivoxLidarStatusSuccess ||
++      success.handle != handle || success.data != payload ||
++      success.size != payload_size) {
++    return success_code;
++  }
++
++  Capture timeout;
++  Command timed_out;
++  timed_out.packet.cmd_type = kCommandTypeAck;
++  timed_out.packet.data = nullptr;
++  timed_out.packet.data_len = 0;
++  timed_out.cb = MakeCommandCallbackWithSize(capture_callback, &timeout);
++  handler.Handle(handle, 0, timed_out);
++  if (timeout.calls != 1 || timeout.status != kLivoxLidarStatusTimeout ||
++      timeout.handle != handle || timeout.data != nullptr ||
++      timeout.size != 0) {
++    return timeout_code;
++  }
++  return 0;
++}
++
++int test_general_direct_ack(const uint8_t* payload, uint32_t payload_size) {
++  using namespace livox::lidar;
++  GeneralCommandHandler& general = GeneralCommandHandler::GetInstance();
++  if (!general.Init("127.0.0.1", true, nullptr)) {
++    return 50;
++  }
++
++  const uint32_t handle = 0x0100007f;
++  const uint32_t sequence = 0x13572468;
++  Capture success;
++  Command request;
++  request.packet.seq_num = sequence;
++  request.packet.cmd_type = kCommandTypeCmd;
++  request.cb = MakeCommandCallbackWithSize(capture_callback, &success);
++  general.AddCommand(request);
++
++  CommPacket response{};
++  response.protocol = kLidarSdk;
++  response.version = 3;
++  response.seq_num = sequence;
++  response.cmd_id = kCommandIDLidarGetInternalInfo;
++  response.cmd_type = kCommandTypeAck;
++  response.sender_type = kLidarSend;
++  response.data = const_cast<uint8_t*>(payload);
++  response.data_len = static_cast<uint16_t>(payload_size);
++
++  alignas(8) std::array<uint8_t, 128> packet_bytes{};
++  uint32_t packet_size = 0;
++  CommPort comm_port;
++  if (comm_port.Pack(packet_bytes.data(), packet_bytes.size(),
++                     &packet_size, response) != 0) {
++    return 51;
++  }
++  general.Handler(handle, kMid360LidarCmdPort,
++                  packet_bytes.data(), packet_size);
++  if (success.calls != 1 || success.status != kLivoxLidarStatusSuccess ||
++      success.handle != handle || success.size != payload_size ||
++      success.data == nullptr) {
++    return 52;
++  }
++
++  Capture timeout;
++  Command pending;
++  pending.packet.seq_num = sequence + 1;
++  pending.packet.cmd_type = kCommandTypeCmd;
++  pending.cb = MakeCommandCallbackWithSize(capture_callback, &timeout);
++  general.AddCommand(pending);
++  general.CommandsHandle(std::chrono::steady_clock::now() +
++                         std::chrono::seconds(2));
++  if (timeout.calls != 1 || timeout.status != kLivoxLidarStatusTimeout ||
++      timeout.handle != 0 || timeout.data != nullptr || timeout.size != 0) {
++    return 53;
++  }
++  return 0;
++}
++
++}  // namespace
++
++int main() {
++  using namespace livox::lidar;
++  const uint8_t payload[] = {0x00, 0x02, 0x00, 0xAA, 0xBB};
++  int result = test_general_direct_ack(payload, sizeof(payload));
++  if (result != 0) {
++    return result;
++  }
++  result = test_device_handler<HapCommandHandler>(
++      11, payload, sizeof(payload), 60, 61);
++  if (result != 0) {
++    return result;
++  }
++  result = test_device_handler<Mid360CommandHandler>(
++      12, payload, sizeof(payload), 70, 71);
++  if (result != 0) {
++    return result;
++  }
++  return test_device_handler<Mid360sCommandHandler>(
++      13, payload, sizeof(payload), 80, 81);
++}
