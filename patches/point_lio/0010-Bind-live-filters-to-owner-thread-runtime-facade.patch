@@ -4,15 +4,11 @@ Date: Sat, 26 Dec 2026 18:00:00 +0800
 Subject: [PATCH 10/10] Bind Point-LIO live filters to an owner-thread runtime facade
 
 ---
- include/robodog_point_lio_output_gate.hpp | 18 ++++++++++
- include/robodog_point_lio_runtime_facade.hpp | 94 ++++++++++++++++++++++++++++
- src/laserMapping.cpp | 27 ++++++++---
- tests/pointlio_runtime_facade_test.cpp | 50 ++++++++++++++++
- 4 files changed, 181 insertions(+), 8 deletions(-)
-
 diff --git a/include/robodog_point_lio_output_gate.hpp b/include/robodog_point_lio_output_gate.hpp
 --- a/include/robodog_point_lio_output_gate.hpp
 +++ b/include/robodog_point_lio_output_gate.hpp
+@@ -91,6 +91,24 @@
+   }
  
 +  // Execute an estimator mutation only while output is closed. The owner
 +  // thread and gate mutex form one barrier with fault()/publication callbacks:
@@ -36,18 +32,19 @@ diff --git a/include/robodog_point_lio_output_gate.hpp b/include/robodog_point_l
    void fault() noexcept
    {
      std::lock_guard<std::mutex> lock(mutex_);
-@@ -91,4 +91,23 @@
 diff --git a/include/robodog_point_lio_runtime_facade.hpp b/include/robodog_point_lio_runtime_facade.hpp
 --- a/include/robodog_point_lio_runtime_facade.hpp
 +++ b/include/robodog_point_lio_runtime_facade.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
  
 +#include "robodog_point_lio_output_gate.hpp"
  #include "robodog_point_lio_state_codec.hpp"
  
  #include <algorithm>
- #include <cmath>
- #include <thread>
-@@ -1,6 +1,7 @@
+@@ -105,6 +106,97 @@
+   const std::thread::id owner_;
+ };
  
 +// Same-process access boundary for the two authoritative Point-LIO ESEKF
 +// instances. Construct this object on the estimator loop thread. It neither
@@ -102,12 +99,9 @@ diff --git a/include/robodog_point_lio_runtime_facade.hpp b/include/robodog_poin
 +  }
 +
 +  bool replace_input_filter(
-+    InputFilter & filter,
-+    const state_input & candidate_state,
-+    const InputCovariance & candidate_covariance,
-+    state_input & state_readback,
-+    InputCovariance & covariance_readback,
-+    double tolerance = 1e-10)
++    InputFilter & filter, const state_input & candidate_state,
++    const InputCovariance & candidate_covariance, state_input & state_readback,
++    InputCovariance & covariance_readback, double tolerance = 1e-10)
 +  {
 +    return replace_while_closed([&]() {
 +      return owner_.replace_filter_state_and_covariance(
@@ -117,12 +111,9 @@ diff --git a/include/robodog_point_lio_runtime_facade.hpp b/include/robodog_poin
 +  }
 +
 +  bool replace_output_filter(
-+    OutputFilter & filter,
-+    const state_output & candidate_state,
-+    const OutputCovariance & candidate_covariance,
-+    state_output & state_readback,
-+    OutputCovariance & covariance_readback,
-+    double tolerance = 1e-10)
++    OutputFilter & filter, const state_output & candidate_state,
++    const OutputCovariance & candidate_covariance, state_output & state_readback,
++    OutputCovariance & covariance_readback, double tolerance = 1e-10)
 +  {
 +    return replace_while_closed([&]() {
 +      return owner_.replace_filter_state_and_covariance(
@@ -154,15 +145,90 @@ diff --git a/include/robodog_point_lio_runtime_facade.hpp b/include/robodog_poin
 +};
 +
  }  // namespace robodog_point_lio_runtime
-@@ -109,2 +110,106 @@
 diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 --- a/src/laserMapping.cpp
 +++ b/src/laserMapping.cpp
-@@ -15,0 +15,0 @@
+@@ -12,6 +12,8 @@
+ #include <iostream>
+ #include <utility>
+ #include <nav_msgs/msg/odometry.hpp>
+ #include <nav_msgs/msg/path.hpp>
++#include <stdexcept>
+ #include "robodog_point_lio_output_gate.hpp"
++#include "robodog_point_lio_runtime_facade.hpp"
+ #include "robodog_point_lio_state_layout.hpp"
+@@ -190,6 +192,7 @@
+ std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
+ std::unique_ptr<robodog_point_lio_runtime::OutputGate> g_output_gate;
++std::unique_ptr<robodog_point_lio_runtime::PointLioRuntimeFacade> g_runtime_facade;
  
  static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
-@@ -192,2 +193,2 @@
-@@ -370,0 +372,0 @@
-@@ -490,0 +502,0 @@
+@@ -365,6 +368,19 @@
+     kf_output.change_P(P_init_output);
+     Eigen::Matrix<double, 24, 24> Q_input = process_noise_cov_input();
+     Eigen::Matrix<double, 30, 30> Q_output = process_noise_cov_output();
++
++    // Bind the live ESEKF objects to the estimator owner thread only after
++    // their model callbacks and initial covariance have been configured.
++    g_runtime_facade =
++      std::make_unique<robodog_point_lio_runtime::PointLioRuntimeFacade>(*g_output_gate);
++    std::vector<double> initial_state_snapshot;
++    std::vector<double> initial_covariance_snapshot;
++    const bool active_filter_snapshot_ok = use_imu_as_input ?
++      g_runtime_facade->snapshot_input_filter(
++        kf_input, initial_state_snapshot, initial_covariance_snapshot) :
++      g_runtime_facade->snapshot_output_filter(
++        kf_output, initial_state_snapshot, initial_covariance_snapshot);
++    if (!active_filter_snapshot_ok) {
++      g_output_gate->fault();
++      throw std::runtime_error("Point-LIO active filter owner-thread snapshot failed");
++    }
+     /*** debug record ***/
+@@ -487,6 +503,11 @@
+     rclcpp::Rate loop_rate(500);
+     while (rclcpp::ok())
+     {
++        if (!g_runtime_facade || !g_runtime_facade->is_owner_thread()) {
++            g_output_gate->fault();
++            RCLCPP_FATAL(g_node->get_logger(),
++              "Point-LIO estimator loop lost its runtime owner thread");
++            break;
++        }
+         if (flg_exit) break;
+         executor->spin_some();
+@@ -494,27 +515,13 @@
+             if (flg_reset)
+             {
+-                printf("reset when rosbag play back\n");
+-                p_imu->Reset();
+-                feats_undistort.reset(new PointCloudXYZI());
+-                if (use_imu_as_input)
+-                {
+-                    state_in = state_input();
+-                    kf_input.change_P(P_init);
+-                }
+-                else
+-                {
+-                    state_out = state_output();
+-                    kf_output.change_P(P_init_output);
+-                }
+-                flg_first_scan = true;
+-                is_first_frame = true;
+-                flg_reset = false;
+-                init_map = false;
+-                {
+-                    ivox_.reset(new IVoxType(ivox_options_));
+-                }
++                // The legacy reset path changes covariance but does not
++                // replace the authoritative filter state or fence all epoch
++                // context. Refuse it rather than partially mutating a live
++                // estimator. A complete ResetBackend is not wired yet.
++                g_output_gate->fault();
++                RCLCPP_FATAL(g_node->get_logger(),
++                  "Reset requested without a complete Point-LIO ResetBackend; "
++                  "estimator outputs remain faulted closed");
++                break;
+             }
+         }
 -- 
 2.43.0
