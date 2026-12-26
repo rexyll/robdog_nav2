@@ -4532,3 +4532,11 @@
 - 增加 opt-in SDK CTest target `LIVOX_SDK_BUILD_TESTS=ON`，覆盖有效 packet round-trip、datagram 截断、声明长度大于接收 buffer、声明长度小于 wrapper，以及 size-aware callback 收到原始 payload 指针和实际长度/失败回调长度 0。默认关闭，不影响普通 SDK build。
 - **验证状态：未验证。** 补丁文件已写入本项目 GitHub `nav`，但还没有在固定 SDK checkout 上执行 `git apply --check` / `git apply`，没有 SDK 编译、CTest 或 ASan 运行证据。不得宣称 patch 已应用或 SDK 已通过测试。测试 target 的 include/link/build 兼容性仍待 VM 实测；若 apply/build 失败，应根据完整日志修正补丁。
 - 用户下一步先拉取项目 `nav` 更新，然后在 VM 只读定位 SDK2 source checkout（不要修改或覆盖任何现有 SDK tree）。确认其 HEAD 精确等于 pin 且 worktree clean 后，运行 `git apply --check`；通过后才在独立干净 SDK checkout 应用补丁、使用独立 build 目录配置 `-DLIVOX_SDK_BUILD_TESTS=ON`、build 并运行 `ctest --test-dir <build>/sdk_core --output-on-failure`。保持 Point-LIO output gate closed，不启动 Nav2/运动。
+
+## Livox SDK2 patch isolated verification follow-up（2026-12-26 / v0.3.502）
+
+- 用户在全新 verify4 checkout 上确认：固定 SDK2 v1.3.1 pin 可 clean clone，补丁 apply-check 与 apply 均成功；CMake configure 成功；livox_sdk_protocol_bounds_test 可执行文件编译成功。sdk_core/comm/define.h 新增 cstdint 已解决上一轮 std::uint8_t/std::uint16_t 编译错误。
+- SDK 静态库继续编译时发现另一个上游头文件自包含缺陷：sdk_core/logger_handler/file_manager.h 声明 uint64_t GetDirTotalSize(...)，却未直接包含 cstdint。本轮已将该头文件的直接 include 修复追加到项目补丁；这属于 pinned SDK 的编译兼容性修复，不是 parser/callback 功能逻辑。
+- 用户执行 ctest --test-dir "$BUILD" 时得到 No tests were found。该测试通过 sdk_core/CMakeLists.txt 注册，正确测试目录应为 "$BUILD/sdk_core"（README 中已有此路径）；根 build 目录没有对应 test registration。test_rc=0 不代表任何测试通过。
+- 当前证据：patch apply PASS、configure PASS、protocol test target compile PASS；static library BUILD FAIL（缺少 file_manager.h 的 cstdint，补丁已更新但未验证）；CTest NOT RUN（路径错误）。shared library 未构建完成；没有符号检查、ASan 或真实设备测试。
+- 下一步：在全新 verify5 clone 上应用更新补丁；build protocol test + static + shared targets；无论完整 build 结果如何，均单独运行 ctest --test-dir "$BUILD/sdk_core" --output-on-failure。检查两种库是否包含 QueryLivoxLidarInternalInfoWithSize 导出符号。不得在旧 verify4 工作树上叠加更新补丁；不得修改原始 SDK checkout。若 packet-boundary 测试通过，仍需加强用有效 CRC16 的 oversized-length fixture，避免当前修改长度字段同时破坏 CRC16、未独立证明 bounds check 先于 CRC32。
