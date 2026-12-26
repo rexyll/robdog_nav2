@@ -4771,3 +4771,12 @@
 - 根因：upstream header 位于 `src/comm/lidar_imu_data_queue.h`，standalone target 仅包含 upstream `src/`，缺少 upstream `src/comm/` include directory。已修正 overlay 根 `CMakeLists.txt`，补充 `${LIVOX_DRIVER_SOURCE_ROOT}/src/comm` include path；并清除 overlay `src/lddc.cpp` 行尾空白。
 - 修复提交：CMake include path `b822f947a96bcf5dac3111f07704bd322e12bf33`；lddc whitespace `8bddc27a93eae863cf05761e2f59ba34418917a1`（均在 nav）。
 - 当前状态：上述修复尚未由用户 VM 拉取/重跑；不得推断 build 已通过。下一步 pull 最新 nav，在同一个已确认 pin 的隔离 clone 上重新覆盖最新 overlay（不需要重新 clone），执行 `git diff --check`、Release configure/build、CTest repeat 20。若 primitive harness 通过，再做独立 ASan/UBSan 和完整 ROS2 Jazzy driver package build；完整 driver build 仍是后续门槛。SDK callback drain、metadata propagation、trusted epoch fence 尚未完成，Point-LIO OutputGate 保持 Closed，`sample_admission_allowed=false`。
+
+## Livox pinned driver overlay primitive harness VM repeat verification（2026-12-26 / v0.3.528）
+
+- 用户在 Ubuntu 24.04 / GCC 13.3 VM 拉取修复提交后，复核 upstream driver clone HEAD 与 pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 完全一致；仅刷新独立 clone 的 overlay 文件，未修改两个原有 driver checkout。
+- `git diff --check` **PASS**（rc=0），先前 6 处 `src/lddc.cpp` trailing whitespace 已清除。
+- standalone Release CMake configure **PASS**（rc=0）；测试目标完整编译链接 **PASS**（rc=0）；实际 overlay `ldq.cpp` / `semaphore.cpp` 与 pinned upstream `lidar_imu_data_queue.h` 编译进单一测试目标。
+- `ctest --repeat until-fail:20`：`livox_pinned_driver_primitives_tests` **20/20 PASS**，总耗时约 0.50 秒，rc=0。覆盖队列 identity/capacity/wraparound、多 producer/consumer、semaphore binary signal 与 Close 唤醒 waiter。
+- 这是 x86 VM 上 standalone 原语测试证据，不是 ThreadSanitizer；不代表完整 ROS2 Jazzy driver package build、运行时无数据 shutdown、SDK callback in-flight drain、设备 epoch/metadata 传播或真实 MID-360 设备验证。
+- 下一步：先对该 standalone harness 做独立 ASan/UBSan configure/build/CTest；通过后，在同一 fresh pinned clone、隔离 install/build/log base 下执行完整 ROS2 Jazzy driver build，保留原始 driver checkout 不变。若 full build 通过，再设计 no-data poll-thread shutdown runtime test，并审查 SDK uninit callback drain contract。`sample_admission_allowed=false`，Point-LIO OutputGate 继续 Closed，不 reset/re-arm，不启动 Nav2 motion。
