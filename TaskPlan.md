@@ -4311,3 +4311,13 @@
 - **验证状态：**以上仅为按用户九补丁源码上下文进行的 patch 文本修订与 GitHub 文件提交；尚未在用户 VM 执行新 pin 的 `git apply --check`、实际 apply、prepare upgrade、编译或 CTest。此前失败的旧 pin `00fe465a...` 不可继续使用；新 pin 也尚不能标记为可应用。
 - 用户对 pin `e258cc2d...` 的只读 `git apply --check --verbose` 报 `corrupt patch at line 228`；逐 hunk 计数发现主循环 reset hunk 声明新增 12 行、实际 13 行，测试文件末尾 hunk 声明旧上下文 7 行、实际 8 行。已修正为 `@@ -685,22 +691,13 @@` 与 `@@ -116,8 +171,15 @@`。新 immutable pin：`8b64bb7916f225189ccec32eb3996882ff1f2b89`；blob SHA：`14f2bdf14c0bfb0c21202ac2029ec330dba7718b`。prepare/build guard 脚本 pin 同步提交分别为 `49409a4b0a3ac4feebe7c23126fa3cebcb05433a`、`fb5f502304ab97ef36ef038a61ea2590ab5a403a`。仍须由用户 VM 验证新 pin 的 diff 语法和 apply context。
 - **下一步：**用户 fast-forward pull 最新 `nav` 后，仅下载新 pin 并在现有 clean nine-patch checkout 执行 `git apply --check --verbose`。只有所有 hunk 通过后，才运行 prepare 脚本升级；不得 reset、clean、重建或覆盖该目录。继续保持 Point-LIO ROS output gate 默认 Closed，不连接 Nav2、不开放输出、不启用运动。
+
+
+## Point-LIO patch 0010：修正 OutputGate 与 facade test 的真实空白上下文（2026-12-26 / v0.3.487）
+
+- 用户提供 clean nine-patch checkout 的精确行号后，确认 `output_gate.hpp` 在 `run_if_enabled()` 与 `fault()` 之间有一个空行；旧 patch hunk 未将该空行列为上下文，导致 Git 错误地要求两函数相邻。已将 hunk 锚定到第 89 行闭合括号及其后的真实空行，明确保留空行后再插入 `run_if_closed()`。
+- `pointlio_runtime_facade_test.cpp` 的原始 `main()` 从第 112 行开始 foreign-thread 检查；旧 hunk 错误地从第 116 行开始，并包含一条源文件中不存在的“单空格删除行”。现已将 hunk 改为 `@@ -112,7 +167,15 @@`，移除伪删除行，保留文件原有 `cout/return/}` 结尾。
+- 修订后的 patch 0010 immutable pin：6b311eff6336655ea03de43d6bbcc0b4dcda1d81；blob SHA：`30b3cc10299cac70d782e5b8b3c8d2d06a037fce`。全部 unified-diff hunk old/new 行数程序化核对通过。prepare/build 脚本已同步新 pin。
+- **验证状态：**尚未在用户 VM 对新 pin 执行 `git apply --check`；也未应用、编译或运行 CTest。用户 clean nine-patch checkout 仍保持 HEAD `900b63ded371c8de2e001e3bce54a5b97b8dcfc6`、9 个补丁提交、工作树干净；本轮没有要求其执行任何写操作。
+- **下一步：**用户 fast-forward pull 最新 `nav` 后下载新 immutable patch，核对 blob SHA 并在原 clean nine-patch checkout 只运行 `git apply --check --verbose`。只有全部 hunk 通过后才运行 prepare upgrade。
+- 安全边界不变：Point-LIO ROS output gate 默认 Closed；不连接 Nav2、不开放输出、不启用机器人运动。
