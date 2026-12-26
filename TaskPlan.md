@@ -4718,3 +4718,10 @@
 - 用户在 commit `94803ef58bd5d80c8ab26a345ddaa6eac3c70ab0` 上执行 standalone configure 成功，但 build 在 `test_shutdown_semaphore.cpp` 处失败：找不到 `robodog_livox_session/shutdown_semaphore.hpp`。根因是两个新增并发测试目标（`test_shutdown_semaphore`、`test_mutex_ring_queue`）没有链接导出项目 include path 的 parser library，也没有各自声明 `include/` 目录；其余三个测试通过链接 parser library 自动获得该 include path。
 - 已在两个目标上显式添加 `target_include_directories(... PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)`，提交 CMake 修复。该次 CTest 的 5 项均为 **Not Run**，原因是构建失败后可执行文件未生成；不能记为测试运行失败或通过。
 - 下一步用户拉取最新 `nav` 后，重新执行普通 configure/build/CTest；只有完整 build 成功后，再运行并发测试 repeat 20 次及 ASan/UBSan 全套五项。尚无新增并发测试 PASS 证据；driver 源码仍未修改/构建。
+
+
+## Livox standalone concurrency primitives VM verification（2026-12-26 / v0.3.523）
+
+- 用户在 VM 拉取修复后的 `ed3b83c9a15957793e332c274dbff58348cde60a`；standalone CMake configure 成功（rc=0），五个测试目标完整编译成功（rc=0），CTest **5/5 PASS**：internal-info parser、device metadata registry、sample association、shutdown semaphore、mutex ring queue。
+- 本轮确认先前 include-path 修复有效，新增两个并发原语已在 Ubuntu 24.04 / GCC 13.3 x86 VM 上编译并通过单轮合成测试。此结果不是 ThreadSanitizer 证据，也不是 Livox SDK/ROS driver runtime、真实设备 ingress 或 no-data shutdown 证据。
+- 下一步：先对两个并发测试执行 `--repeat until-fail:20`，再运行全套五项 ASan/UBSan build + CTest；通过后才进入 fresh pinned upstream driver clone 的真实代码集成。原始 driver/SDK checkout 保持不变；Point-LIO admission 仍关闭。
