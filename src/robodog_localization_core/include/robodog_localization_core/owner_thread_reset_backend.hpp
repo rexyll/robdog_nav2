@@ -29,6 +29,13 @@ public:
     return is_owner_thread() && backend_.set_output_enabled(enabled);
   }
 
+  void fault_outputs() noexcept override
+  {
+    // OutputGate::fault is explicitly thread-safe and must remain callable
+    // even when the caller itself has violated owner-thread affinity.
+    backend_.fault_outputs();
+  }
+
   bool reset_filter(
     EstimatorMode mode, const std::vector<double> & state,
     const std::vector<double> & covariance) override
