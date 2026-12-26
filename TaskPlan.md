@@ -4711,3 +4711,10 @@
 - 计划明确选用 mutex-protected bounded queue，而非 SPSC atomics，因为 SDK per-handle producer 数量尚未证明；队列操作需在同一 mutex 下重检容量、保存/恢复 handle 与 lidar_type，并由 popped StoragePacket 提供 CustomMsg lidar_id。
 - 计划还要求队列指针/索引等成员显式初始化，Semaphore terminal Close 唤醒全部 poll waiters，Wait 返回 closed 状态，RequestExit 原子设置并关闭两个 semaphore。此 wakeup 不等于 SDK callback drain，也不构成 ingress quiesce barrier。
 - 新增独立测试代码与 CMake sanitizer instrumentation 已完成，但尚待用户 VM 验证。下一步先跑五个 standalone CTest（普通与 ASan/UBSan）；之后再在 fresh pinned driver clone 中实现并实际生成/检查 patch，禁止将草案直接应用到现有 driver checkout。
+
+
+## Livox concurrency test include-path correction（2026-12-26 / v0.3.522）
+
+- 用户在 commit `94803ef58bd5d80c8ab26a345ddaa6eac3c70ab0` 上执行 standalone configure 成功，但 build 在 `test_shutdown_semaphore.cpp` 处失败：找不到 `robodog_livox_session/shutdown_semaphore.hpp`。根因是两个新增并发测试目标（`test_shutdown_semaphore`、`test_mutex_ring_queue`）没有链接导出项目 include path 的 parser library，也没有各自声明 `include/` 目录；其余三个测试通过链接 parser library 自动获得该 include path。
+- 已在两个目标上显式添加 `target_include_directories(... PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)`，提交 CMake 修复。该次 CTest 的 5 项均为 **Not Run**，原因是构建失败后可执行文件未生成；不能记为测试运行失败或通过。
+- 下一步用户拉取最新 `nav` 后，重新执行普通 configure/build/CTest；只有完整 build 成功后，再运行并发测试 repeat 20 次及 ASan/UBSan 全套五项。尚无新增并发测试 PASS 证据；driver 源码仍未修改/构建。
