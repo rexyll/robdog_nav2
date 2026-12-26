@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.524
+- 文档版本：v0.3.525
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4736,3 +4736,21 @@
 - 已重新审阅固定 upstream driver commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 的队列源码：`LidarDataQueue` 的 `storage_packet` 指针没有成员初始化，读写索引为 volatile；`QueuePrePop` 只复制 base_time/points_num/points，遗漏 StoragePacket 的 lidar_type/handle；`QueuePushAny` 也未保存 PointPacket 的 handle/lidar_type；QueuePop 的 pre-pop 与 index update 分离。此前静态审计结论得到直接源码复核。Semaphore 当前 Wait 无条件等待 count>0，Lds::RequestExit 只置退出标志，确有 no-data join hang 风险；但尚未做 driver runtime reproduction。
 - 下一阶段转入 pinned driver 的独立集成实现：只在全新 clone 操作，不触碰两个现有 driver checkout；先实现并验证队列身份保存/恢复、队列同步与 close-aware semaphore/no-data shutdown。SDK callback in-flight drain 未获证明前，不将 wakeup 等同完整 ingress quiesce；metadata association/ROS envelope 应在上述基础通过后再接入。
 - `sample_admission_allowed=false`，Point-LIO OutputGate 继续 Closed；不做 reset/re-arm，不启动 Nav2 motion。VM 证据不替代 ARM64/Orin、真实 MID-360 或 Lite3 硬件验证。
+
+
+## Livox pinned driver queue/shutdown overlay implementation candidate（2026-12-26 / v0.3.525）
+
+- 在主仓库新增 `navigation/livox_session_probe/upstream_driver_patch0001/`，目标固定 upstream `Livox-SDK/livox_ros_driver2@13eb05e4e6dd7a765b934d0c5fd6236676a57b49`。采用完整文件 overlay 而非未经验证的 unified diff；只覆盖 8 个上游内部源文件，README/MANIFEST 提供文件列表与独立验证命令。**没有修改用户现有的两个 driver checkout**。
+- 点云队列实现候选：
+  - `LidarDataQueue` 增加 mutex，storage pointer/index/size 默认初始化；`Lds::lidars_` 数组 value-initialize。
+  - Init/DeInit/Reset/Push/Pop/size/full/empty 操作加锁；Push 在同一锁内重检容量，避免先检查再写入竞态；QueuePop 在同一临界区复制完整 StoragePacket 并推进读索引。
+  - `QueuePushAny` 保存 PointPacket 的 `lidar_type/handle`，并拒绝超过每 Ethernet packet 最大点数或非空点数却空指针的输入；QueuePop/PrePop 复制这些字段。
+  - 旧 `QueuePrePop` / `QueuePopUpdate` 保留源兼容，但两次调用之间仍不是原子事务；固定 pin 内没有找到其调用者，新增代码只应使用 QueuePop。
+- 退出路径实现候选：
+  - Semaphore 变为 mutex-protected binary wake + terminal Close；Wait 返回 bool，Close 唤醒所有等待者，关闭后 Signal 不再产生 token。
+  - Lds RequestExit 与 StorageImuData/StoragePointData/StorageLvxPointData/PushLidarData 使用同一 ingress mutex 串行化；RequestExit 返回前等待已进入 Storage 方法的调用完成，设置 atomic exit flag 并关闭两个 poll semaphores；后续进入 Storage 方法的调用被拒绝。
+  - Lddc 两个 poll 入口检查 Wait 返回值与 exit flag，关闭唤醒后退出。
+  - 代码审查中发现并修复了一个嵌套锁错误：StoragePointData/StorageLvxPointData 持有 ingress mutex 时改调内部 PushLidarDataLocked，公共 PushLidarData 自己加锁。
+- 新增实际上游 queue/semaphore 源码的 standalone test harness：根目录 `CMakeLists.txt` 编译 overlay 中的 `ldq.cpp` 与 `semaphore.cpp`，测试样本 handle/type/base_time/point 保留、满/空/环回、4 producer + 1 consumer 共 10,000 项唯一性、6 waiter Close 唤醒、binary signal。测试使用 CHECK 而非 assert，Release/NDEBUG 下仍执行。
+- **验证状态：候选代码尚未在本地或用户 VM 编译**。当前运行环境无法联网 clone upstream，因此不能声称 `git apply --check`、standalone CTest、ROS2 driver build 或 runtime shutdown 已通过。下一步用户只在新建独立目录 clone 固定 pin，copy overlay 后先运行 standalone CMake/CTest（建议 repeat 20），再做完整 ROS2 Jazzy package build；失败先回传首个编译错误。现有 SDK callback in-flight drain contract 仍未知，因此该 ingress mutex 只建立 driver Storage 方法级屏障，不代表 Livox SDK 全局 callback quiescence。
+- 当前 overlay 还未包含 per-sample metadata association propagation、companion ROS2 messages、trusted source epoch fence；`sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不 reset/re-arm，不启用 Nav2 motion。VM 后续通过也不能替代 MID-360/Orin/ARM64/Lite3 实机验证。
