@@ -12,7 +12,7 @@ diff --git a/include/robodog_point_lio_output_gate.hpp b/include/robodog_point_l
 index 0000000..0000000 100644
 --- a/include/robodog_point_lio_output_gate.hpp
 +++ b/include/robodog_point_lio_output_gate.hpp
-@@ -1,90 +1,109 @@
+@@ -1,90 +1,113 @@
 -#pragma once
 -
 -#include <atomic>
@@ -181,6 +181,10 @@ index 0000000..0000000 100644
 +  template<typename Function>
 +  bool run_if_enabled(Function && function)
 +  {
++    if (!is_owner_thread()) {
++      fault();
++      return false;
++    }
 +    std::lock_guard<std::mutex> lock(mutex_);
 +    if (state_.load(std::memory_order_acquire) != State::Enabled) {
 +      return false;
@@ -382,7 +386,7 @@ diff --git a/tests/pointlio_output_gate_test.cpp b/tests/pointlio_output_gate_te
 index 0000000..0000000 100644
 --- a/tests/pointlio_output_gate_test.cpp
 +++ b/tests/pointlio_output_gate_test.cpp
-@@ -1,86 +1,138 @@
+@@ -1,87 +1,190 @@
 -#include "robodog_point_lio_output_gate.hpp"
 -
 -#include <atomic>
@@ -576,6 +580,49 @@ index 0000000..0000000 100644
 +         !gate.open_after_quality_gate(true);
 +}
 +
++bool test_foreign_thread_publish_is_rejected()
++{
++  OutputGate gate;
++  if (!gate.open_after_quality_gate(true)) return false;
++  std::atomic<int> calls{0};
++  std::atomic<bool> accepted{true};
++  std::thread foreign([&]() {
++    accepted.store(gate.run_if_enabled([&]() { ++calls; }), std::memory_order_release);
++  });
++  foreign.join();
++  return !accepted.load(std::memory_order_acquire) && calls.load() == 0 &&
++         gate.state() == OutputGate::State::Faulted && !gate.allows_output();
++}
++
++bool test_fault_waits_for_inflight_callback()
++{
++  OutputGate gate;
++  if (!gate.open_after_quality_gate(true)) return false;
++  std::atomic<bool> fault_started{false};
++  std::atomic<bool> fault_returned{false};
++  bool fault_returned_inside_callback = true;
++  std::thread fault_thread;
++  const bool callback_ran = gate.run_if_enabled([&]() {
++    fault_thread = std::thread([&]() {
++      fault_started.store(true, std::memory_order_release);
++      gate.fault();
++      fault_returned.store(true, std::memory_order_release);
++    });
++    while (!fault_started.load(std::memory_order_acquire)) {
++      std::this_thread::yield();
++    }
++    for (int i = 0; i < 1000; ++i) {
++      std::this_thread::yield();
++    }
++    fault_returned_inside_callback = fault_returned.load(std::memory_order_acquire);
++  });
++  if (fault_thread.joinable()) fault_thread.join();
++  return callback_ran && !fault_returned_inside_callback &&
++         fault_returned.load(std::memory_order_acquire) &&
++         gate.state() == OutputGate::State::Faulted &&
++         !gate.run_if_enabled([]() {});
++}
++
 +}  // namespace
 +
 +int main()
@@ -604,6 +651,14 @@ index 0000000..0000000 100644
 +    std::cerr << "foreign-thread fault was not sticky and fail-closed\n";
 +    return 6;
 +  }
-+  std::cout << "output gate transitions and six-channel suppression passed\n";
++  if (!test_foreign_thread_publish_is_rejected()) {
++    std::cerr << "foreign-thread publication was not rejected fail-closed\n";
++    return 7;
++  }
++  if (!test_fault_waits_for_inflight_callback()) {
++    std::cerr << "fault did not wait for the in-flight publication callback\n";
++    return 8;
++  }
++  std::cout << "output gate transitions, six-channel suppression and concurrency passed\n";
 +  return 0;
 +}
