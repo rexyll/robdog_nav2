@@ -4012,3 +4012,12 @@
 - CMake CMP0144/CMP0074 policy warnings 与 Boost bind deprecated placeholder note 未阻断构建。
 - 更正后的验证矩阵：Profiling OFF build + 3/3 CTest PASS（见 v0.3.483）；Profiling ON build PASS（本条），ON 配置 CTest 尚未运行。
 - 下一步：在当前 ON 构建不改变配置的情况下运行 `ctest --test-dir build/point_lio --output-on-failure`，保存 `TEST_RC`；通过后才记录 ON 配置完整 build/test 通过。
+
+
+## Point-LIO 七补丁 Runtime — Profiling ON 验证（2026-12-26）
+- Runtime：`pointlio_raii_runtime_20261223_P0A6Pi`；七补丁 source checkout，当前验证基于该 runtime。
+- Profiling ON 配置核验：`ENABLE_PROFILING:BOOL=ON`、`PROFILING_CSV_CPU:STRING=-1`。
+- Profiling ON 构建：`colcon build --packages-select point_lio --cmake-clean-cache --cmake-args -DENABLE_PROFILING=ON -DPROFILING_CSV_CPU=-1`，`BUILD_RC=0`；此前已确认 mapping 与三个测试 target 的编译 flags 均包含 profiling 定义。
+- Profiling ON CTest：`pointlio_state_layout_test`、`pointlio_lidar_frame_test`、`pointlio_runtime_facade_test`，3/3 PASS，`TEST_RC=0`。
+- 已有 Profiling OFF 证据：构建 PASS，以上 3 项 CTest 3/3 PASS（见 v0.3.483/前序记录）。因此当前矩阵为 OFF build/test PASS、ON build/test PASS。
+- 验证边界：这只证明当前构建配置及注册测试通过；不等价于真实 Livox 硬件输入、完整 ROS 运行时、端到端定位、reset transaction 或物理输出 fail-closed 已验证。
