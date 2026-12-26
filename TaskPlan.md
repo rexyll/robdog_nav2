@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.483
+- 文档版本：v0.3.488
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4321,3 +4321,14 @@
 - **验证状态：**尚未在用户 VM 对新 pin 执行 `git apply --check`；也未应用、编译或运行 CTest。用户 clean nine-patch checkout 仍保持 HEAD `900b63ded371c8de2e001e3bce54a5b97b8dcfc6`、9 个补丁提交、工作树干净；本轮没有要求其执行任何写操作。
 - **下一步：**用户 fast-forward pull 最新 `nav` 后下载新 immutable patch，核对 blob SHA 并在原 clean nine-patch checkout 只运行 `git apply --check --verbose`。只有全部 hunk 通过后才运行 prepare upgrade。
 - 安全边界不变：Point-LIO ROS output gate 默认 Closed；不连接 Nav2、不开放输出、不启用机器人运动。
+
+
+## Point-LIO patch 0010：用户 VM 独立构建、单元测试与 fail-closed E2E 验证通过（2026-12-26 / v0.3.488）
+
+- 用户在独立 clean checkout `~/workspace/pointlio_patch0010_clean_20261226/src/point_lio` 上完成十补丁应用；源码 HEAD 为 `8c847eb90a8be54119a70bcca0ac58ce83ae1dde`，相对固定 upstream `97b0042e397ec71c327966abebff9b4b7e2c154a` 共 10 个补丁提交，工作树 clean，`git diff --check` 无输出。Patch 0010 immutable pin 为 `6b311eff6336655ea03de43d6bbcc0b4dcda1d81`，patch blob SHA `30b3cc10299cac70d782e5b8b3c8d2d06a037fce`。
+- 在隔离 workspace `~/workspace/pointlio_patch0010_build_ws_20261226` 中，用户执行 `colcon build --base-paths "$SRC" --build-base "$VERIFY_WS/build" --install-base "$VERIFY_WS/install" --packages-select point_lio --parallel-workers 2 --cmake-args -DBUILD_TESTING=ON -DENABLE_PROFILING=ON -DPROFILING_CSV_CPU=-1`，`BUILD_RC=0`。安装树包含 `pointlio_mapping`、`mapping.launch.py` 和 `mid360_ros2.yaml`；运行环境能导入 `livox_ros_driver2.msg.CustomMsg`。CMake install rule 的一次 `rg` 检查因正则转义错误未执行成功，但安装清单已直接确认 launch/config 安装完整。
+- 独立 CTest 注册 4 项：`pointlio_state_layout_test`、`pointlio_lidar_frame_test`、`pointlio_runtime_facade_test`、`pointlio_output_gate_test`；用户执行 `ctest --test-dir "$VERIFY_WS/build/point_lio" --output-on-failure` 得 **4/4 passed，0 failed**。详细输出覆盖 24D/30D ESEKF 状态/协方差读回、LiDAR frame metadata/scan counter、owner-thread filter replace/readback、output gate transitions/six-channel suppression/concurrency。用户另执行的 `colcon test-result` 显示 0 tests，是因为本轮直接运行 CTest 而非 `colcon test`，不代表失败或替代上述 CTest 结果。
+- 首次 ROS graph E2E 尝试被识别为隔离污染：启动前发现 Domain 100 存在来自 Patch0009 build workspace 的旧 `pointlio_mapping` 进程（PID 642682），故该次 monitor PASS 不计入 Patch0010 证据。用户随后停止该实例与 launch，复查确认 Point-LIO 相关进程为空、Domain 100 节点列表为空，Patch0010 executable realpath 指向独立 Patch0010 build install。
+- 在清空的 Domain 100 中重新执行 Patch0010 + Office1 bag + graph monitor：监视器发现 `/pointlio_mapping`、两路输入订阅及 rosbag publisher；六路输出 publisher endpoint 均存在，且每个 owner 严格为 `['/pointlio_mapping']`。105 秒观察期间输入计数为 LiDAR 4,668、IMU 18,673；六路输出 `/Laser_map`、`/cloud_registered`、`/cloud_registered_body`、`/aft_mapped_to_init`、`/tf`、`/path` 消息数全部为 0。监视器报告 PASS、`MONITOR_RC=0`；bag player `BAG_PLAY_RC=0`；Patch0010 launch 日志显示 IMU 初始化达到 100%。输入计数略少于 bag 总量（4,706 / 18,824），但远高于监视器最低阈值（LiDAR 10、IMU 40），满足脚本验收条件。
+- **结论：**Patch 0010 已在用户 x86_64 Ubuntu 24.04 / ROS 2 Jazzy VM 完成 clean ten-patch source、独立 build/install、4 项 CTest 与隔离 rosbag-driven fail-closed ROS graph E2E 验证。证据仅支持该 VM 软件环境下真实 Point-LIO 节点接收 Office1 输入且六路 gated ROS output 在 105 秒内保持静默；不证明 estimator localization quality、完整 ResetBackend/epoch reset、freshness/quality-gate 后恢复开放、ARM64/Jetson、真实 MID-360、Lite3 或真机安全。
+- **安全边界与下一步：**Output Gate 继续默认 Closed，无 production open call；旧 `flg_reset` 仍采取 fault-close/拒绝继续，不能视为完整 reset。ResetBackend、输入 epoch/session generation fence、IMU/queue/map/time-context 全量清理、freshness/clock mapping、质量门控证据和安全恢复流程仍未完成。不得连接 Nav2、开放 Point-LIO 输出或启用机器人运动。下一阶段应围绕完整 same-process reset transaction 与 epoch fencing 设计/实现及故障注入测试推进，不重复低价值 VM-only DDS/kernel 排查。
