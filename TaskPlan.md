@@ -4300,3 +4300,13 @@
 
 
 - 后续静态复核发现恢复分支 lock 写入格式仍含双反斜杠，可能把字面量 `\n` 写入 lock 而非换行；已进一步修正为标准 `printf '%s\\n'` 格式，提交 `040f27108d0b30c74653387242fed123af48c98b`。这仍属于未在 VM 执行的脚本修正。
+
+
+## Point-LIO patch 0010：按九补丁实际源码修正应用上下文（2026-12-26 / v0.3.486）
+
+- 用户在独立 clean checkout `pointlio_patch0010_clean_20261226` 上确认九补丁基线为 HEAD `900b63ded371c8de2e001e3bce54a5b97b8dcfc6`、相对 upstream 提交数为 9、工作树干净；先前 patch 0010 的 `git apply --check` 未修改该工作树，但报告 OutputGate 与 `laserMapping.cpp` 主循环 hunk 不匹配。
+- 对照用户提供的实际源码上下文，定位 OutputGate hunk 把空白行错误编码为含空格的上下文；主循环 hunk 仍采用旧版 `while` / 左花括号换行布局，reset hunk 也未按当前主循环中 `if (...)` 与花括号同行的格式定位。
+- 已修订 patch 0010：OutputGate hunk 不再依赖有歧义的空白上下文；主循环 owner-thread 检查改为匹配当前 `while (rclcpp::ok()) {`；reset 拒绝逻辑改为匹配当前 `executor->spin_some()`、`sync_packages(Measures)` 与 reset block 的实际结构。新 immutable pin：`a11e029d425e0c922dec81143def8a0311d3b413`；patch blob SHA：`68b39b40e7bc0b2b371a93089be40604c577a562`。
+- prepare 脚本 `scripts/prepare_point_lio_intel_ros2.sh` 与 build guard `scripts/build_point_lio_jazzy.sh` 已同步 patch 0010 pin；提交分别为 `b9e575f9183a647b66e3aaf3748f1b3b2bbebe0d` 与 `54595b0628e696431e51e5379ecf424652c38026`。
+- **验证状态：**以上仅为按用户九补丁源码上下文进行的 patch 文本修订与 GitHub 文件提交；尚未在用户 VM 执行新 pin 的 `git apply --check`、实际 apply、prepare upgrade、编译或 CTest。此前失败的旧 pin `00fe465a...` 不可继续使用；新 pin 也尚不能标记为可应用。
+- **下一步：**用户 fast-forward pull 最新 `nav` 后，仅下载新 pin 并在现有 clean nine-patch checkout 执行 `git apply --check --verbose`。只有所有 hunk 通过后，才运行 prepare 脚本升级；不得 reset、clean、重建或覆盖该目录。继续保持 Point-LIO ROS output gate 默认 Closed，不连接 Nav2、不开放输出、不启用运动。
