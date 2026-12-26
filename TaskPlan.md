@@ -4166,6 +4166,7 @@
 
 - 用户 VM 对 pin `93cfde36b3dbb3636145236c2ecf543cb78d79e1` 的 Path hunk 做了隔离诊断：旧侧 17 行与 `src/laserMapping.cpp` 第 422 行起的源码逐行及原始字节完全一致；源码文件与 Git HEAD blob 相同，无 CRLF，工作树干净。原 hunk 单独执行 `git apply --check` 仍失败，`--recount` 也未解决。
 - 用户随后从当前源码函数文本直接生成标准 unified diff；该 diff 的 `git apply --check` 成功（`GENERATED_CHECK_RC=0`）。该标准 diff 比失败的 hunk 多带入两个前置上下文行：函数前空行和 `void publish_path()` 签名。由此确认，补丁需要函数级前置锚点，不能只从函数体左花括号开始。
+- 新 patch 0009 immutable pin：`f12b97826e40aea49a6a8727abb56dcf57d6a7c8`（patch blob `b73127f2469e124fdede1997f2c6fdb823e86e85`）；prepare 更新提交 `9595a6041dc3711c40552ce4d2df3490c712c673`，build 更新提交 `5254f0b315c96cdc8de34e1a5f3de8d387149b3a`。
 - 已将原 Path hunk 改为包含上述两行上下文：`@@ -420,19 +432,17 @@ void publish_path()`；C++ 修改内容不变。prepare/build 脚本的 patch 0009 immutable pin 已同步。
 - **验证状态：**标准 diff 的隔离 apply check 已由用户 VM 通过；新完整 patch pin 尚未由用户 VM 执行完整 `git apply --check`。patch 0009 仍未应用、构建或 CTest；不得宣称六条 ROS 输出路径已实际生效。
 - 下一步：用户 fast-forward pull 最新 `nav`，下载新 pin 后先执行完整只读 `git apply --check --verbose`。只有所有 hunk 通过后才运行 prepare 升级；继续保持输出默认 Closed，不连接 Nav2、不启用机器人运动。
