@@ -13,8 +13,7 @@ Subject: [PATCH 10/10] Bind Point-LIO live filters to an owner-thread runtime fa
 diff --git a/include/robodog_point_lio_output_gate.hpp b/include/robodog_point_lio_output_gate.hpp
 --- a/include/robodog_point_lio_output_gate.hpp
 +++ b/include/robodog_point_lio_output_gate.hpp
-@@ -91,2 +91,2 @@ public:
-
+ 
 +  // Execute an estimator mutation only while output is closed. The owner
 +  // thread and gate mutex form one barrier with fault()/publication callbacks:
 +  // a concurrent fault waits for the mutation to finish, and no mutation can
@@ -37,19 +36,19 @@ diff --git a/include/robodog_point_lio_output_gate.hpp b/include/robodog_point_l
    void fault() noexcept
    {
      std::lock_guard<std::mutex> lock(mutex_);
+@@ -91,4 +91,23 @@
 diff --git a/include/robodog_point_lio_runtime_facade.hpp b/include/robodog_point_lio_runtime_facade.hpp
 --- a/include/robodog_point_lio_runtime_facade.hpp
 +++ b/include/robodog_point_lio_runtime_facade.hpp
-@@ -1,1 +1,1 @@
-
+ 
 +#include "robodog_point_lio_output_gate.hpp"
  #include "robodog_point_lio_state_codec.hpp"
-
+ 
  #include <algorithm>
  #include <cmath>
  #include <thread>
-@@ -109,2 +110,2 @@ private:
-
+@@ -1,6 +1,7 @@
+ 
 +// Same-process access boundary for the two authoritative Point-LIO ESEKF
 +// instances. Construct this object on the estimator loop thread. It neither
 +// schedules work nor exposes estimator memory to ROS clients.
@@ -155,14 +154,15 @@ diff --git a/include/robodog_point_lio_runtime_facade.hpp b/include/robodog_poin
 +};
 +
  }  // namespace robodog_point_lio_runtime
+@@ -109,2 +110,106 @@
 diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 --- a/src/laserMapping.cpp
 +++ b/src/laserMapping.cpp
-@@ -15,4 +15,5 @@
-@@ -192,2 +193,3 @@
-
+@@ -15,0 +15,0 @@
+ 
  static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
-@@ -370,4 +372,21 @@
-@@ -490,31 +502,26 @@
+@@ -192,2 +193,2 @@
+@@ -370,0 +372,0 @@
+@@ -490,0 +502,0 @@
 -- 
 2.43.0
