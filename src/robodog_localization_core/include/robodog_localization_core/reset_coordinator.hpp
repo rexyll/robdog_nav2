@@ -144,8 +144,12 @@ public:
   // enable attempt fails, the backend must leave all outputs closed before
   // returning false; a failed close forbids all subsequent estimator mutation.
   virtual bool set_output_enabled(bool enabled) = 0;
-  virtual bool reset_filter_state(EstimatorMode mode, const std::vector<double> & state) = 0;
-  virtual bool reset_covariance(EstimatorMode mode, const std::vector<double> & covariance) = 0;
+  // Replace the selected live filter's complete state and covariance as one
+  // owner-thread operation. Implementations must use the pinned model's typed
+  // tangent ordering and verify immediate readback before returning true.
+  virtual bool reset_filter(
+    EstimatorMode mode, const std::vector<double> & state,
+    const std::vector<double> & covariance) = 0;
   // Must clear all epoch-scoped queues/processors first, then return a nonzero
   // CLOCK_MONOTONIC-domain barrier timestamp captured after that clear.
   virtual bool reset_context(
