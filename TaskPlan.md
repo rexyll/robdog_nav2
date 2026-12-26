@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.499
+- 文档版本：v0.3.500
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4510,3 +4510,14 @@
 - 解析器本身继续保持正确边界：它只接收 caller-supplied payload pointer + payload length；本轮没有实现 SDK adapter 或修改 SDK2 upstream/vendor tree。README 已更新为上述精确长度转发路径。
 - **验证边界：**本轮是 pinned SDK2 v1.3.1 源码静态追踪；没有实际 SDK fork/build、没有 callback runtime test、没有 MID-360 硬件、没有 packet CRC/UDP 实机测试。不能宣称 SDK adapter 已实现或真实硬件 callback 已验证。
 - 下一步：在独立 SDK adapter 设计中定义一个只用于 internal-info query 的 size-aware callback，沿 `GeneralCommandHandler` ACK dispatch 传递 `data_len`，保留原有 API ABI；增加 adapter-level synthetic callback test，确认 callback 收到的 size 与 parser input size 完全一致，并验证 callback 内深拷贝。SDK2 仍作为可选固定版本依赖，不进入主 colcon build；不连接 Point-LIO reset/re-arm。
+
+
+## Livox SDK2 callback 路径二次审计与 packet-boundary 安全修正（2026-12-26 / v0.3.500）
+
+- 对固定 Livox-SDK2 v1.3.1 commit `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 进一步检查所有 ACK 分发实现，修正 v0.3.499 的路径描述：配置式 MID-360 正常数据路径不是直接在 `GeneralCommandHandler::Handler(handle,...)` 调 callback，而是 `DeviceManager::OnData()` → `GeneralCommandHandler::Handler(dev_type,handle,...)` → `Mid360CommandHandler::Handle()` → `OnCommandAck()` → `command.cb`。前一个 Handler 重载的直接 ACK callback 路径主要用于 view/未完成设备配置场景，仍须兼容。
+- `CommPacket::data_len` 确实在协议解析后保存在 `command.packet.data_len`，但 Mid360/HAP/Mid360s/Avia2/Mid360L 各 CommandHandler 的 ACK callback 当前也只传 status/handle/data。故 size-aware dispatch 必须覆盖所有 CommandHandler ACK、send-failure/timeout callback 路径，以及 GeneralCommandHandler 的直接 ACK 路径；只修改 GeneralCommandHandler 的一个 ACK 分支是不完整的。
+- **重要安全审计更正：**固定 v1.3.1 的 `SdkProtocol::CheckPreamble(buf, buf_size)` 检查了 `buf_size >= preamble`、SOF/version、声明长度下限及 CRC16，但在计算 payload CRC32 前**没有验证 `packet->length <= buf_size`**。`CommPort::ParseCommStream()` 只是先调用 CheckPreamble 再调用 ParsePacket；`ParsePacket()` 也没有独立的声明长度上界检查。因此 v0.3.499 关于 CheckPreamble 已将 packet length 与接收 buffer size 比较的表述不正确。恶意或损坏的声明长度可能使 CRC32 读取超出 UDP datagram 缓冲区；必须先在 CheckPreamble 中验证声明长度不超过实际接收长度，并在 ParsePacket 再做防御性边界检查，之后才允许读取 payload/计算 CRC。
+- `DeviceManager::OnData()` 使用 `RecvFrom(..., kMaxBufferSize,...)` 返回的正数 `size` 作为 UDP datagram 实际接收长度，并把它传入 Handler；该边界可用于 packet length 上界验证。解析后的 `CommPacket::data_len` 是 SDK packet 声明且通过 packet boundary 验证的 payload 长度。size-aware callback 必须将这个 payload 长度与 response pointer 一起传递，不能使用结构体 `sizeof` 或 `param_num` 推导。
+- 更新后的兼容方案：保留现有 public callback typedef/function 不变，新增单独的 `QueryLivoxLidarInternalInfoWithSize` callback typedef/API；SDK 内部通过独立 size-aware callback adapter 派发实际 payload length，旧 callback 仍走原三参数调用。为避免破坏已有内部 CommandCallback 子类，优先使用派生 size-aware adapter + 统一 dispatch helper，而不是更改既有纯虚函数签名。callback 必须在当前同步 dispatch 栈内深拷贝响应 bytes。
+- **当前状态仍是静态审计，不是实现或验证。**尚未修改 Livox SDK vendor tree、尚未生成/应用 SDK patch、尚未编译 SDK、尚未执行 callback synthetic test，也没有 MID-360 硬件。此前 parser core 的合成测试证据仍只证明 parser 自身，不覆盖 SDK transport bounds/callback dispatch。
+- 下一步：为固定 SDK2 v1.3.1 生成可独立应用的补丁，包含 packet length 上界修复、独立 size-aware callback API/adapter、所有 ACK 结果路径统一 dispatch；增加针对 malformed packet length 与 size-aware callback 的测试或可自动化验证。补丁保持在本项目 `navigation/livox_session_probe/patches`，不改主 colcon 依赖、不改 Point-LIO、不连接 reset/re-arm/output gate。
