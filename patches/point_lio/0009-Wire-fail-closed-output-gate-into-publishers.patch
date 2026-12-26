@@ -243,16 +243,15 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +    pubLaserCloudMap->publish(laserCloudmsg);
 +  });
  }
-@@ -305,21 +309,23 @@ void publish_frame_world()
- void publish_frame_world()
+@@ -306,20 +310,22 @@ void publish_frame_world()
  {
 -  if (scan_pub_en) {
 +  if (scan_pub_en && g_output_gate && g_output_gate->allows_output()) {
      PointCloudXYZI::Ptr laserCloudFullRes(feats_down_body);
      int size = laserCloudFullRes->points.size();
-
+ 
      PointCloudXYZI::Ptr laserCloudWorld(new PointCloudXYZI(size, 1));
-
+ 
      for (int i = 0; i < size; i++) {
        laserCloudWorld->points[i].x = feats_down_world->points[i].x;
        laserCloudWorld->points[i].y = feats_down_world->points[i].y;
@@ -261,7 +260,7 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
      }
      sensor_msgs::msg::PointCloud2 laserCloudmsg;
      pcl::toROSMsg(*laserCloudWorld, laserCloudmsg);
-
+ 
      laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
      laserCloudmsg.header.frame_id = "camera_init";
 -    pubLaserCloudFullRes->publish(laserCloudmsg);
