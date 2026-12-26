@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.505
+- 文档版本：v0.3.506
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4568,3 +4568,14 @@
 - 已在项目补丁的 `sdk_core/tests/sdk_protocol_bounds_test.cpp` 扩展 regression coverage：size-aware success 检查 status/handle/data/length；显式 SendFailed 路径检查 null data + length 0；timeout 通过旧虚函数调用检查 length 0；另新增 legacy callback fake，验证 `DispatchCommandCallbackWithSize` 对非 size-aware callback 仍调用原三参数接口，且直接 failure callback 兼容。README 同步说明新增覆盖范围。
 - **新增测试尚未在 VM 验证。** 当前仓库补丁 hunk 计数已按 191 行修正，但尚未在 fresh verify clone 上重新 `git apply --check`、编译或运行 CTest。不得把 verify12 旧版本 1/1 sanitizer PASS 当作新测试的 PASS。verify12 原始工作树不要叠加修改；下一步使用全新 verify13 clone，先验证补丁 apply-check/apply，再分别跑 normal full SDK build/CTest/symbol check 与 ASan/UBSan CTest。原始 pinned SDK checkout 必须保持 clean。
 - 验证范围仍不包括实际 MID-360 ACK、真实设备响应、回调并发/重入、驱动侧 response 深拷贝、powerup_cnt 跨重启语义、LiDAR/IMU 同 session 证明或 Point-LIO reset/re-arm。Point-LIO 输出 gate 保持 Closed；SDK2 仍是独立可选依赖，不加入主 colcon build。
+
+
+## Livox SDK2 patch verify13 normal build and callback regression tests（2026-12-26 / v0.3.506）
+
+- 用户在全新隔离目录 `livox_sdk2_patch0001_verify13_20261226` 对固定 SDK2 v1.3.1 commit `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 完成补丁验证；原始 SDK checkout 的 HEAD 与 pin 一致，`git status --short` 命令在日志末尾没有输出（worktree 无可见改动）。
+- 最新补丁 `git apply --check`、`git apply`、`git diff --check` 均成功；CMake Release configure 成功。
+- **完整 normal SDK build 成功**：静态库、共享库、协议/回调测试目标及 SDK samples 全部构建完成，`build_rc=0`。第三方 spdlog/rapidjson 有编译 warning，但无 build failure。
+- 从正确测试目录 `build-normal/sdk_core` 运行 CTest，`livox_sdk_protocol_bounds_test` 1/1 PASS。该单一测试可执行文件现在包含 packet length bounds、size-aware callback success/data/size、SendFailed length 0、legacy timeout fallback length 0，以及原三参数 CommandCallback compatibility 的 synthetic assertions。
+- 本轮日志没有包含 ASan/UBSan 对这版新增 callback regression 的执行结果，也没有包含 shared/static 库导出符号检查结果；不要将 verify12 旧测试版本的 sanitizer PASS 或 verify9 旧补丁版本的符号检查，误记为 verify13 当前补丁的证据。应在 verify13 上补做独立 sanitizer 测试目标和符号检查。
+- 本轮仍只验证 synthetic callback adapter/helper，不是四个 handler 的真实 ACK dispatch runtime test；四条 ACK 成功调用点传递 `command.packet.data_len` 的依据仍是 `log/log177.txt` 静态源码审计。没有真实 UDP/设备 ACK、并发/重入/回调生命周期压力测试、MID-360 实机、powerup_cnt 跨重启语义或 LiDAR/IMU 同 session 证明。
+- 下一步：在 verify13 的独立 `build-asan` 目录以 ASan/UBSan 构建并运行同一 CTest；对 normal build 的 shared/static 库执行 `nm` 符号检查；确认原始 pinned SDK checkout 仍 clean。之后再考虑实际 handler dispatch test harness，不能把 helper unit test 扩大表述为 transport ACK 已验证。Point-LIO 输出 gate 继续保持 Closed；SDK2 仍为独立可选依赖，不进入主 colcon build。
