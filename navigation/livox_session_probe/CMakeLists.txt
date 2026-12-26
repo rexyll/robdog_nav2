@@ -49,4 +49,14 @@ if(ROBODOG_BUILD_TESTS)
   target_link_libraries(test_mutex_ring_queue PRIVATE Threads::Threads)
   target_compile_options(test_mutex_ring_queue PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME livox_mutex_ring_queue_tests COMMAND test_mutex_ring_queue)
+
+  # These standalone concurrency tests do not link the parser library, so
+  # propagate sanitizer instrumentation to them explicitly.
+  if(ROBODOG_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    foreach(test_target test_shutdown_semaphore test_mutex_ring_queue)
+      target_compile_options(${test_target} PRIVATE
+        -fsanitize=address,undefined -fno-omit-frame-pointer)
+      target_link_options(${test_target} PRIVATE -fsanitize=address,undefined)
+    endforeach()
+  endif()
 endif()
