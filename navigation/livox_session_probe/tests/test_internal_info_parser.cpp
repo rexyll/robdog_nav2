@@ -85,6 +85,12 @@ void test_device_rejection() {
           "non-zero ret_code accepted");
 }
 
+void test_declared_count_is_bounded_before_allocation() {
+  const Bytes bytes{0, 0xFF, 0xFF};
+  require(parse(bytes).error == ParseError::TruncatedParameterHeader,
+          "unbounded param_num accepted");
+}
+
 void test_truncated_tlv_header() {
   const Bytes bytes{0, 1, 0, 0x00, 0x80};
   require(parse(bytes).error == ParseError::TruncatedParameterHeader,
@@ -134,13 +140,14 @@ int main() {
     test_valid_response_and_unknown_key();
     test_null_and_truncated_response_header();
     test_device_rejection();
+    test_declared_count_is_bounded_before_allocation();
     test_truncated_tlv_header();
     test_truncated_tlv_value();
     test_duplicate_key_rejected();
     test_trailing_bytes_rejected();
     test_missing_required_key_rejected();
     test_incorrect_required_lengths_rejected();
-    std::cout << "9 Livox internal-info parser test groups passed\n";
+    std::cout << "10 Livox internal-info parser test groups passed\n";
     return 0;
   } catch (const std::exception& e) {
     std::cerr << "FAIL: " << e.what() << '\n';
