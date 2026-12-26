@@ -4598,3 +4598,10 @@
 - 该测试是本地进程内 synthetic handler dispatch，不发送 UDP、不连接设备；可证明真实 handler 分支调用 size-aware dispatch 时的长度传递，但不证明 DeviceManager socket 收包/packet demux、真实设备 ACK、并发/重入或 callback borrowed-buffer 生命周期在驱动集成中的行为。
 - README 已同步说明当前 verify13 对上一版 patch 的 normal build、CTest、ASan/UBSan 与 shared/static symbols 证据，并明确新 handler-level target 尚未在 fresh VM checkout 应用/编译/运行。补丁与 README 修改已提交 `nav`；本轮尚未运行 git apply、SDK build 或新 CTest，不得将 handler-level test 标记为通过。
 - 下一步：用户在全新隔离 SDK clone（固定 pin）验证当前最新补丁 `git apply --check` / apply；若成功，configure tests on，完整 build，运行 `ctest --test-dir <build>/sdk_core --output-on-failure`，并单独回报 `livox_sdk_command_handler_ack_test`。随后再运行 ASan/UBSan。若编译/链接/测试失败，保留完整输出并修复补丁，不触碰原始 SDK checkout。Point-LIO OutputGate 保持 Closed，不做 reset/re-arm，不启动 Nav2 运动。
+
+
+## Livox handler ACK test fixture final review（2026-12-26 / v0.3.509）
+
+- 对新增 handler-level test source 做了进一步收紧：General direct ACK 不仅检查 callback 的 status/handle/response_size，还对从实际 `CommPort::Pack` → `GeneralCommandHandler::Handler` 路径解析出的 payload bytes 执行 `memcmp`；General timeout fixture 显式设置并验证原命令 handle，避免只检查默认零值。
+- 对当前项目 SDK patch 的 18 个 unified-diff hunk 逐个核对 old/new 行计数，全部匹配；这是 patch 文本结构检查，不替代 `git apply --check`。最新 patch commit 包含新增 handler-level test target 与上述断言调整。
+- 当前代码仍未在 VM fresh SDK clone 上应用或编译；下一步必须先 apply-check/apply，再执行 normal SDK full build 与两个 CTest target。不得将静态 hunk 检查记为 SDK patch apply/build PASS。
