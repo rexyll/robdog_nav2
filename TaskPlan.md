@@ -4114,3 +4114,12 @@
 - 根因是 body publisher 的入口 gate 与实际 publish callback 被拆成两个相邻 hunk，前序插入导致后一个 hunk 重新定位不稳定。现将整个 `publish_frame_body()` 函数（原 15 行）合并为单个连续 hunk（新 18 行），在同一上下文中加入入口快速检查，并把真实 publish 调用放入 `run_if_enabled()` 临界区；不改变 gate 默认 Closed、无生产 open 调用及六通道 fail-closed 设计。
 - 新 patch immutable pin：`94587bd7329ce0a0b99f6e31f064ca259c1d5250`。已同步 prepare 脚本 URL/lock pin，提交 `e22633ac996e421473ff45e5806e9ca51aecd134`；同步 build 脚本 lock pin，提交 `0eda4074e10c4d980c17aa71e66752b47e9a8467`。统一 diff 的 11 个 hunk 声明行数已由程序校验，全部匹配。
 - **尚未验证：**新 patch 尚未由用户 VM 下载并执行 `git apply --check --verbose`；没有 apply、build、CTest 或 ROS graph 零输出证据。下一步只做 fast-forward pull、下载该 immutable pin，并在干净八补丁源码目录执行只读 apply check。只有所有文件和 hunk 均通过后才运行 prepare。保持 Point-LIO 输出默认关闭，不连接 Nav2，不开启运动。
+
+
+## Point-LIO patch 0009：修复 body publisher 零上下文 hunk（2026-12-26）
+
+- 用户 VM 已在固定八补丁源码上完成只读诊断：publish_frame_body() 的 15 行删除段与源码逐行完全相同，源码工作树干净，HEAD 为 14050f8；但单独提取该 hunk 后，git apply --check 仍失败。
+- 根因已确认：该 hunk 将函数全部 15 行标为删除、全部 18 行标为新增，完全没有 unified-diff context 行。Git 默认 git apply 不接受这种 zero-context hunk；因此不能将失败归因于源码差异或前序 hunk 偏移。
+- 已修复 hunk：保留函数签名、左花括号和右花括号作为 3 行上下文，只替换函数内部内容；旧/新行数仍为 15/18。复核所有 hunk 的声明行数；laserMapping.cpp 中每个 hunk 均含上下文。文件开头的完整头文件/测试文件替换 hunk 保持原样。
+- 新 patch immutable pin：c45b6960e0cef873e4a3ccd7729921ed92e6f3fe。prepare 脚本与 build 脚本均已同步该 pin。
+- 尚未验证：修订版 patch 尚未由用户 VM 下载或执行 git apply --check；没有 apply、build、CTest 或 ROS graph 零输出证据。下一步用户 pull 最新 nav，下载该 immutable pin，并先在干净八补丁源码目录执行只读 git apply --check --verbose。通过后再运行 prepare 升级。继续保持 Point-LIO ROS 输出默认关闭，不连接 Nav2，不开启机器人运动。
