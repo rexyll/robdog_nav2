@@ -1,0 +1,206 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0000000..0000000 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -121,4 +121,13 @@ if(BUILD_TESTING)
+     NAME pointlio_runtime_facade_test
+     COMMAND pointlio_runtime_facade_test
+   )
++  add_executable(pointlio_output_gate_test
++    tests/pointlio_output_gate_test.cpp
++  )
++  ament_target_dependencies(pointlio_output_gate_test ${dependencies})
++  target_link_libraries(pointlio_output_gate_test ${PCL_LIBRARIES})
++  add_test(
++    NAME pointlio_output_gate_test
++    COMMAND pointlio_output_gate_test
++  )
+ endif()
+diff --git a/include/robodog_point_lio_output_gate.hpp b/include/robodog_point_lio_output_gate.hpp
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/include/robodog_point_lio_output_gate.hpp
+@@ -0,0 +1,88 @@
++#pragma once
++
++#include <atomic>
++#include <cstdint>
++#include <thread>
++
++namespace robodog_point_lio_runtime
++{
++
++// A process-local, owner-thread gate for estimator ROS publications.
++// It is deliberately independent of ROS so its transition semantics can be
++// tested without starting publishers or an executor.
++class OutputGate
++{
++public:
++  enum class State : std::uint8_t
++  {
++    Closed = 0,
++    Enabled = 1,
++    Faulted = 2
++  };
++
++  OutputGate() noexcept
++  : owner_(std::this_thread::get_id()), state_(State::Closed)
++  {}
++
++  OutputGate(const OutputGate &) = delete;
++  OutputGate & operator=(const OutputGate &) = delete;
++
++  bool is_owner_thread() const noexcept
++  {
++    return std::this_thread::get_id() == owner_;
++  }
++
++  // Closing is permitted from the owner thread only. A foreign-thread call
++  // faults the gate rather than risking a concurrent partial transition.
++  bool close() noexcept
++  {
++    if (!is_owner_thread()) {
++      fault();
++      return false;
++    }
++    if (state_.load(std::memory_order_acquire) == State::Faulted) {
++      return false;
++    }
++    state_.store(State::Closed, std::memory_order_release);
++    return true;
++  }
++
++  // This method is called only after the external initialization-quality
++  // policy has accepted the current epoch. The gate itself does not claim to
++  // measure or validate estimator quality.
++  bool open_after_quality_gate(bool approved) noexcept
++  {
++    if (!is_owner_thread()) {
++      fault();
++      return false;
++    }
++    if (!approved) {
++      state_.store(State::Closed, std::memory_order_release);
++      return false;
++    }
++    State expected = State::Closed;
++    return state_.compare_exchange_strong(
++      expected, State::Enabled, std::memory_order_acq_rel, std::memory_order_acquire);
++  }
++
++  // Fault is sticky and may be asserted by any thread. No in-process API can
++  // clear it; recovery requires reconstructing the gate with a new process.
++  void fault() noexcept
++  {
++    state_.store(State::Faulted, std::memory_order_release);
++  }
++
++  bool allows_output() const noexcept
++  {
++    return state_.load(std::memory_order_acquire) == State::Enabled;
++  }
++
++  State state() const noexcept
++  {
++    return state_.load(std::memory_order_acquire);
++  }
++
++private:
++  const std::thread::id owner_;
++  std::atomic<State> state_;
++};
++
++}  // namespace robodog_point_lio_runtime
+diff --git a/tests/pointlio_output_gate_test.cpp b/tests/pointlio_output_gate_test.cpp
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/tests/pointlio_output_gate_test.cpp
+@@ -0,0 +1,100 @@
++#include "robodog_point_lio_output_gate.hpp"
++
++#include <atomic>
++#include <iostream>
++#include <thread>
++
++using robodog_point_lio_runtime::OutputGate;
++
++namespace
++{
++
++bool test_default_closed_and_approval()
++{
++  OutputGate gate;
++  if (gate.allows_output() || gate.state() != OutputGate::State::Closed) {
++    return false;
++  }
++  if (gate.open_after_quality_gate(false) || gate.allows_output()) {
++    return false;
++  }
++  return gate.open_after_quality_gate(true) && gate.allows_output();
++}
++
++bool test_close_and_sticky_fault()
++{
++  OutputGate gate;
++  if (!gate.open_after_quality_gate(true) || !gate.close() || gate.allows_output()) {
++    return false;
++  }
++  gate.fault();
++  if (gate.state() != OutputGate::State::Faulted || gate.allows_output()) {
++    return false;
++  }
++  return !gate.close() && !gate.open_after_quality_gate(true) && !gate.allows_output();
++}
++
++bool test_foreign_thread_transition_faults_closed()
++{
++  OutputGate gate;
++  std::atomic<bool> accepted{true};
++  std::thread foreign([&]() {
++    accepted.store(gate.open_after_quality_gate(true), std::memory_order_release);
++  });
++  foreign.join();
++  return !accepted.load(std::memory_order_acquire) &&
++         gate.state() == OutputGate::State::Faulted && !gate.allows_output();
++}
++
++bool test_foreign_thread_close_faults()
++{
++  OutputGate gate;
++  if (!gate.open_after_quality_gate(true)) {
++    return false;
++  }
++  std::atomic<bool> accepted{true};
++  std::thread foreign([&]() {
++    accepted.store(gate.close(), std::memory_order_release);
++  });
++  foreign.join();
++  return !accepted.load(std::memory_order_acquire) &&
++         gate.state() == OutputGate::State::Faulted && !gate.allows_output();
++}
++
++}  // namespace
++
++int main()
++{
++  if (!test_default_closed_and_approval()) {
++    std::cerr << "output gate did not default closed or enforce approval\n";
++    return 1;
++  }
++  if (!test_close_and_sticky_fault()) {
++    std::cerr << "output gate close/sticky-fault transition failed\n";
++    return 2;
++  }
++  if (!test_foreign_thread_transition_faults_closed()) {
++    std::cerr << "foreign-thread open was not rejected fail-closed\n";
++    return 3;
++  }
++  if (!test_foreign_thread_close_faults()) {
++    std::cerr << "foreign-thread close was not rejected fail-closed\n";
++    return 4;
++  }
++  std::cout << "output gate state transitions passed\n";
++  return 0;
++}
