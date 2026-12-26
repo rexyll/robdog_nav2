@@ -2,12 +2,12 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: RobDog Nav2 <robodog-nav2-patch-prep@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 18:00:00 +0800
 Subject: [PATCH 10/10] Bind Point-LIO live filters to an owner-thread runtime facade
+@@ -91,5 +91,24 @@
 
 ---
 diff --git a/include/robodog_point_lio_output_gate.hpp b/include/robodog_point_lio_output_gate.hpp
 --- a/include/robodog_point_lio_output_gate.hpp
 +++ b/include/robodog_point_lio_output_gate.hpp
-@@ -91,5 +91,24 @@
    }
  
 +  // Execute an estimator mutation only while output is closed. The owner
@@ -30,19 +30,19 @@ diff --git a/include/robodog_point_lio_output_gate.hpp b/include/robodog_point_l
 +  }
 +
    void fault() noexcept
+@@ -1,5 +1,6 @@
    {
      std::lock_guard<std::mutex> lock(mutex_);
 diff --git a/include/robodog_point_lio_runtime_facade.hpp b/include/robodog_point_lio_runtime_facade.hpp
 --- a/include/robodog_point_lio_runtime_facade.hpp
 +++ b/include/robodog_point_lio_runtime_facade.hpp
-@@ -1,5 +1,6 @@
  #pragma once
  
+@@ -105,4 +106,102 @@
 +#include "robodog_point_lio_output_gate.hpp"
  #include "robodog_point_lio_state_codec.hpp"
  
  #include <algorithm>
-@@ -105,4 +106,102 @@
    const std::thread::id owner_;
  };
  
@@ -142,28 +142,28 @@ diff --git a/include/robodog_point_lio_runtime_facade.hpp b/include/robodog_poin
 +
 +  OwnerThread owner_;
 +  OutputGate & output_gate_;
+@@ -12,6 +12,8 @@
 +};
 +
  }  // namespace robodog_point_lio_runtime
 diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 --- a/src/laserMapping.cpp
 +++ b/src/laserMapping.cpp
-@@ -12,6 +12,8 @@
  #include <iostream>
  #include <utility>
  #include <nav_msgs/msg/odometry.hpp>
  #include <nav_msgs/msg/path.hpp>
+@@ -190,4 +192,5 @@
 +#include <stdexcept>
  #include "robodog_point_lio_output_gate.hpp"
 +#include "robodog_point_lio_runtime_facade.hpp"
  #include "robodog_point_lio_state_layout.hpp"
-@@ -190,4 +192,5 @@
  std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
+@@ -365,4 +368,20 @@
  std::unique_ptr<robodog_point_lio_runtime::OutputGate> g_output_gate;
 +std::unique_ptr<robodog_point_lio_runtime::PointLioRuntimeFacade> g_runtime_facade;
  
  static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
-@@ -365,4 +368,20 @@
      kf_output.change_P(P_init_output);
      Eigen::Matrix<double, 24, 24> Q_input = process_noise_cov_input();
      Eigen::Matrix<double, 30, 30> Q_output = process_noise_cov_output();
@@ -179,12 +179,12 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +        kf_input, initial_state_snapshot, initial_covariance_snapshot) :
 +      g_runtime_facade->snapshot_output_filter(
 +        kf_output, initial_state_snapshot, initial_covariance_snapshot);
+@@ -487,5 +503,11 @@
 +    if (!active_filter_snapshot_ok) {
 +      g_output_gate->fault();
 +      throw std::runtime_error("Point-LIO active filter owner-thread snapshot failed");
 +    }
      /*** debug record ***/
-@@ -487,5 +503,11 @@
      rclcpp::Rate loop_rate(500);
      while (rclcpp::ok())
      {
@@ -192,11 +192,11 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +            g_output_gate->fault();
 +            RCLCPP_FATAL(g_node->get_logger(),
 +              "Point-LIO estimator loop lost its runtime owner thread");
+@@ -494,24 +515,13 @@
 +            break;
 +        }
          if (flg_exit) break;
          executor->spin_some();
-@@ -494,24 +515,13 @@
              if (flg_reset)
              {
 -                printf("reset when rosbag play back\n");
@@ -231,11 +231,93 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
              }
          }
 -- 
+@@ -95,4 +95,61 @@
 2.43.0
 diff --git a/tests/pointlio_runtime_facade_test.cpp b/tests/pointlio_runtime_facade_test.cpp
 --- a/tests/pointlio_runtime_facade_test.cpp
 +++ b/tests/pointlio_runtime_facade_test.cpp
-@@ -95,5 +95,55 @@
+   return !accepted.load();
+ }
+ 
++bool test_live_facade_snapshot_and_closed_replace()
++{
++  using Covariance = Eigen::Matrix<double, 24, 24>;
++  using namespace robodog_point_lio_runtime;
++  OutputGate gate;
++  PointLioRuntimeFacade facade(gate);
++  PointLioRuntimeFacade::InputFilter filter;
++  state_input candidate, state_readback;
++  populate_state(candidate);
++  candidate.bg << 0.01, 0.02, 0.03;
++  candidate.ba << -0.01, -0.02, -0.03;
++  Covariance covariance = Covariance::Identity() * 0.02;
++  Covariance covariance_readback = Covariance::Zero();
++  std::vector<double> state_snapshot, covariance_snapshot;
++  if (!facade.snapshot_input_filter(filter, state_snapshot, covariance_snapshot) ||
++    state_snapshot.size() != 24U || covariance_snapshot.size() != 24U * 24U)
++  {
++    return false;
++  }
++  if (!facade.replace_input_filter(
++      filter, candidate, covariance, state_readback, covariance_readback) ||
++    !codec_equal(candidate, state_readback, covariance, covariance_readback) ||
++    gate.state() != OutputGate::State::Closed)
++  {
++    return false;
++  }
++
++  // Once output is enabled, the facade must refuse a filter mutation.
++  if (!gate.open_after_quality_gate(true)) return false;
++  state_input forbidden_candidate = candidate;
++  forbidden_candidate.pos(0) += 100.0;
++  state_input forbidden_readback;
++  Covariance forbidden_covariance_readback = Covariance::Zero();
++  if (facade.replace_input_filter(
++      filter, forbidden_candidate, covariance,
++      forbidden_readback, forbidden_covariance_readback))
++  {
++    return false;
++  }
++  return std::abs(filter.get_x().pos(0) - candidate.pos(0)) <= 1e-12;
++}
++
++bool test_live_facade_foreign_thread_faults_gate()
++{
++  using namespace robodog_point_lio_runtime;
++  OutputGate gate;
++  PointLioRuntimeFacade facade(gate);
++  PointLioRuntimeFacade::InputFilter filter;
++  std::vector<double> state, covariance;
++  std::atomic<bool> accepted{true};
+@@ -116,8 +166,16 @@
++  std::thread foreign([&]() {
++    accepted.store(facade.snapshot_input_filter(filter, state, covariance));
++  });
++  foreign.join();
++  return !accepted.load() && gate.state() == OutputGate::State::Faulted;
++}
++
+ }  // namespace
+   if (!test_foreign_thread_rejected()) {
+     std::cerr << "foreign-thread filter mutation was not rejected\n";
+     return 3;
+   }
++  if (!test_live_facade_snapshot_and_closed_replace()) {
++    std::cerr << "live runtime facade snapshot/closed replacement failed\n";
++    return 4;
++  }
++  if (!test_live_facade_foreign_thread_faults_gate()) {
++    std::cerr << "foreign-thread live facade access did not fault closed\n";
++    return 5;
++  }
+   std::cout << "owner-thread 24D/30D filter replace/readback passed\n";
+   return 0;
+ }
+@@ -95,4 +95,61 @@
+ 
+diff --git a/tests/pointlio_runtime_facade_test.cpp b/tests/pointlio_runtime_facade_test.cpp
+--- a/tests/pointlio_runtime_facade_test.cpp
++++ b/tests/pointlio_runtime_facade_test.cpp
    return !accepted.load();
  }
  
@@ -290,6 +372,7 @@ diff --git a/tests/pointlio_runtime_facade_test.cpp b/tests/pointlio_runtime_fac
 +  std::vector<double> state, covariance;
 +  std::atomic<bool> accepted{true};
 +  std::thread foreign([&]() {
+@@ -116,7 +166,15 @@
 +    accepted.store(facade.snapshot_input_filter(filter, state, covariance));
 +  });
 +  foreign.join();
@@ -297,7 +380,6 @@ diff --git a/tests/pointlio_runtime_facade_test.cpp b/tests/pointlio_runtime_fac
 +}
 +
  }  // namespace
-@@ -116,5 +166,13 @@
    if (!test_foreign_thread_rejected()) {
      std::cerr << "foreign-thread filter mutation was not rejected\n";
      return 3;
@@ -313,3 +395,5 @@ diff --git a/tests/pointlio_runtime_facade_test.cpp b/tests/pointlio_runtime_fac
    std::cout << "owner-thread 24D/30D filter replace/readback passed\n";
    return 0;
  }
+-- 
+2.43.0
