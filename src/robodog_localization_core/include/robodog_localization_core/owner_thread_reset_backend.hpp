@@ -29,15 +29,11 @@ public:
     return is_owner_thread() && backend_.set_output_enabled(enabled);
   }
 
-  bool reset_filter_state(EstimatorMode mode, const std::vector<double> & state) override
+  bool reset_filter(
+    EstimatorMode mode, const std::vector<double> & state,
+    const std::vector<double> & covariance) override
   {
-    return is_owner_thread() && backend_.reset_filter_state(mode, state);
-  }
-
-  bool reset_covariance(
-    EstimatorMode mode, const std::vector<double> & covariance) override
-  {
-    return is_owner_thread() && backend_.reset_covariance(mode, covariance);
+    return is_owner_thread() && backend_.reset_filter(mode, state, covariance);
   }
 
   bool reset_context(
