@@ -1,0 +1,27 @@
+cmake_minimum_required(VERSION 3.16)
+project(robodog_livox_session_probe LANGUAGES CXX)
+
+option(ROBODOG_BUILD_TESTS "Build standalone CTest targets" ON)
+option(ROBODOG_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+
+add_library(robodog_livox_session_parser src/internal_info_parser.cpp)
+target_include_directories(robodog_livox_session_parser PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
+target_compile_features(robodog_livox_session_parser PUBLIC cxx_std_17)
+target_compile_options(robodog_livox_session_parser PRIVATE
+  -Wall -Wextra -Wpedantic -Wconversion)
+
+if(ROBODOG_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(robodog_livox_session_parser PUBLIC
+    -fsanitize=address,undefined -fno-omit-frame-pointer)
+  target_link_options(robodog_livox_session_parser PUBLIC
+    -fsanitize=address,undefined)
+endif()
+
+if(ROBODOG_BUILD_TESTS)
+  enable_testing()
+  add_executable(test_internal_info_parser tests/test_internal_info_parser.cpp)
+  target_link_libraries(test_internal_info_parser PRIVATE robodog_livox_session_parser)
+  target_compile_options(test_internal_info_parser PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME livox_internal_info_parser_tests COMMAND test_internal_info_parser)
+endif()
