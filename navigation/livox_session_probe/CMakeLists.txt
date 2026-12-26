@@ -4,7 +4,7 @@ project(robodog_livox_session_probe LANGUAGES CXX)
 option(ROBODOG_BUILD_TESTS "Build standalone CTest targets" ON)
 option(ROBODOG_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
-add_library(robodog_livox_session_parser src/internal_info_parser.cpp)
+add_library(robodog_livox_session_parser\n  src/internal_info_parser.cpp\n  src/device_metadata_registry.cpp)
 target_include_directories(robodog_livox_session_parser PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_compile_features(robodog_livox_session_parser PUBLIC cxx_std_17)
@@ -24,4 +24,9 @@ if(ROBODOG_BUILD_TESTS)
   target_link_libraries(test_internal_info_parser PRIVATE robodog_livox_session_parser)
   target_compile_options(test_internal_info_parser PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME livox_internal_info_parser_tests COMMAND test_internal_info_parser)
+
+  add_executable(test_device_metadata_registry tests/test_device_metadata_registry.cpp)
+  target_link_libraries(test_device_metadata_registry PRIVATE robodog_livox_session_parser)
+  target_compile_options(test_device_metadata_registry PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME livox_device_metadata_registry_tests COMMAND test_device_metadata_registry)
 endif()
