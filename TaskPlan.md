@@ -4132,3 +4132,12 @@
 - 新 patch immutable pin：`966df4fcc3d80d22e305b3d73cb40946596953ec`。prepare 脚本 `scripts/prepare_point_lio_intel_ros2.sh` 与 build 脚本 `scripts/build_point_lio_jazzy.sh` 已同步该 pin。
 - 当前源码仍未应用 patch 0009。此前用户 VM 的完整 `git apply --check --verbose` 在 odometry hunk 失败；**新版本尚未由用户 VM 验证**，不得声称 apply/build/CTest 通过。
 - 下一步：用户 fast-forward pull 最新 `nav`，从本地 Git 对象导出新 pin 的 patch 文件，核对 SHA/行数，并在固定八补丁源码目录只执行 `git apply --check --verbose`。通过前不运行 prepare、不应用补丁。继续保持 Point-LIO ROS 输出默认 Closed，不连接 Nav2，不启用机器人运动。
+
+
+## Point-LIO patch 0009：合并 odometry 函数为单一连续 hunk（2026-12-26）
+
+- 用户 VM 在新 pin `966df4fcc3d80d22e305b3d73cb40946596953ec` 上再次执行只读 `git apply --check --verbose`：前五个 laserMapping.cpp hunk 与 odometry 入口 hunk 均通过，但紧随其后的 odometry 发布 hunk 仍失败；源码工作树干净，HEAD `14050f8`，未应用补丁。
+- 复核 patch 结构后，不再继续微调空白行或绝对行号。将 `publish_odometry()` 从函数签名到结束花括号整体合并为一个连续 hunk，旧侧 25 行、新侧 27 行；入口快速检查和 Odometry+TF `run_if_enabled()` 处于同一 hunk，消除相邻 hunk 重新定位依赖。C++ 行为与 fail-closed 设计不变。
+- 新 patch immutable pin：`c3b68eb654532b7f6527d1d611f9fd214dd03223`；patch blob SHA `900a7c54e91059fa25a5ec38bb5725512030a07e`。已程序化核对 hunk 计数为 25/27，且不再存在第二个 `publish_odometry()` hunk。
+- prepare 脚本 `scripts/prepare_point_lio_intel_ros2.sh` 与 build 脚本 `scripts/build_point_lio_jazzy.sh` 已同步新 pin。
+- 尚未由用户 VM 验证新 patch 的完整 `git apply --check`；不得声称 patch 应用、构建、CTest 或 ROS publisher 验证通过。下一步仅 fast-forward pull、从本地 Git 对象导出新 pin，并在干净八补丁源码目录运行只读 apply check。通过前不运行 prepare、不应用补丁。保持 Point-LIO ROS 输出默认 Closed，不连接 Nav2，不启用机器人运动。
