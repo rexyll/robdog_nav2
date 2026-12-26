@@ -4106,3 +4106,11 @@
 - 下一步：用户 fast-forward pull 最新 `nav`，下载新 pin 并在八补丁源码目录只运行 `git apply --check --verbose`；通过后再运行 prepare 升级。继续保持输出默认 Closed，不连接 Nav2、不启用机器人运动。
 
 - 后续格式复核发现，连续 world hunk 中的空白上下文行必须保留 unified-diff 的单个前缀空格；已将该 hunk 修正为旧侧 `-306,20`、新侧 `+310,22`，空白上下文行均有正确前缀。最终 patch 0009 pin 更新为 `c0c1b07fc0ac387d44748795db35bea8f0ba7b8c`；prepare/build 脚本均已再次同步到该 pin。此前 `1bb527...` 仅为中间版本，不再使用。
+
+
+## Point-LIO patch 0009：合并 body publisher gate hunk（2026-12-26 / v0.3.488）
+
+- 用户 VM 对照固定八补丁源码 `src/laserMapping.cpp` 第 355–369 行，确认 `publish_frame_body()` 的函数入口、body cloud stamp/frame 与 `pubLaserCloudFullRes_body->publish(laserCloudmsg);` 均与 patch 0009 预期源码一致；此前只读 `git apply --check --verbose` 仍在该 publisher hunk 失败。源码工作树干净，HEAD 为 `14050f8`，没有部分应用。
+- 根因是 body publisher 的入口 gate 与实际 publish callback 被拆成两个相邻 hunk，前序插入导致后一个 hunk 重新定位不稳定。现将整个 `publish_frame_body()` 函数（原 15 行）合并为单个连续 hunk（新 18 行），在同一上下文中加入入口快速检查，并把真实 publish 调用放入 `run_if_enabled()` 临界区；不改变 gate 默认 Closed、无生产 open 调用及六通道 fail-closed 设计。
+- 新 patch immutable pin：`94587bd7329ce0a0b99f6e31f064ca259c1d5250`。已同步 prepare 脚本 URL/lock pin，提交 `e22633ac996e421473ff45e5806e9ca51aecd134`；同步 build 脚本 lock pin，提交 `0eda4074e10c4d980c17aa71e66752b47e9a8467`。统一 diff 的 11 个 hunk 声明行数已由程序校验，全部匹配。
+- **尚未验证：**新 patch 尚未由用户 VM 下载并执行 `git apply --check --verbose`；没有 apply、build、CTest 或 ROS graph 零输出证据。下一步只做 fast-forward pull、下载该 immutable pin，并在干净八补丁源码目录执行只读 apply check。只有所有文件和 hunk 均通过后才运行 prepare。保持 Point-LIO 输出默认关闭，不连接 Nav2，不开启运动。
