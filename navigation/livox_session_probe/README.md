@@ -165,3 +165,40 @@ shutdown stress-test results. No upstream driver source has been modified or
 built. The SDK2 patch and this parser/association core still do not establish
 a trusted ingress epoch; sample admission remains false and Point-LIO output
 gates remain closed.
+
+
+## Driver queue and shutdown primitives (draft integration)
+
+Two ROS-independent primitives are added for the next driver patch:
+
+- `MutexRingQueue<T>`: bounded mutex-protected queue tested with eight concurrent
+  producers and one consumer. A mutex is selected instead of SPSC atomics because
+  the pinned SDK callback threading model has not yet been proven to guarantee
+  exactly one point-cloud producer per device handle.
+- `ShutdownSemaphore`: binary wakeup with terminal close semantics. A close
+  wakes all blocked waiters and causes `wait()` to return false. Tests wait
+  until all worker threads have entered the blocking wait before closing, so
+  the no-data wakeup regression is deterministic rather than sleep-based.
+
+The standalone suite now registers five CTest targets: internal-info parser,
+metadata registry, sample association, mutex ring queue, and shutdown
+semaphore. The two new concurrency tests have been added but have **not yet
+been run on the user's VM**.
+
+A draft upstream patch is at
+`patches/0002-driver-mutex-queue-and-shutdown.patch`. It targets only the
+pinned driver commit and proposes: initialize queue storage/index fields,
+protect all point-cloud queue operations with one mutex, preserve the queued
+SDK handle and lidar type in `StoragePacket`, use that queued identity for
+ROS2 CustomMsg `lidar_id`, make the poll semaphores closeable, and wake both
+poll threads from `Lds::RequestExit()`. The patch is a review artifact only:
+it has **not yet passed `git apply --check`**, has not been applied to a fresh
+driver clone, and the driver has not been built. Do not apply it to either
+existing driver checkout.
+
+This queue/shutdown patch still does not establish SDK callback quiescence:
+callbacks already in flight may race with the beginning of shutdown, and the
+SDK's `LivoxLidarSdkUninit()` callback-drain contract remains unverified.
+It also does not yet add metadata to either queue or publish the companion
+association messages. No ingress epoch or sample-admission authority is
+created; `sample_admission_allowed` remains false.
