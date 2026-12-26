@@ -95,7 +95,4 @@ After applying, configure with
 `ctest --test-dir build/sdk_core --output-on-failure` (adjust the build
 directory to the chosen SDK build path).
 
-**Status:** patch authored and source paths cross-checked, but not yet tested
-with `git apply`, compiled, or run against a real SDK checkout. Treat it as
-proposed until the isolated VM verification succeeds. The patch does not
-modify Point-LIO, the Livox ROS driver, or any output-gate/re-arm behavior.
+**Status:** the earlier patch revision was applied to a clean checkout at the exact pin and passed a full normal SDK build, the protocol-boundary CTest (1/1), and exported-symbol checks in isolated VM verify9. A later verify12 run passed the then-current protocol test under ASan/UBSan after correcting the vendored FastCRC32 unaligned/wrong-width table read. The callback regression test was subsequently expanded to cover explicit SendFailed/timeout length-zero behavior and legacy callback compatibility; **that latest test-only expansion still requires a fresh apply/build/CTest run**. None of these VM results validates a physical MID-360 or real ACK transport. The patch does not modify Point-LIO, the Livox ROS driver, or any output-gate/re-arm behavior.
