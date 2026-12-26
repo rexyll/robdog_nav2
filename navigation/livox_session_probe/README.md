@@ -63,3 +63,38 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 \
 Tests use synthetic byte fixtures only. They do not validate a physical MID-360,
 firmware behavior, SDK callback lifetime, packet-to-query association, or
 LiDAR/IMU common-session provenance.
+
+
+## Optional Livox SDK2 v1.3.1 source patch
+
+The proposed SDK patch is kept outside the primary ROS 2 workspace:
+
+`patches/0001-sdk2-v1.3.1-size-aware-callback-and-packet-bounds.patch`
+
+It targets exactly Livox-SDK2 commit
+`f5d9375f84efe2b15bc0a052d3e18482ed13adf4` and contains:
+
+- A packet declared-length upper-bound check in `SdkProtocol::CheckPreamble`
+  before payload CRC32, plus a defensive repeat in `ParsePacket`.
+- A new `QueryLivoxLidarInternalInfoWithSize` API and callback typedef.
+  Existing public callback signatures remain unchanged.
+- A derived internal size-aware callback adapter and dispatch on the
+  configured MID-360/HAP/MID360s ACK paths and the direct GeneralCommandHandler
+  ACK path. Legacy callbacks retain their existing three-argument dispatch;
+  a size-aware callback reached through a legacy failure path receives length
+  zero rather than a guessed value.
+- An opt-in SDK regression target that checks valid packets, truncated
+  datagrams, oversized/undersized declared lengths, and callback length
+  forwarding. It is disabled by default.
+
+Apply only to a clean checkout at the exact pin. First run
+`git apply --check`; do not apply it over an unknown or modified SDK tree.
+After applying, configure with
+`-DLIVOX_SDK_BUILD_TESTS=ON`, build, and run
+`ctest --test-dir build/sdk_core --output-on-failure` (adjust the build
+directory to the chosen SDK build path).
+
+**Status:** patch authored and source paths cross-checked, but not yet tested
+with `git apply`, compiled, or run against a real SDK checkout. Treat it as
+proposed until the isolated VM verification succeeds. The patch does not
+modify Point-LIO, the Livox ROS driver, or any output-gate/re-arm behavior.
