@@ -4170,3 +4170,13 @@
 - 已将原 Path hunk 改为包含上述两行上下文：`@@ -420,19 +432,17 @@ void publish_path()`；C++ 修改内容不变。prepare/build 脚本的 patch 0009 immutable pin 已同步。
 - **验证状态：**标准 diff 的隔离 apply check 已由用户 VM 通过；新完整 patch pin 尚未由用户 VM 执行完整 `git apply --check`。patch 0009 仍未应用、构建或 CTest；不得宣称六条 ROS 输出路径已实际生效。
 - 下一步：用户 fast-forward pull 最新 `nav`，下载新 pin 后先执行完整只读 `git apply --check --verbose`。只有所有 hunk 通过后才运行 prepare 升级；继续保持输出默认 Closed，不连接 Nav2、不启用机器人运动。
+
+
+## Point-LIO patch 0009：补齐 Path 函数尾部上下文（2026-12-26）
+
+- 用户 VM 对 pin `f12b97826e40aea49a6a8727abb56dcf57d6a7c8` 的完整只读 apply check：此前所有 hunk 均通过，Path hunk 仍失败；源码 HEAD `14050f8`，工作区干净，未应用补丁。
+- 回看上一轮从当前源码直接生成且 `git apply --check` 通过的标准 diff，发现它除函数前的空行和 `void publish_path()` 签名外，还包含函数末尾右花括号作为尾部上下文。上一版仅增加了前置上下文，未增加右花括号，因而与成功的标准 diff 不等价。
+- 已将 Path hunk 扩展到完整函数边界：`@@ -420,20 +432,18 @@ void publish_path()`，在新增的 `run_if_enabled` 闭合后增加未修改的函数结束 `}` 上下文；C++ 行为未改变。程序化复核 old/new 计数分别为 20/18。
+- 新 patch pin：`229a3aa135b1ebd9a3a1c91a49c2a0a4a3ecc20a`；prepare/build 脚本的 immutable pin 已同步。
+- **验证状态：**此前成功的是用户本地生成的 Path 单 hunk 标准 diff；本次新完整 patch 尚未由 VM 验证。Patch 0009 仍未应用、构建或 CTest。
+- 下一步：用户 pull 最新 `nav`，导出新 pin，先运行完整只读 `git apply --check --verbose`。全部 hunk 通过后才升级源码。输出默认 Closed，不连接 Nav2，不启用机器人运动。
