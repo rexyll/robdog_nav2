@@ -4200,3 +4200,14 @@
 - 修正后 patch commit / immutable pin：`8d879ba8e9636294f14640928ce8b0683f11c97f`；patch blob SHA：`c362675165321408c2e622a5fb3b1a2b16ce3ef6`。prepare 与 build 脚本已同步新 pin。
 - **验证状态：**尚未由用户 VM 对修正版执行完整 `git apply --check`，未应用、构建或 CTest。此前旧版 4/4 PASS 不代表本修订通过。
 - 下一步：用户 fast-forward pull 后，在现有隔离 worktree 导出新 pin 并重跑完整只读 apply check；保持原 runtime 源码不变，gate 默认 Closed，不连接 Nav2、不启用机器人运动。
+
+
+## Point-LIO patch 0009：owner-thread 发布约束与并发故障验证通过（2026-12-26 / v0.3.477）
+
+- 用户 VM 在独立验证源码目录 `point_lio_patch0009_verify` 上应用修订版 patch 0009 immutable pin `8d879ba8e9636294f14640928ce8b0683f11c97f`：`git apply` 返回 0，`git diff --check` 返回 0；仅修改 OutputGate 头文件、`src/laserMapping.cpp` 和 OutputGate 测试。
+- 修订版在 `run_if_enabled()` 入口增加 owner-thread 检查；非 owner 线程调用触发 sticky fault 并拒绝发布回调。新增测试覆盖跨线程发布拒绝，以及 fault 等待正在执行的发布回调退出。
+- 用户 VM 使用独立 build/install/log 目录完成 `point_lio` 构建：`BUILD_RC=0`，耗时 3 分 28 秒；CMake 配置 `ENABLE_PROFILING=ON`、`PROFILING_CSV_CPU=-1`。
+- 完整 CTest **4/4 PASS**：`pointlio_state_layout_test`、`pointlio_lidar_frame_test`、`pointlio_runtime_facade_test`、`pointlio_output_gate_test`。随后 `pointlio_output_gate_test` 使用 `ctest --repeat until-fail:100` **100/100 PASS**，未观察到新增并发测试失败。
+- 以上证据仅覆盖用户 x86_64 / Ubuntu 24.04 / ROS 2 Jazzy VM 上的独立编译与 ROS-independent 单元测试；不代表 ARM64/Jetson、真实 Livox、真实 ROS graph 六路输出零发布或真机安全验证。
+- Gate 仍默认 Closed，生产代码没有 quality-gate 后的 open 调用；Point-LIO ROS estimator 输出因此继续保持 fail-closed。PCD 持久化仍为独立非 ROS side effect。未连接 Nav2、未发送运动命令。
+- **下一步：**审查修订版六路 publisher gate 在真实 ROS 进程中的可观测性与零输出验证方案；在设计并加入隔离的 ROS graph 测试前，不宣称六路 ROS 输出已完成 E2E 验证，也不开放 gate。
