@@ -215,57 +215,56 @@ index 0000000..0000000 100644
 diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 --- a/src/laserMapping.cpp
 +++ b/src/laserMapping.cpp
-@@ -12,6 +12,7 @@
+@@ -12,5 +12,6 @@
  #include <iostream>
  #include <utility>
  #include <nav_msgs/msg/odometry.hpp>
  #include <nav_msgs/msg/path.hpp>
 +#include "robodog_point_lio_output_gate.hpp"
  #include "robodog_point_lio_state_layout.hpp"
-@@ -191,6 +192,7 @@
+@@ -191,3 +192,4 @@
  std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
 +std::unique_ptr<robodog_point_lio_runtime::OutputGate> g_output_gate;
  
  static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
-@@ -281,6 +283,9 @@ void publish_init_map()
+@@ -281,2 +283,3 @@ void publish_init_map()
  {
 +  if (!g_output_gate || !g_output_gate->allows_output()) return;
    int size_init_map = init_feats_world->size();
-@@ -293,7 +298,9 @@ void publish_init_map()
+@@ -293,3 +298,5 @@ void publish_init_map()
    laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
    laserCloudmsg.header.frame_id = "camera_init";
 -  pubLaserCloudMap->publish(laserCloudmsg);
 +  g_output_gate->run_if_enabled([&]() {
 +    pubLaserCloudMap->publish(laserCloudmsg);
 +  });
-@@ -302,6 +309,7 @@ void publish_frame_world()
+@@ -302,2 +309,2 @@ void publish_frame_world()
  {
-   if (scan_pub_en) {
-+    if (!g_output_gate || !g_output_gate->allows_output()) return;
-     PointCloudXYZI::Ptr laserCloudFullRes(feats_down_body);
-@@ -327,7 +335,9 @@ void publish_frame_world()
+-  if (scan_pub_en) {
++  if (scan_pub_en && g_output_gate && g_output_gate->allows_output()) {
+@@ -327,3 +335,5 @@ void publish_frame_world()
      laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
      laserCloudmsg.header.frame_id = "camera_init";
 -    pubLaserCloudFullRes->publish(laserCloudmsg);
 +    g_output_gate->run_if_enabled([&]() {
 +      pubLaserCloudFullRes->publish(laserCloudmsg);
 +    });
-@@ -358,6 +368,7 @@ void publish_frame_body()
+@@ -358,2 +368,3 @@ void publish_frame_body()
  {
 +  if (!g_output_gate || !g_output_gate->allows_output()) return;
    int size = feats_undistort->points.size();
-@@ -377,7 +388,9 @@ void publish_frame_body()
+@@ -377,3 +388,5 @@ void publish_frame_body()
    laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
    laserCloudmsg.header.frame_id = "body";
 -  pubLaserCloudFullRes_body->publish(laserCloudmsg);
 +  g_output_gate->run_if_enabled([&]() {
 +    pubLaserCloudFullRes_body->publish(laserCloudmsg);
 +  });
-@@ -400,6 +413,7 @@ void publish_odometry()
+@@ -400,2 +413,3 @@ void publish_odometry()
  {
 +  if (!g_output_gate || !g_output_gate->allows_output()) return;
    odomAftMapped.header.frame_id = "camera_init";
-@@ -412,19 +426,22 @@ void publish_odometry()
+@@ -412,15 +426,16 @@ void publish_odometry()
    }
    set_posestamp(odomAftMapped.pose.pose);
 -  pubOdomAftMapped->publish(odomAftMapped);
@@ -295,7 +294,7 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +    t.transform.rotation = odomAftMapped.pose.pose.orientation;
 +    g_tf_broadcaster->sendTransform(t);
 +  });
-@@ -431,15 +448,19 @@ void publish_path()
+@@ -431,17 +448,15 @@ void publish_path()
  {
 +  if (!g_output_gate || !g_output_gate->allows_output()) return;
    set_posestamp(msg_body_pose.pose);
@@ -324,7 +323,7 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +    }
 +    pubPath->publish(path);
 +  });
-@@ -457,6 +478,7 @@ int main(int argc, char ** argv)
+@@ -457,4 +478,5 @@ int main(int argc, char ** argv)
      std::signal(SIGTERM, SigHandle);
      g_node = std::make_shared<rclcpp::Node>("pointlio_mapping");
 +    g_output_gate = std::make_unique<robodog_point_lio_runtime::OutputGate>();
