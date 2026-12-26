@@ -268,17 +268,40 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +      pubLaserCloudFullRes->publish(laserCloudmsg);
 +    });
    }
-@@ -358,2 +368,3 @@ void publish_frame_body()
- {
-+  if (!g_output_gate || !g_output_gate->allows_output()) return;
-   int size = feats_undistort->points.size();
-@@ -377,3 +388,5 @@ void publish_frame_body()
-   laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
-   laserCloudmsg.header.frame_id = "body";
+@@ -355,15 +362,18 @@ void publish_frame_body()
+-void publish_frame_body()
+-{
+-  int size = feats_undistort->points.size();
+-  PointCloudXYZI::Ptr laserCloudIMUBody(new PointCloudXYZI(size, 1));
+-
+-  for (int i = 0; i < size; i++) {
+-    pointBodyLidarToIMU(&feats_undistort->points[i], &laserCloudIMUBody->points[i]);
+-  }
+-
+-  sensor_msgs::msg::PointCloud2 laserCloudmsg;
+-  pcl::toROSMsg(*laserCloudIMUBody, laserCloudmsg);
+-  laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
+-  laserCloudmsg.header.frame_id = "body";
 -  pubLaserCloudFullRes_body->publish(laserCloudmsg);
+-}
++void publish_frame_body()
++{
++  if (!g_output_gate || !g_output_gate->allows_output()) return;
++  int size = feats_undistort->points.size();
++  PointCloudXYZI::Ptr laserCloudIMUBody(new PointCloudXYZI(size, 1));
++
++  for (int i = 0; i < size; i++) {
++    pointBodyLidarToIMU(&feats_undistort->points[i], &laserCloudIMUBody->points[i]);
++  }
++
++  sensor_msgs::msg::PointCloud2 laserCloudmsg;
++  pcl::toROSMsg(*laserCloudIMUBody, laserCloudmsg);
++  laserCloudmsg.header.stamp = stamp_from_sec(lidar_end_time);
++  laserCloudmsg.header.frame_id = "body";
 +  g_output_gate->run_if_enabled([&]() {
 +    pubLaserCloudFullRes_body->publish(laserCloudmsg);
 +  });
++}
 @@ -400,2 +413,3 @@ void publish_odometry()
  {
 +  if (!g_output_gate || !g_output_gate->allows_output()) return;
