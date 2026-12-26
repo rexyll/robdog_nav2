@@ -247,12 +247,7 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
    }
  }
  
-@@ -335,5 +335,14 @@
-   LOG_INFO("The lidar:{} stop logger succ.\n", handle);
-   LoggerManager* manager = static_cast<LoggerManager*>(client_data);
-   manager->RemoveDevice(handle);
- }
- 
+@@ -340,1 +340,10 @@
 +void LoggerManager::PrepareForShutdown() {
 +  if (shutdown_prepared_.exchange(true)) {
 +    return;
@@ -262,6 +257,8 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
 +  // push callbacks may still arrive until DeviceManager has joined its loops.
 +  StopAllLogger();
 +}
++
+ void LoggerManager::Destory() {
 @@ -341,6 +367,7 @@ void LoggerManager::Destory() {
    if(is_destroy_) {
      return;
