@@ -12,6 +12,7 @@ class CountingBackend final : public robodog_localization::ResetBackend
 {
 public:
   bool set_output_enabled(bool) override {++calls; return true;}
+  void fault_outputs() noexcept override {faulted = true;}
   bool reset_filter(
     robodog_localization::EstimatorMode, const std::vector<double> &,
     const std::vector<double> &) override
@@ -24,6 +25,7 @@ public:
   {++calls; return true;}
 
   std::size_t calls{0U};
+  bool faulted{false};
 };
 
 bool expect(bool condition, const std::string & message)
@@ -51,6 +53,7 @@ int main()
   std::thread foreign([&]() {
       std::uint64_t barrier = 999U;
       const bool close_ok = guarded.set_output_enabled(false);
+      guarded.fault_outputs();
       const bool filter_ok = guarded.reset_filter(
         robodog_localization::EstimatorMode::Input24, state, covariance);
       const bool context_ok = guarded.reset_context(1U, barrier);
@@ -79,7 +82,8 @@ int main()
 
   if (!expect(owner_calls_succeed, "owner-thread calls delegate successfully") ||
     !expect(barrier == 123U, "owner-thread context barrier is preserved") ||
-    !expect(delegate.calls == 4U, "all four owner-thread calls reach wrapped backend"))
+    !expect(delegate.calls == 4U, "all four owner-thread calls reach wrapped backend") ||
+    !expect(delegate.faulted, "fault operation forwards independently of owner affinity"))
   {
     return 1;
   }
