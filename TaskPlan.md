@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.493
+- 文档版本：v0.3.494
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4397,3 +4397,15 @@
 - 当前结论：没有发现可直接从现有 ROS ingress 获得的、已证明跨重启唯一的 source session token。powerup_cnt 是新的候选研究方向，但语义与型号支持仍未证实，且需要 driver/supervisor 侧带出；因此现阶段仍不允许 same-process reset。默认输出继续 Faulted/Closed；不实现 production reset backend、不开放六路输出、不连接 Nav2、不启用运动。
 - 下一步：只读核对 MID-360 官方协议/SDK 对 powerup_cnt、设备序列号、packet time_type/timestamp 的定义和重启语义；核对 Point-LIO 的 IMU 订阅类型/话题及其实际来源；然后定义 supervisor 的 restart-only lifecycle：关闭输出并保持 sticky fault → 停止 Point-LIO 与 Livox driver/SDK → 确认旧进程、socket/队列和 DDS reader/writer 全部消失 → 重新建立传感器会话并取得可验证设备身份/启动代次 → 启动新 Point-LIO → 经过独立输入 freshness、时钟一致性和 estimator quality gate。若设备启动代次无法被可信验证，则每次重启后仍需采用保守的人工/外部确认流程，不能自动开放输出。
 - 验证边界：本轮为官方源码/头文件静态审计与 ROS 2 Jazzy 实现核对；没有修改 Point-LIO 源码、没有新增 Patch0011、没有 VM build/CTest/E2E 新证据。SDK 字段存在不等于硬件语义已验证；当前所有安全 Gate 保持关闭。
+
+
+## MID-360 官方协议核对：powerup_cnt 与 measurement clock epoch（2026-12-26 / v0.3.494）
+
+- 已读取 Livox 官方 MID-360 Communication Protocol 当前文档。协议明确将设备参数 0x8008 定义为 uint32 powerup_cnt，语义为“Count of LiDAR powerup”；设备序列号 SN 位于 0x8000，也可从设备发现响应取得。协议提供 0x0101 Parameter Inquire 查询流程，SDK2 对应提供 QueryLivoxLidarInternalInfo() API。由此，设备身份 + powerup_cnt 是比 ROS CustomMsg 的 lidar_id/timebase 更强的候选设备会话标识。
+- **仍未把 powerup_cnt 认定为已验证安全 epoch token：**文档没有说明计数器在掉电/固件重启/恢复出厂后的持久性、递增时点、回绕行为、复位条件或异常情况下的一致性；也没有说明查询结果如何与正在发布的某条 ROS sample 原子绑定。未来需向 Livox 确认并在 MID-360 实机验证这些语义。不能仅因字段名和定义而自动开放输出。
+- 官方协议对 packet clock 给出了明确语义：time_type 0 表示无同步源，timestamp 是 LiDAR 上电后的时间；1 表示 gPTP/PTP master clock；2 表示 GPS 时间。设备状态参数 time_sync_type 对应无同步/PTP/GPS，且可查询 last_sync_time、time_offset。由此可设计候选 clock contract：每条数据流需绑定设备 SN、powerup_cnt、time_type；若使用 PTP/GPS，还需检查同步状态/最近同步时刻/offset 与主机 monotonic 映射是否稳定。PTP/GPS timestamp 本身不会自动标识 LiDAR reboot session，仍须由设备会话身份区分。
+- 官方协议确认 udp_cnt 每个 UDP 点云包递增，但在每个点云 frame 开始时清零；frame_cnt 对 non-repetitive scan 无效。因此二者最多辅助同一帧/短时 packet gap 诊断，不可充当跨帧或跨重启 generation。CustomMsg 没有暴露 time_type、udp_cnt、frame_cnt、SN 或 powerup_cnt；driver 当前把 packet base_time 写到 timebase/header.stamp，把内部 handle 写到 lidar_id。若后续采用候选 session contract，需要 driver-side metadata wrapper/side channel，并确保 metadata 查询与该 driver instance、设备 SN、数据队列生命周期绑定。
+- Point-LIO upstream 参数默认订阅 /livox/lidar 与 /livox/imu；IMU 输入是 sensor_msgs/Imu（ROS 2 版本为对应 msg 类型），其 header stamp 来自 Livox IMU packet timestamp，但标准消息没有 SN、powerup_cnt、time_type、packet sequence 或 source session 字段。两路 ROS topic 的接收计数与接收时刻不能单独证明同一设备 epoch。
+- **架构决策仍保持保守：**目前没有可直接从现有 ROS topics 验证的新旧会话 token。建议后续先做独立的 Livox session supervisor/driver envelope 设计，不改 Point-LIO estimator；先验证 SN + powerup_cnt + time_type + packet timestamp 的端到端关联、驱动停止后 socket/DDS backlog 排空，以及 IMU/LiDAR 同源会话一致性。只有这些证据和 estimator freshness/quality gate 全部建立后，才重新评估是否支持 same-process reset；否则采用 restart-only recovery 并保持 sticky Faulted/Closed。
+- **验证边界：**本轮使用 Livox 官方协议文档与 SDK2 API/结构静态核对，并核对 Point-LIO 订阅默认 topic/type；没有真实 MID-360 实验，没有修改 Point-LIO 源码，没有 Patch0011，没有 VM build/CTest/E2E 新证据。官方字段定义不是硬件重启行为验证。
+- **下一步：**先建立一份可执行的 MID-360 session validation plan（正常启动、软件 reboot、断电重启、网络断连重连、PTP/GPS 同步丢失/恢复、计数器边界/异常），采集 SN、powerup_cnt、time_sync_type、last_sync_time、time_offset、packet time_type/timestamp、ROS receive monotonic 与 bag/DDS backlog 证据；未完成该验证前不实现自动 reset/reopen。
