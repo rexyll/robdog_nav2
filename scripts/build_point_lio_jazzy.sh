@@ -46,6 +46,6 @@ grep -Fxq "project_patch_0008_commit=bcdd4e0ac360e71d5d913130891e41bcd1404a0c" \
   "$POINTLIO_DIR/.git/robodog-intel-patches.lock"
 grep -Fxq "project_patch_0009_commit=64b5d84ebef95a6260ca56423b10a1d41c31c95e" \
   "$POINTLIO_DIR/.git/robodog-intel-patches.lock"
-grep -Fxq "project_patch_0010_commit=00fe465a8b524b823c06befc063083074ce9afe7" \\
+grep -Fxq "project_patch_0010_commit=00fe465a8b524b823c06befc063083074ce9afe7" \
   "$POINTLIO_DIR/.git/robodog-intel-patches.lock"
 if [[ "$(git -C "$POINTLIO_DIR" rev-list --count
