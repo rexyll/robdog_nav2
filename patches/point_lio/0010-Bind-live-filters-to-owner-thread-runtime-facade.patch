@@ -2,14 +2,14 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: RobDog Nav2 <robodog-nav2-patch-prep@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 18:00:00 +0800
 Subject: [PATCH 10/10] Bind Point-LIO live filters to an owner-thread runtime facade
-@@ -91,5 +91,24 @@
 
 ---
 diff --git a/include/robodog_point_lio_output_gate.hpp b/include/robodog_point_lio_output_gate.hpp
 --- a/include/robodog_point_lio_output_gate.hpp
 +++ b/include/robodog_point_lio_output_gate.hpp
+@@ -91,5 +91,24 @@
    }
- 
+  
 +  // Execute an estimator mutation only while output is closed. The owner
 +  // thread and gate mutex form one barrier with fault()/publication callbacks:
 +  // a concurrent fault waits for the mutation to finish, and no mutation can
@@ -30,19 +30,19 @@ diff --git a/include/robodog_point_lio_output_gate.hpp b/include/robodog_point_l
 +  }
 +
    void fault() noexcept
-@@ -1,5 +1,6 @@
    {
      std::lock_guard<std::mutex> lock(mutex_);
 diff --git a/include/robodog_point_lio_runtime_facade.hpp b/include/robodog_point_lio_runtime_facade.hpp
 --- a/include/robodog_point_lio_runtime_facade.hpp
 +++ b/include/robodog_point_lio_runtime_facade.hpp
+@@ -1,5 +1,6 @@
  #pragma once
  
-@@ -105,4 +106,102 @@
 +#include "robodog_point_lio_output_gate.hpp"
  #include "robodog_point_lio_state_codec.hpp"
  
  #include <algorithm>
+@@ -105,4 +106,102 @@
    const std::thread::id owner_;
  };
  
@@ -142,28 +142,28 @@ diff --git a/include/robodog_point_lio_runtime_facade.hpp b/include/robodog_poin
 +
 +  OwnerThread owner_;
 +  OutputGate & output_gate_;
-@@ -12,6 +12,8 @@
 +};
 +
  }  // namespace robodog_point_lio_runtime
 diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 --- a/src/laserMapping.cpp
 +++ b/src/laserMapping.cpp
+@@ -12,6 +12,8 @@
  #include <iostream>
  #include <utility>
  #include <nav_msgs/msg/odometry.hpp>
  #include <nav_msgs/msg/path.hpp>
-@@ -190,4 +192,5 @@
 +#include <stdexcept>
  #include "robodog_point_lio_output_gate.hpp"
 +#include "robodog_point_lio_runtime_facade.hpp"
  #include "robodog_point_lio_state_layout.hpp"
+@@ -190,4 +192,5 @@
  std::unique_ptr<tf2_ros::TransformBroadcaster> g_tf_broadcaster;
-@@ -365,4 +368,20 @@
  std::unique_ptr<robodog_point_lio_runtime::OutputGate> g_output_gate;
 +std::unique_ptr<robodog_point_lio_runtime::PointLioRuntimeFacade> g_runtime_facade;
  
  static inline builtin_interfaces::msg::Time stamp_from_sec(double t)
+@@ -365,4 +368,20 @@
      kf_output.change_P(P_init_output);
      Eigen::Matrix<double, 24, 24> Q_input = process_noise_cov_input();
      Eigen::Matrix<double, 30, 30> Q_output = process_noise_cov_output();
@@ -179,12 +179,12 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +        kf_input, initial_state_snapshot, initial_covariance_snapshot) :
 +      g_runtime_facade->snapshot_output_filter(
 +        kf_output, initial_state_snapshot, initial_covariance_snapshot);
-@@ -487,5 +503,11 @@
 +    if (!active_filter_snapshot_ok) {
 +      g_output_gate->fault();
 +      throw std::runtime_error("Point-LIO active filter owner-thread snapshot failed");
 +    }
      /*** debug record ***/
+@@ -487,5 +503,11 @@
      rclcpp::Rate loop_rate(500);
      while (rclcpp::ok())
      {
@@ -192,11 +192,10 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +            g_output_gate->fault();
 +            RCLCPP_FATAL(g_node->get_logger(),
 +              "Point-LIO estimator loop lost its runtime owner thread");
-@@ -494,24 +515,13 @@
 +            break;
 +        }
          if (flg_exit) break;
-         executor->spin_some();
+@@ -494,24 +515,13 @@
              if (flg_reset)
              {
 -                printf("reset when rosbag play back\n");
@@ -308,6 +307,6 @@ diff --git a/tests/pointlio_runtime_facade_test.cpp b/tests/pointlio_runtime_fac
 +  }
    std::cout << "owner-thread 24D/30D filter replace/readback passed\n";
    return 0;
-}
+ }
 -- 
 2.43.0
