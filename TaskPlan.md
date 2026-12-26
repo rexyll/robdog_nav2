@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.516
+- 文档版本：v0.3.517
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,14 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Livox per-sample metadata association core added（2026-12-26 / v0.3.517）
+
+- 在 `navigation/livox_session_probe` 新增 `SampleAssociationTracker`：在 driver 的点云/IMU ingress storage callback 分别调用 `capture(handle, out)`，把同一 per-handle registry 的 metadata request generation、状态、SN、powerup counter、time-sync type 复制进各自样本关联记录，并分配 process-local 单调 ingress sequence。
+- 新增测试覆盖点云/IMU 两种样本捕获同一 metadata generation/字段、未知 handle 拒绝、query fault 状态传播，以及 8 线程共 2000 次 capture 的 sequence 唯一性/连续性。CMake 新增第三个 CTest target，并显式链接 `Threads::Threads`。
+- 重要语义边界：ingress sequence 只表示本 driver 进程内该 handle 的 callback/storage 次序；query generation 只关联异步查询。两者均不是设备 reboot epoch/session ID，不能识别 delayed UDP/DDS stale sample；metadata validated 仍不授权 admission，`sample_admission_allowed=false`。Point-LIO OutputGate 不变，继续 Closed。
+- 当前新增代码尚未由用户 VM 构建或测试。此前 parser/registry 的 2/2 normal 与 2/2 ASan/UBSan 证据不覆盖本次新增文件。
+- 下一步：先在独立普通与 ASan/UBSan build dir 验证三个测试目标；通过后，才将该关联记录嵌入固定 driver commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 的 `ImuData` 与 `StoragePacket`，并在 ROS2 点云/IMU envelope 中分别暴露同样的 association fields。driver patch 必须保留旧 ROS message/API 兼容路径，避免把 ROS1 构建无意破坏；还需设计明确的 ingress flush/quiesce 屏障，不能用本 tracker 伪造 session trust。
 
 ## Livox metadata registry VM build + ASan/UBSan verification pass（2026-12-26 / v0.3.516）
 
