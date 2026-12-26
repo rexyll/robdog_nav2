@@ -1,6 +1,6 @@
 # Point-LIO Same-Process Runtime Facade Contract
 
-- Status: **partial source implementation: typed state layout, LiDAR-frame metadata, canonical codec, physical fail-closed output gate, and a same-process owner-thread live-filter facade are present in the patch series; VM verification of patch 0010 and the production reset backend remain pending**
+- Status: **patches 0004–0010 are applied, built and tested in the user VM; the live-filter facade and six-channel fail-closed graph have VM evidence. The production Point-LIO ResetBackend, complete context reset and ingress epoch fence remain unimplemented.**
 - Scope: project-owned reset/readback/evidence boundary inside the pinned Point-LIO ROS 2 process
 - Point-LIO base: `hku-mars/Point-LIO@97b0042e397ec71c327966abebff9b4b7e2c154a`
 - ROS 2 port and patches: `open-edge-platform/edge-ai-suites@decbb06fc1b746b229957b66b92ab972e1f05609`, patches 0001–0003; project patch 0004 is pinned in `rexyll/robdog_nav2@206f15aad3ae14296ce6e63f160d49bd5aced59c`; project patch 0005 is pinned in `rexyll/robdog_nav2@f3b380151277c756a3220855f552ba3d2a146836`; project patch 0006 is pinned at `d27c1279e8107dc5c14878425a8e16be0e1836ae`; project patch 0007 is pinned at `fc446cc2c6a71de764c7f5da66ff7c7e08735f0b`
@@ -402,3 +402,20 @@ The patch extends the Point-LIO process-local runtime facade and physically inst
 **Important limitations:** the startup snapshot reads the existing Point-LIO filter initialization state; it does not approve the upstream `P_init` / `P_init_output` matrices as production covariance priors. No production reset candidate factory, static calibration resolver, input generation/session fence, full context clear/rebuild, post-barrier evidence collector, or quality-gate-to-output-open integration is added. The gate remains Closed by default and no production open call is introduced. The patch is not yet applied, built, or tested in the user's VM; only patch hunk declarations have been programmatically counted in the repository. VM `git apply --check`, build, CTest, and a source audit are still required before any implementation PASS is recorded.
 
 Next: apply patch 0010 in a clean, verified nine-patch Point-LIO checkout, then build and run the full Point-LIO CTest suite. Do not connect the process to Nav2 or enable motion.
+
+
+## 12. Patch 0010 VM evidence and ResetBackend interface alignment
+
+Patch 0010 was applied to a clean ten-patch checkout and independently built in the user's Ubuntu 24.04 / ROS 2 Jazzy VM. Its four CTests passed. A separately isolated Domain 100 Office1 bag run observed 4,668 LiDAR and 18,673 IMU messages over 105 seconds; all six output publishers were owned only by `/pointlio_mapping`, and all six output message counts remained zero. This verifies fail-closed graph behavior only; it is not estimator-quality, reset, ARM64 or hardware evidence.
+
+The ROS-independent `ResetBackend` contract has been aligned with the Point-LIO facade's actual primitive:
+
+- `reset_filter(mode, state, covariance)` replaces the active filter's complete state and covariance as one owner-thread operation. The concrete Point-LIO implementation must decode the canonical 24D/30D representation, call the matching live filter's state/covariance replacement, and verify immediate readback before returning success.
+- `reset_context(new_epoch, barrier)` must invalidate the inactive filter and clear/reconstruct every epoch-scoped Point-LIO context object. It returns a nonzero host `CLOCK_MONOTONIC` barrier only after cleanup is complete.
+- `verify_readback(..., epoch)` checks the active live filter plus context-cleared sentinels and the committed epoch.
+- `fault_outputs()` is a sticky, thread-safe physical output-gate fault operation. The coordinator invokes it after output-close failure, invalid candidate admission after closure, any filter/context/readback failure, and output-enable failure. It must serialize against in-flight publication callbacks; it is deliberately permitted from a fault-reporting thread even when owner-thread affinity has been violated.
+- The coordinator's intended backend order is now: close outputs → atomic filter state+covariance replacement → context reset/inactive-filter invalidation → nonzero post-clear barrier → synchronized readback → WAITING_FOR_INITIALIZATION. Only a separately accepted typed initialization evidence window may request output enable.
+
+This interface refactor is committed on `nav`, but **has not yet been built or tested in the user's VM**. The concrete Point-LIO backend is not implemented by this change. In particular, `fault_outputs()` must be wired to the real Point-LIO `OutputGate::fault()`; the core fake backend test only verifies the contract call.
+
+The remaining critical implementation is the same-process Point-LIO backend and a generation-tagged ingress boundary. A callback must carry the sensor-session/generation identity captured at ingress, and its original measurement time must be mapped with bounded uncertainty into the same host-monotonic domain as the post-clear barrier. Callback execution/receive time alone cannot establish that the measurement is post-reset. A batch evidence summary must be derived only from samples already admitted by that fence.
