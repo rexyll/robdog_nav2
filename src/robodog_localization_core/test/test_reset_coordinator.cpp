@@ -340,8 +340,8 @@ int main()
       backend.map_generation == 222,
       "partial cleanup leaves observable stale sentinels for diagnosis");
     check(backend.events == std::vector<std::string>(
-      {"output_close", "filter", "context"}),
-      "readback is not attempted after partial context cleanup failure");
+      {"output_close", "filter", "context", "fault"}),
+      "partial context failure faults outputs and skips readback");
   }
 
   // RST-05 / RST-06: old generation and duplicate/retry paths are fenced.
