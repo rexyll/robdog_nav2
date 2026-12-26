@@ -229,7 +229,7 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
        handlers_[handle] = std::make_shared<LoggerHandler>(log_root_path_, serial_num);
        handlers_[handle]->Init();
      }
-@@ -284,14 +296,31 @@ void LoggerManager::StopAllLogger() {
+@@ -287,10 +298,16 @@ void LoggerManager::StopAllLogger() {
    if (!log_enable_.load()) {
      return;
    }
@@ -247,6 +247,7 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
    }
  }
  
+@@ -340,0 +357,9 @@
 +void LoggerManager::PrepareForShutdown() {
 +  if (shutdown_prepared_.exchange(true)) {
 +    return;
@@ -257,12 +258,17 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
 +  StopAllLogger();
 +}
 +
- void LoggerManager::Destory() {
+@@ -340,7 +366,8 @@ void LoggerManager::Destory() {
    if(is_destroy_) {
      return;
    }
 +  PrepareForShutdown();
    log_cycle_delete_enable_.store(false);
+   {
+     std::lock_guard<std::mutex> lock(mutex_);
+@@ -364,7 +391,6 @@
+-  StopAllLogger();
+   if (log_enable_.load()) {
 @@ -309,7 +340,6 @@ void LoggerManager::Destory() {
      it->second->Destory();
    }
