@@ -4058,3 +4058,11 @@
 - 用户 VM 已成功 fast-forward 到 nav 提交 `2c5fa3df3`，但 prepare 脚本下载 patch 0009 时收到 HTTP 503，退出码 22；失败发生在 `git apply` 之前，尚未应用 patch 0009。
 - 已通过 GitHub 文件接口确认 patch 0009 文件存在于 `nav`，随后更新 prepare 脚本，对 patch 0009 下载增加最多 5 次 curl retry（含 transient HTTP errors），避免单次 503 直接终止。
 - 新脚本提交：`60c715be328236046664e84579ed6e30ee402764`。待用户再次 pull 并运行 prepare；在 VM 成功应用前不记录 patch 0009 apply/build/test PASS。
+
+
+## Point-LIO patch 0009：补丁文件尾换行修复（2026-12-26）
+
+- 用户 VM 已 fast-forward 到 `ef701efb0`；prepare 下载时曾收到一次 HTTP 503，随后 `git apply` 报 `corrupt patch at line 560`，`PREP_RC=128`。八补丁源树升级尚未完成，不能继续 build。
+- 复核仓库中的 patch 0009 后发现 unified diff 的 14 个 hunk 行数均匹配，但文件最后一行 `+}` 后缺少 LF 终止换行（文件共 560 行，`endsWithLF=false`）。这与 Git 报错定位在最后一行一致；HTTP 503 是重试期间的暂态错误，不是最终导致 corrupt patch 的原因。
+- 已为 patch 0009 补上文件尾 LF，新的文件内容 pin/commit：`1455e7208ee967ca36218bd50b31871cfb5b3cfa`；同步更新 prepare 脚本中的 URL/lock pin 和 build 脚本中的 patch pin。
+- 当前修复只解决补丁格式问题；尚未在 VM 下载、`git apply`、build 或 CTest。下一步用户 pull 最新 `nav` 后重新运行 prepare，并核验九补丁计数、lock 与 source clean。
