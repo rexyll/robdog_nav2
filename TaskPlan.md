@@ -4589,3 +4589,12 @@
 - 当前结论：项目补丁在固定 SDK2 v1.3.1 源码上已具备 fresh-clone apply、完整 normal SDK build、packet/callback synthetic CTest、ASan/UBSan CTest、shared/static API 符号导出这组 VM 验证证据。该结论不包含 MID-360 实机行为或 ABI 兼容性跨平台验证。
 - 尚未覆盖：当前 synthetic callback test 只验证统一 callback adapter/helper 的分派语义，不会驱动 General、HAP、MID360、MID360s handler 的真实 ACK transport 路径；四处 ACK success 传递 command.packet.data_len 目前仍来自源码静态审计。还没有验证真实 UDP response、callback 并发/重入/生命周期压力、response 深拷贝集成、MID-360 powerup_cnt 跨重启语义、LiDAR/IMU 同一 session 绑定或设备断网/重启/掉电矩阵。
 - 下一步：为 pinned SDK2 构建可自动化的 handler ACK dispatch test harness，逐一覆盖 General direct ACK、HAP、MID360、MID360s 的成功长度传递，以及 timeout/SendFailed 长度为 0 和 legacy callback 兼容；如果固定 SDK 架构不便于安全注入 handler，先评估最小测试 seam，不要为测试大幅重构生产 SDK。保持 SDK2 为独立可选依赖，不引入主 colcon；Point-LIO OutputGate 继续 Closed，不触发 reset/re-arm，不发送机器人运动命令。
+
+
+## Livox SDK2 handler-level synthetic ACK dispatch test harness（2026-12-26 / v0.3.508）
+
+- 基于固定 Livox-SDK2 v1.3.1 commit f5d9375f84efe2b15bc0a052d3e18482ed13adf4 的 handler/header 源码，确认 HAP、MID360、MID360s 的 `Handle()` 是 public 入口，内部 `OnCommandAck()` 为 private；因此可从真实 public handler 分支注入合成 `Command`，无需 fake UDP socket 或修改生产 handler visibility。GeneralCommandHandler 的直接 ACK 路径可通过 `Init()`、`AddCommand()` 注册待确认命令，再由 `CommPort::Pack()` 生成有效 ACK packet，调用 public `Handler(handle,port,buf,size)`。
+- 在项目独立 SDK patch 中新增 `sdk_core/tests/command_handler_ack_dispatch_test.cpp` 和 opt-in CTest target `livox_sdk_command_handler_ack_test`，链接 SDK shared library。测试设计覆盖 General direct ACK、HAP/MID360/MID360s public `Handle()` 的成功 ACK payload pointer/length 传递，以及各三种设备 handler 的 null-data timeout 转发；General direct path 另覆盖 `CommandsHandle()` 的 timeout 回调。既有 helper test 继续覆盖 SendFailed length 0 和 legacy callback 三参数兼容。
+- 该测试是本地进程内 synthetic handler dispatch，不发送 UDP、不连接设备；可证明真实 handler 分支调用 size-aware dispatch 时的长度传递，但不证明 DeviceManager socket 收包/packet demux、真实设备 ACK、并发/重入或 callback borrowed-buffer 生命周期在驱动集成中的行为。
+- README 已同步说明当前 verify13 对上一版 patch 的 normal build、CTest、ASan/UBSan 与 shared/static symbols 证据，并明确新 handler-level target 尚未在 fresh VM checkout 应用/编译/运行。补丁与 README 修改已提交 `nav`；本轮尚未运行 git apply、SDK build 或新 CTest，不得将 handler-level test 标记为通过。
+- 下一步：用户在全新隔离 SDK clone（固定 pin）验证当前最新补丁 `git apply --check` / apply；若成功，configure tests on，完整 build，运行 `ctest --test-dir <build>/sdk_core --output-on-failure`，并单独回报 `livox_sdk_command_handler_ack_test`。随后再运行 ASan/UBSan。若编译/链接/测试失败，保留完整输出并修复补丁，不触碰原始 SDK checkout。Point-LIO OutputGate 保持 Closed，不做 reset/re-arm，不启动 Nav2 运动。
