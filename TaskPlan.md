@@ -4614,3 +4614,11 @@
 - 对新增 handler-level test source 做了进一步收紧：General direct ACK 不仅检查 callback 的 status/handle/response_size，还对从实际 `CommPort::Pack` → `GeneralCommandHandler::Handler` 路径解析出的 payload bytes 执行 `memcmp`；General timeout fixture 显式设置并验证原命令 handle，避免只检查默认零值。
 - 对当前项目 SDK patch 的 18 个 unified-diff hunk 逐个核对 old/new 行计数，全部匹配；这是 patch 文本结构检查，不替代 `git apply --check`。最新 patch commit 包含新增 handler-level test target 与上述断言调整。
 - 当前代码仍未在 VM fresh SDK clone 上应用或编译；下一步必须先 apply-check/apply，再执行 normal SDK full build 与两个 CTest target。不得将静态 hunk 检查记为 SDK patch apply/build PASS。
+
+
+## Livox handler ACK test patch hunk-count correction（2026-12-26 / v0.3.510）
+
+- `log/log180.txt` 在全新 Verify16 clone（SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`）中记录：补丁 apply-check/apply、`git diff --check` 和 Release configure 成功；完整 build 在编译 `sdk_core/tests/command_handler_ack_dispatch_test.cpp` 时失败，报错指向文件末尾 `main()` 中的 Mid360s 测试调用未闭合。协议边界测试目标编译成功并 1/1 PASS；handler ACK target 未生成，CTest 显示 Not Run（不是运行时测试失败）。
+- 复核项目 patch 的最后一个新增文件 hunk：实际包含 151 行新增内容，但 unified-diff 头部误写为 `@@ -0,0 +1,149 @@`。该行数不匹配导致应用到 Verify16 的测试源文件只包含前 149 行，缺失最后两个闭合/调用行。已将补丁 hunk 计数修正为 `@@ -0,0 +1,151 @@`，提交 `82a1b1b6fd79b6380ef0e1577cd7f7a9dd28a290`（nav）。
+- 当前结论：Verify16 **完整构建失败**，不能声称 handler ACK test 运行或通过；协议边界测试在该次构建留下的可执行文件上 1/1 PASS，但不足以抵消全构建失败。先前 Verify15 的 SegFault 观察也不能与本轮 Verify16 的源文件截断混为同一原因；需在修正后的新鲜 clone 中重新验证。
+- 下一步：在用户 VM 对主仓库 `git pull --ff-only origin nav`，使用全新独立 Verify17 clone 固定 pin，重新执行补丁 `git apply --check` / apply、`git diff --check`，检查应用后的测试源文件末尾包含完整 Mid360s 调用和闭合括号；然后 Release full build、CTest 2/2。若 ACK test 再失败，先取 GDB backtrace，再定位运行时路径；只有 Release 全部通过后才执行包含两个测试目标的 ASan/UBSan build。不要复用 Verify15/16 的 build 结果，不修改原始 SDK checkout。Point-LIO OutputGate 保持 Closed，Livox patch 仍为独立可选依赖，不接入主 colcon。
