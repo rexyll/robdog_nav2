@@ -12,11 +12,9 @@ class CountingBackend final : public robodog_localization::ResetBackend
 {
 public:
   bool set_output_enabled(bool) override {++calls; return true;}
-  bool reset_filter_state(
-    robodog_localization::EstimatorMode, const std::vector<double> &) override
-  {++calls; return true;}
-  bool reset_covariance(
-    robodog_localization::EstimatorMode, const std::vector<double> &) override
+  bool reset_filter(
+    robodog_localization::EstimatorMode, const std::vector<double> &,
+    const std::vector<double> &) override
   {++calls; return true;}
   bool reset_context(std::uint64_t, std::uint64_t & stamp) override
   {++calls; stamp = 123U; return true;}
@@ -53,15 +51,13 @@ int main()
   std::thread foreign([&]() {
       std::uint64_t barrier = 999U;
       const bool close_ok = guarded.set_output_enabled(false);
-      const bool state_ok = guarded.reset_filter_state(
-        robodog_localization::EstimatorMode::Input24, state);
-      const bool covariance_ok = guarded.reset_covariance(
-        robodog_localization::EstimatorMode::Input24, covariance);
+      const bool filter_ok = guarded.reset_filter(
+        robodog_localization::EstimatorMode::Input24, state, covariance);
       const bool context_ok = guarded.reset_context(1U, barrier);
       const bool readback_ok = guarded.verify_readback(
         robodog_localization::EstimatorMode::Input24, state, covariance, 1U);
       foreign_calls_rejected =
-        !guarded.is_owner_thread() && !close_ok && !state_ok && !covariance_ok &&
+        !guarded.is_owner_thread() && !close_ok && !filter_ok &&
         !context_ok && barrier == 0U && !readback_ok;
     });
   foreign.join();
@@ -75,15 +71,15 @@ int main()
   std::uint64_t barrier = 0U;
   const bool owner_calls_succeed =
     guarded.set_output_enabled(false) &&
-    guarded.reset_filter_state(robodog_localization::EstimatorMode::Input24, state) &&
-    guarded.reset_covariance(robodog_localization::EstimatorMode::Input24, covariance) &&
+    guarded.reset_filter(
+      robodog_localization::EstimatorMode::Input24, state, covariance) &&
     guarded.reset_context(1U, barrier) &&
     guarded.verify_readback(
       robodog_localization::EstimatorMode::Input24, state, covariance, 1U);
 
   if (!expect(owner_calls_succeed, "owner-thread calls delegate successfully") ||
     !expect(barrier == 123U, "owner-thread context barrier is preserved") ||
-    !expect(delegate.calls == 5U, "all five owner-thread calls reach wrapped backend"))
+    !expect(delegate.calls == 4U, "all four owner-thread calls reach wrapped backend"))
   {
     return 1;
   }
