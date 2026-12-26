@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.492
+- 文档版本：v0.3.493
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4383,3 +4383,17 @@
 - **架构结论：**Patch0010 当前不具备安全的 same-process full-reset 证据。继续保持输出 gate sticky Faulted/Closed；不得添加生产 reset backend、不得开放六路输出、不得连接 Nav2 或启用运动。优先完成 ingress contract：明确 LiDAR 与 IMU 各自可验证的 source session identity、measurement clock epoch、重连/设备重启语义，以及 host monotonic 映射和 DDS backlog 隔离机制。若传感器/驱动链不能提供可验证的跨重启边界，则正式采用 restart-only recovery：故障后保持输出关闭，受控停止 Point-LIO 进程，重新建立传感器/driver 会话，再启动新 Point-LIO 进程；启动后仍须通过独立 freshness 与 estimator quality gate 才能考虑输出开放。
 - **验证边界：**本轮为静态源码/驱动检查；没有修改 Point-LIO 源码、没有新增 Patch0011、没有 VM build/CTest/E2E 新证据。log174 中 executor grep 命令失败、消息完整 IDL 未打印，作为待补证项保留。
 - **下一步：**只读补齐 Livox CustomMsg IDL 与 SDK timestamp/session 语义、IMU message 来源/时钟语义，并修正 rclcpp executor 检查；再形成 restart-only recovery 状态机与外部 supervisor/driver 重连契约。没有可靠 session fence 前，不实现 in-process reset 或 quality-gate open。
+
+
+
+## Point-LIO ingress 审计补充：Livox SDK 会话候选字段与 Jazzy spin_some 语义（2026-12-26 / v0.3.493）
+
+- 已直接读取 Livox ROS 2 driver2 的 msg/CustomMsg.msg 与 msg/CustomPoint.msg。CustomMsg 字段为 header、uint64 timebase、uint32 point_num、uint8 lidar_id、3 字节 reserved 与 points；CustomPoint 包含 offset_time、XYZ、reflectivity、tag、line。ROS 2 消息定义没有 source session/generation 字段，也没有 ROS 1 的 header.seq（driver 中静态消息序号只在 BUILDING_ROS1 分支编译）。
+- driver src/lddc.cpp 的 InitCustomMsg() 将 StoragePacket::base_time 同时写入 timebase 与 ROS header.stamp；lidar_id 写入 SDK/driver 的内部 lidar handle。因此这两个字段是测量时间和运行期设备句柄，不是已证明的跨驱动重启 session ID。ROS 2 sensor_msgs/Imu 输出的 header stamp 则取自 ImuData::time_stamp；消息本身没有 device session 或源序号字段。
+- Livox SDK2 LivoxLidarEthernetPacket 原始结构包含 time_type、udp_cnt、frame_cnt、8 字节 timestamp；这些可用于进一步研究 packet clock 与短期序列连续性，但目前没有从所查 SDK 头文件获得时间戳在 MID-360 掉电/重启/重新同步后的完整 epoch、回绕和持久性保证。不得将 UDP/frame 计数器当作跨重启唯一标识。
+- SDK2 的 DirectLidarStateInfo 确实包含 powerup_cnt（参数键 0x8008）；SDK API 提供 QueryLivoxLidarInternalInfo()，响应结构可携带设备内部信息。它是值得继续验证的候选设备启动代次证据，但 SDK 头文件未定义其单调性、掉电持久性、回绕/复位规则；当前 livox_ros_driver2 的 CustomMsg/IMU 输出也没有携带该字段。必须向 MID-360 具体型号的官方协议/固件文档或实机实验确认后，才能考虑由 supervisor 查询并纳入外部 session envelope。不能把字段存在等同于已验证的 epoch token。
+- driver2 ROS 2 节点在 DriverNode 中启动独立的 point-cloud 与 IMU polling threads；SDK DataHandler 接收原始数据后分发 point/IMU callbacks。该驱动自身是多线程数据路径，因此未来 restart-only supervisor 必须确认 SDK/driver 进程真正停止、socket/queue 清空及新设备会话完成，而不能只观察 ROS topic 暂停或 callback 计数。
+- 已读取 ROS 2 Jazzy rclcpp 官方分支实现：MultiThreadedExecutor::spin() 才会创建 number_of_threads_ - 1 个工作线程并由当前线程参与执行；继承的 Executor::spin_some() 则调用 spin_some_impl()，在单次调用线程中循环 get_next_ready_executable() / execute_any_executable()，不创建线程池。Point-LIO 当前唯一主循环调用点若确实是唯一 spin 入口，则该次 callback dispatch 在调用线程中逐个执行；但仍需源码/运行时排除其他 executor 或其他线程调用该节点 callback 的可能。不要仅凭类名 MultiThreadedExecutor 推断当前 spin_some 会并行执行。
+- 当前结论：没有发现可直接从现有 ROS ingress 获得的、已证明跨重启唯一的 source session token。powerup_cnt 是新的候选研究方向，但语义与型号支持仍未证实，且需要 driver/supervisor 侧带出；因此现阶段仍不允许 same-process reset。默认输出继续 Faulted/Closed；不实现 production reset backend、不开放六路输出、不连接 Nav2、不启用运动。
+- 下一步：只读核对 MID-360 官方协议/SDK 对 powerup_cnt、设备序列号、packet time_type/timestamp 的定义和重启语义；核对 Point-LIO 的 IMU 订阅类型/话题及其实际来源；然后定义 supervisor 的 restart-only lifecycle：关闭输出并保持 sticky fault → 停止 Point-LIO 与 Livox driver/SDK → 确认旧进程、socket/队列和 DDS reader/writer 全部消失 → 重新建立传感器会话并取得可验证设备身份/启动代次 → 启动新 Point-LIO → 经过独立输入 freshness、时钟一致性和 estimator quality gate。若设备启动代次无法被可信验证，则每次重启后仍需采用保守的人工/外部确认流程，不能自动开放输出。
+- 验证边界：本轮为官方源码/头文件静态审计与 ROS 2 Jazzy 实现核对；没有修改 Point-LIO 源码、没有新增 Patch0011、没有 VM build/CTest/E2E 新证据。SDK 字段存在不等于硬件语义已验证；当前所有安全 Gate 保持关闭。
