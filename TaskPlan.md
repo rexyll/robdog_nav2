@@ -4828,3 +4828,6 @@
 - 用户在全新 SDK2 clone 上确认固定 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`，Patch 0001 检查与应用成功；Patch 0002 首次 `git apply --check` 在第 165 行报 `corrupt patch`，因此没有应用 Patch 0002，也没有开始构建。
 - 根因定位为 Patch 0002 多个 unified-diff hunk header 的旧/新行数与实际 hunk 内容不一致。已按每个 hunk 的 context/add/delete 行重新计算计数，并更新 `0002-sdk2-v1.3.1-callback-drain.patch`；修复提交 `f830e0cc5431aee30fe4bc01fc736ab29c11cb38`。
 - **修复后尚未由用户 VM 重新执行 `git apply --check`**。下一步先拉取该提交，在现有隔离 clone（已应用 Patch 0001、未应用 Patch 0002）仅执行 Patch 0002 check；若通过再 apply、`git diff --check`，并复核完整 diff。此阶段不 build，直到补丁应用与源码审查通过。
+
+
+- 后续复查发现前次计数修正仍保留一个没有任何新增/删除行的 context-only hunk（仅用于定位 `DeviceManager::Destory()` 中未修改的尾部代码），该 hunk 没有补丁意义且触发 Git parser 在下一个 `diff --git` 边界报告 corrupt patch。已从 Patch 0002 删除该 no-op hunk，提交 `8ea3193d013ae7c25b1c350a0f422e5abd2bf71f`。此修订仍待用户 VM `git apply --check` 验证；不得视为补丁已通过。
