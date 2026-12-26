@@ -1,5 +1,6 @@
 #include "robodog_livox_session/sample_association.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <exception>
 #include <iostream>
@@ -115,6 +116,7 @@ void test_concurrent_capture_sequences_are_unique() {
   SampleAssociationTracker tracker(registry);
   std::mutex values_mutex;
   std::set<std::uint64_t> sequences;
+  std::atomic<bool> captures_ok{true};
   std::vector<std::thread> workers;
   constexpr std::uint32_t kThreads = 8;
   constexpr std::uint32_t kSamplesPerThread = 250;
@@ -124,15 +126,20 @@ void test_concurrent_capture_sequences_are_unique() {
       for (std::uint32_t i = 0; i < kSamplesPerThread; ++i) {
         SampleAssociation sample;
         const auto result = tracker.capture(17, sample);
-        require(result.accepted, "concurrent capture failed");
+        if (!result.accepted) {
+          captures_ok.store(false);
+          continue;
+        }
         std::lock_guard<std::mutex> lock(values_mutex);
-        require(sequences.insert(sample.ingress_sequence).second,
-                "duplicate ingress sequence observed");
+        if (!sequences.insert(sample.ingress_sequence).second) {
+          captures_ok.store(false);
+        }
       }
     });
   }
   for (auto& worker : workers) worker.join();
 
+  require(captures_ok.load(), "concurrent capture failed or duplicated a sequence");
   require(sequences.size() == kThreads * kSamplesPerThread,
           "concurrent captures lost sequence values");
   require(*sequences.begin() == 1 &&
