@@ -1,5 +1,5 @@
 #include <atomic>
-#include <cassert>
+#include <cstdlib>
 #include <cstdint>
 #include <iostream>
 #include <mutex>
@@ -10,10 +10,14 @@
 #include "comm/ldq.h"
 #include "comm/semaphore.h"
 using namespace livox_ros;
+#define CHECK(condition) do { if (!(condition)) { \
+  std::cerr << "CHECK failed: " #condition << " at " << __FILE__ << ':' << __LINE__ << '\\n'; \
+  std::abort(); \
+} } while (false)
 namespace {
 void TestIdentityAndCapacity() {
   LidarDataQueue queue{};
-  assert(InitQueue(&queue, 2));
+  CHECK(InitQueue(&queue, 2));
   PointXyzlt point{};
   point.x = 1.25F;
   PointPacket packet{};
