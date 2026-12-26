@@ -1,7 +1,7 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.533
-- 更新日期：2026-12-26
+- 文档版本：v0.3.534
+- 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
 - 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
@@ -4884,3 +4884,12 @@
 - LoggerManager::Init() 重置 shutdown/destroy/cycle-delete 状态，支持失败回滚后的重新初始化。
 - 该变更仍只是补丁源码，尚未在用户隔离 SDK clone 中 reverse/apply、编译或测试。必须先验证 git apply --stat / --check、实际 apply、git diff --check 和逐文件审阅，再进入构建。
 - SDK 外部调用方仍须在 LivoxLidarSdkUninit() 前停止其他 SDK API 调用；本补丁不承诺并发 Uninit/API 调用安全。Point-LIO admission 仍关闭，sample_admission_allowed=false，OutputGate 保持 Closed。
+
+
+## Livox SDK2 callback-drain patch logger Init anchor correction（2026-12-27 / v0.3.534）
+
+- 用户在全新 verify3 clone 固定 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 上确认 Patch 0001 check/apply 均 rc=0；Patch 0002 的 `git apply --stat` 可解析，但 `git apply --check` 在 `logger_manager.cpp` 的 `LoggerManager::Init()` 锚点失败。Patch 0002 未应用，不能构建。
+- 对照 GitHub 上该精确 pin 的原始文件，`LoggerManager::Init()` 定义位于第 69 行；Patch 0002 原 hunk 却声明从第 71 行开始，导致锚点位置不正确。已将 hunk 改为 `@@ -69,1 +70,4 @@`，新增状态重置行仍紧跟函数签名，提交 `ceed88a847386cb70fa8a2b754c72a852043e814`。
+- 下一步在**新的独立 verify4 clone** 中重新从 pin 开始，依次应用 Patch 0001，再检查 Patch 0002 的 `--stat` / `--check --verbose`；不得在 verify3 目录重复应用。通过后再 apply、`git diff --check`、reverse-check 和逐文件审阅。尚无 Patch 0002 应用、编译或测试证据。
+- 源码审计另确认 SDK Init 在 Windows 上先成功执行 WSAStartup 才进入 InitLogger 和后续失败分支，因此当前 Cleanup helper 的 WSACleanup 调用只覆盖 WSAStartup 成功后的失败路径；WSAStartup 自身失败仍走原始直接返回。
+- 所有回调排空、并发 Uninit/API 调用、硬件数据路径仍未被验证；Point-LIO admission 继续关闭，`sample_admission_allowed=false`，OutputGate 保持 Closed。
