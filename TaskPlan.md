@@ -4763,3 +4763,11 @@
 - 对 overlay 再次逐文件静态检查，修正 `StoragePointData` 在持有 ingress mutex 时误调用会二次加锁的公共 `PushLidarData` 问题，改为调用内部 `PushLidarDataLocked`；LVX 路径同样使用 locked helper。格式化日志字符串的换行转义也已修正。
 - README 给出 standalone CMake/CTest 命令。当前仅完成 GitHub 文件静态检查；本地执行环境无法联网 clone 上游，**测试 harness 尚未编译运行，overlay 也未进行 ROS2 Jazzy 全包构建**。不得记录为 PASS。下一步用户在新路径 clone pin 后应用 overlay，先 standalone configure/build/CTest，再 driver colcon build。
 - 保持 SDK callback drain 未证实、metadata/session 尚未传播、Point-LIO OutputGate Closed 的限制。
+
+## Livox pinned driver overlay first VM build failure and harness correction（2026-12-26 / v0.3.527）
+
+- 用户在 VM 新建独立 upstream driver clone，固定 commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`，实际 HEAD 与预期完全一致；overlay 文件已复制到该 clone。两个原有 driver checkout 未被操作。
+- `git diff --check` 在 overlay `src/lddc.cpp` 报 6 处 trailing whitespace；standalone Release CMake configure 成功，但 build 失败，两个编译单元均因找不到 pinned upstream 的 `lidar_imu_data_queue.h` 而停止。测试可执行文件未生成，CTest 未运行；不能记录为 primitive tests PASS。
+- 根因：upstream header 位于 `src/comm/lidar_imu_data_queue.h`，standalone target 仅包含 upstream `src/`，缺少 upstream `src/comm/` include directory。已修正 overlay 根 `CMakeLists.txt`，补充 `${LIVOX_DRIVER_SOURCE_ROOT}/src/comm` include path；并清除 overlay `src/lddc.cpp` 行尾空白。
+- 修复提交：CMake include path `b822f947a96bcf5dac3111f07704bd322e12bf33`；lddc whitespace `8bddc27a93eae863cf05761e2f59ba34418917a1`（均在 nav）。
+- 当前状态：上述修复尚未由用户 VM 拉取/重跑；不得推断 build 已通过。下一步 pull 最新 nav，在同一个已确认 pin 的隔离 clone 上重新覆盖最新 overlay（不需要重新 clone），执行 `git diff --check`、Release configure/build、CTest repeat 20。若 primitive harness 通过，再做独立 ASan/UBSan 和完整 ROS2 Jazzy driver package build；完整 driver build 仍是后续门槛。SDK callback drain、metadata propagation、trusted epoch fence 尚未完成，Point-LIO OutputGate 保持 Closed，`sample_admission_allowed=false`。
