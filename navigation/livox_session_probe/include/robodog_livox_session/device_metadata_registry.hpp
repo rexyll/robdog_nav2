@@ -53,6 +53,18 @@ struct MetadataSnapshot {
   bool sample_admission_allowed{false};
 };
 
+struct OwnedResponseCopy {
+  bool accepted{false};
+  RegistryError error{RegistryError::None};
+  std::string detail;
+  std::vector<std::uint8_t> bytes;
+};
+
+// Call synchronously from the SDK callback. The returned vector owns its
+// bytes and never aliases the SDK's borrowed response buffer.
+OwnedResponseCopy copy_callback_response(const std::uint8_t* borrowed_data,
+                                         std::size_t response_size);
+
 struct BeginQueryResult {
   bool accepted{false};
   std::uint64_t request_generation{0};
