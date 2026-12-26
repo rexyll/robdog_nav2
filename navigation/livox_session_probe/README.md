@@ -185,16 +185,14 @@ metadata registry, sample association, mutex ring queue, and shutdown
 semaphore. The two new concurrency tests have been added but have **not yet
 been run on the user's VM**.
 
-A draft upstream patch is at
-`patches/0002-driver-mutex-queue-and-shutdown.patch`. It targets only the
-pinned driver commit and proposes: initialize queue storage/index fields,
+A detailed implementation plan is at
+`DRIVER_QUEUE_SHUTDOWN_PLAN.md`. It targets only the pinned driver commit and proposes: initialize queue storage/index fields,
 protect all point-cloud queue operations with one mutex, preserve the queued
 SDK handle and lidar type in `StoragePacket`, use that queued identity for
 ROS2 CustomMsg `lidar_id`, make the poll semaphores closeable, and wake both
-poll threads from `Lds::RequestExit()`. The patch is a review artifact only:
-it has **not yet passed `git apply --check`**, has not been applied to a fresh
-driver clone, and the driver has not been built. Do not apply it to either
-existing driver checkout.
+poll threads from `Lds::RequestExit()`. No apply-ready patch has been published: the integration plan is a review
+artifact only, has not been applied to a fresh driver clone, and the driver
+has not been built. Do not modify either existing driver checkout.
 
 This queue/shutdown patch still does not establish SDK callback quiescence:
 callbacks already in flight may race with the beginning of shutdown, and the
