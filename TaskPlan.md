@@ -4141,3 +4141,13 @@
 - 新 patch immutable pin：`c3b68eb654532b7f6527d1d611f9fd214dd03223`；patch blob SHA `900a7c54e91059fa25a5ec38bb5725512030a07e`。已程序化核对 hunk 计数为 25/27，且不再存在第二个 `publish_odometry()` hunk。
 - prepare 脚本 `scripts/prepare_point_lio_intel_ros2.sh` 与 build 脚本 `scripts/build_point_lio_jazzy.sh` 已同步新 pin。
 - 尚未由用户 VM 验证新 patch 的完整 `git apply --check`；不得声称 patch 应用、构建、CTest 或 ROS publisher 验证通过。下一步仅 fast-forward pull、从本地 Git 对象导出新 pin，并在干净八补丁源码目录运行只读 apply check。通过前不运行 prepare、不应用补丁。保持 Point-LIO ROS 输出默认 Closed，不连接 Nav2，不启用机器人运动。
+
+
+## Point-LIO patch 0009：修正 Path publisher hunk 起始行（2026-12-26）
+
+- 用户 VM 在固定八补丁源码 HEAD `14050f8` 上执行只读检查，确认 `publish_path()` 函数体左花括号位于源码第 422 行，实际函数体内容与补丁上下文逐行一致；但 patch 0009 的 hunk header 错标为旧起始行 431、新起始行 448，导致 Git 在错误位置搜索并报告 Path hunk 不匹配。
+- 已仅修正该 unified-diff hunk header：`@@ -422,17 +439,15 @@ void publish_path()`。没有改变任何 C++ 代码、gate 语义或 Path 更新/发布逻辑。
+- 新 patch immutable pin：`4969c59925d5ae781bf881eb303b7bb409b58949`；文件 blob SHA：`0adc27aefb5ee13d0397478af85ef11caf2fab8f`。
+- 已同步 prepare 脚本中的 patch URL 与 lock pin（提交 `3ba416f042d4c084041da338b65ee764ef3e1fc2`），并同步 build 脚本中的 patch pin（提交 `d58aab880448a9bb7776a828c44ef2b59a190332`）。
+- **尚未验证：**新 pin 尚未由用户 VM 下载并执行完整 `git apply --check --verbose`；没有 patch 0009 apply、build、CTest 或 ROS graph 零输出证据。当前 VM 的 Point-LIO 源码应仍保持 HEAD `14050f8` 且干净。
+- 下一步：用户 fast-forward pull 最新 `nav`，从本地 Git 对象导出新 pin 的 patch，并只执行 `git apply --check --verbose`。只有全部 hunk 通过后才应用补丁。继续保持生产 ROS 输出默认 Closed，不连接 Nav2、不启用机器人运动。
