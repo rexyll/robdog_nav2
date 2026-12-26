@@ -28,11 +28,12 @@ struct AcceptingBackend final : ResetBackend
   {
     return true;
   }
-  bool reset_filter_state(EstimatorMode, const std::vector<double> &) override
+  void fault_outputs() noexcept override
   {
-    return true;
+    // This PSD oracle backend models successful output suppression only.
   }
-  bool reset_covariance(EstimatorMode, const std::vector<double> &) override
+  bool reset_filter(
+    EstimatorMode, const std::vector<double> &, const std::vector<double> &) override
   {
     return true;
   }
