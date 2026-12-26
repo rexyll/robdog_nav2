@@ -184,50 +184,47 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +      throw std::runtime_error("Point-LIO active filter owner-thread snapshot failed");
 +    }
      /*** debug record ***/
-@@ -487,4 +503,10 @@
-     rclcpp::Rate loop_rate(500);
-     while (rclcpp::ok())
-     {
+@@ -681,3 +681,9 @@
+       rclcpp::Rate loop_rate(500);
+       while (rclcpp::ok()) {
 +        if (!g_runtime_facade || !g_runtime_facade->is_owner_thread()) {
-+            g_output_gate->fault();
-+            RCLCPP_FATAL(g_node->get_logger(),
-+              "Point-LIO estimator loop lost its runtime owner thread");
-+            break;
++          g_output_gate->fault();
++          RCLCPP_FATAL(g_node->get_logger(),
++            "Point-LIO estimator loop lost its runtime owner thread");
++          break;
 +        }
          if (flg_exit) break;
-@@ -494,24 +515,13 @@
-             if (flg_reset)
-             {
--                printf("reset when rosbag play back\n");
--                p_imu->Reset();
--                feats_undistort.reset(new PointCloudXYZI());
--                if (use_imu_as_input)
--                {
--                    state_in = state_input();
--                    kf_input.change_P(P_init);
--                }
--                else
--                {
--                    state_out = state_output();
--                    kf_output.change_P(P_init_output);
--                }
--                flg_first_scan = true;
--                is_first_frame = true;
--                flg_reset = false;
--                init_map = false;
--                {
--                    ivox_.reset(new IVoxType(ivox_options_));
--                }
-+                // The legacy reset path changes covariance but does not
-+                // replace the authoritative filter state or fence all epoch
-+                // context. Refuse it rather than partially mutating a live
-+                // estimator. A complete ResetBackend is not wired yet.
-+                g_output_gate->fault();
-+                RCLCPP_FATAL(g_node->get_logger(),
-+                  "Reset requested without a complete Point-LIO ResetBackend; "
-+                  "estimator outputs remain faulted closed");
-+                break;
-             }
+@@ -684,22 +690,13 @@
+       executor->spin_some();
+       if (sync_packages(Measures)) {
+         if (flg_reset) {
+-          printf("reset when rosbag play back\n");
+-          p_imu->Reset();
+-          feats_undistort.reset(new PointCloudXYZI());
+-          if (use_imu_as_input) {
+-            state_in = state_input();
+-            kf_input.change_P(P_init);
+-          } else {
+-            state_out = state_output();
+-            kf_output.change_P(P_init_output);
+-          }
+-          flg_first_scan = true;
+-          is_first_frame = true;
+-          flg_reset = false;
+-          init_map = false;
+-
+-          {
+-            ivox_.reset(new IVoxType(ivox_options_));
+-          }
++          // The legacy reset path changes covariance but does not replace
++          // the authoritative filter state or fence all epoch context.
++          // Refuse it rather than partially mutating a live estimator.
++          // A complete ResetBackend is not wired yet.
++          g_output_gate->fault();
++          RCLCPP_FATAL(g_node->get_logger(),
++            "Reset requested without a complete Point-LIO ResetBackend; "
++            "estimator outputs remain faulted closed");
++          break;
          }
 diff --git a/tests/pointlio_runtime_facade_test.cpp b/tests/pointlio_runtime_facade_test.cpp
 --- a/tests/pointlio_runtime_facade_test.cpp
