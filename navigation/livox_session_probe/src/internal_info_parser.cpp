@@ -70,6 +70,13 @@ ParseResult parse_internal_info_response(const std::uint8_t* data,
                    parameter_count);
   }
 
+  if (static_cast<std::size_t>(parameter_count) >
+      (size - kResponseHeaderSize) / kParameterHeaderSize) {
+    return failure(ParseError::TruncatedParameterHeader,
+                   "param_num exceeds the number of TLV headers that fit in the response",
+                   ret_code, parameter_count);
+  }
+
   std::vector<Parameter> parameters;
   parameters.reserve(parameter_count);
   std::size_t offset = kResponseHeaderSize;
