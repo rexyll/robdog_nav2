@@ -1,0 +1,853 @@
+earl@earl-VMware-Virtual-Platform:\~/workspace/robdog_nav2$ SRC="$HOME/workspace/pointlio_patch0010_clean_20261226/src/point_lio"\
+RUNTIME_WS="$HOME/workspace/pointlio_raii_runtime_20261223_P0A6Pi"\
+\
+source /opt/ros/jazzy/setup.bash\
+\
+echo "===== 1. COMPLETE IVOX PUBLIC API ====="\
+sed -n '1,280p' "$SRC/include/ivox/ivox3d.h"\
+\
+echo\
+echo "===== 2. IVOX NODE OWNERSHIP AND INTERNAL STORAGE ====="\
+sed -n '1,260p' "$SRC/include/ivox/ivox3d_node.hpp"\
+\
+echo\
+echo "===== 3. LIV OX GENERATED MESSAGE DEFINITION ====="\
+find /opt/ros/jazzy "$RUNTIME_WS" \\\
+&#x20; -path '\*/livox_ros_driver2/msg/detail/custom_msg__struct.hpp' \\\
+&#x20; -o -path '\*/livox_ros_driver2/msg/custom_msg.hpp' \\\
+&#x20; 2>/dev/null\
+\
+echo\
+echo "===== 4. LIV OX DRIVER SOURCE AND MESSAGE DEFINITION ====="\
+rg -n -C 3 \\\
+&#x20; 'uint64 timebase|timebase|lidar_id|point_num|CustomMsg|publish.\*CustomMsg' \  /opt/ros/jazzy/include/rclcpp/rclcpp/executors \\\_execute|callback_group' \e|\
+\===== 1. COMPLETE IVOX PUBLIC API =====\
+//\
+// Created by xiang on 2021/9/16.\
+//\
+\
+\#ifndef FASTER_LIO_IVOX3D_H\
+\#define FASTER_LIO_IVOX3D_H\
+\
+// #include \<glog/logging.h>  // removed - not used\
+// #include \<execution>\
+\#include \<list>\
+\#include \<thread>\
+\#include \<unordered_map>\
+\
+\#include "eigen_types.h"\
+\#include "ivox3d_node.hpp"\
+\
+namespace faster_lio {\
+\
+enum class IVoxNodeType {\
+&#x20;   DEFAULT,  // linear ivox\
+&#x20;   PHC,      // phc ivox\
+};\
+\
+/// traits for NodeType\
+template \<IVoxNodeType node_type, typename PointT, int dim>\
+struct IVoxNodeTypeTraits {};\
+\
+template \<typename PointT, int dim>\
+struct IVoxNodeTypeTraits\<IVoxNodeType::DEFAULT, PointT, dim> {\
+&#x20;   using NodeType = IVoxNode\<PointT, dim>;\
+};\
+\
+template \<typename PointT, int dim>\
+struct IVoxNodeTypeTraits\<IVoxNodeType::PHC, PointT, dim> {\
+&#x20;   using NodeType = IVoxNodePhc\<PointT, dim>;\
+};\
+\
+template \<int dim = 3, IVoxNodeType node_type = IVoxNodeType::DEFAULT, typename PointType = pcl::PointXYZ>\
+class IVox {\
+&#x20;  public:\
+&#x20;   using KeyType = Eigen::Matrix\<int, dim, 1>;\
+&#x20;   using PtType = Eigen::Matrix\<float, dim, 1>;\
+&#x20;   using NodeType = typename IVoxNodeTypeTraits\<node_type, PointType, dim>::NodeType;\
+&#x20;   using PointVector = std::vector\<PointType, Eigen::aligned_allocator\<PointType>>;\
+&#x20;   using DistPoint = typename NodeType::DistPoint;\
+\
+&#x20;   enum class NearbyType {\
+&#x20;       CENTER,  // center only\
+&#x20;       NEARBY6,\
+&#x20;       NEARBY18,\
+&#x20;       NEARBY26,\
+&#x20;   };\
+\
+&#x20;   struct Options {\
+&#x20;       float resolution\_ = 0.2;                        // ivox resolution\
+&#x20;       float inv_resolution\_ = 10.0;                   // inverse resolution\
+&#x20;       NearbyType nearby_type\_ = NearbyType::NEARBY6;  // nearby range\
+&#x20;       std::size_t capacity\_ = 1000000;                // capacity\
+&#x20;   };\
+\
+&#x20;   /\*\*\
+&#x20;    \* constructor\
+&#x20;    \* @param options  ivox options\
+&#x20;    \*/\
+&#x20;   explicit IVox(Options options) : options\_(options) {\
+&#x20;       options\_.inv_resolution\_ = 1.0 / options\_.resolution\_;\
+&#x20;       GenerateNearbyGrids();\
+&#x20;   }\
+\
+&#x20;   /\*\*\
+&#x20;    \* add points\
+&#x20;    \* @param points_to_add\
+&#x20;    \*/\
+&#x20;   void AddPoints(const PointVector& points_to_add);\
+\
+&#x20;   /// get nn\
+&#x20;   bool GetClosestPoint(const PointType& pt, PointType& closest_pt);\
+\
+&#x20;   /// get nn with condition\
+&#x20;   bool GetClosestPoint(const PointType& pt, PointVector& closest_pt, int max_num = 5, double max_range = 5.0);\
+\
+&#x20;   /// get nn in cloud\
+&#x20;   bool GetClosestPoint(const PointVector& cloud, PointVector& closest_cloud);\
+\
+&#x20;   /// get number of points\
+&#x20;   size_t NumPoints() const;\
+\
+&#x20;   /// get number of valid grids\
+&#x20;   size_t NumValidGrids() const;\
+\
+&#x20;   /// get statistics of the points\
+&#x20;   std::vector\<float> StatGridPoints() const;\
+\
+&#x20;   std::unordered_map\<KeyType, typename std::list\<std::pair\<KeyType, NodeType>>::iterator, hash_vec\<dim>>\
+&#x20;       grids_map\_;   \
+&#x20;   KeyType Pos2Grid(const PtType& pt) const;\
+&#x20;   KeyType Pos2Grid\_(const PtType& pt, const double &defined_res) const;\
+\
+&#x20;  private:\
+&#x20;   /// generate the nearby grids according to the given options\
+&#x20;   void GenerateNearbyGrids();\
+\
+&#x20;   /// position to grid\
+&#x20;   // KeyType Pos2Grid(const PtType& pt) const;\
+\
+&#x20;   Options options\_;\
+&#x20;   // std::unordered_map\<KeyType, typename std::list\<std::pair\<KeyType, NodeType>>::iterator, hash_vec\<dim>>\
+&#x20;       // grids_map\_;                                        // voxel hash map\
+&#x20;   std::list\<std::pair\<KeyType, NodeType>> grids_cache\_;  // voxel cache\
+&#x20;   std::vector\<KeyType> nearby_grids\_;                    // nearbys\
+};\
+\
+template \<int dim, IVoxNodeType node_type, typename PointType>\
+bool IVox\<dim, node_type, PointType>::GetClosestPoint(const PointType& pt, PointType& closest_pt) {\
+&#x20;   std::vector\<DistPoint> candidates;\
+&#x20;   auto key = Pos2Grid(ToEigen\<float, dim>(pt));\
+&#x20;   std::for_each(nearby_grids\_.begin(), nearby_grids\_.end(), [&key, &candidates, &pt, this]\(const KeyType& delta) {\
+&#x20;       auto dkey = key + delta;\
+&#x20;       auto iter = grids_map\_.find(dkey);\
+&#x20;       if (iter != grids_map\_.end()) {\
+&#x20;           DistPoint dist_point;\
+&#x20;           bool found = iter->second->second.NNPoint(pt, dist_point);\
+&#x20;           if (found) {\
+&#x20;               candidates.emplace_back(dist_point);\
+&#x20;           }\
+&#x20;       }\
+&#x20;   });\
+\
+&#x20;   if (candidates.empty()) {\
+&#x20;       return false;\
+&#x20;   }\
+\
+&#x20;   auto iter = std::min_element(candidates.begin(), candidates.end());\
+&#x20;   closest_pt = iter->Get();\
+&#x20;   return true;\
+}\
+\
+template \<int dim, IVoxNodeType node_type, typename PointType>\
+bool IVox\<dim, node_type, PointType>::GetClosestPoint(const PointType& pt, PointVector& closest_pt, int max_num,\
+&#x20;                                                     double max_range) {\
+&#x20;   std::vector\<DistPoint> candidates;\
+&#x20;   candidates.reserve(max_num \* nearby_grids\_.size());\
+\
+&#x20;   auto key = Pos2Grid(ToEigen\<float, dim>(pt));\
+\
+// #define INNER_TIMER\
+\#ifdef INNER_TIMER\
+&#x20;   static std::unordered_map\<std::string, std::vector\<int64_t>> stats;\
+&#x20;   if (stats.empty()) {\
+&#x20;       stats["knn"] = std::vector\<int64_t>();\
+&#x20;       stats["nth"] = std::vector\<int64_t>();\
+&#x20;   }\
+\#endif\
+\
+&#x20;   for (const KeyType& delta : nearby_grids\_) {\
+&#x20;       auto dkey = key + delta;\
+&#x20;       auto iter = grids_map\_.find(dkey);\
+&#x20;       if (iter != grids_map\_.end()) {\
+\#ifdef INNER_TIMER\
+&#x20;           auto t1 = std::chrono::high_resolution_clock::now();\
+\#endif\
+&#x20;           auto tmp = iter->second->second.KNNPointByCondition(candidates, pt, max_num, max_range);\
+\#ifdef INNER_TIMER\
+&#x20;           auto t2 = std::chrono::high_resolution_clock::now();\
+&#x20;           auto knn = std::chrono::duration_cast\<std::chrono::nanoseconds>(t2 - t1).count();\
+&#x20;           stats["knn"].emplace_back(knn);\
+\#endif\
+&#x20;       }\
+&#x20;   }\
+\
+&#x20;   if (candidates.empty()) {\
+&#x20;       return false;\
+&#x20;   }\
+\
+\#ifdef INNER_TIMER\
+&#x20;   auto t1 = std::chrono::high_resolution_clock::now();\
+\#endif\
+\
+&#x20;   if (candidates.size() <= max_num) {\
+&#x20;   } else {\
+&#x20;       std::nth_element(candidates.begin(), candidates.begin() + max_num - 1, candidates.end());\
+&#x20;       candidates.resize(max_num);\
+&#x20;   }\
+&#x20;   std::nth_element(candidates.begin(), candidates.begin(), candidates.end());\
+\
+\#ifdef INNER_TIMER\
+&#x20;   auto t2 = std::chrono::high_resolution_clock::now();\
+&#x20;   auto nth = std::chrono::duration_cast\<std::chrono::nanoseconds>(t2 - t1).count();\
+&#x20;   stats["nth"].emplace_back(nth);\
+\
+&#x20;   constexpr int STAT_PERIOD = 100000;\
+&#x20;   if (!stats["nth"].empty() && stats["nth"].size() % STAT_PERIOD == 0) {\
+&#x20;       for (auto& it : stats) {\
+&#x20;           const std::string& key = it.first;\
+&#x20;           std::vector\<int64_t>& stat = it.second;\
+&#x20;           int64_t sum\_ = std::accumulate(stat.begin(), stat.end(), 0);\
+&#x20;           int64_t num\_ = stat.size();\
+&#x20;           stat.clear();\
+&#x20;           std::cout << "inner\_" << key << "(ns): sum=" << sum\_ << " num=" << num\_ << " ave=" << 1.0 \* sum\_ / num\_\
+&#x20;                     << " ave\*n=" << 1.0 \* sum\_ / STAT_PERIOD << std::endl;\
+&#x20;       }\
+&#x20;   }\
+\#endif\
+\
+&#x20;   closest_pt.clear();\
+&#x20;   for (auto& it : candidates) {\
+&#x20;       closest_pt.emplace_back(it.Get());\
+&#x20;   }\
+&#x20;   return closest_pt.empty() == false;\
+}\
+\
+template \<int dim, IVoxNodeType node_type, typename PointType>\
+size_t IVox\<dim, node_type, PointType>::NumValidGrids() const {\
+&#x20;   return grids_map\_.size();\
+}\
+\
+template \<int dim, IVoxNodeType node_type, typename PointType>\
+void IVox\<dim, node_type, PointType>::GenerateNearbyGrids() {\
+&#x20;   if (options\_.nearby_type\_ == NearbyType::CENTER) {\
+&#x20;       nearby_grids\_.emplace_back(KeyType::Zero());\
+&#x20;   } else if (options\_.nearby_type\_ == NearbyType::NEARBY6) {\
+&#x20;       nearby_grids\_ = {KeyType(0, 0, 0),  KeyType(-1, 0, 0), KeyType(1, 0, 0), KeyType(0, 1, 0),\
+&#x20;                        KeyType(0, -1, 0), KeyType(0, 0, -1), KeyType(0, 0, 1)};\
+&#x20;   } else if (options\_.nearby_type\_ == NearbyType::NEARBY18) {\
+&#x20;       nearby_grids\_ = {KeyType(0, 0, 0),  KeyType(-1, 0, 0), KeyType(1, 0, 0),   KeyType(0, 1, 0),\
+&#x20;                        KeyType(0, -1, 0), KeyType(0, 0, -1), KeyType(0, 0, 1),   KeyType(1, 1, 0),\
+&#x20;                        KeyType(-1, 1, 0), KeyType(1, -1, 0), KeyType(-1, -1, 0), KeyType(1, 0, 1),\
+&#x20;                        KeyType(-1, 0, 1), KeyType(1, 0, -1), KeyType(-1, 0, -1), KeyType(0, 1, 1),\
+&#x20;                        KeyType(0, -1, 1), KeyType(0, 1, -1), KeyType(0, -1, -1)};\
+&#x20;   } else if (options\_.nearby_type\_ == NearbyType::NEARBY26) {\
+&#x20;       nearby_grids\_ = {KeyType(0, 0, 0),   KeyType(-1, 0, 0),  KeyType(1, 0, 0),   KeyType(0, 1, 0),\
+&#x20;                        KeyType(0, -1, 0),  KeyType(0, 0, -1),  KeyType(0, 0, 1),   KeyType(1, 1, 0),\
+&#x20;                        KeyType(-1, 1, 0),  KeyType(1, -1, 0),  KeyType(-1, -1, 0), KeyType(1, 0, 1),\
+&#x20;                        KeyType(-1, 0, 1),  KeyType(1, 0, -1),  KeyType(-1, 0, -1), KeyType(0, 1, 1),\
+&#x20;                        KeyType(0, -1, 1),  KeyType(0, 1, -1),  KeyType(0, -1, -1), KeyType(1, 1, 1),\
+&#x20;                        KeyType(-1, 1, 1),  KeyType(1, -1, 1),  KeyType(1, 1, -1),  KeyType(-1, -1, 1),\
+&#x20;                        KeyType(-1, 1, -1), KeyType(1, -1, -1), KeyType(-1, -1, -1)};\
+&#x20;   } else {\
+&#x20;       // LOG(ERROR) << "Unknown nearby_type!";\
+&#x20;   }\
+}\
+\
+template \<int dim, IVoxNodeType node_type, typename PointType>\
+bool IVox\<dim, node_type, PointType>::GetClosestPoint(const PointVector& cloud, PointVector& closest_cloud) {\
+&#x20;   std::vector\<size_t> index(cloud.size());\
+&#x20;   \
+&#x20;   closest_cloud.resize(cloud.size());\
+\
+&#x20;   for (int i = 0; i < cloud.size(); ++i) {\
+&#x20;       PointType pt;\
+&#x20;       if (GetClosestPoint(cloud[i], pt)) {\
+&#x20;           closest_cloud[i] = pt;\
+&#x20;       } else {\
+&#x20;           closest_cloud[i] = PointType();\
+&#x20;       }\
+&#x20;   };\
+&#x20;   return true;\
+}\
+\
+template \<int dim, IVoxNodeType node_type, typename PointType>\
+void IVox\<dim, node_type, PointType>::AddPoints(const PointVector& points_to_add) {\
+&#x20;   for(size_t i = 0; i\<points_to_add.size(); i++) {\
+&#x20;       auto key = Pos2Grid(Eigen::Matrix\<float, dim, 1>(points_to_add[i].x, points_to_add[i].y, points_to_add[i].z));\
+&#x20;       auto iter = grids_map\_.find(key);\
+&#x20;       if (iter == grids_map\_.end()) {\
+&#x20;           PointType center;\
+&#x20;           center.getVector3fMap() = key.template cast\<float>() \* options\_.resolution\_;\
+\
+&#x20;           grids_cache\_.push_front({key, NodeType(center, options\_.resolution\_)});\
+&#x20;           grids_map\_.insert({key, grids_cache\_.begin()});\
+\
+&#x20;           grids_cache\_.front().second.InsertPoint(points_to_add[i]);\
+\
+&#x20;           if (grids_map\_.size() >= options\_.capacity\_) {\
+&#x20;               grids_map\_.erase(grids_cache\_.back().first);\
+&#x20;               grids_cache\_.pop_back();\
+&#x20;           }\
+&#x20;       } else {\
+&#x20;           iter->second->second.InsertPoint(points_to_add[i]);\
+&#x20;           grids_cache\_.splice(grids_cache\_.begin(), grids_cache\_, iter->second);\
+\
+\===== 2. IVOX NODE OWNERSHIP AND INTERNAL STORAGE =====\
+\#include \<pcl/common/centroid.h>\
+\#include \<algorithm>\
+\#include \<cmath>\
+\#include \<list>\
+\#include \<vector>\
+\
+\#include "hilbert.hpp"\
+\
+namespace faster_lio {\
+\
+// squared distance of two pcl points\
+template \<typename PointT>\
+inline double distance2(const PointT& pt1, const PointT& pt2) {\
+&#x20;   Eigen::Vector3f d = pt1.getVector3fMap() - pt2.getVector3fMap();\
+&#x20;   return d.squaredNorm();\
+}\
+\
+// convert from pcl point to eigen\
+template \<typename T, int dim, typename PointType>\
+inline Eigen::Matrix\<T, dim, 1> ToEigen(const PointType& pt) {\
+&#x20;   cout << "line 21" << endl;\
+&#x20;   return Eigen::Matrix\<T, dim, 1>(pt.x, pt.y, pt.z);\
+&#x20;   cout << "line 23" << endl;\
+}\
+\
+template <>\
+inline Eigen::Matrix\<float, 3, 1> ToEigen\<float, 3, pcl::PointXYZ>(const pcl::PointXYZ& pt) {\
+&#x20;   return pt.getVector3fMap();\
+}\
+\
+template <>\
+inline Eigen::Matrix\<float, 3, 1> ToEigen\<float, 3, pcl::PointXYZI>(const pcl::PointXYZI& pt) {\
+&#x20;   return pt.getVector3fMap();\
+}\
+\
+template <>\
+inline Eigen::Matrix\<float, 3, 1> ToEigen\<float, 3, pcl::PointXYZINormal>(const pcl::PointXYZINormal& pt) {\
+&#x20;   return pt.getVector3fMap();\
+}\
+\
+template \<typename PointT, int dim = 3>\
+class IVoxNode {\
+&#x20;  public:\
+&#x20;   EIGEN_MAKE_ALIGNED_OPERATOR_NEW;\
+\
+&#x20;   struct DistPoint;\
+\
+&#x20;   IVoxNode() = default;\
+&#x20;   IVoxNode(const PointT& center, const float& side_length) {}  /// same with phc\
+\
+&#x20;   void InsertPoint(const PointT& pt);\
+\
+&#x20;   inline bool Empty() const;\
+\
+&#x20;   inline std::size_t Size() const;\
+\
+&#x20;   inline PointT GetPoint(const std::size_t idx) const;\
+\
+&#x20;   int KNNPointByCondition(std::vector\<DistPoint>& dis_points, const PointT& point, const int& K,\
+&#x20;                           const double& max_range);\
+\
+&#x20;  private:\
+&#x20;   std::vector\<PointT> points\_;\
+};\
+\
+template \<typename PointT, int dim = 3>\
+class IVoxNodePhc {\
+&#x20;  public:\
+&#x20;   EIGEN_MAKE_ALIGNED_OPERATOR_NEW;\
+\
+&#x20;   struct DistPoint;\
+&#x20;   struct PhcCube;\
+\
+&#x20;   IVoxNodePhc() = default;\
+&#x20;   IVoxNodePhc(const PointT& center, const float& side_length, const int& phc_order = 6);\
+\
+&#x20;   void InsertPoint(const PointT& pt);\
+\
+&#x20;   void ErasePoint(const PointT& pt, const double erase_distance_th\_);\
+\
+&#x20;   inline bool Empty() const;\
+\
+&#x20;   inline std::size_t Size() const;\
+\
+&#x20;   PointT GetPoint(const std::size_t idx) const;\
+\
+&#x20;   bool NNPoint(const PointT& cur_pt, DistPoint& dist_point) const;\
+\
+&#x20;   int KNNPointByCondition(std::vector\<DistPoint>& dis_points, const PointT& cur_pt, const int& K = 5,\
+&#x20;                           const double& max_range = 5.0);\
+\
+&#x20;  private:\
+&#x20;   uint32_t CalculatePhcIndex(const PointT& pt) const;\
+\
+&#x20;  private:\
+&#x20;   std::vector\<PhcCube> phc_cubes\_;\
+\
+&#x20;   PointT center\_;\
+&#x20;   float side_length\_ = 0;\
+&#x20;   int phc_order\_ = 6;\
+&#x20;   float phc_side_length\_ = 0;\
+&#x20;   float phc_side_length_inv\_ = 0;\
+&#x20;   Eigen::Matrix\<float, dim, 1> min_cube\_;\
+};\
+\
+template \<typename PointT, int dim>\
+struct IVoxNode\<PointT, dim>::DistPoint {\
+&#x20;   double dist = 0;\
+&#x20;   IVoxNode\* node = nullptr;\
+&#x20;   int idx = 0;\
+\
+&#x20;   DistPoint() = default;\
+&#x20;   DistPoint(const double d, IVoxNode\* n, const int i) : dist(d), node(n), idx(i) {}\
+\
+&#x20;   PointT Get() { return node->GetPoint(idx); }\
+\
+&#x20;   inline bool operator()(const DistPoint& p1, const DistPoint& p2) { return p1.dist < p2.dist; }\
+\
+&#x20;   inline bool operator<(const DistPoint& rhs) { return dist < rhs.dist; }\
+};\
+\
+template \<typename PointT, int dim>\
+void IVoxNode\<PointT, dim>::InsertPoint(const PointT& pt) {\
+&#x20;   points\_.template emplace_back(pt);\
+}\
+\
+template \<typename PointT, int dim>\
+bool IVoxNode\<PointT, dim>::Empty() const {\
+&#x20;   return points\_.empty();\
+}\
+\
+template \<typename PointT, int dim>\
+std::size_t IVoxNode\<PointT, dim>::Size() const {\
+&#x20;   return points\_.size();\
+}\
+\
+template \<typename PointT, int dim>\
+PointT IVoxNode\<PointT, dim>::GetPoint(const std::size_t idx) const {\
+&#x20;   return points\_[idx];\
+}\
+\
+template \<typename PointT, int dim>\
+int IVoxNode\<PointT, dim>::KNNPointByCondition(std::vector\<DistPoint>& dis_points, const PointT& point, const int& K,\
+&#x20;                                              const double& max_range) {\
+&#x20;   std::size_t old_size = dis_points.size();\
+// #define INNER_TIMER\
+\#ifdef INNER_TIMER\
+&#x20;   static std::unordered_map\<std::string, std::vector\<int64_t>> stats;\
+&#x20;   if (stats.empty()) {\
+&#x20;       stats["dis"] = std::vector\<int64_t>();\
+&#x20;       stats["put"] = std::vector\<int64_t>();\
+&#x20;       stats["nth"] = std::vector\<int64_t>();\
+&#x20;   }\
+\#endif\
+\
+&#x20;   for (const auto& pt : points\_) {\
+\#ifdef INNER_TIMER\
+&#x20;       auto t0 = std::chrono::high_resolution_clock::now();\
+\#endif\
+&#x20;       double d = distance2(pt, point);\
+\#ifdef INNER_TIMER\
+&#x20;       auto t1 = std::chrono::high_resolution_clock::now();\
+\#endif\
+&#x20;       if (d < max_range \* max_range) {\
+&#x20;           dis_points.template emplace_back(DistPoint(d, this, &pt - points\_.data()));\
+&#x20;       }\
+\#ifdef INNER_TIMER\
+&#x20;       auto t2 = std::chrono::high_resolution_clock::now();\
+\
+&#x20;       auto dis = std::chrono::duration_cast\<std::chrono::nanoseconds>(t1 - t0).count();\
+&#x20;       stats["dis"].emplace_back(dis);\
+&#x20;       auto put = std::chrono::duration_cast\<std::chrono::nanoseconds>(t2 - t1).count();\
+&#x20;       stats["put"].emplace_back(put);\
+\#endif\
+&#x20;   }\
+\
+\#ifdef INNER_TIMER\
+&#x20;   auto t1 = std::chrono::high_resolution_clock::now();\
+\#endif\
+&#x20;   // sort by distance\
+&#x20;   if (old_size + K >= dis_points.size()) {\
+&#x20;   } else {\
+&#x20;       std::nth_element(dis_points.begin() + old_size, dis_points.begin() + old_size + K - 1, dis_points.end());\
+&#x20;       dis_points.resize(old_size + K);\
+&#x20;   }\
+\
+\#ifdef INNER_TIMER\
+&#x20;   auto t2 = std::chrono::high_resolution_clock::now();\
+&#x20;   auto nth = std::chrono::duration_cast\<std::chrono::nanoseconds>(t2 - t1).count();\
+&#x20;   stats["nth"].emplace_back(nth);\
+\
+&#x20;   constexpr int STAT_PERIOD = 100000;\
+&#x20;   if (!stats["nth"].empty() && stats["nth"].size() % STAT_PERIOD == 0) {\
+&#x20;       for (auto& it : stats) {\
+&#x20;           const std::string& key = it.first;\
+&#x20;           std::vector\<int64_t>& stat = it.second;\
+&#x20;           int64_t sum\_ = std::accumulate(stat.begin(), stat.end(), 0);\
+&#x20;           int64_t num\_ = stat.size();\
+&#x20;           stat.clear();\
+&#x20;           std::cout << "inner\_" << key << "(ns): sum=" << sum\_ << " num=" << num\_ << " ave=" << 1.0 \* sum\_ / num\_\
+&#x20;                     << " ave\*n=" << 1.0 \* sum\_ / STAT_PERIOD << std::endl;\
+&#x20;       }\
+&#x20;   }\
+\#endif\
+\
+&#x20;   return dis_points.size();\
+}\
+\
+template \<typename PointT, int dim>\
+struct IVoxNodePhc\<PointT, dim>::DistPoint {\
+&#x20;   double dist = 0;\
+&#x20;   IVoxNodePhc\* node = nullptr;\
+&#x20;   int idx = 0;\
+\
+&#x20;   DistPoint() {}\
+&#x20;   DistPoint(const double d, IVoxNodePhc\* n, const int i) : dist(d), node(n), idx(i) {}\
+\
+&#x20;   PointT Get() { return node->GetPoint(idx); }\
+\
+&#x20;   inline bool operator()(const DistPoint& p1, const DistPoint& p2) { return p1.dist < p2.dist; }\
+\
+&#x20;   inline bool operator<(const DistPoint& rhs) { return dist < rhs.dist; }\
+};\
+\
+template \<typename PointT, int dim>\
+struct IVoxNodePhc\<PointT, dim>::PhcCube {\
+&#x20;   uint32_t idx = 0;\
+&#x20;   pcl::CentroidPoint\<PointT> mean;\
+\
+&#x20;   PhcCube(uint32_t index, const PointT& pt) { mean.add(pt); }\
+\
+&#x20;   void AddPoint(PointT& pt) { mean.add(pt); }\
+\
+&#x20;   PointT GetPoint() const {\
+&#x20;       PointT pt;\
+&#x20;       mean.get(pt);\
+&#x20;       return std::move(pt);\
+&#x20;   }\
+};\
+\
+template \<typename PointT, int dim>\
+IVoxNodePhc\<PointT, dim>::IVoxNodePhc(const PointT& center, const float& side_length, const int& phc_order)\
+&#x20;   : center\_(center), side_length\_(side_length), phc_order\_(phc_order) {\
+&#x20;   assert(phc_order <= 8);\
+&#x20;   phc_side_length\_ = side_length\_ / (std::pow(2, phc_order\_));\
+&#x20;   phc_side_length_inv\_ = (std::pow(2, phc_order\_)) / side_length\_;\
+&#x20;   min_cube\_ = center\_.getArray3fMap() - side_length / 2.0;\
+&#x20;   phc_cubes\_.reserve(64);\
+}\
+\
+template \<typename PointT, int dim>\
+void IVoxNodePhc\<PointT, dim>::InsertPoint(const PointT& pt) {\
+&#x20;   uint32_t idx = CalculatePhcIndex(pt);\
+\
+&#x20;   PhcCube cube{idx, pt};\
+&#x20;   auto it = std::lower_bound(phc_cubes\_.begin(), phc_cubes\_.end(), cube,\
+&#x20;                              []\(const PhcCube& a, const PhcCube& b) { return a.idx < b.idx; });\
+\
+&#x20;   if (it == phc_cubes\_.end()) {\
+&#x20;       phc_cubes\_.emplace_back(cube);\
+\
+\===== 3. LIV OX GENERATED MESSAGE DEFINITION =====\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/build/livox_ros_driver2/rosidl_generator_cpp/livox_ros_driver2/msg/custom_msg.hpp\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/build/livox_ros_driver2/rosidl_generator_cpp/livox_ros_driver2/msg/detail/custom_msg__struct.hpp\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/install/livox_ros_driver2/include/livox_ros_driver2/livox_ros_driver2/msg/custom_msg.hpp\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/install/livox_ros_driver2/include/livox_ros_driver2/livox_ros_driver2/msg/detail/custom_msg__struct.hpp\
+\
+\===== 4. LIV OX DRIVER SOURCE AND MESSAGE DEFINITION =====\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-41-/\*\* The message type of transfer \*/\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-42-typedef enum {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-43-  kPointCloud2Msg = 0,\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h:44:  kLivoxCustomMsg = 1,\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-45-  kPclPxyziMsg = 2,\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-46-  kLivoxImuMsg = 3,\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-47-} TransferType;\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-52-using PublisherPtr = ros::Publisher\*;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-53-using PointCloud2 = sensor_msgs::PointCloud2;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-54-using PointField = sensor_msgs::PointField;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h:55:using CustomMsg = livox_ros_driver2::CustomMsg;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-56-using CustomPoint = livox_ros_driver2::CustomPoint;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-57-using ImuMsg = sensor_msgs::Imu;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-58-#elif defined BUILDING_ROS2\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-60-using PublisherPtr = std::shared_ptr\<rclcpp::PublisherBase>;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-61-using PointCloud2 = sensor_msgs::msg::PointCloud2;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-62-using PointField = sensor_msgs::msg::PointField;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h:63:using CustomMsg = livox_ros_driver2::msg::CustomMsg;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-64-using CustomPoint = livox_ros_driver2::msg::CustomPoint;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-65-using ImuMsg = sensor_msgs::msg::Imu;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-66-#endif\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-110-  void InitPointcloud2Msg(const StoragePacket& pkg, PointCloud2& cloud, uint64_t& timestamp);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-111-  void PublishPointcloud2Data(const uint8_t index, uint64_t timestamp, const PointCloud2& cloud);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-112-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h:113:  void InitCustomMsg(CustomMsg& livox_msg, const StoragePacket& pkg, uint8_t index);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h:114:  void FillPointsToCustomMsg(CustomMsg& livox_msg, const StoragePacket& pkg);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h:115:  void PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-116-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-117-  void InitPclMsg(const StoragePacket& pkg, PointCloud& cloud, uint64_t& timestamp);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-118-  void FillPointsToPclMsg(const StoragePacket& pkg, PointCloud& pcl_msg);\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-121-  void InitImuMsg(const ImuData& imu_data, ImuMsg& imu_msg, uint64_t& timestamp);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-122-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-123-  void FillPointsToPclMsg(PointCloud& pcl_msg, LivoxPointXyzrtlt\* src_point, uint32_t num);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h:124:  void FillPointsToCustomMsg(CustomMsg& livox_msg, LivoxPointXyzrtlt\* src_point, uint32_t num,\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-125-      uint32_t offset_time, uint32_t point_interval, uint32_t echo_num);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-126-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.h-127-#ifdef BUILDING_ROS2\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/include/ros1_headers.h-35-#include \<pcl_ros/point_cloud.h>\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/include/ros1_headers.h-36-#include \<sensor_msgs/Imu.h>\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/include/ros1_headers.h-37-#include \<sensor_msgs/PointCloud2.h>\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/include/ros1_headers.h:38:#include "livox_ros_driver2/CustomMsg.h"\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/include/ros1_headers.h-39-#include "livox_ros_driver2/CustomPoint.h"\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/include/ros1_headers.h-40-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/include/ros1_headers.h-41-\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-172-}\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-173-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-174-template\<typename T>\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h:175:bool esti_normvector(Matrix\<T, 3, 1> &normvec, const PointVector &point, const T &threshold, const int &point_num)\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-176-{\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h:177:    MatrixXf A(point_num, 3);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h:178:    MatrixXf b(point_num, 1);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-179-    b.setOnes();\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-180-    b \*= -1.0f;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-181-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h:182:    for (int j = 0; j < point_num; j++)\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-183-    {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-184-        A(j,0) = point[j].x;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-185-        A(j,1) = point[j].y;\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-187-    }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-188-    normvec = A.colPivHouseholderQr().solve(b);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-189-    \
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h:190:    for (int j = 0; j < point_num; j++)\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-191-    {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-192-        if (fabs(normvec(0) \* point[j].x + normvec(1) \* point[j].y + normvec(2) \* point[j].z + 1.0f) > threshold)\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_tf_endpoint_verify/include/common_lib.h-193-        {\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lds.cpp-153-  uint8_t lidar_number = frame->lidar_num;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lds.cpp-154-  for (uint i = 0; i < lidar_number; ++i) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lds.cpp-155-    PointPacket& lidar_point = frame->lidar_point[i];\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lds.cpp:156:    //printf("StoragePointData, lidar_type:%u, point_num:%lu.\n", lidar_point.lidar_type, lidar_point.points_num);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lds.cpp-157-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lds.cpp-158-    uint64_t base_time = frame->base_time[i];\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lds.cpp-159-\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-172-}\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-173-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-174-template\<typename T>\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h:175:bool esti_normvector(Matrix\<T, 3, 1> &normvec, const PointVector &point, const T &threshold, const int &point_num)\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-176-{\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h:177:    MatrixXf A(point_num, 3);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h:178:    MatrixXf b(point_num, 1);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-179-    b.setOnes();\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-180-    b \*= -1.0f;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-181-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h:182:    for (int j = 0; j < point_num; j++)\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-183-    {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-184-        A(j,0) = point[j].x;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-185-        A(j,1) = point[j].y;\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-187-    }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-188-    normvec = A.colPivHouseholderQr().solve(b);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-189-    \
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h:190:    for (int j = 0; j < point_num; j++)\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-191-    {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-192-        if (fabs(normvec(0) \* point[j].x + normvec(1) \* point[j].y + normvec(2) \* point[j].z + 1.0f) > threshold)\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio/include/common_lib.h-193-        {\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-172-}\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-173-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-174-template\<typename T>\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h:175:bool esti_normvector(Matrix\<T, 3, 1> &normvec, const PointVector &point, const T &threshold, const int &point_num)\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-176-{\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h:177:    MatrixXf A(point_num, 3);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h:178:    MatrixXf b(point_num, 1);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-179-    b.setOnes();\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-180-    b \*= -1.0f;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-181-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h:182:    for (int j = 0; j < point_num; j++)\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-183-    {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-184-        A(j,0) = point[j].x;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-185-        A(j,1) = point[j].y;\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-187-    }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-188-    normvec = A.colPivHouseholderQr().solve(b);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-189-    \
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h:190:    for (int j = 0; j < point_num; j++)\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-191-    {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-192-        if (fabs(normvec(0) \* point[j].x + normvec(1) \* point[j].y + normvec(2) \* point[j].z + 1.0f) > threshold)\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/point_lio_patch0009_verify/include/common_lib.h-193-        {\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-127-  \
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-128-  lds\_->pcd_semaphore\_.Wait();\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-129-  for (uint32_t i = 0; i < lds\_->lidar_count\_; i++) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:130:    uint32_t lidar_id = i;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:131:    LidarDevice \*lidar = &lds\_->lidars\_[lidar_id];\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-132-    LidarDataQueue \*p_queue = &lidar->data;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-133-    if ((kConnectStateSampling != lidar->connect_state) || (p_queue == nullptr)) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-134-      continue;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-135-    }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:136:    PollingLidarPointCloudData(lidar_id, lidar);    \
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-137-  }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-138-}\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-139-\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-149-  \
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-150-  lds\_->imu_semaphore\_.Wait();\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-151-  for (uint32_t i = 0; i < lds\_->lidar_count\_; i++) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:152:    uint32_t lidar_id = i;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:153:    LidarDevice \*lidar = &lds\_->lidars\_[lidar_id];\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-154-    LidarImuDataQueue \*p_queue = &lidar->imu_data;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-155-    if ((kConnectStateSampling != lidar->connect_state) || (p_queue == nullptr)) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-156-      continue;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-157-    }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:158:    PollingLidarImuData(lidar_id, lidar);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-159-  }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-160-}\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-161-\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-168-  while (!lds\_->IsRequestExit() && !QueueIsEmpty(p_queue)) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-169-    if (kPointCloud2Msg == transfer_format\_) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-170-      PublishPointcloud2(p_queue, index);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:171:    } else if (kLivoxCustomMsg == transfer_format\_) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-172-      PublishCustomPointcloud(p_queue, index);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-173-    } else if (kPclPxyziMsg == transfer_format\_) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-174-      PublishPclMsg(p_queue, index);\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-223-      continue;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-224-    }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-225-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:226:    CustomMsg livox_msg;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:227:    InitCustomMsg(livox_msg, pkg, index);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:228:    FillPointsToCustomMsg(livox_msg, pkg);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-229-    PublishCustomPointData(livox_msg, index);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-230-  }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-231-}\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-351-  }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-352-}\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-353-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:354:void Lddc::InitCustomMsg(CustomMsg& livox_msg, const StoragePacket& pkg, uint8_t index) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-355-  livox_msg.header.frame_id.assign(frame_id\_);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-356-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-357-#ifdef BUILDING_ROS1\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-364-  if (!pkg.points.empty()) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-365-    timestamp = pkg.base_time;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-366-  }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:367:  livox_msg.timebase = timestamp;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-368-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-369-#ifdef BUILDING_ROS1\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-370-  livox_msg.header.stamp = ros::Time(timestamp / 1000000000.0);\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-372-  livox_msg.header.stamp = rclcpp::Time(timestamp);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-373-#endif\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-374-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:375:  livox_msg.point_num = pkg.points_num;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-376-  if (lds\_->lidars\_[index].lidar_type == kLivoxLidarType) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:377:    livox_msg.lidar_id = lds\_->lidars\_[index].handle;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-378-  } else {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-379-    printf("Init custom msg lidar id failed, the index:%u.\n", index);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:380:    livox_msg.lidar_id = 0;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-381-  }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-382-}\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-383-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:384:void Lddc::FillPointsToCustomMsg(CustomMsg& livox_msg, const StoragePacket& pkg) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-385-  uint32_t points_num = pkg.points_num;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-386-  const std::vector\<PointXyzlt>& points = pkg.points;\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-387-  for (uint32_t i = 0; i < points_num; ++i) {\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-398-  }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-399-}\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-400-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:401:void Lddc::PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-402-#ifdef BUILDING_ROS1\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-403-  PublisherPtr publisher_ptr = Lddc::GetCurrentPublisher(index);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-404-#elif defined BUILDING_ROS2\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:405:  Publisher\<CustomMsg>::SharedPtr publisher_ptr = std::dynamic_pointer_cast\<Publisher\<CustomMsg>>(GetCurrentPublisher(index));\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-406-#endif\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-407-\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-408-  if (kOutputToRos == output_type\_) {\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-410-  } else {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-411-#ifdef BUILDING_ROS1\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-412-    if (bag\_ && enable_lidar_bag\_) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:413:      bag\_->write(publisher_ptr->getTopic(), ros::Time(livox_msg.timebase / 1000000000.0), livox_msg);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-414-    }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-415-#endif\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-416-  }\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-530-      DRIVER_INFO(\*cur_node\_,\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-531-          "%s publish use PointCloud2 format", topic_name.c_str());\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-532-      return cur_node\_->create_publisher\<PointCloud2>(topic_name, queue_size);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:533:    } else if (kLivoxCustomMsg == msg_type) {\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-534-      DRIVER_INFO(\*cur_node\_,\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-535-          "%s publish use livox custom format", topic_name.c_str());\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp:536:      return cur_node\_->create_publisher\<CustomMsg>(topic_name, queue_size);\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-537-    }\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-538-#if 0\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-539-    else if (kPclPxyziMsg == msg_type)  {\
+\--\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-587-      DRIVER_INFO(\*cur_node\_,\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-588-          "%s publish use PointCloud2 format, set ROS publisher queue size %d",\
+/home/earl/workspace/pointlio_raii_runtime_20261223_P0A6Pi/src/livox_ros_driver2/src/lddc.cpp-589-          name_str, queue_size);\
+\
+\===== 5. EXECUTOR CALLBACK GROUP CONFIGURATION =====\
+/home/earl/workspace/pointlio_patch0010_clean_20261226/src/point_lio/src/laserMapping.cpp\
+492-  };\
+493-\
+494-  ScopeExit cleanup([&]\() {\
+495:    // The main thread owns spin_some(); reaching this scope means no callback\
+496-    // dispatch is currently in progress. Stop executor dispatch before\
+497-    // releasing subscriptions and their callback targets.\
+498-    safe("cancel executor", [&]\() {\
+\--\
+679-\
+680-    /\*\*\* ROS subscribe initialization \*\*\*/\
+681-    if (p_pre->lidar_type == AVIA) {\
+682:      sub_pcl = g_node->create_subscription\<livox_ros_driver2::msg::CustomMsg>(\
+683-        lid_topic, rclcpp::QoS(200000), livox_pcl_cbk);\
+684-    } else {\
+685:      sub_pcl = g_node->create_subscription\<sensor_msgs::msg::PointCloud2>(\
+686-        lid_topic, rclcpp::QoS(200000), standard_pcl_cbk);\
+687-    }\
+688-    sub_imu =\
+689:      g_node->create_subscription\<sensor_msgs::msg::Imu>(imu_topic, rclcpp::QoS(200000), imu_cbk);\
+690-\
+691-    pubLaserCloudFullRes =\
+692-      g_node->create_publisher\<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);\
+\--\
+707-        break;\
+708-      }\
+709-      if (flg_exit) break;\
+710:      executor->spin_some();\
+711-      if (sync_packages(Measures)) {\
+712-        if (flg_reset) {\
+713-          // The legacy reset path changes covariance but does not replace\
+\
+\===== 6. JAZZY MULTI-THREADED EXECUTOR DECLARATION =====\
+rg: regex parse error:\
+&#x20;   (?:spin_some|run\\\\(|number_of_threads|yield_before_execute|callback_group)\
+&#x20;   ^\
+error: unclosed group\
