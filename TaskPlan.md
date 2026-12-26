@@ -4104,3 +4104,5 @@
 - 新 patch 0009 immutable pin：`1bb5276698b3ce85af1ec775937575d7e5823567`。prepare 脚本已同步 URL 与 lock pin（提交 `9dfb87db0cc2ce86f8a1f248a8b14229ffad3226`）；build 脚本已同步 lock pin（提交 `44b861eeee64a89142fdc7d9d5f3aaa511742443`）。
 - **尚未验证：**新 patch 尚未由用户 VM 下载或执行 `git apply --check`；没有应用、build、CTest 或真实 ROS publisher 零输出证据。此前的 patch pin `44b8d90...` 已被本次替代，不应再用于后续验证。
 - 下一步：用户 fast-forward pull 最新 `nav`，下载新 pin 并在八补丁源码目录只运行 `git apply --check --verbose`；通过后再运行 prepare 升级。继续保持输出默认 Closed，不连接 Nav2、不启用机器人运动。
+
+- 后续格式复核发现，连续 world hunk 中的空白上下文行必须保留 unified-diff 的单个前缀空格；已将该 hunk 修正为旧侧 `-306,20`、新侧 `+310,22`，空白上下文行均有正确前缀。最终 patch 0009 pin 更新为 `c0c1b07fc0ac387d44748795db35bea8f0ba7b8c`；prepare/build 脚本均已再次同步到该 pin。此前 `1bb527...` 仅为中间版本，不再使用。
