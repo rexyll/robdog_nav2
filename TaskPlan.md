@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.490
+- 文档版本：v0.3.491
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4359,3 +4359,16 @@
 - 已提交修复 `src/robodog_localization_core/test/test_covariance_psd.cpp`：AcceptingBackend 改为实现原子 `reset_filter(mode,state,covariance)`，并实现 `fault_outputs() noexcept`。提交：`b8d348d7ce5ff9f7cad1ef981ae38474fc403592`。
 - 下一步：用户 `git pull --ff-only origin nav`，确认 HEAD 包含 `b8d348d7c`；重新执行 core build。只有 BUILD_RC=0 后，才执行 CTest 并将结果作为当前代码证据。colcon 的 merged-underlay override warning 是工作区 overlay 提醒；本次真正失败原因是 test fake 未实现纯虚方法。
 - 不应在当前 build 未通过时开始 Point-LIO concrete backend；先完成 core contract 编译与测试闭环。
+
+
+## Point-LIO Patch0010 reset-context 审计补充：IVox、executor 与 ingress queue（2026-12-26 / v0.3.491）
+
+- 用户将完整源码检查输出上传至 `log/log173.txt`；已从 `nav` 分支读取并审阅。检查基于固定十补丁 clean source `8c847eb90a8be54119a70bcca0ac58ce83ae1dde`，不是运行时 reset 验证。
+- IVox `IVox` 类只有 `AddPoints` / nearest-neighbour / statistics 等接口，没有 public `Clear()` 或 `Reset()`；内部保存 `grids_map_` 与 `grids_cache_`。实例在 `laserMapping.cpp` 启动时创建，后续持续添加地图点。若未来实现进程内 reset，理论上可在 estimator owner thread、完全停止旧实例访问后重建/替换整个 IVox 实例；不能在并发查询/插入期间替换，也不能只重置 ESEKF。
+- 当前 ROS executor 虽实例化为 `MultiThreadedExecutor`，源码中仅发现主循环调用 `executor->spin_some()`，未发现 `spin()` 或第二个 spin 入口；主循环随后调用 `sync_packages()` 和 estimator。该结构说明当前源码预期由主循环驱动 callback dispatch，但不能将 executor 类型或单一调用点当作已建立的 reset 并发屏障。后续实现必须明确并强制 callback/estimator/reset 的线程所有权及 quiescence。
+- `li_initialization.cpp` 中 `mtx_buffer`、`m_time`、`sig_buffer` 有声明/定义，但本轮全源码检索未发现相应 lock/wait 使用。LiDAR/IMU callbacks 直接修改 `lidar_buffer`、`imu_deque`、时间戳和 `con_frame` 累积状态；`sync_packages()` 同样直接读取/弹出队列。当前设计依赖串行调度，未提供可用于 reset transaction 的实际 queue mutex/barrier。
+- LiDAR/IMU timestamp rollback 分支仅输出诊断并 return；没有执行所打印信息暗示的 buffer/deque clear。不能把时间戳回退视为队列清空、epoch 切换或恢复条件。
+- `flg_reset` 在当前源码检索范围内只有 `false` 初始化及读取，没有找到置位写入；当前旧 reset branch 因而没有已知可触发的源码内 producer。该分支继续保持 fault-close/拒绝处理，不得当作完整 reset 入口。
+- **设计结论不变：**目前没有安全的 same-process full-reset implementation。除 live 24D/30D filter state+covariance 外，仍须覆盖 IVox/map staging、`p_imu` / `p_pre`、IMU/LiDAR queues 与 last/next samples、MeasureGroup、con_frame、时间游标、estimator scratch/history，以及可信 source epoch/session boundary。若无法从上游提供可验证的 stream/session identity 或可靠 measurement-clock fence，恢复策略必须保持 Faulted/Closed 并采用受控进程重启与外部传感器会话重新建立；callback receive time 或 reset 后消息计数不能证明样本属于新 epoch。
+- **验证边界：**本轮仅完成静态源码审计；没有修改 Point-LIO 源码、没有新增 patch 0011、没有运行新测试。Patch0010 的既有 VM build、4/4 CTest 与两次 fail-closed E2E 证据仍仅支持原先记录的范围，不证明 reset/recovery。
+- **下一步：**先完成 ingress source-session / measurement-clock contract 的可行性审查，并明确“可安全 in-process reset”与“必须 restart-only recovery”的分界；在此之前不实现或开放 Point-LIO reset backend，不引入 covariance prior，不连接 Nav2，不开放六路输出或启用机器人运动。
