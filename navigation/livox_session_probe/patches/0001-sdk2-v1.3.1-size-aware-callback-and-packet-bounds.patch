@@ -274,13 +274,14 @@ diff --git a/sdk_core/tests/sdk_protocol_bounds_test.cpp b/sdk_core/tests/sdk_pr
 new file mode 100644
 --- /dev/null
 +++ b/sdk_core/tests/sdk_protocol_bounds_test.cpp
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,168 @@
 +#include "base/command_callback.h"
 +#include "comm/sdk_protocol.h"
 +
 +#include <array>
 +#include <cstdint>
 +#include <cstring>
++#include <memory>
 +
 +namespace {
 +
@@ -288,16 +289,43 @@ new file mode 100644
 +  const uint8_t* data{nullptr};
 +  uint32_t size{0};
 +  uint32_t calls{0};
++  uint32_t handle{0};
++  livox_status status{kLivoxLidarStatusFailure};
 +};
 +
-+void capture_internal_info(livox_status, uint32_t,
++void capture_internal_info(livox_status status, uint32_t handle,
 +                           const uint8_t* data, uint32_t size,
 +                           void* client_data) {
 +  auto* capture = static_cast<CallbackCapture*>(client_data);
++  capture->status = status;
++  capture->handle = handle;
 +  capture->data = data;
 +  capture->size = size;
 +  ++capture->calls;
 +}
++
++struct LegacyCallbackCapture {
++  void* data{nullptr};
++  uint32_t calls{0};
++  uint32_t handle{0};
++  livox_status status{kLivoxLidarStatusFailure};
++};
++
++class LegacyCallback : public livox::lidar::CommandCallback {
++ public:
++  explicit LegacyCallback(LegacyCallbackCapture* capture)
++      : capture_(capture) {}
++
++  void operator()(livox_status status, uint32_t handle, void* data) override {
++    capture_->status = status;
++    capture_->handle = handle;
++    capture_->data = data;
++    ++capture_->calls;
++  }
++
++ private:
++  LegacyCallbackCapture* capture_;
++};
 +
 +int test_packet_bounds() {
 +  using namespace livox::lidar;
@@ -373,17 +401,54 @@ new file mode 100644
 +  const uint8_t response[] = {0x00, 0x01, 0x00, 0xAA};
 +  CallbackCapture capture;
 +  auto callback = MakeCommandCallbackWithSize(capture_internal_info, &capture);
++
 +  DispatchCommandCallbackWithSize(callback, kLivoxLidarStatusSuccess,
 +                                  42, const_cast<uint8_t*>(response),
 +                                  sizeof(response));
-+  if (capture.calls != 1 || capture.data != response ||
++  if (capture.calls != 1 || capture.status != kLivoxLidarStatusSuccess ||
++      capture.handle != 42 || capture.data != response ||
 +      capture.size != sizeof(response)) {
 +    return 20;
 +  }
 +
-+  (*callback)(kLivoxLidarStatusTimeout, 42, nullptr);
-+  if (capture.calls != 2 || capture.data != nullptr || capture.size != 0) {
++  // The send-failed path has no response payload and must report length zero.
++  DispatchCommandCallbackWithSize(callback, kLivoxLidarStatusSendFailed,
++                                  42, nullptr, 0);
++  if (capture.calls != 2 ||
++      capture.status != kLivoxLidarStatusSendFailed ||
++      capture.handle != 42 || capture.data != nullptr || capture.size != 0) {
 +    return 21;
++  }
++
++  // Timeout dispatch sites still use the legacy three-argument virtual call.
++  (*callback)(kLivoxLidarStatusTimeout, 42, nullptr);
++  if (capture.calls != 3 || capture.status != kLivoxLidarStatusTimeout ||
++      capture.handle != 42 || capture.data != nullptr || capture.size != 0) {
++    return 22;
++  }
++  return 0;
++}
++
++int test_legacy_callback_compatibility() {
++  using namespace livox::lidar;
++  const uint8_t response[] = {0x10, 0x20, 0x30};
++  LegacyCallbackCapture capture;
++  std::shared_ptr<CommandCallback> callback(new LegacyCallback(&capture));
++
++  // The size-aware dispatcher must preserve the original callback contract.
++  DispatchCommandCallbackWithSize(callback, kLivoxLidarStatusSuccess, 73,
++                                  const_cast<uint8_t*>(response),
++                                  sizeof(response));
++  if (capture.calls != 1 || capture.status != kLivoxLidarStatusSuccess ||
++      capture.handle != 73 || capture.data != response) {
++    return 30;
++  }
++
++  (*callback)(kLivoxLidarStatusSendFailed, 73, nullptr);
++  if (capture.calls != 2 ||
++      capture.status != kLivoxLidarStatusSendFailed ||
++      capture.handle != 73 || capture.data != nullptr) {
++    return 31;
 +  }
 +  return 0;
 +}
@@ -395,7 +460,11 @@ new file mode 100644
 +  if (packet_result != 0) {
 +    return packet_result;
 +  }
-+  return test_size_aware_callback();
++  const int size_aware_result = test_size_aware_callback();
++  if (size_aware_result != 0) {
++    return size_aware_result;
++  }
++  return test_legacy_callback_compatibility();
 +}
 diff --git a/sdk_core/comm/define.h b/sdk_core/comm/define.h
 --- a/sdk_core/comm/define.h
