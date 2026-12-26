@@ -1,0 +1,294 @@
+diff --git a/sdk_core/base/thread_base.cpp b/sdk_core/base/thread_base.cpp
+index 52c7785765782cb9b43e8c46ff441dc9a2e78ca0..0000000000000000000000000000000000000000 100644
+--- a/sdk_core/base/thread_base.cpp
++++ b/sdk_core/base/thread_base.cpp
+@@ -43,16 +43,12 @@ ThreadBase::~ThreadBase() {
+ 
+ void ThreadBase::Join() {
+   quit_ = true;
+-  if (thread_ && thread_->joinable()) {
++  if (!thread_) {
++    return;
++  }
++  if (thread_->joinable()) {
+     thread_->join();
+-    thread_ = nullptr;
+-  } else {
+-    std::cout << "failed to join thread, joinable: " 
+-              << thread_->joinable() << std::endl;
+-    thread_ = nullptr;
+   }
++  thread_.reset();
+ }
+ 
+ } // namespace lidar
+diff --git a/sdk_core/base/io_thread.h b/sdk_core/base/io_thread.h
+index 0302d9d47f755ad843f5ceebfd9d6ca775273d04..0000000000000000000000000000000000000000 100644
+--- a/sdk_core/base/io_thread.h
++++ b/sdk_core/base/io_thread.h
+@@ -23,17 +23,20 @@ namespace lidar {
+ 
+ class IOThread : public ThreadBase {
+  public:
+-  IOThread() : loop_(nullptr) {}
++  IOThread() : loop_(nullptr), initialized_(false) {}
+   virtual ~IOThread();
+   bool Init(bool enable_timer = true, bool enable_wake = true);
++  // Stops the poll loop, joins its worker, then destroys poll resources.
++  // Safe to call more than once; callbacks have returned when it completes.
++  void StopAndJoin();
+   std::weak_ptr<IOLoop> GetLoop() { return loop_; }
+   void ThreadFunc();
+ 
+  private:
+   void Uninit();
+   std::shared_ptr<IOLoop> loop_;
++  bool initialized_;
+ };
+ 
+ } // namespace lidar
+diff --git a/sdk_core/base/io_thread.cpp b/sdk_core/base/io_thread.cpp
+index 22188f162fbe4db1467b89c3950ac87faa92dafd..0000000000000000000000000000000000000000 100644
+--- a/sdk_core/base/io_thread.cpp
++++ b/sdk_core/base/io_thread.cpp
+@@ -27,8 +27,12 @@ namespace lidar {
+ namespace lidar {
+ 
+ IOThread::~IOThread() {
+-  Join();
+-  Uninit();
++  StopAndJoin();
++}
++
++void IOThread::StopAndJoin() {
++  Join();
++  Uninit();
+ }
+ 
+ void IOThread::ThreadFunc() {
+@@ -42,8 +46,9 @@ void IOThread::ThreadFunc() {
+ 
+ bool IOThread::Init(bool enable_timer, bool enable_wake) {
+   loop_ = std::make_shared<IOLoop>(enable_timer, enable_wake);
+-  return loop_->Init();
++  initialized_ = loop_->Init();
++  return initialized_;
+ }
+ 
+ void IOThread::Uninit() {
+-  if (loop_) {
++  if (loop_ && initialized_) {
+     loop_->Uninit();
++    initialized_ = false;
+   }
+ }
+ 
+diff --git a/sdk_core/device_manager.cpp b/sdk_core/device_manager.cpp
+index ad6801f62d1ec63ac07af7b63ead7a288d48864e..0000000000000000000000000000000000000000 100644
+--- a/sdk_core/device_manager.cpp
++++ b/sdk_core/device_manager.cpp
+@@ -810,7 +810,13 @@ bool DeviceManager::GetLoggerCmdChannel(const uint8_t dev_type, const uint32_t h
+ }
+ 
+ void DeviceManager::Destory() {
+-  detection_host_ip_ = "";
++  // Stop the independent discovery worker before touching the state it reads.
++  is_stop_detection_.store(true);
++  if (detection_thread_) {
++    if (detection_thread_->joinable()) {
++      detection_thread_->join();
++    }
++    detection_thread_.reset();
++  }
+ 
+   if (detection_socket_ > 0) {
+     detection_io_thread_->GetLoop().lock()->RemoveDelegate(detection_socket_, this);
+@@ -843,6 +849,14 @@ void DeviceManager::Destory() {
+     }
+   }
+ 
++  // RemoveDelegate is asynchronous. Joining each poll thread is the actual
++  // callback-drain barrier: no OnData/OnTimer callback can remain in flight
++  // after StopAndJoin returns. Keep DeviceManager state and handlers alive
++  // until all three workers have stopped.
++  if (detection_io_thread_) detection_io_thread_->StopAndJoin();
++  if (cmd_io_thread_) cmd_io_thread_->StopAndJoin();
++  if (data_io_thread_) data_io_thread_->StopAndJoin();
++
+   for (socket_t& sock : socket_vec_) {
+     util::CloseSock(sock);
+     sock = -1;
+@@ -857,20 +871,18 @@ void DeviceManager::Destory() {
+   }
+   vec_broadcast_socket_.clear();
+ 
+-  if (detection_thread_) {
+-    is_stop_detection_.store(true);
+-    detection_thread_->join();
+-    detection_thread_ = nullptr;
+-
+-    if (detection_socket_ > 0) {
+-      util::CloseSock(detection_socket_);
+-      detection_socket_ = -1;
+-    }
+-
+-    if (detection_broadcast_socket_ > 0) {
+-      util::CloseSock(detection_broadcast_socket_);
+-      detection_broadcast_socket_ = -1;
+-    }
++  if (detection_socket_ > 0) {
++    util::CloseSock(detection_socket_);
++    detection_socket_ = -1;
++  }
++  if (detection_broadcast_socket_ > 0) {
++    util::CloseSock(detection_broadcast_socket_);
++    detection_broadcast_socket_ = -1;
+   }
+ 
+   lidars_cfg_ptr_ = nullptr;
+@@ -899,6 +911,7 @@ void DeviceManager::Destory() {
+   }
+ 
+   is_view_ = false;
++  detection_host_ip_ = "";
+   detection_host_ip_ = "";
+   
+   {
+diff --git a/sdk_core/logger_handler/logger_manager.h b/sdk_core/logger_handler/logger_manager.h
+index def3b8f85f2837dbed70bc1db8b7106530864430..0000000000000000000000000000000000000000 100644
+--- a/sdk_core/logger_handler/logger_manager.h
++++ b/sdk_core/logger_handler/logger_manager.h
+@@ -43,6 +43,7 @@ class LoggerManager {
+   void AddDevice(const uint32_t handle, const DetectionData* detection_data);
+   void RemoveDevice(const uint32_t handle);
++  void PrepareForShutdown();
+   void Destory();
+ 
+   livox_status StartLogger(const uint32_t handle, const LivoxLidarLogType log_type, LivoxLidarLoggerCallback cb, void* client_data);
+@@ -77,6 +78,8 @@ private:
+   std::condition_variable cv_;
+ 
++  std::mutex devices_info_mutex_;
+   std::map<uint32_t, LidarDeviceInfo> devices_info_;
+   std::map<uint32_t, std::shared_ptr<LoggerHandler>> handlers_;
+ 
+@@ -84,6 +87,7 @@ private:
+   std::multimap<std::string, std::string> exception_files_;
+ 
++  std::atomic<bool> shutdown_prepared_;
+   std::atomic<bool> is_destroy_;
+ };
+ 
+diff --git a/sdk_core/logger_handler/logger_manager.cpp b/sdk_core/logger_handler/logger_manager.cpp
+index fb1240ad442241e9541f35cb095443c151d06efb..0000000000000000000000000000000000000000 100644
+--- a/sdk_core/logger_handler/logger_manager.cpp
++++ b/sdk_core/logger_handler/logger_manager.cpp
+@@ -27,6 +27,7 @@
+ #include <chrono>
+ #include <iostream>
+ #include <condition_variable>
++#include <vector>
+ #ifdef WIN32
+ #include<winsock2.h>
+ #else
+@@ -44,6 +45,7 @@ LoggerManager::LoggerManager()
+       cycle_delete_thread_(nullptr),
+       cond_(false),
++      shutdown_prepared_(false),
+       is_destroy_(false) {
+ }
+@@ -126,7 +128,9 @@ bool LoggerManager::GetLogEnable() {
+ }
+ 
+ void LoggerManager::AddDevice(const uint32_t handle, const DetectionData* detection_data) {
++  std::lock_guard<std::mutex> lock(devices_info_mutex_);
+   if (devices_info_.find(handle) == devices_info_.end()) {
+     devices_info_[handle].sn = detection_data->sn;
+@@ -139,6 +143,7 @@ void LoggerManager::AddDevice(const uint32_t handle, const DetectionData* detect
+ 
+ void LoggerManager::RemoveDevice(const uint32_t handle) {
++  std::lock_guard<std::mutex> lock(devices_info_mutex_);
+   if (devices_info_.find(handle) != devices_info_.end()) {
+     devices_info_.erase(handle);
+   }
+@@ -212,13 +217,20 @@ void LoggerManager::OnLoggerCreate(const uint32_t handle, DeviceLoggerFilePushRe
+ }
+ 
+ void LoggerManager::OnLoggerCreate(const uint32_t handle, DeviceLoggerFilePushRequest* data) {
++  std::string serial_num;
++  {
++    std::lock_guard<std::mutex> lock(devices_info_mutex_);
++    const auto device_it = devices_info_.find(handle);
++    if (device_it != devices_info_.end()) {
++      serial_num = device_it->second.sn;
++    }
++  }
+   if (handlers_.find(handle) == handlers_.end()) {
+-    if (devices_info_.find(handle) != devices_info_.end()) {
+-      auto serial_num = devices_info_[handle].sn;
++    if (!serial_num.empty()) {
+       handlers_[handle] = std::make_shared<LoggerHandler>(log_root_path_, serial_num);
+       handlers_[handle]->Init();
+     }
+@@ -284,13 +296,32 @@ void LoggerManager::StopAllLogger() {
+   if (!log_enable_.load()) {
+     return;
+   }
+-  for (auto it = devices_info_.begin(); it != devices_info_.end(); ++it) {
+-    const uint32_t handle = it->first;
++  std::vector<uint32_t> handles;
++  {
++    std::lock_guard<std::mutex> lock(devices_info_mutex_);
++    for (const auto& device : devices_info_) {
++      handles.push_back(device.first);
++    }
++  }
++  for (const uint32_t handle : handles) {
+     StopLogger(handle, kLivoxLidarRealTimeLog, nullptr, nullptr);
+   }
+ }
+ 
++void LoggerManager::PrepareForShutdown() {
++  if (shutdown_prepared_.exchange(true)) {
++    return;
++  }
++  // Send best-effort stop requests while DeviceManager's command sockets and
++  // IO threads are still alive. Do not destroy logger state here: ACKs and
++  // push callbacks may still arrive until DeviceManager has joined its loops.
++  StopAllLogger();
++}
++
+ void LoggerManager::Destory() {
+   if(is_destroy_) {
+     return;
+   }
++  PrepareForShutdown();
+   log_cycle_delete_enable_.store(false);
+@@ -309,7 +340,6 @@ void LoggerManager::Destory() {
+     it->second->Destory();
+   }
+ 
+-  StopAllLogger();
+   if (!handlers_.empty()) {
+     handlers_.clear();
+   }
+diff --git a/sdk_core/livox_lidar_sdk.cpp b/sdk_core/livox_lidar_sdk.cpp
+index fcd69d7217dcdd1b6bbde87d5755e6dc8af6c610..0000000000000000000000000000000000000000 100644
+--- a/sdk_core/livox_lidar_sdk.cpp
++++ b/sdk_core/livox_lidar_sdk.cpp
+@@ -107,15 +107,15 @@ void LivoxLidarSdkUninit() {
+     return;
+   }
+ 
+-  LoggerManager::GetInstance().Destory();
++  LoggerManager::GetInstance().PrepareForShutdown();
++  DeviceManager::GetInstance().Destory();
++  LoggerManager::GetInstance().Destory();
+   // The reason for using WSACleanup() after previous statement is that Destory() still needs to send socket messages.
+ #ifdef WIN32
+     WSACleanup();
+ #endif // WIN32
+-  DeviceManager::GetInstance().Destory();
+   DataHandler::GetInstance().Destory();
+   GeneralCommandHandler::GetInstance().Destory();
+ 
