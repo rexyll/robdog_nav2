@@ -186,13 +186,13 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 @@ -681,3 +681,9 @@
        rclcpp::Rate loop_rate(500);
        while (rclcpp::ok()) {
-+        if (!g_runtime_facade || !g_runtime_facade->is_owner_thread()) {
-+          g_output_gate->fault();
-+          RCLCPP_FATAL(g_node->get_logger(),
-+            "Point-LIO estimator loop lost its runtime owner thread");
-+          break;
-+        }
-         if (flg_exit) break;
++      if (!g_runtime_facade || !g_runtime_facade->is_owner_thread()) {
++        g_output_gate->fault();
++        RCLCPP_FATAL(g_node->get_logger(),
++          "Point-LIO estimator loop lost its runtime owner thread");
++        break;
++      }
+      if (flg_exit) break;
 @@ -685,22 +691,12 @@
        executor->spin_some();
        if (sync_packages(Measures)) {
