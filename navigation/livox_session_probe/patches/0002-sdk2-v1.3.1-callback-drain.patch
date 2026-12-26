@@ -247,7 +247,7 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
    }
  }
  
-@@ -335,6 +335,15 @@
+@@ -335,5 +335,14 @@
    LOG_INFO("The lidar:{} stop logger succ.\\n", handle);
    LoggerManager* manager = static_cast<LoggerManager*>(client_data);
    manager->RemoveDevice(handle);
@@ -262,7 +262,7 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
 +  // push callbacks may still arrive until DeviceManager has joined its loops.
 +  StopAllLogger();
 +}
-@@ -341,6 +350,7 @@ void LoggerManager::Destory() {
+@@ -341,0 +350,0 @@ void LoggerManager::Destory() {
 @@ -341,6 +367,7 @@ void LoggerManager::Destory() {
    if(is_destroy_) {
      return;
@@ -302,7 +302,7 @@ diff --git a/sdk_core/tests/io_thread_shutdown_test.cpp b/sdk_core/tests/io_thre
 new file mode 100644
 --- /dev/null
 +++ b/sdk_core/tests/io_thread_shutdown_test.cpp
-@@ -0,0 +1,116 @@
+@@ -0,1 +1,138 @@
 +#include "base/io_thread.h"
 +
 +#include <atomic>
@@ -414,10 +414,14 @@ new file mode 100644
 +      return Fail("stop thread did not start", 8);
 +    }
 +  }
-+  // The callback remains deliberately blocked during this bounded observation
-+  // window; StopAndJoin must not complete before the callback is released.
++  // Keep the callback blocked during a bounded observation window. This is a
++  // timing-based regression check, not a formal proof of scheduler progress.
++  {
++    std::unique_lock<std::mutex> lock(stop_mutex);
++    stop_cv.wait_for(lock, std::chrono::milliseconds(50),
++                     [&] { return stop_done.load(); });
++  }
 +  const bool join_waited_for_callback = !stop_done.load();
-+  std::this_thread::yield();
 +
 +  delegate.Release();
 +  stopper.join();
@@ -441,7 +445,7 @@ diff --git a/sdk_core/livox_lidar_sdk.cpp b/sdk_core/livox_lidar_sdk.cpp
 index fcd69d7217dcdd1b6bbde87d5755e6dc8af6c610..0000000000000000000000000000000000000000 100644
 --- a/sdk_core/livox_lidar_sdk.cpp
 +++ b/sdk_core/livox_lidar_sdk.cpp
-@@ -107,12 +107,13 @@ void LivoxLidarSdkUninit() {
+@@ -107,13 +107,14 @@ void LivoxLidarSdkUninit() {
      return;
    }
  
