@@ -46,9 +46,9 @@ class FailClosedGraphMonitor(Node):
             reliability=ReliabilityPolicy.BEST_EFFORT,
             durability=DurabilityPolicy.VOLATILE,
         )
-        self.subscriptions = []
+        self._topic_subscriptions = []
         for topic, (_, msg_type) in {**INPUTS, **OUTPUTS}.items():
-            self.subscriptions.append(
+            self._topic_subscriptions.append(
                 self.create_subscription(
                     msg_type, topic,
                     lambda _msg, name=topic: self.counts.update([name]),
