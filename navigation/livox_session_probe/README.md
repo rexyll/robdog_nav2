@@ -24,15 +24,24 @@ not part of the primary colcon build.
 ## Important SDK callback boundary limitation
 
 The public SDK2 v1.3.1 query callback provides a response pointer but no
-explicit response byte length. A source audit found that the length is not
-actually lost inside the SDK: DeviceManager::OnData receives the UDP datagram
-length; SdkProtocol::ParsePacket validates the packet against that datagram
-and sets CommPacket::data_len; GeneralCommandHandler::Handler retains that
-length in the parsed ACK packet, but its current CommandCallback interface
-invokes the application callback with only status, handle, and data pointer.
-Thus a safe SDK integration is feasible only by adding a size-aware callback
-path (or equivalent SDK-internal bridge) that forwards the already validated
-CommPacket::data_len alongside the response pointer. Do not infer the length
+explicit response byte length. The source path retains the payload length in CommPacket::data_len, but the
+normal configured MID-360 ACK path is DeviceManager::OnData ->
+GeneralCommandHandler::Handler(dev_type, ...) -> Mid360CommandHandler::Handle
+-> OnCommandAck -> command callback. HAP, MID360s, Avia2 and MID360L have
+parallel ACK dispatchers; the view/unconfigured path also has a direct ACK
+callback in GeneralCommandHandler. A safe size-aware bridge must cover all
+these dispatch and failure/timeout paths while preserving the existing public
+callback ABI.
+
+**A second safety issue was found in the pinned SDK source:**
+SdkProtocol::CheckPreamble checks the minimum preamble length and CRCs, but does
+not check that the packet's declared length is <= the actual received
+buf_size before computing payload CRC32. ParsePacket also lacks an independent
+upper-bound check. The SDK patch must reject an oversized declared packet
+before any payload read/CRC operation, and repeat the bound check in
+ParsePacket. DeviceManager::OnData passes the actual positive RecvFrom datagram
+size, which is the available bound. Only after that check is CommPacket::data_len
+safe to forward to a size-aware callback. Do not infer the length
 from param_num or sizeof(LivoxLidarDiagInternalInfoResponse). The parser
 continues to require the actual payload byte length. Callback memory must be
 copied while the callback is active; this core does not retain SDK pointers.
