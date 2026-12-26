@@ -516,8 +516,8 @@ int main()
   {
     FakeBackend backend; ResetCoordinator coordinator(backend);
     check(coordinator.reset(candidate()), "RST-09 reset");
-    check(backend.state_called && backend.covariance_called &&
-      backend.context_called && backend.readback_called, "RST-09 all context hooks called");
+    check(backend.filter_called && backend.context_called && backend.readback_called,
+      "RST-09 atomic filter, context and readback hooks called");
   }
 
   // RST-10: malformed dimensions, NaN, asymmetry and negative eigenvalue rejected.
