@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.496
+- 文档版本：v0.3.497
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4454,3 +4454,17 @@
 - 新的设计判断：独立 SDK2 诊断采集器在技术上可先行实现，不必修改 Point-LIO；但只可做只读 telemetry，不能自动重连/复位/开 gate。更完整的 session bridge 需要 driver fork/adapter，使 discovery、query response、point callback 和 IMU callback 在同一 handle/session registry 中绑定，并在 ROS 边界为 LiDAR/IMU 两路发布共同的 session metadata。Query result 必须在 callback 内复制，不能与缓存 sample 做未经验证的“最近时间匹配”。
 - 验证边界：本轮为固定 SDK2 commit 与 livox_ros_driver2 源码静态审计；没有 MID-360 实机、没有 SDK callback 时序实验、没有 driver 修改、没有 Point-LIO 修改、没有 build/CTest/E2E 新证据。不能据此宣称 powerup_cnt 持久性、query 实时性上界或数据与查询原子绑定已经验证。
 - 下一步：设计并实现一个独立只读 livox_session_probe 原型（先在 SDK2 官方 sample/独立工作区，不碰 Point-LIO）：设备发现时记录 SN/dev_type/handle；异步查询完整内部 KV；callback 中严格解码/深拷贝；周期性重新查询并记录 host monotonic；同时保存原始 packet callback 的 handle/time_type/timestamp 与 host monotonic。先做编译/静态单测与模拟响应解析测试；只有真实 MID-360 到位后才能做 reboot/powerup_cnt 及数据流关联实验。再评估 driver envelope adapter。
+
+
+
+## Livox SDK/Driver 固定 release pin 复核（2026-12-26 / v0.3.497）
+
+- 为避免将滚动 master 的静态审计误套到部署版本，本轮在项目已锁定 release commit 上重新核对：Livox-SDK2 v1.3.1 commit f5d9375f84efe2b15bc0a052d3e18482ed13adf4；livox_ros_driver2 1.2.6 commit 13eb05e4e6dd7a765b934d0c5fd6236676a57b49。
+- SDK2 v1.3.1 的 include/livox_lidar_def.h 确认 LivoxLidarDiagInternalInfoResponse 是 ret_code(uint8_t)、param_num(uint16_t)、data[1] 的 packed response；LivoxLidarKeyValueParam 是 key(uint16_t)、length(uint16_t)、value[]。QueryLivoxLidarInternalInfoCallback 参数包含 status、handle、response*、client_data。LivoxLidarInfoChangeCallback 提供 handle 与 LivoxLidarInfo（dev_type、sn[16]、lidar_ip[16]）。
+- SDK2 v1.3.1 的 MID-360 key set 明确含 kKeySn、kKeyPowerUpCnt、kKeyLocalTimeNow、kKeyLastSyncTime、kKeyTimeOffset、kKeyTimeSyncType；MID-360s 使用单独分支/key set。设备型号必须严格检查 dev_type，不得把 MID-360s/MID-360L 自动视为 MID-360。
+- QueryLivoxLidarInternalInfo() 在 v1.3.1 中仍然先按 handle/device type 生成 key 请求，再经 SendCommand 注册 callback；API 返回值是命令提交状态，响应经异步 callback 到达。解析器必须按实际 response->param_num 遍历 data 中的 packed TLV，逐项检查剩余长度、重复 key、关键字段长度与 ret_code；不得直接 reinterpret_cast 未对齐/不完整缓冲区。callback 中立即深拷贝字段及原始响应 bytes。
+- driver 1.2.6 固定 pin 的 Lds::StoragePointData() / StorageImuData() 均通过 (lidar_type, handle) 查同一个 CacheIndex，再写同一 LidarDevice 对象的独立 point / IMU queues。Lddc 的 DistributePointCloudData 与 DistributeImuData 是独立 polling paths，分别消费对应队列发布。SDK callback 层点云和 IMU都保留 handle，故 driver 内部可将两路 ingress 绑定到同一 registry/session；但 ROS 输出 CustomMsg 只暴露 lidar_id（内部索引），标准 sensor_msgs/Imu 没有对应设备 handle/SN/session token。不能据此声称 ROS 两路样本已经带有可验证共同 epoch。
+- 固定 pin 的复核确认了 v0.3.496 的基本判断，但新增了必须落实的解析器约束：SDK header 使用 #pragma pack(1)，响应中 TLV 字段是 packed 数据；安全 parser 应使用 byte-wise little-endian 解码/边界检查，不能依赖宿主结构体对齐或直接 memcpy 未验证长度。
+- 当前不在 robodog_bringup 或 Point-LIO 包中加入 SDK2 链接依赖。先在 navigation/livox_session_probe 建立 ROS-independent C++17 parser/core，使用固定协议字段常量和模拟响应 fixtures 测试 malformed/truncated/duplicate/missing/incorrect-length keys；SDK callback adapter 后续单独以固定 SDK2 v1.3.1 构建。这样主导航 colcon build 不会因 SDK2 尚未安装而被破坏。
+- 本轮只完成固定 release 静态复核；未修改源代码、未执行 SDK build/CTest、未连接 MID-360。没有证明响应指针的官方生命周期，也没有证明 query response 与 packet stream 原子关联；仍按 callback-only 借用响应内存处理。
+- 下一步：新增独立 navigation/livox_session_probe parser/core 与无外部依赖 CTest；先验证 TLV parser 与事件记录模型，再增加可选 SDK2 adapter（OFF by default，显式传入 SDK2 v1.3.1 include/library），最终才做硬件诊断。不得修改主 colcon package dependency，不得向 Point-LIO 输出 gate 提供 reopen/reset 调用。
