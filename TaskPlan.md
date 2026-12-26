@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.528
+- 文档版本：v0.3.529
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4811,3 +4811,13 @@
 - 结合此前已审阅的 `LivoxLidarSdkUninit()` 顺序（先 LoggerManager::Destory，再 DeviceManager::Destory，随后 DataHandler::Destory 与 GeneralCommandHandler::Destory），当前源码没有建立“先停止并 Join 全部 SDK IO callback 线程，再销毁 callback handlers/logger”的关闭屏障。结论为**源码级 callback-drain 缺陷/未安全关闭**；不宣称每次必现崩溃，也不把静态审计等同于运行时复现。
 - 这使此前 driver `Lds::RequestExit()` ingress mutex/semaphore 保护的范围更加明确：只保护 driver Storage ingress 与 poll waiter，不构成 SDK 全局 callback quiescence。此前一次 no-device SIGINT 测试不覆盖 SDK 已启动且有在途 UDP/command callbacks 的关闭场景。
 - **下一步 P0：**在独立 SDK overlay 中修复关闭顺序与 IOThread 生命周期：先阻止新回调/关闭 socket，再确保所有 SDK IO loops 停止并 Join、在途 OnData 完成，之后才销毁 DataHandler、GeneralCommandHandler、Logger；同时为 callback function/client_data 的注册、读取、撤销建立一致的同步/在途计数语义，避免在持锁状态执行用户回调造成重入死锁。新增 deterministic in-flight callback shutdown tests，并在 fresh pinned SDK clone 上做 Release、ASan/UBSan、ThreadSanitizer（若环境支持）验证。不要修改用户现有 SDK/driver checkout；在该屏障完成前 `sample_admission_allowed=false`，Point-LIO OutputGate 继续 Closed，不 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox SDK2 callback-drain patch candidate prepared（2026-12-26）
+
+- Added `navigation/livox_session_probe/patches/0002-sdk2-v1.3.1-callback-drain.patch`, targeting exact SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`; it is designed to apply after existing patch 0001 (size-aware callback + packet bounds).
+- Patch candidate adds idempotent `ThreadBase::Join()`, `IOThread::StopAndJoin()` with one-time poll-resource teardown, and explicit stop/join/reset of DeviceManager's discovery + three IO thread owners before shared state is cleared.
+- SDK Uninit is reordered into LoggerManager prepare (best-effort stop logger requests while sockets still work) -> DeviceManager thread/callback drain -> LoggerManager final destroy -> DataHandler destroy -> GeneralCommandHandler destroy. Logger device metadata accesses involved in prepare are protected by a dedicated mutex.
+- Added opt-in POSIX regression test `sdk_core/tests/io_thread_shutdown_test.cpp`: a socketpair event enters a blocking OnData callback; a concurrent StopAndJoin must wait until release; repeated StopAndJoin is checked. Test is wired under existing `LIVOX_SDK_BUILD_TESTS` option added by patch 0001.
+- Patch is **not yet applied, built, or tested**. It is an implementation candidate only. Next verification must use a fresh isolated clone at the exact pin, apply patch 0001 then 0002 with `git apply --check`, build Release and Debug ASan/UBSan, and run all SDK CTests repeatedly. Then run ThreadSanitizer if available and an isolated no-device / synthetic callback shutdown stress harness. No real MID-360 evidence.
+- Static audit limitations remain: this barrier covers callbacks executed on DeviceManager's three IOThread loops and discovery worker; it does not establish safety for concurrent external API calls during Uninit or unrelated SDK-managed worker threads. Application must stop public API calls and call Uninit before process teardown. `sample_admission_allowed=false`; Point-LIO OutputGate remains Closed.
