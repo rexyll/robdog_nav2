@@ -4004,3 +4004,11 @@
 - 因此 v0.3.481 所记录的 `BUILD_RC=0` 是有效的构建成功证据，但构建配置实际为 Profiling OFF；v0.3.482 的 3/3 CTest（`TEST_RC=0`）同样是在 OFF 配置下运行。撤销此前“Profiling ON build/CTest 通过”的结论，不丢弃构建与测试本身的通过结果。
 - 目前已证明：Profiling OFF 配置 build 成功、三个已注册 CTest 全部通过。Profiling ON 尚未构建/测试。
 - 下一步：不重跑 Livox SDK/Driver 构建；在已有依赖安装基础上，对 `point_lio` 单包使用 `--cmake-clean-cache` 和明确 `-DENABLE_PROFILING=ON -DPROFILING_CSV_CPU=-1` 重新配置构建，核对 CMakeCache 与实际 compile flags 后，再运行三个 CTest。
+
+## Point-LIO Profiling ON：明确开关构建验证（2026-12-26 / v0.3.484）
+
+- 用户在七补丁 runtime checkout 上执行 `colcon build --packages-select point_lio --cmake-clean-cache --cmake-args -DENABLE_PROFILING=ON -DPROFILING_CSV_CPU=-1`，真实 `BUILD_RC=0`，`1 package finished`。
+- 构建后 `build/point_lio/CMakeCache.txt` 明确为 `ENABLE_PROFILING:BOOL=ON`、`PROFILING_CSV_CPU:STRING=-1`。`pointlio_mapping` 与三个 CTest 目标的 `flags.make` 均包含 `-DENABLE_PROFILING` 和 `-DPROFILING_CSV_CPU=-1`，故这次确为 Profiling ON 构建。
+- CMake CMP0144/CMP0074 policy warnings 与 Boost bind deprecated placeholder note 未阻断构建。
+- 更正后的验证矩阵：Profiling OFF build + 3/3 CTest PASS（见 v0.3.483）；Profiling ON build PASS（本条），ON 配置 CTest 尚未运行。
+- 下一步：在当前 ON 构建不改变配置的情况下运行 `ctest --test-dir build/point_lio --output-on-failure`，保存 `TEST_RC`；通过后才记录 ON 配置完整 build/test 通过。
