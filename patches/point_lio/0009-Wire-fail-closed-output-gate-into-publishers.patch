@@ -299,11 +299,16 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +    pubLaserCloudFullRes_body->publish(laserCloudmsg);
 +  });
  }
-@@ -400,2 +413,3 @@ void publish_odometry()
+@@ -395,25 +408,27 @@ void publish_odometry()
+ void publish_odometry()
  {
 +  if (!g_output_gate || !g_output_gate->allows_output()) return;
    odomAftMapped.header.frame_id = "camera_init";
-@@ -412,16 +426,17 @@ void publish_odometry()
+   odomAftMapped.child_frame_id = "body";
+   if (publish_odometry_without_downsample) {
+     odomAftMapped.header.stamp = stamp_from_sec(time_current);
+   } else {
+     odomAftMapped.header.stamp = stamp_from_sec(lidar_end_time);
    }
    set_posestamp(odomAftMapped.pose.pose);
  
@@ -334,6 +339,7 @@ diff --git a/src/laserMapping.cpp b/src/laserMapping.cpp
 +    t.transform.rotation = odomAftMapped.pose.pose.orientation;
 +    g_tf_broadcaster->sendTransform(t);
 +  });
+ }
 @@ -431,17 +448,15 @@ void publish_path()
  {
 +  if (!g_output_gate || !g_output_gate->allows_output()) return;
