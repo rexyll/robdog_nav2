@@ -166,7 +166,7 @@ void Lds::StoragePointData(PointFrame* frame) {
       printf("Storage point data failed, lidar type:%u, handle:%u.\n", lidar_point.lidar_type, lidar_point.handle);
       continue;
     }
-    PushLidarData(&lidar_point, index, base_time);
+    PushLidarDataLocked(&lidar_point, index, base_time);
   }
 }
 
@@ -184,10 +184,10 @@ void Lds::PushLidarDataLocked(PointPacket* lidar_data, const uint8_t index,
   if (queue->storage_packet == nullptr) {
     const uint32_t queue_size = CalculatePacketQueueSize(publish_freq_);
     if (!InitQueue(queue, queue_size)) {
-      printf("Lidar[%u] storage queue initialization failed.\\n", index);
+      printf("Lidar[%u] storage queue initialization failed.\n", index);
       return;
     }
-    printf("Lidar[%u] storage queue size: %u\\n", index, queue_size);
+    printf("Lidar[%u] storage queue size: %u\n", index, queue_size);
   }
   if (QueuePushAny(queue, reinterpret_cast<uint8_t *>(lidar_data), base_time) != 0) {
     pcd_semaphore_.Signal();
