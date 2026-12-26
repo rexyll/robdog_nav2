@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.507
+- 文档版本：v0.3.508
 - 更新日期：2026-12-26
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,14 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+## Livox SDK2 handler ACK 测试：修正测试序列号宽度（2026-12-26 / v0.3.508）
+
+- 用户在全新 Verify17 checkout 上确认固定 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 的当前补丁可干净应用（`apply --check=0`、`apply=0`、`diff --check=0`），新增 handler 测试源文件为完整 151 行；Release 全 SDK build 成功，两个 CTest 均已注册。
+- Verify17 运行结果：`livox_sdk_protocol_bounds_test` 通过；`livox_sdk_command_handler_ack_test` 失败，日志为 `Handle cmd ack failed, can not find command`，CTest 1/2。失败不是编译问题，也不是 HAP/MID360 callback 断言失败。
+- 已对照 SDK2 固定 pin 的 `GeneralCommandHandler::AddCommand()` 与 `Handler()` 源码定位原因：pending command map 使用 `command.packet.seq_num` 作 key；协议 `CommPacket::seq_num` 为 16-bit，而测试使用 `uint32_t sequence = 0x13572468`，ACK 经过 `CommPort::Pack/ParseCommStream` 后序列号被截断，导致 map key 与 ACK seq 不匹配。已将测试序列号改为 16-bit 范围内的 `0x2468`，timeout case 仍使用后继序号。
+- 已在 `nav` 分支更新 SDK patch 文件；该修复尚未由用户 VM 重新应用、构建或运行。下一步使用全新 Verify18 目录从同一固定 pin clone，应用最新 patch，先核对测试源码的 `sequence = 0x2468`，再执行完整 Release build 和两个 CTest。只有两项均通过后才进入 ASan/UBSan 验证。
+- Verify17 的全量构建警告来自 SDK bundled spdlog/rapidjson 与当前 GCC 的兼容性提示；构建最终成功，当前失败的直接原因是测试序列号超出协议字段宽度。未连接真实 MID-360；未验证真实 UDP/设备响应；Point-LIO 输出 gate 继续保持 Closed，不开放定位/TF/路径输出或自动 re-arm。
 
 ## Livox SDK2 handler ACK 测试目标 opt-in 范围修正（2026-12-26 / v0.3.507）
 
