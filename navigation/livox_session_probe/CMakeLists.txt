@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(robodog_livox_session_probe LANGUAGES CXX)
 
+find_package(Threads REQUIRED)
+
 option(ROBODOG_BUILD_TESTS "Build standalone CTest targets" ON)
 option(ROBODOG_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 
@@ -34,7 +36,7 @@ if(ROBODOG_BUILD_TESTS)
   add_test(NAME livox_device_metadata_registry_tests COMMAND test_device_metadata_registry)
 
   add_executable(test_sample_association tests/test_sample_association.cpp)
-  target_link_libraries(test_sample_association PRIVATE robodog_livox_session_parser)
+  target_link_libraries(test_sample_association PRIVATE robodog_livox_session_parser Threads::Threads)
   target_compile_options(test_sample_association PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME livox_sample_association_tests COMMAND test_sample_association)
 endif()
