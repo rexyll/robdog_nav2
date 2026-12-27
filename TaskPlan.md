@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.587
+- 文档版本：v0.3.588
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5397,3 +5397,9 @@
 - 用户本轮 Debug `ROBODOG_ENABLE_SANITIZERS=ON` configure/build 成功；日志显示重新编译实际 pinned driver 的 `ldq.cpp`、`lidar_imu_data_queue.cpp` 与 association/registry/parser sources；六项 CTest **6/6 PASS**。结合上一轮 Release **6/6 PASS**，队列 harness 在 x86-64 VM 的 Release 与 ASan/UBSan 两种构建配置均通过。
 - **源码清理尚未验证：** 用户当前 driver checkout 仍有两条连续 association copy 行；本轮 sanitizer 通过的是这份重复赋值源码。重复赋值对结果无影响，但不能把 sanitizer 结果误写为清理后源码的验证。用户拉取 `45de061` 后需重跑 overlay，确认 slot 与 association copy count 均为 1，再执行 `git diff --check`。清理后至少重建并重跑 ASan/UBSan 六项 CTest；Release 结果已有相同逻辑下的通过证据。
 - 下一步优先完成 overlay 清理验证，然后运行完整 Livox ROS2 Jazzy driver build。association 仍没有 SDK internal-info query adapter 或 ROS companion topic；metadata/session trust 与跨流时序保证未建立。保持 `sample_admission_allowed=false`、Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。证据不外推至 TSan、ARM64/Orin 或真实 MID-360。
+
+
+## Livox overlay duplicate-line normalizer escape correction（2026-12-27 / v0.3.588）
+- 用户拉取 v0.3.587 后重跑 overlay，报告 `SLOT_COUNT=1`、`ASSOCIATION_COUNT=2`；此前 ASan/UBSan CTest 仍为 6/6 pass，但运行源码包含重复 association copy 行，不能记为清理后验证。
+- 复核 v0.3.587 脚本发现物理行比较仍写成 `rstrip("\\\\r\\\\n")`，Python 将其解释为剥除反斜杠字符集合，而不是 CR/LF；因此相邻行未被归一化。已修正为 `rstrip("\\r\\n")`，即实际 CR/LF 字符，并保留只删除相邻完全相同赋值行的限制。修正提交：a31e6da0328bdb12014ad54fd3b9ea29a249253c。
+- **待用户验证：** 拉取该提交后运行 `py_compile`、overlay、确认 slot/association copy count 均为 1、`git diff --check`；随后重建并运行 ASan/UBSan 六项 CTest。之前 6/6 结果仍有效，但不代表修复后的归一化路径已验证。
