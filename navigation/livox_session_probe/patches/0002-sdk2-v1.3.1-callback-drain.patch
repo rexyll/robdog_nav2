@@ -319,7 +319,7 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
 diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
 --- a/sdk_core/CMakeLists.txt
 +++ b/sdk_core/CMakeLists.txt
-@@ -169,3 +169,36 @@ if(LIVOX_SDK_BUILD_TESTS)
+@@ -169,3 +169,48 @@ if(LIVOX_SDK_BUILD_TESTS)
    add_test(NAME livox_sdk_command_handler_ack_test
            COMMAND livox_sdk_command_handler_ack_test)
 +
@@ -354,8 +354,156 @@ diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
 +    target_compile_definitions(livox_sdk_poll_wakeup_init_failure_test PRIVATE HAVE_POLL)
 +    add_test(NAME livox_sdk_poll_wakeup_init_failure_test
 +            COMMAND livox_sdk_poll_wakeup_init_failure_test)
++
++    add_executable(livox_sdk_select_wakeup_init_failure_test
++            tests/select_wakeup_init_failure_test.cpp
++            base/multiple_io/multiple_io_base.cpp
++            base/multiple_io/multiple_io_select.cpp
++            base/wake_up/unix/wake_up_pipe.cpp)
++    target_include_directories(livox_sdk_select_wakeup_init_failure_test PRIVATE
++            . ../include ../3rdparty ../3rdparty/spdlog)
++    target_compile_definitions(livox_sdk_select_wakeup_init_failure_test PRIVATE HAVE_SELECT)
++    add_test(NAME livox_sdk_select_wakeup_init_failure_test
++            COMMAND livox_sdk_select_wakeup_init_failure_test)
 +  endif()
  endif()
+diff --git a/sdk_core/tests/select_wakeup_init_failure_test.cpp b/sdk_core/tests/select_wakeup_init_failure_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/sdk_core/tests/select_wakeup_init_failure_test.cpp
+@@ -0,0 +1,131 @@
++#include "base/multiple_io/multiple_io_select.h"
++
++#include <dirent.h>
++#include <iostream>
++#include <memory>
++#include <sys/select.h>
++#include <unistd.h>
++
++namespace {
++
++int destroyed_pipes = 0;
++
++class InjectedWakeUpPipe : public livox::lidar::WakeUpPipe {
++ public:
++  explicit InjectedWakeUpPipe(bool fail_create) : fail_create_(fail_create) {}
++  ~InjectedWakeUpPipe() override { ++destroyed_pipes; }
++  bool PipeCreate() override {
++    return fail_create_ ? false : WakeUpPipe::PipeCreate();
++  }
++
++ private:
++  bool fail_create_;
++};
++
++class TestMultipleIOSelect : public livox::lidar::MultipleIOSelect {
++ public:
++  explicit TestMultipleIOSelect(bool fail_create)
++      : fail_create_(fail_create) {}
++
++ protected:
++  std::unique_ptr<livox::lidar::WakeUpPipe> CreateWakeUpPipe() override {
++    return std::unique_ptr<livox::lidar::WakeUpPipe>(
++        new InjectedWakeUpPipe(fail_create_));
++  }
++
++ private:
++  bool fail_create_;
++};
++
++int CountOpenFds() {
++  DIR* dir = opendir("/proc/self/fd");
++  if (dir == nullptr) {
++    return -1;
++  }
++  int count = 0;
++  while (const dirent* entry = readdir(dir)) {
++    if (entry->d_name[0] != '.') {
++      ++count;
++    }
++  }
++  closedir(dir);
++  return count;
++}
++
++int Fail(const char* message, int code) {
++  std::cerr << message << std::endl;
++  return code;
++}
++
++}  // namespace
++
++int main() {
++  const int baseline = CountOpenFds();
++  if (baseline < 0) {
++    return Fail("could not count /proc/self/fd", 1);
++  }
++
++  destroyed_pipes = 0;
++  {
++    TestMultipleIOSelect io(true);
++    if (io.PollCreate(4)) {
++      return Fail("real select PollCreate accepted PipeCreate failure", 2);
++    }
++    io.PollDestroy();
++    io.PollDestroy();
++    if (destroyed_pipes != 1) {
++      return Fail("select PipeCreate failure cleanup count mismatch", 3);
++    }
++  }
++  if (CountOpenFds() != baseline) {
++    return Fail("select PipeCreate failure leaked file descriptors", 4);
++  }
++
++  destroyed_pipes = 0;
++  {
++    // size=-1 makes max_poll_size_ zero; the real PollSetAdd capacity
++    // guard rejects the wakeup descriptor after a real pipe is created.
++    TestMultipleIOSelect io(false);
++    if (io.PollCreate(-1)) {
++      return Fail("real select PollCreate accepted PollSetAdd capacity failure", 5);
++    }
++    io.PollDestroy();
++    io.PollDestroy();
++    if (destroyed_pipes != 1) {
++      return Fail("select PollSetAdd failure cleanup count mismatch", 6);
++    }
++  }
++  if (CountOpenFds() != baseline) {
++    return Fail("select PollSetAdd failure leaked file descriptors", 7);
++  }
++
++  destroyed_pipes = 0;
++  {
++    TestMultipleIOSelect io(false);
++    if (!io.PollCreate(4)) {
++      return Fail("real select PollCreate rejected valid wakeup pipe", 8);
++    }
++    livox::lidar::PollFd invalid_fd = {};
++    invalid_fd.fd = FD_SETSIZE;
++    invalid_fd.event = livox::lidar::READBLE_EVENT;
++    if (io.PollSetAdd(invalid_fd)) {
++      return Fail("select PollSetAdd accepted fd outside FD_SETSIZE", 9);
++    }
++    io.PollDestroy();
++    io.PollDestroy();
++    if (destroyed_pipes != 1) {
++      return Fail("successful select cleanup count mismatch", 10);
++    }
++    if (!io.PollCreate(4)) {
++      return Fail("real select PollCreate failed after cleanup/re-init", 11);
++    }
++    io.PollDestroy();
++  }
++  if (destroyed_pipes != 2) {
++    return Fail("select re-init pipe cleanup count mismatch", 12);
++  }
++  if (CountOpenFds() != baseline) {
++    return Fail("select success/re-init path leaked file descriptors", 13);
++  }
++  return 0;
++}
+
 diff --git a/sdk_core/tests/io_thread_shutdown_test.cpp b/sdk_core/tests/io_thread_shutdown_test.cpp
 new file mode 100644
 --- /dev/null
@@ -851,7 +999,14 @@ diff --git a/sdk_core/base/multiple_io/multiple_io_select.cpp b/sdk_core/base/mu
 +  }
    return true;
  }
- 
+ @@ -45,5 +49,8 @@ bool MultipleIOSelect:: PollSetAdd(PollFd poll_fd) {
+   }
+   int fd = poll_fd.fd;
++  if (fd < 0 || fd >= FD_SETSIZE) {
++    return false;
++  }
+   descriptors_[fd] = poll_fd;
+
 
 diff --git a/sdk_core/base/multiple_io/multiple_io_kqueue.cpp b/sdk_core/base/multiple_io/multiple_io_kqueue.cpp
 --- a/sdk_core/base/multiple_io/multiple_io_kqueue.cpp
