@@ -68,7 +68,7 @@ def main():
           "  data.handle = imu_data->handle;\n  data.slot = imu_data->slot;\n",
           "IMU queue slot copy")
 
-     edit(d/"src/comm/lidar_imu_data_queue.cpp", "  data.acc_z = imu_data->acc_z;\n",
+    edit(d/"src/comm/lidar_imu_data_queue.cpp", "  data.acc_z = imu_data->acc_z;\n",
          "  data.acc_z = imu_data->acc_z;\n  data.association = imu_data->association;\n",
          "IMU queue copy")
 
