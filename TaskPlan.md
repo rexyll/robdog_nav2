@@ -4993,3 +4993,13 @@
 - README 已补充 SDK shutdown 调用前置条件：应用先停止所有外部 SDK API 调用；由单一外部控制线程调用 Uninit；不得从 SDK callback 内调用（可能 self-join），不得并发多线程调用 Uninit；callback-owned 状态须存活至 Uninit 返回。顺序重复 StopAndJoin 有合成测试，并发 StopAndJoin 未支持/未测试。
 - 当前 Patch 0002 尚未修复 WakeUpInit 缺陷；本轮没有修改 SDK patch 内容，没有构建或测试。下一步先修复 bool 错误传播、partial-init rollback 与 WakeUpUninit 幂等性，再增加可注入 pipe-create / PollSetAdd 失败的 backend 测试，以及 IOThread/DeviceManager 分阶段初始化失败测试。不能把当前 Release/ASan/UBSan 通过结果外推为这些失败路径已覆盖。
 - TSan 当前 VM 仍因 `unexpected memory mapping` 无法运行测试；Release 与 ASan/UBSan 既有结果保持有效但范围不变。无真实 MID-360、Windows、ARM64/Orin 证据。Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed。
+
+
+## Livox SDK2 callback-drain wakeup init failure propagation patch revision（2026-12-27 / v0.3.545）
+
+- 在 Patch 0002 末尾新增固定 SDK2 pin 的 source hunks：`MultipleIOBase::WakeUpInit()` 改为返回 bool；分别检查 `WakeUpPipe::PipeCreate()` 与 `PollSetAdd()`；任一失败均返回 false 并释放已创建的 wakeup pipe。
+- `WakeUpUninit()` 增加空指针保护，并改为仅 reset unique_ptr、由 `WakeUpPipe` 析构函数关闭 descriptor，避免原路径显式 `PipeDestroy()` 后 unique_ptr reset 再次析构造成重复 close。
+- epoll/poll/select/kqueue 的 `PollCreate()` 均检查 WakeUpInit 返回值；失败时回收各 backend 已分配的 pollset/epoll/kqueue 资源并返回 false。该改动是为覆盖不同编译后端，实际构建验证尚未执行。
+- Patch 0002 更新提交：`60938a8f097d1cebc77de02885af6da202c15419`。目前只是将新 unified-diff hunks 写入补丁文件；尚未在固定 SDK pin clone 执行 `git apply --stat`、`git apply --check`、apply、diff-check、构建或测试。不能宣称该修复已生效。
+- 下一步在新的独立 verify clone（避免覆盖 verify8 证据目录）固定 SDK pin，依次应用最新 Patch 0001 和最新 Patch 0002；先验证 patch parser/context，再检查实际 diff。若 apply 失败，保留现场并报告具体 hunk，不在原工作树盲目重试。通过后先编译，再为 PipeCreate/PollSetAdd 失败建立可控 fault-injection seam，覆盖各 backend PollCreate 回滚与 IOThread Init failure。
+- README 已记录 shutdown API caller contract 与本次 patch-only 状态。外部 SDK API 必须在 Uninit 前停止；Uninit 由单一外部线程调用，不得从 SDK callback 内调用或并发调用。TSan 仍受当前 VM runtime mapping 错误阻断；sample admission=false，Point-LIO OutputGate 保持 Closed。
