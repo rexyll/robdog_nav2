@@ -5364,3 +5364,11 @@
 - 已更新 `navigation/livox_session_probe/tools/apply_driver_sample_association_overlay.py`：在 IMU queue Push copy 中新增 `data.slot = imu_data->slot;`，并保留原有 association copy。现有回归测试中的 slot=3 断言继续保留，确保此类丢字段回归会失败。
 - 本次修复仅提交 overlay 应用脚本；用户独立 pinned driver 工作树尚未重新应用该脚本，Release build/CTest、ASan/UBSan 均待重新验证。当前不得将 queue association harness 记为通过。下一步用户拉取后重跑 overlay script（幂等）、`git diff --check`、Release CTest 六项；通过后再跑独立 Debug ASan/UBSan。
 - 安全边界不变：association 仅诊断/追踪，`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion；本次 VM 证据仅限 x86-64。
+
+
+## Overlay script indentation correction（2026-12-27 / v0.3.584）
+
+- 用户执行 v0.3.583 overlay 更新后，`py_compile` 报 `IndentationError`（脚本第 71 行）。由于 shell 未设置 fail-fast，后续命令仍运行；独立 driver 工作树仅显示此前 association copy，尚未出现 `data.slot = imu_data->slot`。因此随后 CTest 实际运行的是旧目标/旧源码，64 项 slot 断言失败不能视为对 slot 修复的复测。
+- 已修正 `apply_driver_sample_association_overlay.py` 中新插入 edit block 的缩进。此提交只修脚本语法/格式，不改变测试预期；slot copy 仍需在独立 pinned driver clone 中实际应用后重新编译验证。
+- 下一步必须先单独执行 `python3 -m py_compile` 并确认 rc=0，再执行 overlay script；随后检查 driver queue source 同时含 `data.slot = imu_data->slot;` 与 `data.association = imu_data->association;`，检查 diff，再重建并运行六项 Release CTest。不得用未重新编译的旧 binary 结果记为修复验证。
+- 当前 driver queue harness 仍未通过；ASan/UBSan 暂缓。安全门保持关闭。
