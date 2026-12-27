@@ -5208,3 +5208,11 @@
 - 用户应用 v0.3.567 后，Patch 0001 reverse-check 成功，但 Patch 0002 select include hunk 仍无法 apply。重新按 `sed -n '20,32l'` 的实际行序计数：版权注释末尾之后有两个空行，`#include "multiple_io_select.h"` 实际为第 26 行（不是此前误判的第 25 行）。
 - 将 Patch 0002 中该 hunk 从 `@@ -25,2 +25,5 @@` 修正为 `@@ -26,2 +26,5 @@`；只改变 unified diff 定位行号，不改变补丁代码内容。
 - **验证状态：** Patch 0001 已由用户 `git apply --reverse --check` 验证处于已应用状态；Patch 0002 尚未通过 apply-check，也尚未应用。待用户拉取本次修正后再次执行 apply-check；不得提前宣称 select 测试通过。
+
+
+## Livox SDK2 Patch 0002 select include hunk verified line-number fix（2026-12-27 / v0.3.569）
+
+- 用户提供 `nl -ba` 的权威行号：`#include "multiple_io_select.h"` 在第 25 行，`#include <thread>` 在第 26 行。此前根据 `sed -n '20,32l'` 输出错误地将空行计数多算一行，导致 v0.3.567/568 的 hunk 起始行号均错误。
+- Git `apply --verbose --check` 明确搜索的上下文只有这两行，字节内容与源码相同；本次将 hunk 起始位置改为 `@@ -25,2 +25,5 @@`，与 `nl -ba` 结果一致。
+- 用户此次 verbose 检查显示 Patch 0002 其余多个文件/hunk 均能定位，唯一失败为 select.cpp include hunk。Patch 0001 reverse-check 已通过；Patch 0002 尚未应用。
+- **验证状态：** 仅完成补丁定位修正。待用户拉取后再次 apply-check；通过后才可应用并进行 select backend 构建/测试。此前误判行号原因已明确记录，后续以 `nl -ba` 为准，不再根据截断 sed 片段推断行号。
