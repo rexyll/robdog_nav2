@@ -165,6 +165,10 @@ def main():
          "    src/robodog_livox_session/device_metadata_registry.cpp\n"
          "    src/robodog_livox_session/sample_association.cpp\n"
          "    src/lddc.cpp", "ROS2 sources")
+    edit(cm, "  target_include_directories(" + chr(36) + "{PROJECT_NAME} PRIVATE " + chr(36) + "{livox_sdk_INCLUDE_DIRS})",
+         "  target_compile_features(" + chr(36) + "{PROJECT_NAME} PUBLIC cxx_std_17)\n"
+         "  target_include_directories(" + chr(36) + "{PROJECT_NAME} PRIVATE " + chr(36) + "{livox_sdk_INCLUDE_DIRS})",
+         "ROS2 C++ standard")
     edit(cm, "    " + chr(36) + "{LIVOX_INTERFACES_INCLUDE_DIRECTORIES}   # for custom msgs\n    3rdparty",
          "    " + chr(36) + "{LIVOX_INTERFACES_INCLUDE_DIRECTORIES}   # for custom msgs\n"
          "    src/robodog_livox_session/include\n    3rdparty", "ROS2 includes")
