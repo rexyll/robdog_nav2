@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.566
+- 文档版本：v0.3.572
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5259,3 +5259,14 @@
 - CTest 六项全通过：protocol bounds、ACK dispatch、IOThread shutdown、generic wakeup init failure、Linux poll wakeup init failure、Linux select wakeup init failure；单轮 6/6 PASS。`--repeat until-fail:20` 六项各重复 20 次，合计 120/120 PASS，`ctest_repeat20_rc=0`。ASan `detect_leaks=1:halt_on_error=1` 与 UBSan `halt_on_error=1:print_stacktrace=1` 下未见 sanitizer 报告。
 - **验证边界：** 这是 Linux x86-64 VM 上 Debug ASan/UBSan 的 SDK 源码/合成故障注入测试；尚需 Release 构建与 CTest repeat 20。未覆盖 kqueue、Windows、ARM64/Orin、真实 MID-360 UDP/设备行为或 TSan；不等同于 SDK 所有异步回调路径的并发关闭证明。Patch 0002 callback drain 的既定外部调用约束仍有效：应用须先停止外部 SDK 调用，在外部控制线程串行调用 Uninit，不得从 SDK callback 内调用，也不得并发多次 Uninit。
 - Livox sample admission 仍 false；Point-LIO OutputGate 仍 Closed；不执行 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox SDK2 Linux select backend Release 验证通过（2026-12-27 / v0.3.572）
+
+- 用户在隔离工作树 `livox_sdk2_select_verify1_20261227/Livox-SDK2` 的独立 `build-release` 目录执行固定 SDK2 pin + Patch 0001/0002 的 Release 验证；CMake configure rc=0，完整 SDK 构建 rc=0，shared/static SDK 库、samples 与六个测试目标均构建成功。
+- CTest discovery 正确注册六项：`livox_sdk_protocol_bounds_test`、`livox_sdk_command_handler_ack_test`、`livox_sdk_io_thread_shutdown_test`、`livox_sdk_wakeup_init_failure_test`、`livox_sdk_poll_wakeup_init_failure_test`、`livox_sdk_select_wakeup_init_failure_test`。单轮 Release CTest **6/6 PASS**；`--repeat until-fail:20` 六项各重复 20 次，合计 **120/120 PASS**，`ctest_repeat20_rc=0`。
+- Release 编译日志存在上游兼容性/警告项（spdlog `char8_t`、未使用参数、RapidJSON pragma、CMake 最低版本弃用提示等），但无编译错误；`git diff --check` rc=0。此前同一 verify 源码工作树的 Debug ASan/UBSan 全量构建与六项 CTest ×20（120/120）已通过，未见 sanitizer 报告。
+- **当前证据结论：** Linux x86-64 VM 上，固定 SDK2 pin + Patch 0001/0002 的 Debug ASan/UBSan 与 Release 两种配置均完成全量构建；六项协议边界、ACK dispatch、IOThread shutdown、generic wakeup、Linux poll wakeup、Linux select wakeup 测试在两种配置下各重复 20 次通过。该结果增强了 Linux epoll/poll/select 与 callback-drain 指定合成路径的回归信心，但不是所有 SDK callback/外部 API 并发行为的形式化证明。
+- 仍未覆盖 kqueue、Windows、TSan、ARM64/Orin、真实 MID-360 UDP/设备关机压力、所有 SDK 分阶段初始化失败路径。此前 TSan 在该 VM 启动时报 `unexpected memory mapping`，不能记为 TSan pass，也不据此判定代码存在 race。
+- Patch 0002 外部调用约束继续有效：应用先停止外部 SDK 调用，再由外部控制线程串行调用 Uninit；不得从 SDK callback 内调用，也不得多个线程并发 Uninit。Livox sample association 尚未接入 driver/ROS messages，`sample_admission_allowed=false`；Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+- 下一步：在干净固定 pin clone 上重新验证 Patch 0001、Patch 0002 的严格 apply 顺序及 `git apply --check`，并核对生成的 patch 与当前验证工作树实际改动一致；随后审阅剩余 kqueue/跨平台与初始化失败路径，不把当前 Linux 测试结果外推为跨平台或真机证明。
