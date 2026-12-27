@@ -802,7 +802,8 @@ diff --git a/sdk_core/base/multiple_io/multiple_io_poll.cpp b/sdk_core/base/mult
 @@ -41,7 +41,10 @@
  bool MultipleIOPoll:: PollCreate(int size) {
    max_poll_size_ = size + 1;
-   pollset_.reset(new struct pollfd[max_poll_size_]);
+-  pollset_.reset(new struct pollfd[max_poll_size_]);
++  pollset_.reset(new ::pollfd[max_poll_size_]);
 -  WakeUpInit();
 +  if (!WakeUpInit()) {
 +    pollset_.reset();
@@ -811,6 +812,12 @@ diff --git a/sdk_core/base/multiple_io/multiple_io_poll.cpp b/sdk_core/base/mult
    return true;
  }
  
+@@ -56 +59 @@
+-  struct pollfd fds;
++  ::pollfd fds;
+@@ -92 +95 @@
+-  int rv = poll(pollset_.get(), pollset_num_, time_out);
++  int rv = ::poll(pollset_.get(), pollset_num_, time_out);
 
 diff --git a/sdk_core/base/multiple_io/multiple_io_select.cpp b/sdk_core/base/multiple_io/multiple_io_select.cpp
 --- a/sdk_core/base/multiple_io/multiple_io_select.cpp
@@ -1087,20 +1094,6 @@ diff --git a/sdk_core/base/multiple_io/multiple_io_poll.h b/sdk_core/base/multip
    int pollset_num_ = 0;
    int max_poll_size_ = 0;
  };
-
-diff --git a/sdk_core/base/multiple_io/multiple_io_poll.cpp b/sdk_core/base/multiple_io/multiple_io_poll.cpp
---- a/sdk_core/base/multiple_io/multiple_io_poll.cpp
-+++ b/sdk_core/base/multiple_io/multiple_io_poll.cpp
-@@ -43,2 +43,2 @@
-   max_poll_size_ = size + 1;
--  pollset_.reset(new struct pollfd[max_poll_size_]);
-+  pollset_.reset(new ::pollfd[max_poll_size_]);
-@@ -56 +56 @@
--  struct pollfd fds;
-+  ::pollfd fds;
-@@ -92 +92 @@
--  int rv = poll(pollset_.get(), pollset_num_, time_out);
-+  int rv = ::poll(pollset_.get(), pollset_num_, time_out);
 
 diff --git a/sdk_core/tests/poll_wakeup_init_failure_test.cpp b/sdk_core/tests/poll_wakeup_init_failure_test.cpp
 new file mode 100644
