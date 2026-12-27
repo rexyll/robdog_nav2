@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.540
+- 文档版本：v0.3.541
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -11,6 +11,17 @@
 - 当前专项阶段：**整体导航系统设计、代码实现与分层验证（仅 nav 分支）**。N0 架构基线已完成；N1 保留为按实现需要关闭接口问题的持续工作，不再要求先完成全部源码审计才进入实现。当前首要目标是形成可构建、可启动、可测试的最小导航闭环；硬件采购与真机适配仍受阶段 A 的供应商/安全 Gate 约束。
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
+
+
+## Livox SDK2 callback-drain verify8 Debug ASan/UBSan verification pass（2026-12-27 / v0.3.541）
+
+- 用户在 verify8 现有隔离工作树上确认 Patch 0002 reverse-check rc=0；Debug sanitizer 构建目录独立于 Release 构建目录。配置参数启用 AddressSanitizer 与 UndefinedBehaviorSanitizer，CMake configure rc=0。
+- Debug ASan/UBSan 完整 SDK 构建成功（rc=0），包含 shared/static SDK、samples，以及三个测试可执行文件：`livox_sdk_protocol_bounds_test`、`livox_sdk_command_handler_ack_test`、`livox_sdk_io_thread_shutdown_test`。
+- Debug build 根目录 `ctest -N` 正确发现 3 项测试。随后 `ctest --output-on-failure --repeat until-fail:20` **3/3 测试全部通过，每项重复 20 次，共 60 次成功执行**；总耗时约 3.28 秒，CTest rc=0。日志未出现 ASan、LeakSanitizer 或 UBSan 报告。
+- 结合上一轮 verify8 Release 证据：固定 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`，Patch 0001 + Patch 0002 应用后的 Release 完整构建成功，三项 CTest 各重复 20 次通过；当前又完成独立 Debug ASan/UBSan 完整构建与 60 次测试通过。补丁 reverse-check 和 `git diff --check` 均通过。
+- 证据范围仍是 x86-64 VM 上的 SDK 编译和合成测试。IO-thread shutdown 测试使用 socketpair 模拟阻塞 `OnData()` callback，证明该单一测试场景中 `StopAndJoin()` 等待当前 callback 返回；不证明所有 SDK callback、所有 IO/backend、外部 API 与 Uninit 并发、初始化故障回滚或 Windows 行为无竞态。尚无 TSan、真实 MID-360 UDP/设备关机循环、Orin/ARM64 或 Windows 验证。
+- 先前源码审计保留的风险仍有效：`powerup_cnt` 固件跨重启语义未获厂商确认；metadata query/ingress association 不是可信设备 epoch；SDK response callback 生命周期虽已做 size-aware deep-copy 设计，但真实设备路径未验证。不得将本次 shutdown 合成测试扩展解释为设备 session 可信或传感器样本可 admission。
+- 下一步：审阅 Patch 0002 的完整生命周期/失败初始化路径，重点核对 IOThread/IOLoop 部分初始化失败清理、DeviceManager 多次 StopDetection/Destroy、LoggerManager callback 与 handler map 的线程所有权；随后在可用时增加 TSan 与初始化故障注入。Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
 
 ## Livox per-sample metadata association core added（2026-12-26 / v0.3.517）
 
