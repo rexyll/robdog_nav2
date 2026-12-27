@@ -1397,8 +1397,7 @@
 - [外部公开数据集 SHA256 清单](datasets/external_sha256.txt)
 - [外部数据集文件 SHA256 验证脚本](scripts/verify_public_dataset_checksum.sh)
 - [外部数据集 SHA256 验证测试](scripts/tests/test_verify_public_dataset_checksum.sh)
-- [M3DGR Dynamic03 ROS1 bag 只读审计工具](scripts/audit_m3dgr_ros1_bag.py)
-- [数据集审计工具依赖](requirements-dataset-tools.txt)
+- [M3DGR Dynamic03 ROS1 bag 只读审计工具](scripts/audit_m3dgr_ros1_bag.py)- [数据集审计工具依赖](requirements-dataset-tools.txt)
 - [M3DGR ROS1 bag 审计测试](scripts/tests/test_m3dgr_ros1_bag.py)
 - [M3DGR ROS1→ROS2 显式 Livox 类型转换器](scripts/convert_m3dgr_dynamic03_to_ros2.py)
 - [M3DGR ROS1→ROS2 转换集成测试](scripts/tests/test_convert_m3dgr_dynamic03_to_ros2.py)
@@ -2796,7 +2795,6 @@
 - 回归根因记录：提交 917abe99 的 legacy syscall_handler_join gate failure 是 fixture 中 direct adjtimex 缺少 do_adjtimex handler observation；补齐后，另一条 multi-task fixture 仍把 stream_kind=kernel_handler 传给 allocator，allocator 接口期望 handler；提交 4f35ce8 统一映射后两项 CI 通过。
 - Navigation 62 再次修正 BPF helper 权限描述：upstream v7.0 中 bpf_task_storage_get 的 helper prototype 标记 gpl_only=false，但 bpf_base_func_proto 对它实施 CAP_BPF token-capability check；bpf_get_current_task_btf 标记 gpl_only=true。Task Storage map 创建也需 CAP_BPF，TRACEPOINT/KPROBE/TRACING program load 属 perfmon class，另需 CAP_PERFMON。该结论来自 upstream v7.0 源码，Ubuntu 7.0.0-44 精确 source package/patchset 仍待核对。Navigation 62 修订提交 84318d064f69a7a241aa3e020d9b7a7100b9682e。
 - 当前 TaskPlan v0.3.305；下一步：把 exact Ubuntu source package metadata 与 upstream v7.0 helper/map/program checks逐项比对；随后设计最小 BPF object static inspection checklist，先做 clang compile/BTF/relocation inspection，不 load、不 attach。只有用户明确授权后才进入最小 verifier/load probe。仅 nav 分支，不合并 main。
-
 
 ## 本轮 producer unified fixture 与 Ubuntu kernel source provenance collector 验收（2026-11-27 / v0.3.306）
 
@@ -4198,7 +4196,6 @@
 
 
 ## Point-LIO patch 0009：合并 body publisher gate hunk（2026-12-26 / v0.3.488）
-
 - 用户 VM 对照固定八补丁源码 `src/laserMapping.cpp` 第 355–369 行，确认 `publish_frame_body()` 的函数入口、body cloud stamp/frame 与 `pubLaserCloudFullRes_body->publish(laserCloudmsg);` 均与 patch 0009 预期源码一致；此前只读 `git apply --check --verbose` 仍在该 publisher hunk 失败。源码工作树干净，HEAD 为 `14050f8`，没有部分应用。
 - 根因是 body publisher 的入口 gate 与实际 publish callback 被拆成两个相邻 hunk，前序插入导致后一个 hunk 重新定位不稳定。现将整个 `publish_frame_body()` 函数（原 15 行）合并为单个连续 hunk（新 18 行），在同一上下文中加入入口快速检查，并把真实 publish 调用放入 `run_if_enabled()` 临界区；不改变 gate 默认 Closed、无生产 open 调用及六通道 fail-closed 设计。
 - 新 patch immutable pin：`94587bd7329ce0a0b99f6e31f064ca259c1d5250`。已同步 prepare 脚本 URL/lock pin，提交 `e22633ac996e421473ff45e5806e9ca51aecd134`；同步 build 脚本 lock pin，提交 `0eda4074e10c4d980c17aa71e66752b47e9a8467`。统一 diff 的 11 个 hunk 声明行数已由程序校验，全部匹配。
@@ -5289,3 +5286,15 @@
 - 已将重新生成的三个 select hunks 替换进 Patch 0002；未改动其他文件差异和 SDK 逻辑。**当前状态：** GitHub 补丁文件已更新，但完整 Patch 0002 尚未在用户固定 pin clone 中重新执行 apply-check/apply；不得将此记录为完整补丁应用通过。
 - 下一步：用户拉取最新 `nav` 后，在审计 clone 确认 Patch 0001 已应用（`git apply --reverse --check`），然后对最新 Patch 0002 执行 `git apply --verbose --check`；成功后再 apply，最后 `git diff --check`。随后核对六项 CTest 注册并重跑 Debug ASan/UBSan 与 Release 验证。此前 select Debug/Release 6 项 ×20 的测试证据属于先前人工修正过的验证工作树，不自动证明当前修订后的补丁文件能从干净 pin 重放。
 - 证据边界不变：Linux x86-64 VM；kqueue、Windows、TSan、ARM64/Orin、真实 MID-360 与所有外部并发关闭场景未验证。SDK sample admission 仍 false，Point-LIO OutputGate 仍 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox SDK2 Patch 0002 clean-apply Release + Debug ASan/UBSan verification（2026-12-27 / v0.3.575）
+
+- 用户在独立审计目录 `livox_sdk2_patch_apply_audit_20261227/Livox-SDK2` 对固定 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 完成 Patch 0001/0002 的严格顺序应用；Patch 0001 reverse-check 通过，Patch 0002 完整 `git apply --verbose --check` 对 22 个文件匹配成功，实际 apply rc=0，随后 `git diff --check` rc=0。select backend 源码确认保留 `<cstring>`、`WakeUpInit()` 失败回滚与 `FD_SETSIZE` 边界检查。
+- 本轮最初使用 `-DBUILD_TESTING=ON` 时 CTest 显示 0 项；核对 SDK 的 `sdk_core/CMakeLists.txt` 后确认项目实际选项为 `LIVOX_SDK_BUILD_TESTS`。改用 `-DLIVOX_SDK_BUILD_TESTS=ON` 后 Release 与 Debug 两个独立 build dir 均正确注册六项测试；此前的 0 项是配置变量错误，不是测试失败。
+- Release：CMake configure rc=0；完整 SDK shared/static library、samples 与六个测试目标构建 rc=0；单轮 CTest **6/6 PASS**；`--repeat until-fail:20` 六项各重复 20 次，**120/120 次执行通过**，rc=0。
+- Debug + AddressSanitizer + UndefinedBehaviorSanitizer：CMake configure rc=0；完整 SDK 与六个测试目标构建 rc=0；在 ASan/UBSan 环境下单轮 CTest **6/6 PASS**；`--repeat until-fail:20` 六项各重复 20 次，**120/120 次执行通过**，rc=0；所提供日志未见 ASan/LeakSanitizer/UBSan 报告。
+- 六项测试分别为：`livox_sdk_protocol_bounds_test`、`livox_sdk_command_handler_ack_test`、`livox_sdk_io_thread_shutdown_test`、`livox_sdk_wakeup_init_failure_test`（Linux epoll）、`livox_sdk_poll_wakeup_init_failure_test`、`livox_sdk_select_wakeup_init_failure_test`。本轮因此在干净固定 pin 补丁重放后，补齐了此前仅在人工修正工作树上取得的 Release 与 Debug sanitizer 证据。
+- 构建有上游 CMake 最低版本弃用提示等 warning，但未阻断构建。证据范围为当前 x86-64 Ubuntu VM、固定 SDK2 pin + Patch 0001/0002、指定 Linux epoll/poll/select 与合成 callback-drain/协议测试；不能外推为 TSan、kqueue、Windows、ARM64/Orin、真实 MID-360 UDP/设备关机压力、所有 SDK callback 或所有初始化失败路径已验证。此前 TSan 在该 VM 启动时报 `unexpected memory mapping`，仍不记为 TSan pass。
+- Patch 0002 外部调用约束不变：应用须先停止外部 SDK 调用，再由外部控制线程串行调用 Uninit；不得从 SDK callback 内调用，也不得并发多次 Uninit。Livox sample association 尚未接入 driver/ROS messages，`sample_admission_allowed=false`；Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+- 下一步：保留当前干净 apply + Release/ASan/UBSan 证据；后续优先审阅 SDK kqueue/跨平台和分阶段初始化失败路径，或推进 driver integration 的真实 ingress/session 屏障设计。不要把本轮合成测试扩大解释为真实设备 session trust 或可安全 admission。
