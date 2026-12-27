@@ -5021,3 +5021,14 @@
 - 本轮 CMake configure 命令只设置 `CMAKE_BUILD_TYPE=Release`，没有设置 `-DLIVOX_SDK_BUILD_TESTS=ON`；该选项默认 OFF。因此 build 未包含三个 SDK regression test targets，根目录 `ctest -N` 显示 `Total Tests: 0`，重复测试命令输出 `No tests were found!!!`。CTest 返回 rc=0 只是无测试可运行，**不能记作测试通过**。
 - 下一步在现有 verify9 源码工作树和独立 build 目录中重新 configure，明确添加 `-DLIVOX_SDK_BUILD_TESTS=ON`，再 build；首先要求 `ctest -N` 发现 protocol bounds、command-handler ACK dispatch、IO-thread shutdown 三项测试，随后执行 `ctest --output-on-failure --repeat until-fail:20`。不要重新 apply 已经进入工作树的补丁，也不要删除现有 build/source 数据。
 - 本轮仅有 x86-64 VM Release 编译证据；没有新增 CTest、ASan/UBSan、TSan（当前 VM 仍有 unexpected memory mapping 阻断）、真实 MID-360/Windows/ARM64/Orin 证据。SDK 调用方仍须在 Uninit 前停止外部 API 调用，由单一外部控制线程调用 Uninit；Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed。
+
+
+
+## Livox SDK2 callback-drain verify9 Release CTest pass and overlapping patch reverse-check clarification（2026-12-27 / v0.3.548）
+
+- 用户在 verify9 固定 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 工作树中，先执行 Patch 0001/0002 反向检查：Patch 0001 reverse-check 在 `sdk_core/CMakeLists.txt:145` 失败；Patch 0002 reverse-check rc=0；`git diff --check` rc=0。
+- 该 Patch 0001 reverse-check 失败有明确的补丁重叠原因：Patch 0001 在 `sdk_core/CMakeLists.txt` 新增了两个测试目标及其 `if(LIVOX_SDK_BUILD_TESTS)` 块；Patch 0002 又在同一个块内追加 `livox_sdk_io_thread_shutdown_test`。因此 Patch 0002 保持应用状态时，Patch 0001 的反向 hunk 上下文已被 Patch 0002 扩展，不能独立反向匹配。它不是 Patch 0001 源码修改缺失的证据，也不等同于 Patch 0001 应用失败。当前可确认 Patch 0002 reverse-check 与整体 diff whitespace check 通过；不应把两个补丁的独立 reverse-check 都记录为通过。若需要严格分层验证，应在临时副本中先反向 Patch 0002，再反向检查 Patch 0001，避免修改当前证据工作树。
+- 用户重新配置 Release build 时显式加入 `-DLIVOX_SDK_BUILD_TESTS=ON`，configure rc=0；SDK shared/static、samples 与三个测试目标全部 build rc=0。根目录 `ctest -N` 发现 3 项：protocol bounds、command-handler ACK dispatch、IO-thread shutdown。
+- `ctest --output-on-failure --repeat until-fail:20` 最终 **100% tests passed, 0 tests failed out of 3**；每项各运行 20 次，共 **60 次成功执行**，总耗时约 1.24s。此前 verify9 的 “0 tests discovered” 是配置选项遗漏；本次才是实际测试执行证据。
+- 当前验证范围：固定 SDK2 pin + Patch 0001/0002 的 x86-64 Linux VM Release 编译与三个合成测试重复执行通过。不能外推为所有 SDK callback 路径、外部 API 并发 Uninit、故障注入回滚、TSan race-free、Windows、真实 MID-360 或 ARM64/Orin 已验证。TSan 仍受当前 VM `unexpected memory mapping` 阻断。下一步优先对 WakeUpInit/PollSetAdd 失败传播建立可控 fault-injection 测试，并在临时副本核对补丁分层；不在当前证据工作树反复撤销/重放补丁。
+- Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed；不启用真实样本 admission、不 reset/re-arm、不启动 Nav2 motion。
