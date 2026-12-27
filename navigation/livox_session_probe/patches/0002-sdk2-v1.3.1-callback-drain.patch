@@ -319,7 +319,7 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
 diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
 --- a/sdk_core/CMakeLists.txt
 +++ b/sdk_core/CMakeLists.txt
-@@ -169,3 +169,14 @@ if(LIVOX_SDK_BUILD_TESTS)
+@@ -169,3 +169,23 @@ if(LIVOX_SDK_BUILD_TESTS)
    add_test(NAME livox_sdk_command_handler_ack_test
            COMMAND livox_sdk_command_handler_ack_test)
 +
@@ -332,6 +332,16 @@ diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
 +            ${SDK_LIBRARY_SHARED})
 +    add_test(NAME livox_sdk_io_thread_shutdown_test
 +            COMMAND livox_sdk_io_thread_shutdown_test)
++
++    add_executable(livox_sdk_wakeup_init_failure_test
++            tests/wakeup_init_failure_test.cpp
++            base/multiple_io/multiple_io_base.cpp)
++    target_include_directories(livox_sdk_wakeup_init_failure_test PRIVATE
++            . ../include ../3rdparty ../3rdparty/spdlog)
++    target_link_libraries(livox_sdk_wakeup_init_failure_test PRIVATE
++            ${SDK_LIBRARY_SHARED})
++    add_test(NAME livox_sdk_wakeup_init_failure_test
++            COMMAND livox_sdk_wakeup_init_failure_test)
 +  endif()
  endif()
 diff --git a/sdk_core/tests/io_thread_shutdown_test.cpp b/sdk_core/tests/io_thread_shutdown_test.cpp
@@ -827,11 +837,3 @@ new file mode 100644
 +  return 0;
 +}
 +
-diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
---- a/sdk_core/CMakeLists.txt
-+++ b/sdk_core/CMakeLists.txt
-@@ -180,5 +180,14 @@ if(LIVOX_SDK_BUILD_TESTS)
-             ${SDK_LIBRARY_SHARED})
-     add_test(NAME livox_sdk_wakeup_init_failure_test
-             COMMAND livox_sdk_wakeup_init_failure_test)
-   endif()
