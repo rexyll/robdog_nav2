@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.543
+- 文档版本：v0.3.553
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5067,3 +5067,14 @@
 - 新增真实 epoll 测试目前只是补丁文本，尚未在固定 SDK2 pin clone 上执行 git apply --check、apply、编译或运行。用户的 log190 80/80 结果只对应此前的抽象 MultipleIOBase 测试版本，不覆盖刚添加的真实 epoll 测试。下一步在新的独立验证目录拉取 nav 最新补丁，依序验证 Patch 0001/0002 apply-check；通过后 Release 与 Debug ASan/UBSan build，确认 CTest 仍为 4 项并重复执行。若 git apply --check 失败，停止，不在现有 verify 工作树强制应用。
 - 新 epoll 测试只覆盖 Linux epoll；poll/select/kqueue backend 仍没有对应实际资源回滚运行证据。/proc/self/fd 检查是 Linux VM 进程级 fd 数量回归测试，不构成所有异常路径/并发环境无泄漏的形式化证明。TSan 仍因 VM unexpected memory mapping 不能启动，不记为通过或 race 证据。
 - 无真实 MID-360/Windows/ARM64/Orin 新证据。Livox 样本 metadata association 尚未接入 ROS driver/message，sample_admission_allowed=false；Point-LIO OutputGate 保持 Closed，不开放 admission、不 reset/re-arm、不启动 Nav2 motion。
+
+
+## Livox SDK2 real epoll wakeup-init failure injection Debug ASan/UBSan verification（2026-12-27 / v0.3.553）
+
+- 用户上传 `log/log191.txt`。独立 verify workspace 为 `livox_sdk2_epoll_verify_20261227`，SDK2 源码固定在 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`，Patch 0001 + Patch 0002 已应用；本轮日志重点记录新增真实 Linux epoll backend 故障注入测试的 Debug ASan/UBSan 验证。
+- Debug ASan/UBSan CMake configure rc=0；完整 SDK shared/static libraries、samples 与四个测试目标 build rc=0。编译日志含上游 spdlog `char8_t` 兼容性 warning 等，但未导致失败。
+- CTest discovery 显示四项测试：`livox_sdk_protocol_bounds_test`、`livox_sdk_command_handler_ack_test`、`livox_sdk_io_thread_shutdown_test`、`livox_sdk_wakeup_init_failure_test`。执行 `ctest --output-on-failure --repeat until-fail:20` 后 **4/4 测试各重复 20 次，共 80/80 成功执行**，最终 `100% tests passed, 0 tests failed out of 4`，CTest rc=0；未见 ASan/UBSan 报告。
+- 新增 wakeup 测试已实际编译并运行 Linux `MultipleIOEpoll::PollCreate()`：注入 WakeUpPipe::PipeCreate 失败，以及创建真实 pipe 后关闭读端、使真实 `epoll_ctl(EPOLL_CTL_ADD)` 失败；检查 PollCreate 返回 false、pipe 恰好析构一次、重复 PollDestroy 安全、`/proc/self/fd` 计数回到基线；另有成功 PollCreate/PollDestroy 与同一对象清理后重新初始化分支。故障注入覆盖从抽象 base 层推进到实际 Linux epoll backend。
+- **本轮 log191 没有提供 Release build/CTest 运行记录**；本次只能登记 Debug ASan/UBSan 80/80 结果，不能将其写成 Release + Debug 双配置通过。此前 verify8/verify9 的 Release 测试结果不包含本轮新增真实 epoll backend 测试版本。
+- 证据范围：固定 SDK2 pin + Patch 0001/0002，在 x86-64 Linux VM 上完整 SDK Debug sanitizer 构建及合成故障注入测试。尚未覆盖 poll/select/kqueue backend 的实际资源回滚测试、所有 IOThread/DeviceManager 分阶段初始化失败、TSan（当前 VM 仍因 `unexpected memory mapping` 无法启动）、真实 MID-360 UDP/停流/关机压力、Windows 或 ARM64/Orin。/proc/self/fd 是 Linux 进程级回归检查，不是所有异常并发场景无泄漏的形式化证明。
+- 下一步优先补齐相同源码版本的 Release build + CTest ×20；之后再评估其他 backend 与 IOThread/DeviceManager 阶段失败注入。不得把当前结果扩展解释为 SDK 所有 callback 路径 race-free 或设备 session 已可信。Livox sample admission 仍 false；Point-LIO OutputGate 保持 Closed，不 reset/re-arm，不启动 Nav2 motion。
