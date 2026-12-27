@@ -5355,3 +5355,12 @@
 
 - 将 Git 可执行文件查找从 `find_program(... REQUIRED)` 改为 CMake 3.16 可用的显式查找与缺失时报错，保持 probe 工程声明的 CMake 最低版本兼容。
 - 此次仅修正 CMake 配置语法兼容性；仍待用户 VM 对 Release 与 Debug ASan/UBSan driver queue target 实际 configure/build/CTest。
+
+
+## Livox IMU queue slot retention regression fix（2026-12-27 / v0.3.583）
+
+- 用户在固定上游 driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 的实际 queue harness 首轮 Release CTest 中取得 5/6 PASS；新增 `livox_pinned_driver_queue_association_tests` 失败，64 次断言均为 IMU 出队 `out.slot == 3` 不成立。其余 parser、registry、tracker、shutdown semaphore、mutex ring queue 五项通过；真实 driver queue sources 编译链接成功。
+- 对固定 pin 的上游 `src/comm/lidar_imu_data_queue.cpp` 进行源码核对：`LidarImuDataQueue::Push()` 复制 `lidar_type`、`handle`、时间戳与 IMU 数值，但遗漏 `ImuData::slot`。因此这是生产队列字段丢失，不是测试断言误设；`ImuData::slot` 在 Push 的局部 `ImuData data` 中未赋值，Pop 后读取属于不确定值。
+- 已更新 `navigation/livox_session_probe/tools/apply_driver_sample_association_overlay.py`：在 IMU queue Push copy 中新增 `data.slot = imu_data->slot;`，并保留原有 association copy。现有回归测试中的 slot=3 断言继续保留，确保此类丢字段回归会失败。
+- 本次修复仅提交 overlay 应用脚本；用户独立 pinned driver 工作树尚未重新应用该脚本，Release build/CTest、ASan/UBSan 均待重新验证。当前不得将 queue association harness 记为通过。下一步用户拉取后重跑 overlay script（幂等）、`git diff --check`、Release CTest 六项；通过后再跑独立 Debug ASan/UBSan。
+- 安全边界不变：association 仅诊断/追踪，`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion；本次 VM 证据仅限 x86-64。
