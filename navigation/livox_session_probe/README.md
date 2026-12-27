@@ -265,3 +265,10 @@ parse/apply against the exact SDK pin, compilation, backend tests, or failure
 injection. The pipe-create and poll-set-add failure branches still require
 explicit deterministic injection tests. Do not treat the existing Release or
 ASan/UBSan callback-drain results as evidence for these new hunks.
+
+
+The first VM application check of the wakeup hunks found that the generated
+unified-diff blocks lacked sufficient context and did not match the pinned
+source. Patch 0002 was not applied in that attempt. The wakeup hunks have since
+been regenerated from the exact pinned source with surrounding context; this
+revision still requires a fresh `git apply --check` before use.
