@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.588
+- 文档版本：v0.3.589
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5403,3 +5403,10 @@
 - 用户拉取 v0.3.587 后重跑 overlay，报告 `SLOT_COUNT=1`、`ASSOCIATION_COUNT=2`；此前 ASan/UBSan CTest 仍为 6/6 pass，但运行源码包含重复 association copy 行，不能记为清理后验证。
 - 复核 v0.3.587 脚本发现物理行比较仍写成 `rstrip("\\\\r\\\\n")`，Python 将其解释为剥除反斜杠字符集合，而不是 CR/LF；因此相邻行未被归一化。已修正为 `rstrip("\\r\\n")`，即实际 CR/LF 字符，并保留只删除相邻完全相同赋值行的限制。修正提交：a31e6da0328bdb12014ad54fd3b9ea29a249253c。
 - **待用户验证：** 拉取该提交后运行 `py_compile`、overlay、确认 slot/association copy count 均为 1、`git diff --check`；随后重建并运行 ASan/UBSan 六项 CTest。之前 6/6 结果仍有效，但不代表修复后的归一化路径已验证。
+
+
+## Livox driver overlay duplicate normalization and ASan/UBSan clean-source regression pass（2026-12-27 / v0.3.589）
+- 用户拉取 normalizer 修复后重新执行 overlay：`py_compile` rc=0，`SLOT_COUNT=1`、`ASSOCIATION_COUNT=1`，`git diff --check` rc=0。确认物理行重复清理已生效。
+- 对清理后的 pinned driver 实际源码重新构建 ASan/UBSan queue-association harness，成功重编 `ldq.cpp`、`lidar_imu_data_queue.cpp`、association/registry/parser 源码；CTest **6/6 passed**，无 sanitizer 报告出现在用户提供的输出中。此次结果可记为 clean-source 回归通过。
+- 证据边界：x86-64 Ubuntu VM、固定 upstream commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`、独立 overlay、实际 driver queue source；仅覆盖当前六项 parser/registry/association/semaphore/ring-queue/point+IMU queue 测试，不代表完整 ROS2 driver build、真实 MID-360 数据、SDK callback drain、TSan 或 ARM64/Orin。
+- 下一步 M1：在同一独立 verify workspace 执行完整 ROS 2 Jazzy `livox_ros_driver2` package build，确认新增 ROS2 编译单元和消息依赖集成；仍保持 Unknown metadata diagnostic-only、`sample_admission_allowed=false`，不开放 Point-LIO 输入门。
