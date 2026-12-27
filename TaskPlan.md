@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.564
+- 文档版本：v0.3.565
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5158,6 +5158,16 @@
 - 下一步新建 verify5，固定 SDK2 pin，依次应用 Patch 0001/0002；必须独立捕获各命令返回码。Patch 0002 应用成功后执行 diff --check 并核对 poll header/source，再进入 Debug ASan/UBSan build。
 - 真实 epoll backend Debug ASan/UBSan 80/80 + Release 80/80 证据仍有效；poll backend 无成功应用/编译/测试证据。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
 
+
+## Livox SDK2 Linux select backend rollback test implementation（2026-12-27 / v0.3.565）
+
+- 在 Patch 0002 中新增 `sdk_core/tests/select_wakeup_init_failure_test.cpp`，直接编译固定 SDK2 的真实 `multiple_io_select.cpp`、`multiple_io_base.cpp` 与 Unix `wake_up_pipe.cpp`；测试通过继承真实 select backend 仅注入 WakeUpPipe::PipeCreate 失败，不 mock PollSetAdd。
+- 测试覆盖 PipeCreate 注入失败、以 `PollCreate(-1)` 令真实 select backend 的 capacity guard 拒绝 wakeup fd、成功创建/销毁、重复 PollDestroy、同一对象清理后重新 PollCreate，并通过 `/proc/self/fd` 检查 fd 数量回到基线。
+- 源码审查同时发现 select backend 的 `PollSetAdd()` 在调用 `FD_SET` 前没有验证 fd 范围；超出 `FD_SETSIZE` 时可能越界写入 fd_set。Patch 0002 增加 `fd < 0 || fd >= FD_SETSIZE` 拒绝条件，并在非 Windows 编译路径显式包含 `<sys/select.h>`；测试用 `fd=FD_SETSIZE` 验证真实 backend 拒绝该描述符，不触发 FD_SET。
+- CMake 在 UNIX + `LIVOX_SDK_BUILD_TESTS` 下新增 `livox_sdk_select_wakeup_init_failure_test` target，直接编译实际 select backend，定义 `HAVE_SELECT`。既有 epoll/poll targets 保持独立。
+- 最新 Patch 0002 提交：`d316c951d5877dc6424bccbb3c6405131789298e`；对统一 diff 所有 hunks 执行 old/new 行数静态计数，`hunkErrors=[]`。此结果只证明 patch 文本的 hunk 结构计数自洽，尚未由用户在干净 SDK2 pin checkout 上完成 apply-check/apply、编译或运行。
+- 下一步使用新的独立 SDK2 verify 目录，固定 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`，依次应用 Patch 0001/0002，执行 `git diff --check`，核对 select source/header/CMake 与测试，再做 Debug ASan/UBSan 完整构建、CTest 6 项及 repeat 20；通过后再做 Release 同样验证。不要复用旧 verify5 build 目录或污染两个原始 driver checkout。
+- 既有 epoll 与 poll Debug ASan/UBSan 100/100 + Release 100/100 证据保持有效；本节新增 select 仍为实现待验证。kqueue、TSan、真实 MID-360、Windows、ARM64/Orin 未新增证据。Livox `sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不 reset/re-arm，不启动 Nav2 motion。
 
 ## Livox SDK2 Linux poll backend Release verification（2026-12-27 / v0.3.564）
 
