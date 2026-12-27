@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.573
+- 文档版本：v0.3.575
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -1397,8 +1397,7 @@
 - [外部公开数据集 SHA256 清单](datasets/external_sha256.txt)
 - [外部数据集文件 SHA256 验证脚本](scripts/verify_public_dataset_checksum.sh)
 - [外部数据集 SHA256 验证测试](scripts/tests/test_verify_public_dataset_checksum.sh)
-- [M3DGR Dynamic03 ROS1 bag 只读审计工具](scripts/audit_m3dgr_ros1_bag.py)- [数据集审计工具依赖](requirements-dataset-tools.txt)
-- [M3DGR ROS1 bag 审计测试](scripts/tests/test_m3dgr_ros1_bag.py)
+- [M3DGR Dynamic03 ROS1 bag 只读审计工具](scripts/audit_m3dgr_ros1_bag.py)- [数据集审计工具依赖](requirements-dataset-tools.txt)- [M3DGR ROS1 bag 审计测试](scripts/tests/test_m3dgr_ros1_bag.py)
 - [M3DGR ROS1→ROS2 显式 Livox 类型转换器](scripts/convert_m3dgr_dynamic03_to_ros2.py)
 - [M3DGR ROS1→ROS2 转换集成测试](scripts/tests/test_convert_m3dgr_dynamic03_to_ros2.py)
 - [M3DGR TUM GT 只读审计工具](scripts/audit_tum_trajectory.py)
@@ -2797,7 +2796,6 @@
 - 当前 TaskPlan v0.3.305；下一步：把 exact Ubuntu source package metadata 与 upstream v7.0 helper/map/program checks逐项比对；随后设计最小 BPF object static inspection checklist，先做 clang compile/BTF/relocation inspection，不 load、不 attach。只有用户明确授权后才进入最小 verifier/load probe。仅 nav 分支，不合并 main。
 
 ## 本轮 producer unified fixture 与 Ubuntu kernel source provenance collector 验收（2026-11-27 / v0.3.306）
-
 - 在 producer-state 测试中新增第二条 multi-task end-to-end fixture：两个 task 的事件时间交错，syscall/handler stream 共用 session-global event ID allocator，invocation IDs 按 task 生命周期分配；每条记录经 schema-v2 envelope 进入 exact parent join，同时将 per-CPU sequence/reserve/submit snapshots 与 global allocator/task-context snapshots 合并，统一报告同时验证 producer integrity、loss-free、global runtime、pipeline、legacy reducers/joiner、strict invocation reducers/join、event-ID uniqueness 和 lifecycle。最终该测试通过。
 - 测试过程中的失败均已定位并修复：先将 `stream_kind=kernel_handler` 映射到 allocator API 的 `handler` 类型；随后 `begin_invocation/end_invocation` 也使用同一归一化 kind。最终 test commit `4b0aa2673a2b2248329da18c57c3d289ae513efa` 的 GNSS Runtime run `45936944538` success、ROS 2 Package run `45936944540` success。
 - 新增只读 `linux_kernel_package_provenance.py`，从运行 VM 的 dpkg 数据库收集 kernel release/architecture、安装的 image/modules/headers/buildinfo binary package version、source package/version 和 kernel file ownership；明确区分 signed image packaging source（可能是 `linux-signed-hwe-7.0`）与实际 kernel code source（例如 `linux-hwe-7.0`），不再把 signed image source 误当作 kernel source。只有安装的 kernel image 文件 owner 被确认，且 kernel-code packages 提供唯一 source package/version 时才返回 observed；信息缺失或冲突均 partial，不使用公开候选版本补全。
@@ -4197,8 +4195,7 @@
 
 ## Point-LIO patch 0009：合并 body publisher gate hunk（2026-12-26 / v0.3.488）
 - 用户 VM 对照固定八补丁源码 `src/laserMapping.cpp` 第 355–369 行，确认 `publish_frame_body()` 的函数入口、body cloud stamp/frame 与 `pubLaserCloudFullRes_body->publish(laserCloudmsg);` 均与 patch 0009 预期源码一致；此前只读 `git apply --check --verbose` 仍在该 publisher hunk 失败。源码工作树干净，HEAD 为 `14050f8`，没有部分应用。
-- 根因是 body publisher 的入口 gate 与实际 publish callback 被拆成两个相邻 hunk，前序插入导致后一个 hunk 重新定位不稳定。现将整个 `publish_frame_body()` 函数（原 15 行）合并为单个连续 hunk（新 18 行），在同一上下文中加入入口快速检查，并把真实 publish 调用放入 `run_if_enabled()` 临界区；不改变 gate 默认 Closed、无生产 open 调用及六通道 fail-closed 设计。
-- 新 patch immutable pin：`94587bd7329ce0a0b99f6e31f064ca259c1d5250`。已同步 prepare 脚本 URL/lock pin，提交 `e22633ac996e421473ff45e5806e9ca51aecd134`；同步 build 脚本 lock pin，提交 `0eda4074e10c4d980c17aa71e66752b47e9a8467`。统一 diff 的 11 个 hunk 声明行数已由程序校验，全部匹配。
+- 根因是 body publisher 的入口 gate 与实际 publish callback 被拆成两个相邻 hunk，前序插入导致后一个 hunk 重新定位不稳定。现将整个 `publish_frame_body()` 函数（原 15 行）合并为单个连续 hunk（新 18 行），在同一上下文中加入入口快速检查，并把真实 publish 调用放入 `run_if_enabled()` 临界区；不改变 gate 默认 Closed、无生产 open 调用及六通道 fail-closed 设计。- 新 patch immutable pin：`94587bd7329ce0a0b99f6e31f064ca259c1d5250`。已同步 prepare 脚本 URL/lock pin，提交 `e22633ac996e421473ff45e5806e9ca51aecd134`；同步 build 脚本 lock pin，提交 `0eda4074e10c4d980c17aa71e66752b47e9a8467`。统一 diff 的 11 个 hunk 声明行数已由程序校验，全部匹配。
 - **尚未验证：**新 patch 尚未由用户 VM 下载并执行 `git apply --check --verbose`；没有 apply、build、CTest 或 ROS graph 零输出证据。下一步只做 fast-forward pull、下载该 immutable pin，并在干净八补丁源码目录执行只读 apply check。只有所有文件和 hunk 均通过后才运行 prepare。保持 Point-LIO 输出默认关闭，不连接 Nav2，不开启运动。
 
 
