@@ -5117,3 +5117,12 @@
 - 初步定位为 poll backend 头文件依赖的系统 pollfd 声明未在测试 TU include SDK header 前可见。已在 Patch 0002 的 poll 测试源中把 #include <poll.h> 放到 multiple_io_poll.h 之前，保持生产源码与测试逻辑不变。Patch 0002 修订 commit：7bfa418a9c5239d87c4cc952cb7ccfc58fa48122。
 - 下一步在现有独立 verify workspace 中不要重新 clone、不要重复 apply；先同步主仓库 Patch 0002 文件，再对现有 SDK 工作树只更新测试源 include 顺序（或在新临时验证副本重新应用补丁），重新执行 Debug build。通过后再确认 CTest discovery 为 5 项并执行 repeat；若仍报 incomplete type，应进一步检查 pinned multiple_io_poll.h 的声明与命名空间，不能把 include-order 修复预判为有效。
 - 既有真实 epoll Debug ASan/UBSan 80/80 + Release 80/80 证据保持有效；新增 poll backend 尚无编译/运行证据。select/kqueue、TSan、真实 MID-360、Windows、ARM64/Orin 仍未验证。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
+
+## Livox SDK2 poll backend compile root-cause correction（2026-12-27 / v0.3.558）
+
+- 用户在现有独立验证目录对 Patch 0002 更新后的 poll 测试源执行 include-order 修订并重新构建。结果仍为 build rc=2；错误不止出现在测试 TU，而是在直接编译的固定 SDK2 原始 multiple_io_poll.cpp 中同时出现 POLLIN/POLLOUT/poll 未声明及 livox::lidar::pollfd incomplete type。
+- 已从固定 SDK2 pin f5d9375f84efe2b15bc0a052d3e18482ed13adf4 的上游源码核实：multiple_io_poll.h 在 livox::lidar 命名空间内声明 std::unique_ptr<struct pollfd[]>，但未包含系统 <poll.h>；因此该 struct pollfd 被声明成命名空间局部不完整类型。原始 multiple_io_poll.cpp 也未包含 <poll.h>，并用未限定的 struct pollfd 与 poll()。
+- Patch 0002 现在增加真实生产 backend 的修正：在 HAVE_POLL 条件下由头文件包含系统 <poll.h>；成员改为 std::unique_ptr<::pollfd[]>；实现中分配和局部变量显式使用 ::pollfd，调用显式限定为 ::poll。同时移除测试文件临时的 <poll.h> 前置 include，使测试验证 backend header 自身依赖完整。
+- 最新 Patch 0002 更新包含上述修正及测试文件修订；这是基于源码诊断的待验证修复，尚未在干净 SDK2 pin clone 上完成 git apply --check、编译或 CTest。用户当前验证工作树中的上一次构建仍失败，不应把它当作修复后的结果。
+- 下一步应从 SDK2 固定 pin 新建独立临时验证目录，依次应用 Patch 0001/0002 并检查 diff；先 Debug ASan/UBSan 完整 build，再确认 CTest 5 项并 repeat 20；随后 Release build/CTest ×20。若 patch apply 或编译失败，保留现场并根据完整错误继续修正。
+- 证据边界不变：真实 Linux epoll backend 已有 Debug ASan/UBSan 80/80 与 Release 80/80；poll 尚未有成功编译/运行证据。select/kqueue、TSan、真实 MID-360、Windows、ARM64/Orin 仍未验证。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
