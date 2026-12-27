@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.577
+- 文档版本：v0.3.578
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5312,3 +5312,14 @@
 - 当前 overlay 仍未把 `SampleAssociationTracker` 接入 `StoragePointData()` / `StorageImuData()`，未将 association 随队列项传递，也没有 ROS companion association message。IMU 与 point cloud 的 handle/generation/sequence 对应关系尚未形成运行时证据；metadata query callback adapter、可信 stream epoch fence、SDK callback drain 与 ingress quiesce 的完整联锁仍未完成。
 - 下一步用户拉取后，先检查 overlay diff，再运行现有独立 harness（actual overlaid `ldq.cpp` / `semaphore.cpp` 对 pinned driver headers），并在 fresh pinned driver clone 中重新应用 overlay、执行完整 ROS2 Jazzy build。随后实现 point/IMU association capture + queue propagation + companion message，并为 `CustomMsg.lidar_id` 绑定 queued handle 增加可回归验证。
 - 安全约束不变：metadata query generation 和 process-local ingress sequence 不是设备 reboot/session epoch；`sample_admission_allowed=false`；Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不将 synthetic ingress 视作可信输入，不启动 Nav2 motion。VM x86-64 证据不外推至 ARM64/Orin 或真实 MID-360。
+
+
+## Livox per-sample association ingress and queue propagation build pass（2026-12-27 / v0.3.578）
+
+- 用户在独立验证目录 `livox_driver2_m1_verify_20261227` 对固定上游 driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 应用 `apply_driver_sample_association_overlay.py`；脚本语法检查通过，成功应用关联集成改动，`git diff --check` 无报错。
+- ROS 2 Jazzy 完整 driver 构建通过：CMake configure/generate 成功；`internal_info_parser.cpp`、`device_metadata_registry.cpp`、`sample_association.cpp`、`livox_ros_driver2.cpp`、`lddc.cpp`、`lds.cpp`、`ldq.cpp`、`lidar_imu_data_queue.cpp`、`semaphore.cpp` 等目标均成功编译；`liblivox_ros_driver2.so` 成功链接；最终 `Finished <<< livox_ros_driver2`，`1 package finished`。
+- 唯一 stderr 为 PCL FindFLANN 的 CMake developer warning CMP0144；不是构建失败。
+- 本证据只覆盖 x86-64 Ubuntu 24.04 / ROS 2 Jazzy 的 pinned driver 完整编译与安装。尚无本层队列关联传播的运行时回归测试、压力/并发测试或 ROS message publication 证据。
+- 当前集成在点云 `StoragePacket` 和 IMU `ImuData` 中保存 `SampleAssociation`，并在 point/IMU ingress 分别 capture；association 目前仍未进入 ROS 消息，publisher 侧尚未向下游暴露 metadata generation / ingress sequence / metadata state。registry 只通过 `observe_device()` 建立 Unknown diagnostic entry，SDK internal-info query callback 尚未接入。
+- 下一步先补齐基于 pinned driver 实际队列源码的 association 保真测试（包含 point queue、IMU queue、跨队列同 handle sequence 唯一性及 metadata 字段复制），再设计并实现 ROS companion association message/topic。不得把编译通过记为运行时保真或跨流同步通过。
+- metadata generation 与 process-local ingress sequence 仍不是 reboot/session epoch；`sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
