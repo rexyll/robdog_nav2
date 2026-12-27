@@ -5250,3 +5250,12 @@
 - 已在 Patch 0002 的 `multiple_io_select.cpp` 同一 diff section 顶部增加 `<cstring>`，使实际 select backend 翻译单元显式声明 `memcpy`；不依赖测试源文件或其他头文件的传递包含。补丁提交：7d57ed4d445e062ea0fba9e554af73ff510c6154；blob：5f0d179ff211f78c3e50accf3300c86d856d23f7。
 - **验证状态：** 本轮只修正 Patch 0002 文本，用户现有 verify 工作树中的 `multiple_io_select.cpp` 尚未包含此 include。待拉取新 Patch 0002 后，在已应用 Patch 0001/0002 的工作树只增加该 include（不要重复应用补丁），重跑 Debug build；成功后确认六个测试二进制齐全，再执行 CTest 单轮与 repeat 20。之后再做 Release。
 - 证据边界：select backend 仍未成功构建或测试；Linux epoll/poll 既有 Debug ASan/UBSan 与 Release 100/100 证据不变。TSan、kqueue、Windows、ARM64/Orin、真实 MID-360 无新增证据。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
+
+
+## Livox SDK2 Linux select backend Debug ASan/UBSan 验证通过（2026-12-27）
+
+- 用户在固定 SDK2 pin 的 `livox_sdk2_select_verify1_20261227` 工作树中，按已应用 Patch 0001/0002 的状态，仅对现有 select 测试源修正 `READBLE_EVENT` 宏限定，并在 `multiple_io_select.cpp` 增加显式 `<cstring>`（对应最新 Patch 0002 已包含该 include 修正）。`git diff --check` rc=0。
+- Debug + ASan/UBSan 全量 SDK 构建 `cmake --build ... --parallel 2` rc=0；shared/static SDK 库、samples 及六个 CTest 可执行文件均成功生成。
+- CTest 六项全通过：protocol bounds、ACK dispatch、IOThread shutdown、generic wakeup init failure、Linux poll wakeup init failure、Linux select wakeup init failure；单轮 6/6 PASS。`--repeat until-fail:20` 六项各重复 20 次，合计 120/120 PASS，`ctest_repeat20_rc=0`。ASan `detect_leaks=1:halt_on_error=1` 与 UBSan `halt_on_error=1:print_stacktrace=1` 下未见 sanitizer 报告。
+- **验证边界：** 这是 Linux x86-64 VM 上 Debug ASan/UBSan 的 SDK 源码/合成故障注入测试；尚需 Release 构建与 CTest repeat 20。未覆盖 kqueue、Windows、ARM64/Orin、真实 MID-360 UDP/设备行为或 TSan；不等同于 SDK 所有异步回调路径的并发关闭证明。Patch 0002 callback drain 的既定外部调用约束仍有效：应用须先停止外部 SDK 调用，在外部控制线程串行调用 Uninit，不得从 SDK callback 内调用，也不得并发多次 Uninit。
+- Livox sample admission 仍 false；Point-LIO OutputGate 仍 Closed；不执行 reset/re-arm，不启动 Nav2 motion。
