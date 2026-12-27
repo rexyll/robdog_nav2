@@ -219,3 +219,31 @@ Apply order on a **fresh** checkout at the exact SDK pin:
 3. Configure with `-DLIVOX_SDK_BUILD_TESTS=ON`, build, and run all CTests.
 
 This is an implementation candidate, **not yet applied or built on the user's VM**. The regression test proves the IOThread join barrier for a synthetic in-flight callback; it does not by itself prove every SDK callback path, hardware UDP shutdown, Windows behavior, or ThreadSanitizer cleanliness. The SDK API still requires callers to stop invoking public SDK functions and call `LivoxLidarSdkUninit()` before process teardown. No sample-admission or Point-LIO reset authority is introduced.
+
+
+### Shutdown API contract and initialization rollback gap (2026-12-27)
+
+The callback-drain patch requires the embedding application to obey this
+lifecycle contract:
+
+- Stop initiating all SDK API calls from application threads before calling
+  `LivoxLidarSdkUninit()`; the patch does not serialize arbitrary public API
+  calls against Uninit.
+- Call Uninit from one external control thread only. Do not call it from an
+  SDK callback, because the callback may be running on an IO worker that
+  Uninit must join. Do not call Uninit concurrently from multiple threads.
+- Do not destroy callback-owned application state until Uninit returns.
+- Sequential repeated `IOThread::StopAndJoin()` is covered by a synthetic
+  regression test; concurrent StopAndJoin calls are not supported or tested.
+
+A further pinned-source audit found an initialization rollback defect that
+must be fixed before adding failure-injection claims: `WakeUpInit()` currently
+ignores both `WakeUpPipe::PipeCreate()` and `PollSetAdd()` results. On Linux,
+`MultipleIOEpoll::PollCreate()` can therefore return true even when the wakeup
+pipe or its epoll registration failed. In that state, `PostTask()` cannot rely
+on the wakeup mechanism to interrupt the poll loop. The failure path must
+propagate to PollCreate and release any partially created poll resources;
+only then should IOThread initialization-failure injection tests be added.
+
+This is a source-audit finding, not a reproduced runtime failure. Patch 0002
+has not yet been revised to fix it, and no failure-injection result exists.
