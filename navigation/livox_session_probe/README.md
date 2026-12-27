@@ -272,3 +272,10 @@ unified-diff blocks lacked sufficient context and did not match the pinned
 source. Patch 0002 was not applied in that attempt. The wakeup hunks have since
 been regenerated from the exact pinned source with surrounding context; this
 revision still requires a fresh `git apply --check` before use.
+
+
+### verify9 VM result and CTest option reminder (2026-12-27)
+
+The user's verify9 log (`log/log188.txt`) records the fixed SDK2 pin, Patch 0001/0002 source modifications, a clean `git diff --check`, and a successful Release configure plus full SDK/shared+static library and sample build. The build emitted upstream spdlog/RapidJSON compatibility warnings but completed successfully.
+
+The same configure omitted `-DLIVOX_SDK_BUILD_TESTS=ON`. Because this option defaults to OFF, no regression test targets were generated: root `ctest -N` reported zero tests and CTest printed `No tests were found!!!`. This is **not** a test pass. Reconfigure the existing verify9 build directory with the option explicitly ON, build, confirm all three tests are discovered, and only then run the repeated CTest suite. Do not re-apply patches already present in the verify9 working tree.
