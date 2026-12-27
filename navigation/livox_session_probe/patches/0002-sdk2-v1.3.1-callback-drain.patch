@@ -1063,13 +1063,50 @@ new file mode 100644
 +  }
 +  return 0;
 +}
+diff --git a/sdk_core/base/multiple_io/multiple_io_poll.h b/sdk_core/base/multiple_io/multiple_io_poll.h
+--- a/sdk_core/base/multiple_io/multiple_io_poll.h
++++ b/sdk_core/base/multiple_io/multiple_io_poll.h
+@@ -24,8 +24,12 @@
+ #define MULTIPLE_IO_POLL_H_
+ 
+ #include "multiple_io_base.h"
+ #include "livox_lidar_cfg.h"
++#ifdef HAVE_POLL
++#include <poll.h>
++#endif
+ #include <memory>
+ 
+ 
+@@ -43,7 +47,7 @@ class MultipleIOPoll : public MultipleIOBase {
+   bool PollSetRemove(PollFd poll_fd);
+   void Poll(int timeout);
+   void PollDestroy();
+  private:
+-  std::unique_ptr<struct pollfd[]> pollset_;
++  std::unique_ptr<::pollfd[]> pollset_;
+   int pollset_num_ = 0;
+   int max_poll_size_ = 0;
+ };
+
+diff --git a/sdk_core/base/multiple_io/multiple_io_poll.cpp b/sdk_core/base/multiple_io/multiple_io_poll.cpp
+--- a/sdk_core/base/multiple_io/multiple_io_poll.cpp
++++ b/sdk_core/base/multiple_io/multiple_io_poll.cpp
+@@ -41,7 +41,7 @@ bool MultipleIOPoll:: PollCreate(int size) {
+   max_poll_size_ = size + 1;
+-  pollset_.reset(new struct pollfd[max_poll_size_]);
++  pollset_.reset(new ::pollfd[max_poll_size_]);
+@@ -55,7 +55,7 @@ bool MultipleIOPoll:: PollSetAdd(PollFd poll_fd) {
+-  struct pollfd fds;
++  ::pollfd fds;
+@@ -92,7 +92,7 @@ void MultipleIOPoll:: Poll(int time_out) {
+-  int rv = poll(pollset_.get(), pollset_num_, time_out);
++  int rv = ::poll(pollset_.get(), pollset_num_, time_out);
+
 diff --git a/sdk_core/tests/poll_wakeup_init_failure_test.cpp b/sdk_core/tests/poll_wakeup_init_failure_test.cpp
 new file mode 100644
 --- /dev/null
 +++ b/sdk_core/tests/poll_wakeup_init_failure_test.cpp
-@@ -0,0 +1,118 @@
-+#include <poll.h>
-+
+@@ -0,0 +1,117 @@
 +#include "base/multiple_io/multiple_io_poll.h"
 +
 +#include <dirent.h>
