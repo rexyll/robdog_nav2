@@ -64,3 +64,39 @@ if(ROBODOG_BUILD_TESTS)
     endforeach()
   endif()
 endif()
+
+# Optional integration tests compile the actual queue implementations from a
+# separately patched, pinned livox_ros_driver2 checkout. This avoids testing a
+# reimplementation or a copied queue model.
+set(ROBODOG_DRIVER_ROOT "" CACHE PATH
+  "Root of the pinned and overlaid livox_ros_driver2 source checkout")
+if(ROBODOG_BUILD_TESTS AND ROBODOG_DRIVER_ROOT)
+  foreach(required_file
+      src/comm/ldq.cpp
+      src/comm/lidar_imu_data_queue.cpp
+      src/robodog_livox_session/sample_association.cpp
+      src/robodog_livox_session/device_metadata_registry.cpp
+      src/robodog_livox_session/internal_info_parser.cpp)
+    if(NOT EXISTS "${ROBODOG_DRIVER_ROOT}/${required_file}")
+      message(FATAL_ERROR
+        "ROBODOG_DRIVER_ROOT is missing required overlaid source: ${required_file}")
+    endif()
+  endforeach()
+
+  add_executable(test_driver_queue_association
+    tests/test_driver_queue_association.cpp
+    "${ROBODOG_DRIVER_ROOT}/src/comm/ldq.cpp"
+    "${ROBODOG_DRIVER_ROOT}/src/comm/lidar_imu_data_queue.cpp"
+    "${ROBODOG_DRIVER_ROOT}/src/robodog_livox_session/sample_association.cpp"
+    "${ROBODOG_DRIVER_ROOT}/src/robodog_livox_session/device_metadata_registry.cpp"
+    "${ROBODOG_DRIVER_ROOT}/src/robodog_livox_session/internal_info_parser.cpp")
+  target_include_directories(test_driver_queue_association PRIVATE
+    "${ROBODOG_DRIVER_ROOT}/src"
+    "${ROBODOG_DRIVER_ROOT}/src/robodog_livox_session/include")
+  target_link_libraries(test_driver_queue_association PRIVATE Threads::Threads)
+  target_compile_features(test_driver_queue_association PRIVATE cxx_std_17)
+  target_compile_options(test_driver_queue_association PRIVATE
+    -Wall -Wextra -Wpedantic)
+  add_test(NAME livox_pinned_driver_queue_association_tests
+    COMMAND test_driver_queue_association)
+endif()
