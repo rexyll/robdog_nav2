@@ -5410,3 +5410,14 @@
 - 对清理后的 pinned driver 实际源码重新构建 ASan/UBSan queue-association harness，成功重编 `ldq.cpp`、`lidar_imu_data_queue.cpp`、association/registry/parser 源码；CTest **6/6 passed**，无 sanitizer 报告出现在用户提供的输出中。此次结果可记为 clean-source 回归通过。
 - 证据边界：x86-64 Ubuntu VM、固定 upstream commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`、独立 overlay、实际 driver queue source；仅覆盖当前六项 parser/registry/association/semaphore/ring-queue/point+IMU queue 测试，不代表完整 ROS2 driver build、真实 MID-360 数据、SDK callback drain、TSan 或 ARM64/Orin。
 - 下一步 M1：在同一独立 verify workspace 执行完整 ROS 2 Jazzy `livox_ros_driver2` package build，确认新增 ROS2 编译单元和消息依赖集成；仍保持 Unknown metadata diagnostic-only、`sample_admission_allowed=false`，不开放 Point-LIO 输入门。
+
+
+
+## Livox ROS2 full-driver build exposed duplicate Lds association injection（2026-12-27 / v0.3.590）
+
+- 用户在固定 Livox ROS2 driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`、Ubuntu 24.04 / ROS 2 Jazzy 独立验证工作树运行完整 package build，CMake configure/generate 成功，但 C++ 编译失败。错误集中在 overlay 修改的 `lds.h` / `lds.cpp`：`CaptureSampleAssociation()` 重复声明和重复定义，`StorageImuData()` 中 association 局部变量重复声明。PCL CMP0144 仅为 developer warning，不是失败原因。
+- 用户随后执行的 `ros2 pkg prefix`、`ros2 pkg executables` 和 `find install/` 读取的是之前残留的 install tree；由于本轮 colcon build 返回 2，不得将这些残留安装文件视为当前源码构建成功或新产物。
+- 根因定位到 overlay 脚本对 Lds 集成片段的重复注入未被现有 normalizer 覆盖。已更新 `apply_driver_sample_association_overlay.py`：增加 Lds 声明去重、按 C++ 花括号边界保留唯一 CaptureSampleAssociation 定义、StorageImuData ingress association block 规范化及严格唯一性 postcondition；若仍有重复则 fail-fast，不继续报告 overlay 成功。
+- 本轮先后提交脚本修正：`7bd60ddbf22b0d0eecd951cea3b89e84a94b83de`（增加规范化）及 `b0fe6a62e6fab44c9c5aa689f5f0229e5e830e07`（修复规范化 helper 中换行匹配字面量）。当前 TaskPlan v0.3.590 记录失败证据与修复待验证状态。
+- **待用户验证：** 拉取最新 `nav`；先对脚本执行 `py_compile`，在当前独立 pinned driver 工作树重跑 overlay；核对 `lds.h` 声明计数=1、`lds.cpp` 定义计数=1、`StorageImuData()` association 声明/捕获块各一份，并检查 `git diff --check`。随后完整重建 ROS 2 Jazzy driver。构建失败前的 install 产物不得用于 runtime 验证；成功后才重新检查 package prefix、executable 与 launch/config 安装文件。
+- 安全边界不变：association 仅诊断/追踪，Unknown metadata 不可信；`sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。当前证据仅为 x86-64 VM，不外推至 ARM64/Orin 或真实 MID-360。
