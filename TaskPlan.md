@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.556
+- 文档版本：v0.3.564
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5158,6 +5158,15 @@
 - 下一步新建 verify5，固定 SDK2 pin，依次应用 Patch 0001/0002；必须独立捕获各命令返回码。Patch 0002 应用成功后执行 diff --check 并核对 poll header/source，再进入 Debug ASan/UBSan build。
 - 真实 epoll backend Debug ASan/UBSan 80/80 + Release 80/80 证据仍有效；poll backend 无成功应用/编译/测试证据。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
 
+
+## Livox SDK2 Linux poll backend Release verification（2026-12-27 / v0.3.564）
+
+- 用户在独立验证目录 `livox_sdk2_poll_verify5_20261227` 的同一固定 SDK2 pin 源码工作树上执行 Release 验证；SDK HEAD 为 `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`，`git diff --check` rc=0。Patch 0001/0002 的 apply-check/apply 已在上一轮 verify5 日志中确认均 rc=0；本轮未重新 clone 或重复应用补丁。
+- Release CMake configure rc=0；完整 SDK shared/static libraries、全部 samples 与五个测试目标 build rc=0。编译日志包含上游 spdlog `char8_t`、RapidJSON pragma 与 CMake minimum-version deprecation warnings，均未阻断构建。
+- CTest discovery 注册五项：`livox_sdk_protocol_bounds_test`、`livox_sdk_command_handler_ack_test`、`livox_sdk_io_thread_shutdown_test`、`livox_sdk_wakeup_init_failure_test`（Linux epoll）与 `livox_sdk_poll_wakeup_init_failure_test`（Linux poll）。单轮 Release CTest **5/5 PASS**；`ctest --repeat until-fail:20` 五项各重复 20 次，**100/100 次执行通过**，`ctest_rc=0`、`ctest_repeat20_rc=0`。
+- 结合 v0.3.563 同一源码版本 Debug ASan/UBSan 完整构建及 5 项测试 ×20（100/100）通过，Linux epoll 与 poll wakeup-init failure/cleanup 路径目前均有 Debug sanitizer 与 Release 两种配置的 x86-64 VM 合成测试证据。Release 本身未启用 sanitizer；TSan 仍未获得可运行证据。
+- 证据边界：只覆盖固定 SDK2 pin + Patch 0001/0002 在当前 x86-64 Ubuntu VM 上的 Linux epoll/poll 指定测试路径；不代表 select/kqueue、Windows、TSan、ARM64/Orin、真实 MID-360 UDP/设备关机压力或所有 SDK 初始化失败路径已验证。poll 测试覆盖 PipeCreate 失败、真实 poll backend 容量检查导致的 PollSetAdd 失败、正常创建销毁、重复 PollDestroy 与重新初始化；不等于整个 SDK 生命周期无竞态或无泄漏的形式化证明。
+- 下一步：审阅并补齐 Linux select backend 的实际资源创建/注册失败回滚测试；随后再评估 IOThread/DeviceManager 分阶段初始化失败注入。不要在当前 VM 重试 TSan（此前启动失败为 `unexpected memory mapping`）。Livox sample association 尚未接入 driver/ROS messages，`sample_admission_allowed=false`；Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
 
 ## Livox SDK2 Linux poll backend Debug sanitizer verification（2026-12-27 / v0.3.563）
 
