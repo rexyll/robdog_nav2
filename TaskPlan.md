@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.582
+- 文档版本：v0.3.585
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5372,3 +5372,13 @@
 - 已修正 `apply_driver_sample_association_overlay.py` 中新插入 edit block 的缩进。此提交只修脚本语法/格式，不改变测试预期；slot copy 仍需在独立 pinned driver clone 中实际应用后重新编译验证。
 - 下一步必须先单独执行 `python3 -m py_compile` 并确认 rc=0，再执行 overlay script；随后检查 driver queue source 同时含 `data.slot = imu_data->slot;` 与 `data.association = imu_data->association;`，检查 diff，再重建并运行六项 Release CTest。不得用未重新编译的旧 binary 结果记为修复验证。
 - 当前 driver queue harness 仍未通过；ASan/UBSan 暂缓。安全门保持关闭。
+
+
+## Livox pinned driver queue association Release pass and overlay idempotence correction（2026-12-27 / v0.3.585）
+
+- 用户已从 `nav` 拉取脚本缩进修复；`python3 -m py_compile` 返回 `PY_COMPILE_RC=0`。overlay 成功应用到独立 Livox ROS2 driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`。
+- 用户核对 IMU queue source 时确认 `data.slot = imu_data->slot;` 已加入，association 字段也已复制；`git diff --check` 无报错。Release build 明确重新编译实际 pinned driver 的 `ldq.cpp`、`lidar_imu_data_queue.cpp`、association/registry/parser sources 并成功链接测试目标；六项 CTest **6/6 PASS**。该结果首次验证了 slot 保留修复和实际 driver point/IMU queue association harness。
+- Diff 检查同时发现 overlay 脚本重复插入了 `data.association = imu_data->association;` 两次。根因是通用 `edit()` 幂等判断条件错误：`new` 文本包含 `old` 文本时，重复执行不会识别目标替换已存在。已将 guard 修正为只要完整 `new` 片段已存在即跳过，避免脚本重复应用时再次插入相同字段；修正提交：`ee8e76ca1c78270b5810493928d6a16f098cef40`。
+- **注意：** 用户当前独立 driver 工作树尚未应用这次最新的幂等脚本修正；现有工作树 diff 中 association 行重复两次，但本轮 Release harness 仍通过。重复赋值不改变当前测试语义，但在后续 sanitizer/完整 driver build 前，应先拉取最新 `nav` 并重新运行脚本，确认重复赋值被规整为单行，再检查 `git diff --check`。
+- 下一步：用户拉取提交 `ee8e76c` 后，重新运行 overlay script（此操作应跳过已存在的完整新片段，不再重复插入），检查 `lidar_imu_data_queue.cpp` 中 slot 与 association 各恰好一处；随后执行独立 Debug ASan/UBSan configure/build/CTest 六项。只有 sanitizer 通过后，再考虑完整 driver ROS2 build 与更高层运行验证。
+- 证据边界：本轮仅为 x86-64 Ubuntu VM 的 Release actual-source queue harness 6/6；不是 TSan、ARM64/Orin、真实 MID-360、ROS topic publication、metadata query 或 session trust 验证。association 仍仅诊断/追踪，`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
