@@ -375,10 +375,13 @@ void Lddc::InitCustomMsg(CustomMsg& livox_msg, const StoragePacket& pkg, uint8_t
 #endif
 
   livox_msg.point_num = pkg.points_num;
-  if (lds_->lidars_[index].lidar_type == kLivoxLidarType) {
-    livox_msg.lidar_id = lds_->lidars_[index].handle;
+  // Use the identity captured in the queued sample. The live Lds slot may
+  // have been rebound after this packet entered the queue.
+  if (pkg.lidar_type == kLivoxLidarType) {
+    livox_msg.lidar_id = pkg.handle;
   } else {
-    printf("Init custom msg lidar id failed, the index:%u.\n", index);
+    printf("Init custom msg lidar id failed, the queued lidar type:%u.\n",
+           static_cast<unsigned>(pkg.lidar_type));
     livox_msg.lidar_id = 0;
   }
 }
