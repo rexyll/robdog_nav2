@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.593
+- 文档版本：v0.3.597
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5476,3 +5476,12 @@
 - 在该 SDK 工作树上随后完成 Release configure/build，构建输出到 100%，生成 shared/static SDK library 与六个测试目标；CTest 六项全部通过（protocol bounds、command-handler ACK、IO-thread shutdown、epoll/poll/select wakeup-init-failure，6/6）。这可记录为该工作树当前源码状态下的 Release build/CTest pass；但由于 patch 状态不清，不能把它归因于 patch 0003，也不是 patch 0003 的验证。
 - 下一步先执行只读诊断：`git status --short`、`git diff --stat`、`git diff -- sdk_core/CMakeLists.txt`，分别独立执行 patch 0001/0002 reverse-check 与 patch 0003 `git apply --check`，每条命令紧接着保存并打印 `$?`，不把多条命令粘贴成一段混杂管道。随后使用全新独立目录从精确 pin clone，按 0001 → 0002 → 0003 顺序逐个 `git apply --check`、逐个 apply，再 Release build/CTest；不修改或清理现有 audit checkout。
 - 安全边界：patch 0003 尚未被证明应用或构建；没有 device-discovery callback runtime evidence。即使 Release 6/6 通过，也只是 x86-64 VM synthetic tests，不证明真实 MID-360 callback/UDP 行为、ARM64/Orin 或 session fencing。metadata association 仍 diagnostic-only，`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox SDK2 Patch 0003 API hunk context correction after Patch 0001（2026-12-27 / v0.3.597）
+
+- 用户上传的 log193 只读诊断确认 SDK 工作树仍固定在 f5d9375f84efe2b15bc0a052d3e18482ed13adf4；31 个已修改文件及未跟踪的 build-patch0003-release/、sdk_core/tests/ 均保留，未执行清理或覆盖。
+- Patch 0002 reverse-check 通过；Patch 0001 reverse-check 仍仅在 sdk_core/CMakeLists.txt 失败，不能据此判定其余 Patch 0001 hunks 未应用。Patch 0003 git apply --verbose --check 明确显示：livox_lidar_def.h 可检查，general_command_handler.h、general_command_handler.cpp、livox_lidar_sdk.cpp 的 hunks 均可匹配；唯一失败是 include/livox_lidar_api.h 的 discovery setter hunk。rg 未在当前 SDK include/sdk_core 中找到 discovery callback 符号，说明该功能尚未部分落入此工作树。
+- Patch 0001 已在 livox_lidar_api.h 增加 size-aware query API；Patch 0003 原 API hunk 仅以单行 setter 作为上下文，应用时未能匹配。已修正 Patch 0003 的 API hunk，改用 setter 前完整、稳定的 Doxygen 注释与声明作为上下文，避免仅依赖过短 hunk/原始行号。修正提交：c3c1cbb5c6d9218dc9caa4eb6f8f71824512d4e3。
+- 尚未验证修正后的 Patch 0003。不要在当前混合 audit checkout 直接 apply。下一步在全新目录从固定 SDK pin 开始，依次验证并应用 Patch 0001、0002、0003；每个补丁分别记录 git apply --check、apply rc 与 git diff --check，随后 Release build/CTest。现有 audit checkout 和构建目录继续保留。
+- 证据边界：本轮只更新补丁文本上下文，没有 SDK apply/build/runtime 证据。Patch 0003 callback 线程、SN 缓冲区语义、device-discovery 时序仍需在固定 pin 源码与集成测试中复核。metadata association 仍 diagnostic-only，sample_admission_allowed=false，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
