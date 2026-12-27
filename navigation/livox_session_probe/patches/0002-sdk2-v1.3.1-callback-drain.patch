@@ -987,6 +987,12 @@ diff --git a/sdk_core/base/multiple_io/multiple_io_poll.cpp b/sdk_core/base/mult
 diff --git a/sdk_core/base/multiple_io/multiple_io_select.cpp b/sdk_core/base/multiple_io/multiple_io_select.cpp
 --- a/sdk_core/base/multiple_io/multiple_io_select.cpp
 +++ b/sdk_core/base/multiple_io/multiple_io_select.cpp
+@@ -22,2 +22,5 @@
+ #include "multiple_io_select.h"
+ #include <thread>
++#ifndef WIN32
++#include <sys/select.h>
++#endif
 @@ -34,6 +34,10 @@
    FD_ZERO(&wfds_);
    //wake up fd + 1
@@ -999,12 +1005,6 @@ diff --git a/sdk_core/base/multiple_io/multiple_io_select.cpp b/sdk_core/base/mu
 +  }
    return true;
  }
-@@ -22,2 +22,5 @@
- #include "multiple_io_select.h"
- #include <thread>
-+#ifndef WIN32
-+#include <sys/select.h>
-+#endif
 @@ -45,3 +49,6 @@ bool MultipleIOSelect:: PollSetAdd(PollFd poll_fd) {
    }
    int fd = poll_fd.fd;
