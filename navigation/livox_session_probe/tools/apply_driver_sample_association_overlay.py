@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply diagnostic sample-association transport to a fresh pinned Livox ROS2 driver clone."""
 from __future__ import annotations
-import argparse, pathlib, shutil, subprocess, sys
+import argparse, pathlib, re, shutil, subprocess, sys
 
 PIN = "13eb05e4e6dd7a765b934d0c5fd6236676a57b49"
 
@@ -13,6 +13,90 @@ def edit(path, old, new, label, count=1):
     if n != count:
         raise RuntimeError(f"{label}: expected {count} matches, found {n} in {path}")
     path.write_text(s.replace(old, new))
+
+def normalize_livox_association_edits(driver_root: pathlib.Path) -> None:
+    """Repair duplicate fragments left by earlier non-idempotent overlay runs."""
+    header = driver_root / "src/lds.h"
+    source = driver_root / "src/lds.cpp"
+
+    # Keep one declaration, regardless of whether earlier runs left duplicate
+    # BUILDING_ROS2 guards around it.
+    text = header.read_text()
+    declaration = "  bool CaptureSampleAssociation(uint32_t handle, robodog_livox_session::SampleAssociation& output);"
+    lines = text.splitlines(keepends=True)
+    seen = False
+    normalized = []
+    for line in lines:
+        if line.strip() == declaration.strip():
+            if seen:
+                continue
+            seen = True
+        normalized.append(line)
+    header.write_text("".join(normalized))
+
+    # A previous overlay run could insert the complete method more than once.
+    # Match each function body by brace depth and retain only the first.
+    text = source.read_text()
+    signature = "bool Lds::CaptureSampleAssociation("
+    positions = []
+    offset = 0
+    while True:
+        pos = text.find(signature, offset)
+        if pos < 0:
+            break
+        brace = text.find("{", pos)
+        if brace < 0:
+            raise RuntimeError("CaptureSampleAssociation: missing function body")
+        depth = 0
+        end = None
+        for index in range(brace, len(text)):
+            if text[index] == "{":
+                depth += 1
+            elif text[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = index + 1
+                    break
+        if end is None:
+            raise RuntimeError("CaptureSampleAssociation: unterminated function body")
+        positions.append((pos, end))
+        offset = end
+    for start, end in reversed(positions[1:]):
+        text = text[:start] + text[end:]
+    if positions:
+        source.write_text(text)
+
+    # StorageImuData must capture exactly once per ingress. Remove repeated
+    # association declaration/capture snippets inside that function only.
+    text = source.read_text()
+    start = text.find("void Lds::StorageImuData(ImuData* imu_data) {")
+    end = text.find("\\nvoid Lds::StorageLvxPointData", start)
+    if start < 0 or end < 0:
+        raise RuntimeError("StorageImuData: function boundaries not found")
+    region = text[start:end]
+    snippet = (
+        "  robodog_livox_session::SampleAssociation association;\\n"
+        "#ifdef BUILDING_ROS2\\n"
+        "  if (!CaptureSampleAssociation(imu_data->handle, association)) return;\\n"
+        "#else\\n"
+        "  association.handle = imu_data->handle;\\n"
+        "#endif\\n"
+        "  imu_data->association = association;"
+    )
+    if region.count(snippet) > 1:
+        first = region.find(snippet)
+        region = region[:first + len(snippet)] + region[first + len(snippet):].replace(snippet, "")
+    # Even if old runs left only duplicate declarations, fail closed rather
+    # than silently generating invalid C++.
+    if region.count(declaration) > 1:
+        raise RuntimeError("StorageImuData still contains duplicate association declarations")
+    source.write_text(text[:start] + region + text[end:])
+
+    if header.read_text().count(declaration) != 1:
+        raise RuntimeError("Lds header must contain exactly one CaptureSampleAssociation declaration")
+    if source.read_text().count(signature) != 1:
+        raise RuntimeError("Lds source must contain exactly one CaptureSampleAssociation definition")
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -189,7 +273,7 @@ def main():
     edit(cm, "    " + chr(36) + "{LIVOX_INTERFACES_INCLUDE_DIRECTORIES}   # for custom msgs\n    3rdparty",
          "    " + chr(36) + "{LIVOX_INTERFACES_INCLUDE_DIRECTORIES}   # for custom msgs\n"
          "    src/robodog_livox_session/include\n    3rdparty", "ROS2 includes")
-    subprocess.run(["git","-C",str(d),"diff","--check"],check=True)
+    normalize_livox_association_edits(d)\n    subprocess.run(["git","-C",str(d),"diff","--check"],check=True)
     print("Association capture and queue propagation applied to isolated pinned driver.")
     print("Unknown metadata is diagnostic only; sample_admission_allowed remains false.")
     print("No ROS companion topic, SDK query callback, reboot epoch, or Point-LIO re-arm is added.")
