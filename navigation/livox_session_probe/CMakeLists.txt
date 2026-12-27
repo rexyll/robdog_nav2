@@ -97,6 +97,12 @@ if(ROBODOG_BUILD_TESTS AND ROBODOG_DRIVER_ROOT)
   target_compile_features(test_driver_queue_association PRIVATE cxx_std_17)
   target_compile_options(test_driver_queue_association PRIVATE
     -Wall -Wextra -Wpedantic)
+  if(ROBODOG_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(test_driver_queue_association PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(test_driver_queue_association PRIVATE
+      -fsanitize=address,undefined)
+  endif()
   add_test(NAME livox_pinned_driver_queue_association_tests
     COMMAND test_driver_queue_association)
 endif()
