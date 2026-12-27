@@ -5194,3 +5194,10 @@
 - 单轮 CTest 5/5 通过；`ctest --repeat until-fail:20` 五个测试各重复 20 次，合计 100 次执行，全部通过（`ctest_repeat20_rc=0`）。日志未见 ASan/UBSan 报告。编译期间有上游 spdlog/RapidJSON/CMake 兼容性警告，不影响构建或测试。
 - 此证据证明 x86-64 Ubuntu VM / GCC 13/14 环境下固定 SDK2 pin 的 Linux poll backend Debug 构建和指定失败/清理路径测试通过；不代表 Release、select/kqueue、Windows、TSan、ARM64/Orin、真实 MID-360 UDP 或真实设备回调生命周期验证。
 - 下一步对同一 verify5 源码工作树执行 Release 全量构建、CTest 5/5 与 repeat 20；不要重新 clone 或重新应用补丁。sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
+
+
+## Livox SDK2 Patch 0002 select backend hunk-offset correction（2026-12-27 / v0.3.567）
+
+- 用户在固定 SDK2 pin 的既有 verify 工作树中已成功应用 Patch 0001；Patch 0002 的 apply-check 仅在 `multiple_io_select.cpp` 的 include hunk 失败。用户提供的实际文件与 `HEAD` 原始文件字节一致，include 上下文本身完全匹配，工作树中该文件无本地 diff。
+- 对照带行号内容发现该 include 实际位于原文件第 25–26 行，而 Patch 0002 hunk 错标为 `@@ -22,2 +22,5 @@`。将其修正为 `@@ -25,2 +25,5 @@`；其余 select.cpp hunk 与 CMake hunk 保持不变。此为补丁定位行号修正，不是 SDK 源码行为变更。
+- **验证状态：** 仅完成补丁静态修正；用户需在已应用 Patch 0001 的 verify 工作树重新执行 Patch 0002 `git apply --check`，通过后再 apply。select backend 测试尚无 VM 构建/运行证据；不得宣称通过。
