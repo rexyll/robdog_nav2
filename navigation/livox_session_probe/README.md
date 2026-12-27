@@ -350,3 +350,11 @@ covers the shared WakeUpInit failure branches and cleanup idempotence; it does
 implementations, IOThread::Init failure propagation, or OS-level pipe/epoll
 resource accounting. Those remain separate follow-up tests. TSan remains
 blocked in the current VM by its previously observed runtime mapping error.
+
+
+Patch assembly follow-up: the new base-class test seam and the earlier
+WakeUpInit changes were consolidated into one pinned-source diff for
+`multiple_io_base.cpp`; the base header and CMake hunk counts were also
+corrected. A local structural audit of every unified-diff hunk now finds
+matching old/new line counts. This is only a textual consistency check, not a
+substitute for `git apply --check` against a fresh checkout.
