@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.580
+- 文档版本：v0.3.581
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5342,3 +5342,10 @@
 - **当前状态：测试代码和 CMake wiring 已提交，尚未在用户 VM 编译/执行。** 它依赖已经运行 association overlay 的固定 pin driver 工作树，需确认 `ROBODOG_DRIVER_ROOT` 指向 `.../src/livox_ros_driver2`，其中存在 `src/robodog_livox_session` 和新签名的 `QueuePushAny(..., association)`。
 - 建议先 Release 构建并运行单项 CTest；通过后再用独立 Debug ASan/UBSan build dir 重复。并发测试验证 queue container 的多 producer retention，不证明 ROS callback线程整体调度、SDK callback drain、实时deadline或跨设备物理时间同步。sequence只用于测试关联记录一致性，仍是 per-handle process-local ingress order。
 - 本测试不调用真实 SDK、没有 ROS publisher/topic、没有 SDK metadata query callback；Unknown metadata 仍只用于诊断。不得据此打开 sample admission；`sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox queue harness pin guard and sanitizer build integration（2026-12-27 / v0.3.581）
+
+- 为可选 driver queue CTest 增加配置期 Git HEAD 校验：`ROBODOG_DRIVER_ROOT` 必须是固定 Livox ROS2 driver commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`；错误 pin 或非 Git checkout 会在 CMake configure 阶段 fail-fast。overlay 改动应保持为该 checkout 的未提交工作树改动。
+- `ROBODOG_ENABLE_SANITIZERS=ON` 时，实际 driver queue sources 与测试 executable 均启用 ASan/UBSan instrumentation。
+- 测试代码/构建集成尚待用户 VM 首次编译；尤其需要验证当前 overlay API 与真实 queue source 编译链接无误。不得将已提交测试视作测试通过。
