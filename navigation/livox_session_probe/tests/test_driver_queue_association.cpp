@@ -1,0 +1,320 @@
+#include "comm/ldq.h"
+#include "robodog_livox_session/sample_association.hpp"
+
+#include <atomic>
+#include <cstdint>
+#include <iostream>
+#include <set>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+using livox_ros::ImuData;
+using livox_ros::LidarDataQueue;
+using livox_ros::LidarImuDataQueue;
+using livox_ros::PointPacket;
+using livox_ros::PointXyzlt;
+using livox_ros::StoragePacket;
+using robodog_livox_session::MetadataState;
+using robodog_livox_session::SampleAssociation;
+
+int failures = 0;
+
+#define CHECK(expr) do { \
+  if (!(expr)) { \
+    std::cerr << "FAIL " << __FILE__ << ":" << __LINE__ << ": " #expr "\n"; \
+    ++failures; \
+  } \
+} while (false)
+
+SampleAssociation MakeAssociation(std::uint32_t handle, std::uint64_t sequence) {
+  SampleAssociation a;
+  a.handle = handle;
+  a.metadata_request_generation = 17;
+  a.ingress_sequence = sequence;
+  a.metadata_state = MetadataState::MetadataValidated;
+  a.serial_number = "3JEDH760010001";
+  a.powerup_count = 0x10203040U;
+  a.time_sync_type = 2;
+  a.metadata_validated = true;
+  a.sample_admission_allowed = false;
+  return a;
+}
+
+bool SameAssociation(const SampleAssociation& a, const SampleAssociation& b) {
+  return a.handle == b.handle &&
+      a.metadata_request_generation == b.metadata_request_generation &&
+      a.ingress_sequence == b.ingress_sequence &&
+      a.metadata_state == b.metadata_state &&
+      a.serial_number == b.serial_number &&
+      a.powerup_count == b.powerup_count &&
+      a.time_sync_type == b.time_sync_type &&
+      a.metadata_validated == b.metadata_validated &&
+      a.sample_admission_allowed == b.sample_admission_allowed;
+}
+
+bool TestPointQueueRoundTripAndWrap() {
+  LidarDataQueue queue{};
+  CHECK(livox_ros::InitQueue(&queue, 4));
+  for (std::uint64_t seq = 1; seq <= 40; ++seq) {
+    PointXyzlt point{};
+    point.x = static_cast<float>(seq);
+    point.y = static_cast<float>(seq * 2);
+    point.z = -static_cast<float>(seq);
+    point.intensity = static_cast<float>(seq % 255);
+    point.tag = static_cast<std::uint8_t>(seq % 16);
+    point.line = static_cast<std::uint8_t>(seq % 4);
+    point.offset_time = seq * 1000;
+    PointPacket packet{};
+    packet.handle = 7;
+    packet.lidar_type = static_cast<std::uint8_t>(livox_ros::kLivoxLidarType);
+    packet.points_num = 1;
+    packet.points = &point;
+    const auto association = MakeAssociation(7, seq);
+    CHECK(livox_ros::QueuePushAny(
+        &queue, reinterpret_cast<std::uint8_t*>(&packet), seq * 10000, association) == 1);
+
+    StoragePacket out{};
+    CHECK(livox_ros::QueuePop(&queue, &out));
+    CHECK(out.handle == packet.handle);
+    CHECK(out.lidar_type == livox_ros::kLivoxLidarType);
+    CHECK(out.base_time == seq * 10000);
+    CHECK(out.points_num == 1);
+    CHECK(out.points.size() == 1);
+    if (out.points.size() == 1) {
+      CHECK(out.points[0].x == point.x);
+      CHECK(out.points[0].y == point.y);
+      CHECK(out.points[0].z == point.z);
+      CHECK(out.points[0].intensity == point.intensity);
+      CHECK(out.points[0].tag == point.tag);
+      CHECK(out.points[0].line == point.line);
+      CHECK(out.points[0].offset_time == point.offset_time);
+    }
+    CHECK(SameAssociation(out.association, association));
+    CHECK(livox_ros::QueueIsEmpty(&queue));
+  }
+  CHECK(livox_ros::DeInitQueue(&queue));
+  return failures == 0;
+}
+
+bool TestPointQueueFullAndInvalidInput() {
+  LidarDataQueue queue{};
+  CHECK(livox_ros::InitQueue(&queue, 2));
+  PointXyzlt point{};
+  PointPacket packet{};
+  packet.handle = 9;
+  packet.lidar_type = static_cast<std::uint8_t>(livox_ros::kLivoxLidarType);
+  packet.points_num = 1;
+  packet.points = &point;
+  const auto a1 = MakeAssociation(9, 1);
+  const auto a2 = MakeAssociation(9, 2);
+  const auto a3 = MakeAssociation(9, 3);
+  CHECK(livox_ros::QueuePushAny(&queue, reinterpret_cast<std::uint8_t*>(&packet), 1, a1) == 1);
+  CHECK(livox_ros::QueuePushAny(&queue, reinterpret_cast<std::uint8_t*>(&packet), 2, a2) == 1);
+  CHECK(livox_ros::QueueIsFull(&queue));
+  CHECK(livox_ros::QueuePushAny(&queue, reinterpret_cast<std::uint8_t*>(&packet), 3, a3) == 0);
+
+  packet.points_num = livox_ros::kMaxPointPerEthPacket + 1;
+  CHECK(livox_ros::QueuePushAny(&queue, reinterpret_cast<std::uint8_t*>(&packet), 4, a3) == 0);
+  packet.points_num = 1;
+  packet.points = nullptr;
+  CHECK(livox_ros::QueuePushAny(&queue, reinterpret_cast<std::uint8_t*>(&packet), 5, a3) == 0);
+
+  StoragePacket out{};
+  CHECK(livox_ros::QueuePop(&queue, &out));
+  CHECK(SameAssociation(out.association, a1));
+  CHECK(livox_ros::QueuePop(&queue, &out));
+  CHECK(SameAssociation(out.association, a2));
+  CHECK(!livox_ros::QueuePop(&queue, &out));
+  CHECK(livox_ros::DeInitQueue(&queue));
+  return failures == 0;
+}
+
+bool TestImuQueueRoundTripAndFifo() {
+  LidarImuDataQueue queue;
+  for (std::uint64_t seq = 1; seq <= 64; ++seq) {
+    ImuData in{};
+    in.lidar_type = static_cast<std::uint8_t>(livox_ros::kLivoxLidarType);
+    in.handle = 11;
+    in.slot = 3;
+    in.time_stamp = seq * 1000000;
+    in.gyro_x = static_cast<float>(seq);
+    in.gyro_y = static_cast<float>(seq + 1);
+    in.gyro_z = static_cast<float>(seq + 2);
+    in.acc_x = static_cast<float>(seq + 3);
+    in.acc_y = static_cast<float>(seq + 4);
+    in.acc_z = static_cast<float>(seq + 5);
+    in.association = MakeAssociation(11, seq);
+    queue.Push(&in);
+  }
+
+  for (std::uint64_t seq = 1; seq <= 64; ++seq) {
+    ImuData out{};
+    CHECK(queue.Pop(out));
+    CHECK(out.handle == 11);
+    CHECK(out.lidar_type == static_cast<std::uint8_t>(livox_ros::kLivoxLidarType));
+    CHECK(out.slot == 3);
+    CHECK(out.time_stamp == seq * 1000000);
+    CHECK(out.gyro_x == static_cast<float>(seq));
+    CHECK(out.gyro_y == static_cast<float>(seq + 1));
+    CHECK(out.gyro_z == static_cast<float>(seq + 2));
+    CHECK(out.acc_x == static_cast<float>(seq + 3));
+    CHECK(out.acc_y == static_cast<float>(seq + 4));
+    CHECK(out.acc_z == static_cast<float>(seq + 5));
+    CHECK(SameAssociation(out.association, MakeAssociation(11, seq)));
+  }
+  ImuData empty{};
+  CHECK(!queue.Pop(empty));
+  return failures == 0;
+}
+
+bool TestSharedTrackerAcrossPointAndImuQueues() {
+  robodog_livox_session::DeviceMetadataRegistry registry;
+  registry.observe_device(42);
+  registry.observe_device(43);
+  robodog_livox_session::SampleAssociationTracker tracker(registry);
+
+  SampleAssociation point_association;
+  SampleAssociation imu_association;
+  SampleAssociation other_handle_association;
+  CHECK(tracker.capture(42, point_association).accepted);
+  CHECK(tracker.capture(42, imu_association).accepted);
+  CHECK(tracker.capture(43, other_handle_association).accepted);
+  CHECK(point_association.handle == 42);
+  CHECK(imu_association.handle == 42);
+  CHECK(point_association.ingress_sequence == 1);
+  CHECK(imu_association.ingress_sequence == 2);
+  CHECK(other_handle_association.handle == 43);
+  CHECK(other_handle_association.ingress_sequence == 1);
+  CHECK(point_association.metadata_state == MetadataState::Unknown);
+  CHECK(!point_association.metadata_validated);
+  CHECK(!point_association.sample_admission_allowed);
+
+  LidarDataQueue point_queue{};
+  CHECK(livox_ros::InitQueue(&point_queue, 2));
+  PointXyzlt point{};
+  PointPacket packet{};
+  packet.handle = 42;
+  packet.lidar_type = static_cast<std::uint8_t>(livox_ros::kLivoxLidarType);
+  packet.points_num = 1;
+  packet.points = &point;
+  CHECK(livox_ros::QueuePushAny(&point_queue,
+      reinterpret_cast<std::uint8_t*>(&packet), 123, point_association) == 1);
+  StoragePacket point_out{};
+  CHECK(livox_ros::QueuePop(&point_queue, &point_out));
+  CHECK(SameAssociation(point_out.association, point_association));
+  CHECK(livox_ros::DeInitQueue(&point_queue));
+
+  LidarImuDataQueue imu_queue;
+  ImuData imu{};
+  imu.handle = 42;
+  imu.lidar_type = static_cast<std::uint8_t>(livox_ros::kLivoxLidarType);
+  imu.time_stamp = 456;
+  imu.association = imu_association;
+  imu_queue.Push(&imu);
+  ImuData imu_out{};
+  CHECK(imu_queue.Pop(imu_out));
+  CHECK(SameAssociation(imu_out.association, imu_association));
+  CHECK(imu_out.association.ingress_sequence != point_out.association.ingress_sequence);
+  CHECK(imu_out.association.handle == point_out.association.handle);
+  return failures == 0;
+}
+
+bool TestConcurrentQueueRetention() {
+  constexpr std::uint32_t kProducers = 4;
+  constexpr std::uint32_t kPerProducer = 1500;
+  constexpr std::uint32_t kTotal = kProducers * kPerProducer;
+
+  LidarDataQueue point_queue{};
+  CHECK(livox_ros::InitQueue(&point_queue, 8192));
+  std::atomic<bool> push_failed{false};
+  std::vector<std::thread> producers;
+  for (std::uint32_t producer = 0; producer < kProducers; ++producer) {
+    producers.emplace_back([&, producer]() {
+      for (std::uint32_t i = 0; i < kPerProducer; ++i) {
+        const std::uint64_t seq =
+            static_cast<std::uint64_t>(producer) * kPerProducer + i + 1;
+        PointXyzlt point{};
+        point.x = static_cast<float>(producer);
+        point.offset_time = seq;
+        PointPacket packet{};
+        packet.handle = 100 + producer;
+        packet.lidar_type = static_cast<std::uint8_t>(livox_ros::kLivoxLidarType);
+        packet.points_num = 1;
+        packet.points = &point;
+        const auto association = MakeAssociation(packet.handle, seq);
+        if (livox_ros::QueuePushAny(&point_queue,
+              reinterpret_cast<std::uint8_t*>(&packet), seq, association) != 1) {
+          push_failed.store(true, std::memory_order_relaxed);
+        }
+      }
+    });
+  }
+  for (auto& producer : producers) producer.join();
+  CHECK(!push_failed.load(std::memory_order_relaxed));
+  CHECK(livox_ros::QueueUsedSize(&point_queue) == kTotal);
+
+  std::set<std::uint64_t> point_sequences;
+  for (std::uint32_t i = 0; i < kTotal; ++i) {
+    StoragePacket out{};
+    CHECK(livox_ros::QueuePop(&point_queue, &out));
+    CHECK(out.points_num == 1);
+    CHECK(out.points.size() == 1);
+    CHECK(out.handle == out.association.handle);
+    CHECK(out.points.size() == 1 &&
+          out.points[0].offset_time == out.association.ingress_sequence);
+    CHECK(point_sequences.insert(out.association.ingress_sequence).second);
+  }
+  CHECK(point_sequences.size() == kTotal);
+  CHECK(livox_ros::DeInitQueue(&point_queue));
+
+  LidarImuDataQueue imu_queue;
+  producers.clear();
+  push_failed.store(false, std::memory_order_relaxed);
+  for (std::uint32_t producer = 0; producer < kProducers; ++producer) {
+    producers.emplace_back([&, producer]() {
+      for (std::uint32_t i = 0; i < kPerProducer; ++i) {
+        const std::uint64_t seq =
+            static_cast<std::uint64_t>(producer) * kPerProducer + i + 1;
+        ImuData in{};
+        in.handle = 200 + producer;
+        in.lidar_type = static_cast<std::uint8_t>(livox_ros::kLivoxLidarType);
+        in.time_stamp = seq;
+        in.gyro_x = static_cast<float>(seq);
+        in.association = MakeAssociation(in.handle, seq);
+        imu_queue.Push(&in);
+      }
+    });
+  }
+  for (auto& producer : producers) producer.join();
+
+  std::set<std::uint64_t> imu_sequences;
+  for (std::uint32_t i = 0; i < kTotal; ++i) {
+    ImuData out{};
+    CHECK(imu_queue.Pop(out));
+    CHECK(out.handle == out.association.handle);
+    CHECK(out.time_stamp == out.association.ingress_sequence);
+    CHECK(out.gyro_x == static_cast<float>(out.association.ingress_sequence));
+    CHECK(imu_sequences.insert(out.association.ingress_sequence).second);
+  }
+  CHECK(imu_sequences.size() == kTotal);
+  ImuData empty{};
+  CHECK(!imu_queue.Pop(empty));
+  return failures == 0;
+}
+}  // namespace
+
+int main() {
+  TestPointQueueRoundTripAndWrap();
+  TestPointQueueFullAndInvalidInput();
+  TestImuQueueRoundTripAndFifo();
+  TestSharedTrackerAcrossPointAndImuQueues();
+  TestConcurrentQueueRetention();
+  if (failures != 0) {
+    std::cerr << failures << " driver queue association checks failed\n";
+    return 1;
+  }
+  std::cout << "All pinned-driver queue association checks passed.\n";
+  return 0;
+}
