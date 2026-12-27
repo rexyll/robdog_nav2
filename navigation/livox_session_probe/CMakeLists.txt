@@ -71,7 +71,10 @@ endif()
 set(ROBODOG_DRIVER_ROOT "" CACHE PATH
   "Root of the pinned and overlaid livox_ros_driver2 source checkout")
 if(ROBODOG_BUILD_TESTS AND ROBODOG_DRIVER_ROOT)
-  find_program(ROBODOG_GIT_EXECUTABLE git REQUIRED)
+  find_program(ROBODOG_GIT_EXECUTABLE git)
+  if(NOT ROBODOG_GIT_EXECUTABLE)
+    message(FATAL_ERROR "git is required for the pinned driver queue tests")
+  endif()
   execute_process(
     COMMAND ${ROBODOG_GIT_EXECUTABLE} -C "${ROBODOG_DRIVER_ROOT}" rev-parse HEAD
     RESULT_VARIABLE driver_git_result
