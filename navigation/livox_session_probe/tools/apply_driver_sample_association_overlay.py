@@ -7,7 +7,7 @@ PIN = "13eb05e4e6dd7a765b934d0c5fd6236676a57b49"
 
 def edit(path, old, new, label, count=1):
     s = path.read_text()
-    if new in s and old not in s:
+    if new in s:
         return
     n = s.count(old)
     if n != count:
