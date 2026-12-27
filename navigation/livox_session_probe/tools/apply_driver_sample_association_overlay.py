@@ -70,17 +70,17 @@ def normalize_livox_association_edits(driver_root: pathlib.Path) -> None:
     # association declaration/capture snippets inside that function only.
     text = source.read_text()
     start = text.find("void Lds::StorageImuData(ImuData* imu_data) {")
-    end = text.find("\\nvoid Lds::StorageLvxPointData", start)
+    end = text.find("\nvoid Lds::StorageLvxPointData", start)
     if start < 0 or end < 0:
         raise RuntimeError("StorageImuData: function boundaries not found")
     region = text[start:end]
     snippet = (
-        "  robodog_livox_session::SampleAssociation association;\\n"
-        "#ifdef BUILDING_ROS2\\n"
-        "  if (!CaptureSampleAssociation(imu_data->handle, association)) return;\\n"
-        "#else\\n"
-        "  association.handle = imu_data->handle;\\n"
-        "#endif\\n"
+        "  robodog_livox_session::SampleAssociation association;\n"
+        "#ifdef BUILDING_ROS2\n"
+        "  if (!CaptureSampleAssociation(imu_data->handle, association)) return;\n"
+        "#else\n"
+        "  association.handle = imu_data->handle;\n"
+        "#endif\n"
         "  imu_data->association = association;"
     )
     if region.count(snippet) > 1:
