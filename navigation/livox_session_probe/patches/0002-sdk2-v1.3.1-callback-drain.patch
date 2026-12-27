@@ -577,63 +577,194 @@ diff --git a/sdk_core/base/multiple_io/multiple_io_base.h b/sdk_core/base/multip
 diff --git a/sdk_core/base/multiple_io/multiple_io_base.cpp b/sdk_core/base/multiple_io/multiple_io_base.cpp
 --- a/sdk_core/base/multiple_io/multiple_io_base.cpp
 +++ b/sdk_core/base/multiple_io/multiple_io_base.cpp
-@@ -40,11 +40,13 @@
-   }
- }
- 
+@@ -1,86 +1,101 @@
+-//
+-// The MIT License (MIT)
+-//
+-// Copyright (c) 2022 Livox. All rights reserved.
+-//
+-// Permission is hereby granted, free of charge, to any person obtaining a copy
+-// of this software and associated documentation files (the "Software"), to deal
+-// in the Software without restriction, including without limitation the rights
+-// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+-// copies of the Software, and to permit persons to whom the Software is
+-// furnished to do so, subject to the following conditions:
+-//
+-// The above copyright notice and this permission notice shall be included in
+-// all copies or substantial portions of the Software.
+-//
+-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+-// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+-// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+-// SOFTWARE.
+-//
+-
+-#include "multiple_io_base.h"
+-
+-namespace livox {
+-namespace lidar {
+-
+-void MultipleIOBase::CheckTimer() {
+-  TimePoint t = std::chrono::steady_clock::now();
+-  if (t - last_timeout_ > std::chrono::milliseconds(50)) {
+-    last_timeout_ = t;
+-    for (auto & descriptor : descriptors_) {
+-      PollFd pollfd =  descriptor.second;
+-      if (pollfd.timer_callback) {
+-        pollfd.timer_callback(t);
+-      }
+-    }
+-  }
+-}
+-
 -void MultipleIOBase::WakeUpInit() {
 -  //Initialize wake up pipe
-+bool MultipleIOBase::WakeUpInit() {
-+  // Initialize the wakeup pipe before registering its read end.
-   wake_up_pipe_.reset(new WakeUpPipe());
+-  wake_up_pipe_.reset(new WakeUpPipe());
 -  wake_up_pipe_->PipeCreate();
 -  //register wake_fd to multiple io
+-  PollFd wake_fd = {};
+-  wake_fd.fd = wake_up_pipe_->GetPipeOut();
+-  wake_fd.event = READBLE_EVENT;
+-  wake_fd.event_callback = [this](FdEvent event) {
+-    if (event & READBLE_EVENT) {
+-      if (wake_up_pipe_) {
+-        wake_up_pipe_->Drain();
+-      }
+-      for (auto & descriptor : descriptors_) {
+-        PollFd pollfd =  descriptor.second;
+-        if (pollfd.wake_callback) {
+-          pollfd.wake_callback();
+-        }
+-      }
+-    }
+-  };
+-  PollSetAdd(wake_fd);
+-}
+-
+-void MultipleIOBase::WakeUpUninit() {
+-  PollFd wake_fd = {};
+-  wake_fd.fd = wake_up_pipe_->GetPipeOut();
+-  wake_fd.event = READBLE_EVENT | WRITABLE_EVENT;
+-  PollSetRemove(wake_fd);
+-  if (wake_up_pipe_) {
+-    wake_up_pipe_->PipeDestroy();
+-    wake_up_pipe_ = nullptr;
+-  }
+-}
+-
+-void MultipleIOBase::PollWakeUp() {
+-  if (wake_up_pipe_) {
+-    wake_up_pipe_->WakeUp();
+-  }
+-  return;
+-}
+-
+-} // namespace lidar
+-}  // namespace livox
++//
++// The MIT License (MIT)
++//
++// Copyright (c) 2022 Livox. All rights reserved.
++//
++// Permission is hereby granted, free of charge, to any person obtaining a copy
++// of this software and associated documentation files (the "Software"), to deal
++// in the Software without restriction, including without limitation the rights
++// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++// copies of the Software, and to permit persons to whom the Software is
++// furnished to do so, subject to the following conditions:
++//
++// The above copyright notice and this permission notice shall be included in
++// all copies or substantial portions of the Software.
++//
++// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++// SOFTWARE.
++//
++
++#include "multiple_io_base.h"
++
++namespace livox {
++namespace lidar {
++
++void MultipleIOBase::CheckTimer() {
++  TimePoint t = std::chrono::steady_clock::now();
++  if (t - last_timeout_ > std::chrono::milliseconds(50)) {
++    last_timeout_ = t;
++    for (auto & descriptor : descriptors_) {
++      PollFd pollfd =  descriptor.second;
++      if (pollfd.timer_callback) {
++        pollfd.timer_callback(t);
++      }
++    }
++  }
++}
++
++std::unique_ptr<WakeUpPipe> MultipleIOBase::CreateWakeUpPipe() {
++  return std::unique_ptr<WakeUpPipe>(new WakeUpPipe());
++}
++
++bool MultipleIOBase::WakeUpInit() {
++  // Initialize the wakeup pipe before registering its read end.
++  wake_up_pipe_ = CreateWakeUpPipe();
++  if (!wake_up_pipe_) {
++    return false;
++  }
 +  if (!wake_up_pipe_->PipeCreate()) {
 +    wake_up_pipe_.reset();
 +    return false;
 +  }
-   PollFd wake_fd = {};
-   wake_fd.fd = wake_up_pipe_->GetPipeOut();
-   wake_fd.event = READBLE_EVENT;
-@@ -60,25 +56,31 @@
-         wake_up_pipe_->Drain();
-       }
-       for (auto & descriptor : descriptors_) {
--        PollFd pollfd =  descriptor.second;
-+        PollFd pollfd = descriptor.second;
-         if (pollfd.wake_callback) {
-           pollfd.wake_callback();
-         }
-       }
-     }
-   };
--  PollSetAdd(wake_fd);
++  PollFd wake_fd = {};
++  wake_fd.fd = wake_up_pipe_->GetPipeOut();
++  wake_fd.event = READBLE_EVENT;
++  wake_fd.event_callback = [this](FdEvent event) {
++    if (event & READBLE_EVENT) {
++      if (wake_up_pipe_) {
++        wake_up_pipe_->Drain();
++      }
++      for (auto & descriptor : descriptors_) {
++        PollFd pollfd =  descriptor.second;
++        if (pollfd.wake_callback) {
++          pollfd.wake_callback();
++        }
++      }
++    }
++  };
 +  if (!PollSetAdd(wake_fd)) {
 +    wake_up_pipe_.reset();
 +    return false;
 +  }
 +  return true;
- }
- 
- void MultipleIOBase::WakeUpUninit() {
++}
++
++void MultipleIOBase::WakeUpUninit() {
 +  if (!wake_up_pipe_) {
 +    return;
 +  }
-   PollFd wake_fd = {};
-   wake_fd.fd = wake_up_pipe_->GetPipeOut();
-   wake_fd.event = READBLE_EVENT | WRITABLE_EVENT;
-   PollSetRemove(wake_fd);
--  if (wake_up_pipe_) {
--    wake_up_pipe_->PipeDestroy();
--    wake_up_pipe_ = nullptr;
--  }
++  PollFd wake_fd = {};
++  wake_fd.fd = wake_up_pipe_->GetPipeOut();
++  wake_fd.event = READBLE_EVENT | WRITABLE_EVENT;
++  PollSetRemove(wake_fd);
 +  // WakeUpPipe owns its descriptors and closes them in its destructor.
 +  // Do not call PipeDestroy here as well: that would close them twice.
 +  wake_up_pipe_.reset();
- }
- 
- void MultipleIOBase::PollWakeUp() {
-
++}
++
++void MultipleIOBase::PollWakeUp() {
++  if (wake_up_pipe_) {
++    wake_up_pipe_->WakeUp();
++  }
++  return;
++}
++
++} // namespace lidar
++}  // namespace livox
 diff --git a/sdk_core/base/multiple_io/multiple_io_epoll.cpp b/sdk_core/base/multiple_io/multiple_io_epoll.cpp
 --- a/sdk_core/base/multiple_io/multiple_io_epoll.cpp
 +++ b/sdk_core/base/multiple_io/multiple_io_epoll.cpp
@@ -719,34 +850,13 @@ diff --git a/sdk_core/base/wake_up/wake_up_pipe.h b/sdk_core/base/wake_up/wake_u
 diff --git a/sdk_core/base/multiple_io/multiple_io_base.h b/sdk_core/base/multiple_io/multiple_io_base.h
 --- a/sdk_core/base/multiple_io/multiple_io_base.h
 +++ b/sdk_core/base/multiple_io/multiple_io_base.h
-@@ -66,6 +66,7 @@ class MultipleIOBase {
+@@ -66,5 +66,6 @@ class MultipleIOBase {
  
    virtual bool WakeUpInit();
    virtual void WakeUpUninit();
 +  virtual std::unique_ptr<WakeUpPipe> CreateWakeUpPipe();
    std::unique_ptr<WakeUpPipe> wake_up_pipe_;
  };
-diff --git a/sdk_core/base/multiple_io/multiple_io_base.cpp b/sdk_core/base/multiple_io/multiple_io_base.cpp
---- a/sdk_core/base/multiple_io/multiple_io_base.cpp
-+++ b/sdk_core/base/multiple_io/multiple_io_base.cpp
-@@ -40,9 +40,13 @@ void MultipleIOBase::CheckTimer() {
-   }
- }
- 
-+std::unique_ptr<WakeUpPipe> MultipleIOBase::CreateWakeUpPipe() {
-+  return std::unique_ptr<WakeUpPipe>(new WakeUpPipe());
-+}
-+
- bool MultipleIOBase::WakeUpInit() {
-   // Initialize the wakeup pipe before registering its read end.
--  wake_up_pipe_.reset(new WakeUpPipe());
-+  wake_up_pipe_ = CreateWakeUpPipe();
-+  if (!wake_up_pipe_) {
-+    return false;
-+  }
-   if (!wake_up_pipe_->PipeCreate()) {
-     wake_up_pipe_.reset();
-     return false;
 diff --git a/sdk_core/tests/wakeup_init_failure_test.cpp b/sdk_core/tests/wakeup_init_failure_test.cpp
 new file mode 100644
 --- /dev/null
