@@ -5133,3 +5133,10 @@
 - 当前 Patch 0002 最新更新提交为 96e4296488c5abbf0af3e674b788c715e7859887（poll backend pollfd 类型/系统头文件修复及 diff hunk 计数修正）。此项只证明补丁文本结构计数一致；尚未证明 git apply --check 或实际编译成功。
 - 下一步从新的独立 SDK2 固定 pin 验证目录应用 Patch 0001/0002，先做 apply-check、apply 与 git diff --check，再进行 Debug ASan/UBSan build + CTest ×20；成功后再做 Release build + CTest ×20。旧验证目录的构建失败状态保留，不覆盖、不把手工修改的测试源当作最终补丁证据。
 - 真实 poll backend 尚无成功构建或测试结果。既有 epoll Debug ASan/UBSan 80/80 + Release 80/80 仍有效；select/kqueue、TSan、真实 MID-360、Windows、ARM64/Orin 仍未验证。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
+## Livox SDK2 poll backend duplicate-path patch correction（2026-12-27 / v0.3.560）
+
+- 用户在全新 SDK2 固定 pin 验证目录报告：Patch 0001 apply-check/apply rc=0；Patch 0002 apply-check rc=1，失败定位在 multiple_io_poll.cpp:43，未执行构建。
+- 复核 Patch 0002 发现同一文件 multiple_io_poll.cpp 被分成两个独立 diff sections：较早 section 修改 PollCreate 中 WakeUpInit 失败回滚，后续 section 再修改同一函数内 pollfd 分配表达式。重复路径分段导致第二段在 git apply 时无法可靠匹配/应用。
+- 已将 pollfd 分配、WakeUpInit 回滚、PollSetAdd 局部 pollfd、poll() 调用四处变更合并到同一个 multiple_io_poll.cpp diff section；头文件 multiple_io_poll.h 继续单独加入系统 <poll.h> 并将成员类型限定为 ::pollfd。此为补丁组织结构修正，尚未验证 apply-check/build。
+- 最新 Patch 0002 提交将作为下一轮 clean pin apply 验证目标。此前用户失败目录保留不动；下一步应重新创建新的独立验证目录，确认 Patch 0001/0002 均 apply-check/apply 成功及 git diff --check，再运行 Debug ASan/UBSan build/CTest ×20。
+- poll backend 尚无成功构建或测试证据；epoll Debug ASan/UBSan 80/80 + Release 80/80 保持有效。sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
