@@ -20,7 +20,7 @@
 - 脚本把现有 parser/metadata registry/sample-association core 复制到 driver，并在 ROS2 编译目标加入对应 sources/includes；增加 registry Unknown handle observation；在 point-cloud 与 IMU ingress 共享同一个 per-driver tracker 捕获关联记录；分别通过 StoragePacket point queue 和 ImuData IMU queue 保存、复制关联记录；最后执行 `git diff --check`。
 - 关联记录中的 Unknown/QueryPending/Faulted 只用于诊断，sequence 仅为 per-handle process-local ingress order，不是设备 reboot epoch，也不能 fence delayed UDP/DDS。脚本不接入 SDK internal-info query callback，不发布 ROS companion topic，`sample_admission_allowed` 保持 false；Point-LIO OutputGate 继续 Closed。
 - **脚本尚未在用户 VM 执行，代码应用、编译和测试均待验证。** 先前完整 driver build 只验证旧 queue/shutdown/queued-identity overlay，不覆盖本脚本所加关联传递。
-- 下一步：用户在独立 verify clone 对已应用 patch0001 的工作树运行该脚本，随后先执行 primitive harness，再执行完整 ROS2 Jazzy driver build；通过后再实现 ROS companion association message 与 SDK metadata query adapter。
+- 下一步：用户在独立 verify clone 对已应用 patch0001 的工作树先运行 `python3 -m py_compile` 和该脚本，再执行完整 ROS2 Jazzy driver build。旧 primitive harness 尚未更新 QueuePushAny 新签名，暂不能作为本层测试门禁；待同步更新 harness 后再恢复该测试。通过完整 build 后再实现 ROS companion association message 与 SDK metadata query adapter。
 
 ## Livox SDK2 callback-drain Patch 0002 lifecycle second-pass audit（2026-12-27 / v0.3.542）
 
