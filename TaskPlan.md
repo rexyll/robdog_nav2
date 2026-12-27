@@ -5140,3 +5140,11 @@
 - 已将 pollfd 分配、WakeUpInit 回滚、PollSetAdd 局部 pollfd、poll() 调用四处变更合并到同一个 multiple_io_poll.cpp diff section；头文件 multiple_io_poll.h 继续单独加入系统 <poll.h> 并将成员类型限定为 ::pollfd。此为补丁组织结构修正，尚未验证 apply-check/build。
 - 最新 Patch 0002 提交将作为下一轮 clean pin apply 验证目标。此前用户失败目录保留不动；下一步应重新创建新的独立验证目录，确认 Patch 0001/0002 均 apply-check/apply 成功及 git diff --check，再运行 Debug ASan/UBSan build/CTest ×20。
 - poll backend 尚无成功构建或测试证据；epoll Debug ASan/UBSan 80/80 + Release 80/80 保持有效。sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
+
+## Livox SDK2 poll backend patch hunk-context correction（2026-12-27 / v0.3.561）
+
+- 用户在固定 SDK2 pin 的第三个独立验证目录确认 Patch 0001 apply-check/apply rc=0；Patch 0002 仍在 multiple_io_poll.cpp:56 apply-check 失败，未进入构建。原始源码显示 PollSetAdd 中的 `struct pollfd fds;` 位于第 56 行，前一版使用无上下文单行 hunk。
+- 已将 PollSetAdd 的类型替换 hunk 扩展为包含完整函数上下文，并将 Poll() 的 poll 调用替换扩展为包含函数头与相邻语句的上下文；PollCreate 回滚 hunk 保持。此调整针对 Git hunk 定位/匹配可靠性，不改变预期代码语义。
+- Patch 0002 本轮修订提交：a8ce809a3917b3377af3b621d45f6251e9950b3c。尚未由用户验证 apply-check/apply、编译或 CTest。
+- 下一步新建第四个独立目录，固定 SDK2 pin，先应用 Patch 0001，再单独捕获 Patch 0002 的 apply-check 返回码（不要在 echo 后读取 `$?`），仅在 check 成功时 apply；成功后执行 `git diff --check` 并检查 poll 头/源代码，随后才开始 Debug ASan/UBSan build。
+- 证据边界不变：真实 epoll backend Debug ASan/UBSan 80/80 + Release 80/80；poll 仍无成功应用/编译/测试证据。sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
