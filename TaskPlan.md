@@ -5421,3 +5421,10 @@
 - 本轮先后提交脚本修正：`7bd60ddbf22b0d0eecd951cea3b89e84a94b83de`（增加规范化）及 `b0fe6a62e6fab44c9c5aa689f5f0229e5e830e07`（修复规范化 helper 中换行匹配字面量）。当前 TaskPlan v0.3.590 记录失败证据与修复待验证状态。
 - **待用户验证：** 拉取最新 `nav`；先对脚本执行 `py_compile`，在当前独立 pinned driver 工作树重跑 overlay；核对 `lds.h` 声明计数=1、`lds.cpp` 定义计数=1、`StorageImuData()` association 声明/捕获块各一份，并检查 `git diff --check`。随后完整重建 ROS 2 Jazzy driver。构建失败前的 install 产物不得用于 runtime 验证；成功后才重新检查 package prefix、executable 与 launch/config 安装文件。
 - 安全边界不变：association 仅诊断/追踪，Unknown metadata 不可信；`sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。当前证据仅为 x86-64 VM，不外推至 ARM64/Orin 或真实 MID-360。
+
+## Livox Lds overlay normalizer syntax and IMU uniqueness postcondition fix（2026-12-27 / v0.3.591）
+
+- 用户拉取 v0.3.590 后执行 overlay，py_compile 在脚本第 276 行报 SyntaxError: unexpected character after line continuation character。检查 GitHub 脚本发现 helper 调用与后续 subprocess.run 之间被写入字面量反斜杠-n，而非实际换行；因此脚本完全未执行，Lds header/source/StorageImuData 中的五项重复计数仍均为 2。git diff --check 通过仅表示工作树空白格式无问题，不代表 overlay 正确应用。
+- 已修复脚本 main 中的实际换行，并加强 StorageImuData() 规范化后置条件：局部 association 声明、CaptureSampleAssociation(imu_data->handle, ...) 捕获调用、imu_data->association = association 赋值分别必须恰好出现一次，否则 fail-fast。提交：f437df2a3b48507f7ecb3d77b5ab6251289072e4。
+- 待用户验证：拉取最新 nav；先执行 python3 -m py_compile；再运行 overlay，核对 Lds declaration/definition 各为 1、StorageImuData 三项计数各为 1、git diff --check 通过。只有这些检查通过后，才重新执行完整 ROS 2 Jazzy driver build。上轮构建失败后残留的 install 目录不得用于 runtime 结论。
+- 安全边界不变：association 仅诊断/追踪，sample_admission_allowed=false，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion；当前证据不外推至 ARM64/Orin 或真实 MID-360。
