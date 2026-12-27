@@ -92,6 +92,10 @@ def main():
          '#include "comm/cache_index.h"\n#ifdef BUILDING_ROS2\n'
          '#include "robodog_livox_session/device_metadata_registry.hpp"\n#endif\n',
          "Lds include")
+    edit(lh, "  void PushLidarData(PointPacket* lidar_data, const uint8_t index, const uint64_t base_time);",
+         "  void PushLidarData(PointPacket* lidar_data, const uint8_t index, const uint64_t base_time,\n"
+         "      const robodog_livox_session::SampleAssociation& association);",
+         "Lds public push declaration")
     edit(lh, "  void RequestExit();\n",
          "  void RequestExit();\n#ifdef BUILDING_ROS2\n"
          "  bool CaptureSampleAssociation(uint32_t handle, robodog_livox_session::SampleAssociation& output);\n"
@@ -122,7 +126,7 @@ def main():
          "#ifdef BUILDING_ROS2\n"
          "  if (!CaptureSampleAssociation(imu_data->handle, association)) return;\n"
          "#else\n  association.handle = imu_data->handle;\n#endif\n"
-         "  imu_data->association = std::move(association);\n\n"
+         "  imu_data->association = association;\n\n"
          "  LidarDevice *p_lidar = &lidars_[index];\n"
          "  LidarImuDataQueue* imu_queue = &p_lidar->imu_data;\n"
          "  imu_queue->Push(imu_data);", "IMU ingress")
