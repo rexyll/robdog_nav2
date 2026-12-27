@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.578
+- 文档版本：v0.3.579
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5323,3 +5323,13 @@
 - 当前集成在点云 `StoragePacket` 和 IMU `ImuData` 中保存 `SampleAssociation`，并在 point/IMU ingress 分别 capture；association 目前仍未进入 ROS 消息，publisher 侧尚未向下游暴露 metadata generation / ingress sequence / metadata state。registry 只通过 `observe_device()` 建立 Unknown diagnostic entry，SDK internal-info query callback 尚未接入。
 - 下一步先补齐基于 pinned driver 实际队列源码的 association 保真测试（包含 point queue、IMU queue、跨队列同 handle sequence 唯一性及 metadata 字段复制），再设计并实现 ROS companion association message/topic。不得把编译通过记为运行时保真或跨流同步通过。
 - metadata generation 与 process-local ingress sequence 仍不是 reboot/session epoch；`sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox association core tests and ingress wiring inspection pass（2026-12-27 / v0.3.579）
+
+- 用户在 Ubuntu 24.04 / ROS 2 Jazzy VM 对 `navigation/livox_session_probe` 执行独立 CMake configure/build，均成功；CTest 五项全部通过（5/5）：internal info parser、device metadata registry、sample association、shutdown semaphore、mutex ring queue。
+- 用户对独立 pinned driver 工作树进行源码检查，确认 ROS2 `Lds::CaptureSampleAssociation()` 调用共享 `association_tracker_`；IMU ingress 将 association 赋给 `ImuData::association`；点云 ingress 将 association 传入 `PushLidarData`，`QueuePushAny` 写入 `StoragePacket::association`；IMU queue Push 复制 association。此前完整 driver ROS2 Jazzy build 已通过。
+- **证据边界：** 本轮 5/5 是 session core/parser/registry/shutdown semaphore/generic mutex ring queue 测试，不是 pinned Livox driver 的 `LidarDataQueue` 与 `LidarImuDataQueue` 实际 association queue round-trip 测试。源码检查证明字段接线存在，不证明 queue runtime copy/retention、跨 point/IMU ingress sequence 语义、队列并发或压力行为。
+- 当前 `SampleAssociationTracker` 通过一个共享 tracker 为同一 handle 分配 per-handle process-local sequence；point 和 IMU ingress 分别 capture，因此正常情况下序号来自同一计数器，但尚未有 driver 级测试证明跨两条队列的实际保真。Metadata registry 目前通过 `observe_device()` 建立 Unknown entry，未接 SDK metadata query callback。
+- 下一步：基于固定上游 driver pin 与当前 overlay，增加专用 CTest，直接编译实际 `src/comm/ldq.cpp` 和 `src/comm/lidar_imu_data_queue.cpp`，分别验证 point queue 与 IMU queue association 完整 round-trip、点云/IMU 同 handle sequence 单调且唯一、不同 handle sequence 独立、metadata snapshot 字段复制、队列多样本 FIFO 保真；并审计 point queue 对空点/容量边界及当前 lock 语义。测试通过前不声称 driver queue runtime pass。
+- ROS companion association message/topic 与 SDK internal-info query callback 尚未实现；metadata generation / ingress sequence 不是 reboot epoch。继续保持 `sample_admission_allowed=false`、Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
