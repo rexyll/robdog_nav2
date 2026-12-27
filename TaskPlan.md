@@ -5223,3 +5223,12 @@
 - 用户再次确认 Patch 0002 在 select.cpp include hunk 失败；verbose 输出明确其余 patch 文件/hunks 可匹配。此前以行号调整未解决问题，停止继续猜测行号。
 - 将 include 插入 hunk 从两行 include 上下文改为以源文件中唯一的 `#ifdef HAVE_SELECT` 宏行作为锚点，并在该 guard 内加入非 Windows 的 `<sys/select.h>`。这保持 include 仅对 HAVE_SELECT 构建生效，并避免依赖 include 行号/相邻空白上下文。
 - **验证状态：** 本次只更新补丁文本，尚未由用户重新 apply-check；Patch 0002 未应用，select 测试未构建/运行。若仍失败，下一步将用最小独立 hunk 复现并检查 Git index/worktree/补丁重复路径，不再盲改上下文。
+
+## Livox SDK2 Patch 0002 select include hunk removal（2026-12-27 / v0.3.571）
+
+- 用户在 livox_sdk2_select_verify1_20261227 的固定 SDK2 pin 工作树中，按顺序已应用 Patch 0001；最新 Patch 0002 apply-check 仍仅在 multiple_io_select.cpp 的 #ifdef HAVE_SELECT 单行锚点 hunk 失败，其余 hunks 均通过。
+- 对照 SDK2 固定 pin 的原始文件，multiple_io_select.cpp 第 28 行确为 #ifdef HAVE_SELECT；Git apply 仍不能匹配该单行上下文。停止继续调整行号/锚点。
+- 复核 select 编译条件：上游 livox_lidar_cfg.h 在 Windows 分支通过 winsock2.h 提供 select 类型；Linux 分支本来包含 sys/epoll.h 与 sys/time.h。此次新增的 <sys/select.h> 仅为新增 FD_SETSIZE guard 的补充 include，并非必要源代码改动；因此从 Patch 0002 删除整个 include 插入 hunk，保留 fd < 0 || fd >= FD_SETSIZE 防护与 select PollCreate 回滚逻辑。测试源文件仍显式 include <sys/select.h>。
+- Patch 0002 新提交：0db04c7d3346ceb4baf8a99eddd5cd88c82ef758。此修改只移除一个冗余 include hunk，不更改 SDK 运行逻辑；尚未由用户重新 apply-check/apply，也未编译/运行 select 测试。
+- 下一步在已应用 Patch 0001 的同一工作树执行 Patch 0002 git apply --check；成功后再 apply、git diff --check，核对 select source 与 CMake，之后 Debug ASan/UBSan 六项 CTest ×20，再做 Release。若仍有失败，先收集完整 git apply --verbose --check 与 git status --short，不再猜测上下文。
+- Linux epoll/poll 既有 Debug ASan/UBSan 与 Release 100/100 证据不变；select 仍未验证。kqueue、TSan、真实 MID-360、Windows、ARM64/Orin 无新增证据。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
