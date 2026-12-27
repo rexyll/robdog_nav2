@@ -5108,3 +5108,12 @@
 - Patch 0002 更新 commit：`d6d68a28f0df948b75e0d4caed5ceb7df4905510`（测试加入）；`4506a3706cf8c0feb66f5c57f63c67a20cc7cc7f`（修正 CMake 注册）。统一 diff 当前 40 个 hunks，自动计数审计无 hunk 长度错误。
 - 本节只记录实现与静态 patch 结构审计，**尚未在用户 VM 应用、编译或运行**；不能标记 poll 测试通过。下一步使用新的独立验证目录，从 SDK2 固定 pin 干净检出，依次应用 Patch 0001 与最新 Patch 0002，再执行 Debug ASan/UBSan 和 Release 构建/CTest ×20。
 - 当前真实 backend 动态证据仍仅 epoll：Debug ASan/UBSan 80/80 + Release 80/80。poll 测试待运行；select/kqueue 仍未覆盖。TSan VM 启动失败、无真实 MID-360/Windows/ARM64/Orin 证据；sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
+
+
+## Livox SDK2 poll backend test compile correction（2026-12-27 / v0.3.557）
+
+- 用户上传的 log/log192.txt 对应独立验证目录 livox_sdk2_poll_verify_20261227；SDK2 固定 pin 与 Patch 0001/0002 均成功检出、应用和源码注册检查。Debug ASan/UBSan configure rc=0。
+- 完整 SDK shared/static libraries 编译到 77% 左右；新增 livox_sdk_poll_wakeup_init_failure_test.cpp 编译失败：std::unique_ptr<livox::lidar::pollfd[]> 的析构实例化时 livox::lidar::pollfd 为 incomplete type（unique_ptr.h:138）。因此 build rc=2，CTest 未执行；本轮不能登记 poll backend 测试通过。已有 SDK 源文件出现的 spdlog/RapidJSON warning 非本次失败原因。
+- 初步定位为 poll backend 头文件依赖的系统 pollfd 声明未在测试 TU include SDK header 前可见。已在 Patch 0002 的 poll 测试源中把 #include <poll.h> 放到 multiple_io_poll.h 之前，保持生产源码与测试逻辑不变。Patch 0002 修订 commit：7bfa418a9c5239d87c4cc952cb7ccfc58fa48122。
+- 下一步在现有独立 verify workspace 中不要重新 clone、不要重复 apply；先同步主仓库 Patch 0002 文件，再对现有 SDK 工作树只更新测试源 include 顺序（或在新临时验证副本重新应用补丁），重新执行 Debug build。通过后再确认 CTest discovery 为 5 项并执行 repeat；若仍报 incomplete type，应进一步检查 pinned multiple_io_poll.h 的声明与命名空间，不能把 include-order 修复预判为有效。
+- 既有真实 epoll Debug ASan/UBSan 80/80 + Release 80/80 证据保持有效；新增 poll backend 尚无编译/运行证据。select/kqueue、TSan、真实 MID-360、Windows、ARM64/Orin 仍未验证。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
