@@ -5280,3 +5280,12 @@
 - 已仅修正上述两个 hunk header 为 `@@ -541,7 +541,16 @@` 与 `@@ -29,13 +29,17 @@`；未改变任何源代码增删内容。Patch 0001 新提交：`4c68b2ac8ea549e5ca9bf1871dc163e1ba6d1838`。
 - 同轮静态计数确认 Patch 0002 的 47 个 hunk old/new 行数均匹配。**静态计数不等于 Git apply 成功**；两份补丁仍须在固定 SDK2 pin 的全新 clone 中按顺序验证：先 apply Patch 0001，再对 Patch 0002 执行 apply-check，成功后 apply，最后 diff-check。
 - 当前 Release 与 Debug ASan/UBSan 6 项测试 ×20（各 120/120）的 VM 证据针对用户实际构建的 verify 工作树；不能单独证明修正后的 Patch 0001 可从干净 pin 应用。待 clean apply-check/apply 结果回报后再更新该证据链。kqueue、Windows、TSan、ARM64/Orin、真实 MID-360 仍未验证；sample admission false，Point-LIO OutputGate 保持 Closed。
+
+## Livox SDK2 Patch 0002 select backend Git-apply context regeneration（2026-12-27 / v0.3.574）
+
+- 用户在干净 SDK2 固定 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 的审计 clone 中，确认 Patch 0001 已应用，Patch 0002 的其他文件 hunk 可匹配，唯一失败为 `multiple_io_select.cpp`。
+- 字节级核对确认源文件与 Git HEAD blob 完全一致（SHA256 `45e8e7708c9f16591e62435dcd3261f0757e710de0e3f9ef480666fed73acc6c`），旧补丁的两行 include 上下文也与源文件逐字节一致；换用 `git apply --recount` 仍失败。系统 `patch --dry-run` 虽以 fuzz 方式匹配三个 hunk，但其结果不作为 Git 应用成功证据。
+- 用户从固定 pin 的原始 `multiple_io_select.cpp` 生成目标文件，再以 `diff -u` 产生带完整连续上下文的 select 差异。该独立差异 `git apply --verbose --check` rc=0，原始 SDK 文件未修改。差异保留 `<cstring>`、`WakeUpInit()` 失败时清理 fd sets 并返回 false，以及 `fd < 0 || fd >= FD_SETSIZE` 防护。
+- 已将重新生成的三个 select hunks 替换进 Patch 0002；未改动其他文件差异和 SDK 逻辑。**当前状态：** GitHub 补丁文件已更新，但完整 Patch 0002 尚未在用户固定 pin clone 中重新执行 apply-check/apply；不得将此记录为完整补丁应用通过。
+- 下一步：用户拉取最新 `nav` 后，在审计 clone 确认 Patch 0001 已应用（`git apply --reverse --check`），然后对最新 Patch 0002 执行 `git apply --verbose --check`；成功后再 apply，最后 `git diff --check`。随后核对六项 CTest 注册并重跑 Debug ASan/UBSan 与 Release 验证。此前 select Debug/Release 6 项 ×20 的测试证据属于先前人工修正过的验证工作树，不自动证明当前修订后的补丁文件能从干净 pin 重放。
+- 证据边界不变：Linux x86-64 VM；kqueue、Windows、TSan、ARM64/Orin、真实 MID-360 与所有外部并发关闭场景未验证。SDK sample admission 仍 false，Point-LIO OutputGate 仍 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
