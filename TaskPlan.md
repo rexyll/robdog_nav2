@@ -5078,3 +5078,13 @@
 - **本轮 log191 没有提供 Release build/CTest 运行记录**；本次只能登记 Debug ASan/UBSan 80/80 结果，不能将其写成 Release + Debug 双配置通过。此前 verify8/verify9 的 Release 测试结果不包含本轮新增真实 epoll backend 测试版本。
 - 证据范围：固定 SDK2 pin + Patch 0001/0002，在 x86-64 Linux VM 上完整 SDK Debug sanitizer 构建及合成故障注入测试。尚未覆盖 poll/select/kqueue backend 的实际资源回滚测试、所有 IOThread/DeviceManager 分阶段初始化失败、TSan（当前 VM 仍因 `unexpected memory mapping` 无法启动）、真实 MID-360 UDP/停流/关机压力、Windows 或 ARM64/Orin。/proc/self/fd 是 Linux 进程级回归检查，不是所有异常并发场景无泄漏的形式化证明。
 - 下一步优先补齐相同源码版本的 Release build + CTest ×20；之后再评估其他 backend 与 IOThread/DeviceManager 阶段失败注入。不得把当前结果扩展解释为 SDK 所有 callback 路径 race-free 或设备 session 已可信。Livox sample admission 仍 false；Point-LIO OutputGate 保持 Closed，不 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox SDK2 real epoll wakeup-init failure injection Release verification（2026-12-27 / v0.3.554）
+
+- 用户在 VM 上基于独立 verify workspace `livox_sdk2_epoll_verify_20261227`，SDK2 固定 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`，应用 Patch 0001 + Patch 0002（含真实 Linux epoll wakeup-init 故障注入测试）完成 Release 验证。
+- Release CMake configure rc=0；完整 SDK shared/static libraries、samples 与四个测试目标 build rc=0。日志中的 CMake minimum-version deprecation warnings 未阻断构建。
+- CTest discovery 为四项：`livox_sdk_protocol_bounds_test`、`livox_sdk_command_handler_ack_test`、`livox_sdk_io_thread_shutdown_test`、`livox_sdk_wakeup_init_failure_test`。执行 `ctest --output-on-failure --repeat until-fail:20`，四项各重复 20 次，**80/80 成功**，最终 `100% tests passed, 0 tests failed out of 4`，CTest rc=0。
+- 与上一轮 log191 的 Debug ASan/UBSan 80/80 结合，本版本真实 epoll backend 测试目前有 Debug sanitizer 80/80 + Release 80/80 两组 VM 证据。Release 不启用 sanitizer；Debug 结果也不能替代 TSan。
+- 证据范围仍限 x86-64 Linux VM、SDK2 固定 pin、合成故障注入；不代表 poll/select/kqueue backend 已覆盖，不代表 SDK 所有初始化阶段/回调路径均已验证无竞态，也不代表真实 MID-360 UDP/关机压力、Windows 或 ARM64/Orin 已验证。TSan 在当前 VM 仍因 `unexpected memory mapping` 无法启动。
+- 下一步不重复相同 Release/Debug 测试；评估并补齐 poll/select backend（按平台可用性）真实资源创建失败/回滚测试，再评估 IOThread/DeviceManager 分阶段初始化失败注入。Livox sample admission 仍 false；Point-LIO OutputGate 保持 Closed，不 reset/re-arm，不启动 Nav2 motion。
