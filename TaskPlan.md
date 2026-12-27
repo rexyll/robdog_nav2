@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.575
+- 文档版本：v0.3.576
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5295,3 +5295,12 @@
 - 构建有上游 CMake 最低版本弃用提示等 warning，但未阻断构建。证据范围为当前 x86-64 Ubuntu VM、固定 SDK2 pin + Patch 0001/0002、指定 Linux epoll/poll/select 与合成 callback-drain/协议测试；不能外推为 TSan、kqueue、Windows、ARM64/Orin、真实 MID-360 UDP/设备关机压力、所有 SDK callback 或所有初始化失败路径已验证。此前 TSan 在该 VM 启动时报 `unexpected memory mapping`，仍不记为 TSan pass。
 - Patch 0002 外部调用约束不变：应用须先停止外部 SDK 调用，再由外部控制线程串行调用 Uninit；不得从 SDK callback 内调用，也不得并发多次 Uninit。Livox sample association 尚未接入 driver/ROS messages，`sample_admission_allowed=false`；Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
 - 下一步：保留当前干净 apply + Release/ASan/UBSan 证据；后续优先审阅 SDK kqueue/跨平台和分阶段初始化失败路径，或推进 driver integration 的真实 ingress/session 屏障设计。不要把本轮合成测试扩大解释为真实设备 session trust 或可安全 admission。
+
+## M1 driver queued-sample identity preservation correction（2026-12-27 / v0.3.576）
+
+- 对 `navigation/livox_session_probe/upstream_driver_patch0001/src/lddc.cpp` 进行第二轮 ingress-to-publication 审计，发现 queue overlay 虽已在 `StoragePacket` 中保存原始 `lidar_type` / `handle`，但 ROS2 `InitCustomMsg()` 仍使用当前 `lds_->lidars_[index].handle` 填写 `CustomMsg.lidar_id`。这会在样本排队后设备 index/handle 映射变化时重新引入 publication-time identity substitution，抵消队列身份保留的意义。
+- 已修正为只根据出队样本的 `pkg.lidar_type` 校验设备类型，并使用同一 `StoragePacket` 的 `pkg.handle` 写入 `livox_msg.lidar_id`；不再从实时 Lds slot 读取设备身份。非 Livox 类型仍输出 0 并记录错误。
+- GitHub `nav` 提交：`df8135f17208f9f8e92721e8a8ed545aa7419d0d`。本次仅完成源码修正和静态核对，**尚无用户 VM 的 overlay harness、driver build 或 ROS message runtime 测试结果**；不得标记该修复已通过构建/运行。
+- 当前 overlay 仍未把 `SampleAssociationTracker` 接入 `StoragePointData()` / `StorageImuData()`，未将 association 随队列项传递，也没有 ROS companion association message。IMU 与 point cloud 的 handle/generation/sequence 对应关系尚未形成运行时证据；metadata query callback adapter、可信 stream epoch fence、SDK callback drain 与 ingress quiesce 的完整联锁仍未完成。
+- 下一步用户拉取后，先检查 overlay diff，再运行现有独立 harness（actual overlaid `ldq.cpp` / `semaphore.cpp` 对 pinned driver headers），并在 fresh pinned driver clone 中重新应用 overlay、执行完整 ROS2 Jazzy build。随后实现 point/IMU association capture + queue propagation + companion message，并为 `CustomMsg.lidar_id` 绑定 queued handle 增加可回归验证。
+- 安全约束不变：metadata query generation 和 process-local ingress sequence 不是设备 reboot/session epoch；`sample_admission_allowed=false`；Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不将 synthetic ingress 视作可信输入，不启动 Nav2 motion。VM x86-64 证据不外推至 ARM64/Orin 或真实 MID-360。
