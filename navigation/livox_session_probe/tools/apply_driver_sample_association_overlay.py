@@ -72,14 +72,18 @@ def main():
          "  data.acc_z = imu_data->acc_z;\n  data.association = imu_data->association;\n",
          "IMU queue copy")
 
-    # Normalize a previously applied overlay that may contain duplicate copies.
+    # Normalize adjacent duplicate association copies from earlier overlay runs.
     imu_queue_cpp = d/"src/comm/lidar_imu_data_queue.cpp"
-    association_copy = "  data.association = imu_data->association;\\n"
-    imu_queue_text = imu_queue_cpp.read_text()
-    while association_copy + association_copy in imu_queue_text:
-        imu_queue_text = imu_queue_text.replace(
-            association_copy + association_copy, association_copy)
-    imu_queue_cpp.write_text(imu_queue_text)
+    imu_queue_lines = imu_queue_cpp.read_text().splitlines(keepends=True)
+    association_copy_line = "  data.association = imu_data->association;"
+    normalized_lines = []
+    for line in imu_queue_lines:
+        if (line.rstrip("\\r\\n") == association_copy_line and
+                normalized_lines and
+                normalized_lines[-1].rstrip("\\r\\n") == association_copy_line):
+            continue
+        normalized_lines.append(line)
+    imu_queue_cpp.write_text("".join(normalized_lines))
 
     edit(d/"src/comm/ldq.h",
          "uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time);",
