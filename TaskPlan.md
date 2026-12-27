@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.553
+- 文档版本：v0.3.555
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5088,3 +5088,13 @@
 - 与上一轮 log191 的 Debug ASan/UBSan 80/80 结合，本版本真实 epoll backend 测试目前有 Debug sanitizer 80/80 + Release 80/80 两组 VM 证据。Release 不启用 sanitizer；Debug 结果也不能替代 TSan。
 - 证据范围仍限 x86-64 Linux VM、SDK2 固定 pin、合成故障注入；不代表 poll/select/kqueue backend 已覆盖，不代表 SDK 所有初始化阶段/回调路径均已验证无竞态，也不代表真实 MID-360 UDP/关机压力、Windows 或 ARM64/Orin 已验证。TSan 在当前 VM 仍因 `unexpected memory mapping` 无法启动。
 - 下一步不重复相同 Release/Debug 测试；评估并补齐 poll/select backend（按平台可用性）真实资源创建失败/回滚测试，再评估 IOThread/DeviceManager 分阶段初始化失败注入。Livox sample admission 仍 false；Point-LIO OutputGate 保持 Closed，不 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox SDK2 backend rollback follow-up source audit（2026-12-27 / v0.3.555）
+
+- 基于最新 Patch 0002 与固定 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 的原始源码，完成 Linux poll 与 select backend 的初步审计。两者 `PollCreate()` 都在 WakeUpInit 前创建/初始化各自 poll state；新补丁在 WakeUpInit 失败时传播 false，其中 poll backend reset `pollset_`，select backend 清空 `rfds_ / wfds_`。这两条路径没有 epoll/kqueue 那样的独立 kernel poll descriptor 需要 close。
+- poll backend 的 WakeUpInit 失败可用两种可控方式覆盖：注入 PipeCreate false；或传入无效容量使真实 backend `PollSetAdd()` 因容量检查失败，从而验证 WakeUpInit 的注册失败回滚。测试应在 Linux 直接编译 pinned `multiple_io_poll.cpp` 与真实 `multiple_io_base.cpp`，并检查 PollCreate=false、wakeup pipe 恰好析构一次、重复 PollDestroy 安全及 `/proc/self/fd` 回到基线。
+- select backend 同样可在 Linux 编译测试，但其失败回滚仅清空 fd_set；需要检查实际 `PollSetAdd()` 失败分支及 descriptor bookkeeping。select 使用 fd_set，后续测试须确认测试环境的 fd 范围与宏/头文件配置，不能仅以抽象 base 测试代替。
+- 当前新增真实 backend 证据仍只有 Linux epoll：Debug ASan/UBSan 80/80 + Release 80/80。poll/select/kqueue 尚未增加或运行实际 backend 测试；kqueue 属 BSD/macOS 平台路径，不能在当前 Linux VM 声称覆盖。
+- 下一步先为 Linux poll backend 增加真实实现级故障注入测试并在固定 pin clone 应用 Patch 0001/0002 后编译、CTest ×20（Release + Debug ASan/UBSan）；若稳定，再补 select backend。此步骤是补丁代码变更与测试，尚无任何 poll/select 新测试通过证据。
+- IOThread / DeviceManager 分阶段初始化失败注入暂缓到 poll/select backend 证据完成后；避免把 PollCreate 回滚单测误当作整个 IOThread/DeviceManager 生命周期覆盖。TSan 仍受当前 VM `unexpected memory mapping` 阻断；无真实 MID-360、Windows、ARM64/Orin 新证据。Livox `sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed。
