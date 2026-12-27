@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.576
+- 文档版本：v0.3.577
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -13,6 +13,14 @@
 
 
 
+
+## Livox per-sample association ingress integration script prepared（2026-12-27 / v0.3.577）
+
+- 已新增 `navigation/livox_session_probe/tools/apply_driver_sample_association_overlay.py`，用于将下一层关联传递改动应用到**全新且 HEAD 精确匹配** `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 的独立 driver verify clone。脚本拒绝错误 pin；不触碰两个既有 driver checkout。
+- 脚本把现有 parser/metadata registry/sample-association core 复制到 driver，并在 ROS2 编译目标加入对应 sources/includes；增加 registry Unknown handle observation；在 point-cloud 与 IMU ingress 共享同一个 per-driver tracker 捕获关联记录；分别通过 StoragePacket point queue 和 ImuData IMU queue 保存、复制关联记录；最后执行 `git diff --check`。
+- 关联记录中的 Unknown/QueryPending/Faulted 只用于诊断，sequence 仅为 per-handle process-local ingress order，不是设备 reboot epoch，也不能 fence delayed UDP/DDS。脚本不接入 SDK internal-info query callback，不发布 ROS companion topic，`sample_admission_allowed` 保持 false；Point-LIO OutputGate 继续 Closed。
+- **脚本尚未在用户 VM 执行，代码应用、编译和测试均待验证。** 先前完整 driver build 只验证旧 queue/shutdown/queued-identity overlay，不覆盖本脚本所加关联传递。
+- 下一步：用户在独立 verify clone 对已应用 patch0001 的工作树运行该脚本，随后先执行 primitive harness，再执行完整 ROS2 Jazzy driver build；通过后再实现 ROS companion association message 与 SDK metadata query adapter。
 
 ## Livox SDK2 callback-drain Patch 0002 lifecycle second-pass audit（2026-12-27 / v0.3.542）
 
