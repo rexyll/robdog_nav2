@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.585
+- 文档版本：v0.3.586
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5382,3 +5382,10 @@
 - **注意：** 用户当前独立 driver 工作树尚未应用这次最新的幂等脚本修正；现有工作树 diff 中 association 行重复两次，但本轮 Release harness 仍通过。重复赋值不改变当前测试语义，但在后续 sanitizer/完整 driver build 前，应先拉取最新 `nav` 并重新运行脚本，确认重复赋值被规整为单行，再检查 `git diff --check`。
 - 下一步：用户拉取提交 `ee8e76c` 后，重新运行 overlay script（此操作应跳过已存在的完整新片段，不再重复插入），检查 `lidar_imu_data_queue.cpp` 中 slot 与 association 各恰好一处；随后执行独立 Debug ASan/UBSan configure/build/CTest 六项。只有 sanitizer 通过后，再考虑完整 driver ROS2 build 与更高层运行验证。
 - 证据边界：本轮仅为 x86-64 Ubuntu VM 的 Release actual-source queue harness 6/6；不是 TSan、ARM64/Orin、真实 MID-360、ROS topic publication、metadata query 或 session trust 验证。association 仍仅诊断/追踪，`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+## Overlay rerun duplicate-line normalization hardening（2026-12-27 / v0.3.586）
+
+- 对 v0.3.585 的幂等 guard 修正再次审阅后，发现仅将 `edit()` 改为“完整 new 片段已存在则跳过”还不足以清理用户当前工作树中已经存在的连续重复 association 行：目标片段作为子串存在时会跳过替换，但尾随的第二行仍保留。
+- 已在 overlay 脚本中增加 IMU queue association copy 专项规范化：在通用 edit 后，将连续重复的 `data.association = imu_data->association;` 收敛为单行；同时保留通用 edit 的完整片段幂等判断。最新脚本提交：`3650e65c9f757e98cb9ad276ca09771cf25a364e`。
+- 用户尚未拉取该提交。下一轮先拉取，执行 `py_compile` 与 overlay script，然后确认 `data.slot` 恰好 1 处、`data.association` 恰好 1 处，再进行独立 Debug ASan/UBSan build/CTest。此前 Release 6/6 结果仍有效，但发生在 source 中 association 重复两行的状态；该重复赋值不影响当轮测试语义。
