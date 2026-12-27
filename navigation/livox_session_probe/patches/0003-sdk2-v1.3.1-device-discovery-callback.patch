@@ -1,0 +1,111 @@
+diff --git a/include/livox_lidar_def.h b/include/livox_lidar_def.h
+--- a/include/livox_lidar_def.h
++++ b/include/livox_lidar_def.h
+@@ -539,6 +539,14 @@
+ typedef void(*LivoxLidarInfoChangeCallback)(const uint32_t handle, const LivoxLidarInfo* info, void* client_data);
+ 
++/*
++ * Reports the first successful SDK detection record for a configured device.
++ * The info pointer is borrowed and valid only during this callback. The SN
++ * bytes are copied from the SDK detection packet; consumers must treat the
++ * fixed-size field as bounded data and must not assume NUL termination.
++ */
++typedef void (*LivoxLidarDeviceDiscoveredCallback)(
++    uint32_t handle, const LivoxLidarInfo* info, void* client_data);
++
+ typedef void (*QueryLivoxLidarInternalInfoCallback)(livox_status status, uint32_t handle,
+         LivoxLidarDiagInternalInfoResponse* response, void* client_data);
+ 
+diff --git a/include/livox_lidar_api.h b/include/livox_lidar_api.h
+--- a/include/livox_lidar_api.h
++++ b/include/livox_lidar_api.h
+@@ -118,6 +118,10 @@
+  */
+ void SetLivoxLidarInfoChangeCallback(LivoxLidarInfoChangeCallback cb, void* client_data);
+ 
++/* Register before LivoxLidarSdkInit(); callback runs on the command IO worker. */
++void SetLivoxLidarDeviceDiscoveredCallback(
++    LivoxLidarDeviceDiscoveredCallback cb, void* client_data);
++
+ livox_status QueryLivoxLidarInternalInfo(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data);
+ 
+ livox_status QueryLivoxLidarFwType(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data);
+diff --git a/sdk_core/command_handler/general_command_handler.h b/sdk_core/command_handler/general_command_handler.h
+--- a/sdk_core/command_handler/general_command_handler.h
++++ b/sdk_core/command_handler/general_command_handler.h
+@@ -97,6 +97,12 @@
+     livox_lidar_info_client_data_ = client_data;
+   }
+ 
++  void SetLivoxLidarDeviceDiscoveredCallback(
++      LivoxLidarDeviceDiscoveredCallback cb, void* client_data) {
++    livox_lidar_device_discovered_cb_ = cb;
++    livox_lidar_device_discovered_client_data_ = client_data;
++  }
++
+   void LivoxLidarAddCmdObserver(LivoxLidarCmdObserverCallBack cb, void* client_data) {
+     cmd_observer_cb_ = cb;
+     cmd_observer_client_data_ = client_data;
+@@ -150,6 +156,9 @@
+   LivoxLidarInfoCallback livox_lidar_info_cb_;
+   void* livox_lidar_info_client_data_;
+ 
++  LivoxLidarDeviceDiscoveredCallback livox_lidar_device_discovered_cb_{nullptr};
++  void* livox_lidar_device_discovered_client_data_{nullptr};
++
+   LivoxLidarCmdObserverCallBack cmd_observer_cb_{nullptr};
+   void* cmd_observer_client_data_{nullptr};
+ 
+diff --git a/sdk_core/command_handler/general_command_handler.cpp b/sdk_core/command_handler/general_command_handler.cpp
+--- a/sdk_core/command_handler/general_command_handler.cpp
++++ b/sdk_core/command_handler/general_command_handler.cpp
+@@ -25,6 +25,8 @@
+ #include "general_command_handler.h"
+ 
+ #include <iostream>
++#include <cstdio>
++#include <cstring>
+ 
+ #include "livox_lidar_def.h"
+ #include "command_handler/command_handler.h"
+@@ -121,6 +123,8 @@
+   livox_lidar_info_change_cb_ = nullptr;
+   livox_lidar_info_change_client_data_ = nullptr;
++  livox_lidar_device_discovered_cb_ = nullptr;
++  livox_lidar_device_discovered_client_data_ = nullptr;
+ 
+   detection_host_ip_ = "";
+   is_view_ = false;
+@@ -388,6 +392,17 @@
+   device_info.is_get_loader_mode.store(false);
+   device_info.is_update_cfg.store(false);
+   device_info.is_callback.store(false);
++
++  if (livox_lidar_device_discovered_cb_ != nullptr) {
++    LivoxLidarInfo discovered_info{};
++    discovered_info.dev_type = detection_data->dev_type;
++    std::memcpy(discovered_info.sn, detection_data->sn,
++                sizeof(discovered_info.sn));
++    std::snprintf(discovered_info.lidar_ip, sizeof(discovered_info.lidar_ip),
++                  "%s", lidar_ip.c_str());
++    livox_lidar_device_discovered_cb_(
++        handle, &discovered_info, livox_lidar_device_discovered_client_data_);
++  }
++
+   GetFirmwareType(handle, device_info);
+ }
+diff --git a/sdk_core/livox_lidar_sdk.cpp b/sdk_core/livox_lidar_sdk.cpp
+--- a/sdk_core/livox_lidar_sdk.cpp
++++ b/sdk_core/livox_lidar_sdk.cpp
+@@ -166,6 +166,11 @@
+   GeneralCommandHandler::GetInstance().SetLivoxLidarInfoChangeCallback(cb, client_data);
+ }
+ 
++void SetLivoxLidarDeviceDiscoveredCallback(
++    LivoxLidarDeviceDiscoveredCallback cb, void* client_data) {
++  GeneralCommandHandler::GetInstance().SetLivoxLidarDeviceDiscoveredCallback(cb, client_data);
++}
++
+ livox_status QueryLivoxLidarInternalInfo(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data) {
+   return CommandImpl::QueryLivoxLidarInternalInfo(handle, cb, client_data);
+ }
