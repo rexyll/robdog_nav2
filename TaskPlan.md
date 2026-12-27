@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.555
+- 文档版本：v0.3.556
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5098,3 +5098,13 @@
 - 当前新增真实 backend 证据仍只有 Linux epoll：Debug ASan/UBSan 80/80 + Release 80/80。poll/select/kqueue 尚未增加或运行实际 backend 测试；kqueue 属 BSD/macOS 平台路径，不能在当前 Linux VM 声称覆盖。
 - 下一步先为 Linux poll backend 增加真实实现级故障注入测试并在固定 pin clone 应用 Patch 0001/0002 后编译、CTest ×20（Release + Debug ASan/UBSan）；若稳定，再补 select backend。此步骤是补丁代码变更与测试，尚无任何 poll/select 新测试通过证据。
 - IOThread / DeviceManager 分阶段初始化失败注入暂缓到 poll/select backend 证据完成后；避免把 PollCreate 回滚单测误当作整个 IOThread/DeviceManager 生命周期覆盖。TSan 仍受当前 VM `unexpected memory mapping` 阻断；无真实 MID-360、Windows、ARM64/Orin 新证据。Livox `sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed。
+
+
+## Livox SDK2 real poll backend wakeup-init rollback test implementation（2026-12-27 / v0.3.556）
+
+- Patch 0002 新增 `sdk_core/tests/poll_wakeup_init_failure_test.cpp`，直接编译固定 SDK2 的真实 `multiple_io_poll.cpp`、`multiple_io_base.cpp` 与 Unix `wake_up_pipe.cpp`，测试类只替换 WakeUpPipe 创建/注入 PipeCreate 失败；PollSetAdd 失败由真实 backend 的容量 guard 触发（`PollCreate(-1)` 令 `max_poll_size_=0`），不是 mock PollSetAdd。
+- 覆盖 PipeCreate 失败、真实 PollSetAdd capacity failure、正常创建销毁、重复 PollDestroy、销毁后再次 PollCreate；通过 `/proc/self/fd` 比较各路径前后 fd 数量，检查没有泄漏。
+- CMake 在 UNIX + LIVOX_SDK_BUILD_TESTS 下注册独立 `livox_sdk_poll_wakeup_init_failure_test`，编译实际 poll backend，定义 `HAVE_POLL`；原 epoll 测试保持独立，未改变默认 SDK backend 选择。
+- Patch 0002 更新 commit：`d6d68a28f0df948b75e0d4caed5ceb7df4905510`（测试加入）；`4506a3706cf8c0feb66f5c57f63c67a20cc7cc7f`（修正 CMake 注册）。统一 diff 当前 40 个 hunks，自动计数审计无 hunk 长度错误。
+- 本节只记录实现与静态 patch 结构审计，**尚未在用户 VM 应用、编译或运行**；不能标记 poll 测试通过。下一步使用新的独立验证目录，从 SDK2 固定 pin 干净检出，依次应用 Patch 0001 与最新 Patch 0002，再执行 Debug ASan/UBSan 和 Release 构建/CTest ×20。
+- 当前真实 backend 动态证据仍仅 epoll：Debug ASan/UBSan 80/80 + Release 80/80。poll 测试待运行；select/kqueue 仍未覆盖。TSan VM 启动失败、无真实 MID-360/Windows/ARM64/Orin 证据；sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
