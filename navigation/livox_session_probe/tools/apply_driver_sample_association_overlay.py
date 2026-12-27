@@ -86,10 +86,22 @@ def normalize_livox_association_edits(driver_root: pathlib.Path) -> None:
     if region.count(snippet) > 1:
         first = region.find(snippet)
         region = region[:first + len(snippet)] + region[first + len(snippet):].replace(snippet, "")
-    # Even if old runs left only duplicate declarations, fail closed rather
-    # than silently generating invalid C++.
-    if region.count(declaration) > 1:
-        raise RuntimeError("StorageImuData still contains duplicate association declarations")
+    # Fail closed unless the ingress captures and stores exactly one
+    # association. This checks the local declaration, capture, and assignment
+    # independently, including partially duplicated fragments.
+    association_decl = "robodog_livox_session::SampleAssociation association;"
+    association_capture = "CaptureSampleAssociation(imu_data->handle"
+    association_assignment = "imu_data->association = association;"
+    counts = (
+        region.count(association_decl),
+        region.count(association_capture),
+        region.count(association_assignment),
+    )
+    if counts != (1, 1, 1):
+        raise RuntimeError(
+            "StorageImuData association block must occur exactly once; "
+            f"declaration/capture/assignment counts={counts}"
+        )
     source.write_text(text[:start] + region + text[end:])
 
     if header.read_text().count(declaration) != 1:
@@ -273,7 +285,8 @@ def main():
     edit(cm, "    " + chr(36) + "{LIVOX_INTERFACES_INCLUDE_DIRECTORIES}   # for custom msgs\n    3rdparty",
          "    " + chr(36) + "{LIVOX_INTERFACES_INCLUDE_DIRECTORIES}   # for custom msgs\n"
          "    src/robodog_livox_session/include\n    3rdparty", "ROS2 includes")
-    normalize_livox_association_edits(d)\n    subprocess.run(["git","-C",str(d),"diff","--check"],check=True)
+    normalize_livox_association_edits(d)
+    subprocess.run(["git","-C",str(d),"diff","--check"],check=True)
     print("Association capture and queue propagation applied to isolated pinned driver.")
     print("Unknown metadata is diagnostic only; sample_admission_allowed remains false.")
     print("No ROS companion topic, SDK query callback, reboot epoch, or Point-LIO re-arm is added.")
