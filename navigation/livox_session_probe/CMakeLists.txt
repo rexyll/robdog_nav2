@@ -71,6 +71,19 @@ endif()
 set(ROBODOG_DRIVER_ROOT "" CACHE PATH
   "Root of the pinned and overlaid livox_ros_driver2 source checkout")
 if(ROBODOG_BUILD_TESTS AND ROBODOG_DRIVER_ROOT)
+  find_program(ROBODOG_GIT_EXECUTABLE git REQUIRED)
+  execute_process(
+    COMMAND ${ROBODOG_GIT_EXECUTABLE} -C "${ROBODOG_DRIVER_ROOT}" rev-parse HEAD
+    RESULT_VARIABLE driver_git_result
+    OUTPUT_VARIABLE driver_git_head
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET)
+  if(NOT driver_git_result EQUAL 0 OR
+     NOT driver_git_head STREQUAL "13eb05e4e6dd7a765b934d0c5fd6236676a57b49")
+    message(FATAL_ERROR
+      "ROBODOG_DRIVER_ROOT must be a git checkout at pinned Livox driver commit 13eb05e4e6dd7a765b934d0c5fd6236676a57b49")
+  endif()
+
   foreach(required_file
       src/comm/ldq.cpp
       src/comm/lidar_imu_data_queue.cpp
