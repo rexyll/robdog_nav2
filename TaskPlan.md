@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.586
+- 文档版本：v0.3.587
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5389,3 +5389,11 @@
 - 对 v0.3.585 的幂等 guard 修正再次审阅后，发现仅将 `edit()` 改为“完整 new 片段已存在则跳过”还不足以清理用户当前工作树中已经存在的连续重复 association 行：目标片段作为子串存在时会跳过替换，但尾随的第二行仍保留。
 - 已在 overlay 脚本中增加 IMU queue association copy 专项规范化：在通用 edit 后，将连续重复的 `data.association = imu_data->association;` 收敛为单行；同时保留通用 edit 的完整片段幂等判断。最新脚本提交：`3650e65c9f757e98cb9ad276ca09771cf25a364e`。
 - 用户尚未拉取该提交。下一轮先拉取，执行 `py_compile` 与 overlay script，然后确认 `data.slot` 恰好 1 处、`data.association` 恰好 1 处，再进行独立 Debug ASan/UBSan build/CTest。此前 Release 6/6 结果仍有效，但发生在 source 中 association 重复两行的状态；该重复赋值不影响当轮测试语义。
+
+
+## Livox actual driver queue ASan/UBSan pass and duplicate-normalizer correction（2026-12-27 / v0.3.587）
+
+- 用户在固定 Livox driver pin 的独立工作树上运行 overlay 后，slot copy count=1，但 association copy count 仍为 2；`git diff --check` 通过。复核脚本发现前一版清理逻辑将换行符写成字面反斜杠序列，导致连续重复行检测未命中。已改为按物理行读取，仅折叠相邻且完全相同的 association copy 行，保留行尾格式；修正提交：`45de061758f06dd351547154bbb7ddb5166c578f`。
+- 用户本轮 Debug `ROBODOG_ENABLE_SANITIZERS=ON` configure/build 成功；日志显示重新编译实际 pinned driver 的 `ldq.cpp`、`lidar_imu_data_queue.cpp` 与 association/registry/parser sources；六项 CTest **6/6 PASS**。结合上一轮 Release **6/6 PASS**，队列 harness 在 x86-64 VM 的 Release 与 ASan/UBSan 两种构建配置均通过。
+- **源码清理尚未验证：** 用户当前 driver checkout 仍有两条连续 association copy 行；本轮 sanitizer 通过的是这份重复赋值源码。重复赋值对结果无影响，但不能把 sanitizer 结果误写为清理后源码的验证。用户拉取 `45de061` 后需重跑 overlay，确认 slot 与 association copy count 均为 1，再执行 `git diff --check`。清理后至少重建并重跑 ASan/UBSan 六项 CTest；Release 结果已有相同逻辑下的通过证据。
+- 下一步优先完成 overlay 清理验证，然后运行完整 Livox ROS2 Jazzy driver build。association 仍没有 SDK internal-info query adapter 或 ROS companion topic；metadata/session trust 与跨流时序保证未建立。保持 `sample_admission_allowed=false`、Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。证据不外推至 TSan、ARM64/Orin 或真实 MID-360。
