@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Apply diagnostic sample-association transport to a fresh pinned Livox ROS2 driver clone."""
+from __future__ import annotations
+import argparse, pathlib, shutil, subprocess, sys
+
+PIN = "13eb05e4e6dd7a765b934d0c5fd6236676a57b49"
+
+def edit(path, old, new, label, count=1):
+    s = path.read_text()
+    if new in s and old not in s:
+        return
+    n = s.count(old)
+    if n != count:
+        raise RuntimeError(f"{label}: expected {count} matches, found {n} in {path}")
+    path.write_text(s.replace(old, new))
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--driver-root", required=True, type=pathlib.Path)
+    ap.add_argument("--repo-root", required=True, type=pathlib.Path)
+    a = ap.parse_args()
+    d, repo = a.driver_root.resolve(), a.repo_root.resolve()
+    head = subprocess.check_output(["git","-C",str(d),"rev-parse","HEAD"],text=True).strip()
+    if head != PIN:
+        raise RuntimeError(f"Refusing HEAD {head}; required {PIN}")
+    ov = repo / "navigation/livox_session_probe"
+    core_h, core_c = ov/"include/robodog_livox_session", ov/"src"
+    dst = d/"src/robodog_livox_session"
+    inc = dst/"include/robodog_livox_session"
+    inc.mkdir(parents=True, exist_ok=True)
+    for n in ("internal_info_parser.hpp","device_metadata_registry.hpp","sample_association.hpp"):
+        shutil.copy2(core_h/n, inc/n)
+    for n in ("internal_info_parser.cpp","device_metadata_registry.cpp","sample_association.cpp"):
+        shutil.copy2(core_c/n, dst/n)
+
+    edit(inc/"device_metadata_registry.hpp",
+         "class DeviceMetadataRegistry final {\\n public:\\n",
+         "class DeviceMetadataRegistry final {\\n public:\\n"
+         "  // Creates an Unknown diagnostic entry; it does not validate a stream epoch.\\n"
+         "  void observe_device(std::uint32_t handle);\\n\\n", "registry declaration")
+    edit(dst/"device_metadata_registry.cpp",
+         "BeginQueryResult DeviceMetadataRegistry::begin_mid360_query(\\n",
+         "void DeviceMetadataRegistry::observe_device(std::uint32_t handle) {\\n"
+         "  std::lock_guard<std::mutex> lock(mutex_);\\n"
+         "  Entry& entry = entries_[handle];\\n"
+         "  entry.snapshot.handle = handle;\\n"
+         "}\\n\\n"
+         "BeginQueryResult DeviceMetadataRegistry::begin_mid360_query(\\n",
+         "registry implementation")
+
+    edit(d/"src/comm/comm.h", '#include "lidar_imu_data_queue.h"\\n',
+         '#include "lidar_imu_data_queue.h"\\n#include "robodog_livox_session/sample_association.hpp"\\n',
+         "comm include")
+    edit(d/"src/comm/comm.h",
+         "  uint32_t points_num;\\n  std::vector<PointXyzlt> points;\\n} StoragePacket;",
+         "  uint32_t points_num;\\n  std::vector<PointXyzlt> points;\\n"
+         "  robodog_livox_session::SampleAssociation association;\\n} StoragePacket;",
+         "StoragePacket")
+    edit(d/"src/comm/lidar_imu_data_queue.h", "#include <cstdint>\\n",
+         '#include <cstdint>\\n#include "robodog_livox_session/sample_association.hpp"\\n',
+         "IMU include")
+    edit(d/"src/comm/lidar_imu_data_queue.h",
+         "  float acc_z;         /**< Accelerometer Z axis, Unit:g */\\n} ImuData;",
+         "  float acc_z;         /**< Accelerometer Z axis, Unit:g */\\n"
+         "  robodog_livox_session::SampleAssociation association;\\n} ImuData;",
+         "ImuData")
+    edit(d/"src/comm/lidar_imu_data_queue.cpp", "  data.acc_z = imu_data->acc_z;\\n",
+         "  data.acc_z = imu_data->acc_z;\\n  data.association = imu_data->association;\\n",
+         "IMU queue copy")
+
+    edit(d/"src/comm/ldq.h",
+         "uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time);",
+         "uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time,\\n"
+         "                      const robodog_livox_session::SampleAssociation& association);",
+         "queue declaration")
+    edit(d/"src/comm/ldq.cpp", "  storage_packet->points = source.points;\\n  return true;",
+         "  storage_packet->points = source.points;\\n"
+         "  storage_packet->association = source.association;\\n  return true;",
+         "queue pop copy")
+    edit(d/"src/comm/ldq.cpp",
+         "uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time) {",
+         "uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time,\\n"
+         "                      const robodog_livox_session::SampleAssociation& association) {",
+         "queue push signature")
+    edit(d/"src/comm/ldq.cpp",
+         "  dest.points_num = source->points_num;\\n  dest.points.resize(source->points_num);",
+         "  dest.points_num = source->points_num;\\n  dest.association = association;\\n"
+         "  dest.points.resize(source->points_num);", "queue push copy")
+
+    lh=d/"src/lds.h"
+    edit(lh, '#include "comm/cache_index.h"\\n',
+         '#include "comm/cache_index.h"\\n#ifdef BUILDING_ROS2\\n'
+         '#include "robodog_livox_session/device_metadata_registry.hpp"\\n#endif\\n',
+         "Lds include")
+    edit(lh, "  void RequestExit();\\n",
+         "  void RequestExit();\\n#ifdef BUILDING_ROS2\\n"
+         "  bool CaptureSampleAssociation(uint32_t handle, robodog_livox_session::SampleAssociation& output);\\n"
+         "#endif\\n", "capture declaration")
+    edit(lh,
+         "  void PushLidarDataLocked(PointPacket* lidar_data, const uint8_t index,\\n"
+         "                           const uint64_t base_time);",
+         "  void PushLidarDataLocked(PointPacket* lidar_data, const uint8_t index,\\n"
+         "                           const uint64_t base_time,\\n"
+         "                           const robodog_livox_session::SampleAssociation& association);\\n"
+         "#ifdef BUILDING_ROS2\\n"
+         "  robodog_livox_session::DeviceMetadataRegistry metadata_registry_;\\n"
+         "  robodog_livox_session::SampleAssociationTracker association_tracker_{metadata_registry_};\\n"
+         "#endif", "Lds members")
+    lc=d/"src/lds.cpp"
+    edit(lc, "void Lds::RequestExit() {",
+         "#ifdef BUILDING_ROS2\\nbool Lds::CaptureSampleAssociation(\\n"
+         "    uint32_t handle, robodog_livox_session::SampleAssociation& output) {\\n"
+         "  metadata_registry_.observe_device(handle);\\n"
+         "  const auto result = association_tracker_.capture(handle, output);\\n"
+         "  return result.accepted && !output.sample_admission_allowed;\\n"
+         "}\\n#endif\\n\\nvoid Lds::RequestExit() {", "capture implementation")
+    edit(lc,
+         "  LidarDevice *p_lidar = &lidars_[index];\\n"
+         "  LidarImuDataQueue* imu_queue = &p_lidar->imu_data;\\n"
+         "  imu_queue->Push(imu_data);",
+         "  robodog_livox_session::SampleAssociation association;\\n"
+         "#ifdef BUILDING_ROS2\\n"
+         "  if (!CaptureSampleAssociation(imu_data->handle, association)) return;\\n"
+         "#else\\n  association.handle = imu_data->handle;\\n#endif\\n"
+         "  imu_data->association = std::move(association);\\n\\n"
+         "  LidarDevice *p_lidar = &lidars_[index];\\n"
+         "  LidarImuDataQueue* imu_queue = &p_lidar->imu_data;\\n"
+         "  imu_queue->Push(imu_data);", "IMU ingress")
+    old="    PushLidarDataLocked(&lidar_point, index, base_time);"
+    new=("    robodog_livox_session::SampleAssociation association;\\n"
+         "#ifdef BUILDING_ROS2\\n"
+         "    if (!CaptureSampleAssociation(lidar_point.handle, association)) continue;\\n"
+         "#else\\n    association.handle = lidar_point.handle;\\n#endif\\n"
+         "    PushLidarDataLocked(&lidar_point, index, base_time, association);")
+    edit(lc, old, new, "point ingress", count=2)
+    edit(lc,
+         "void Lds::PushLidarData(PointPacket* lidar_data, const uint8_t index,\\n"
+         "                          const uint64_t base_time) {",
+         "void Lds::PushLidarData(PointPacket* lidar_data, const uint8_t index,\\n"
+         "                          const uint64_t base_time,\\n"
+         "                          const robodog_livox_session::SampleAssociation& association) {",
+         "public push signature")
+    edit(lc, "  PushLidarDataLocked(lidar_data, index, base_time);",
+         "  PushLidarDataLocked(lidar_data, index, base_time, association);", "public push call")
+    edit(lc,
+         "void Lds::PushLidarDataLocked(PointPacket* lidar_data, const uint8_t index,\\n"
+         "                              const uint64_t base_time) {",
+         "void Lds::PushLidarDataLocked(PointPacket* lidar_data, const uint8_t index,\\n"
+         "                              const uint64_t base_time,\\n"
+         "                              const robodog_livox_session::SampleAssociation& association) {",
+         "locked push signature")
+    edit(lc,
+         "  if (QueuePushAny(queue, reinterpret_cast<uint8_t *>(lidar_data), base_time) != 0) {",
+         "  if (QueuePushAny(queue, reinterpret_cast<uint8_t *>(lidar_data), base_time,\\n"
+         "                   association) != 0) {", "queue call")
+
+    cm=d/"CMakeLists.txt"
+    edit(cm, "    src/livox_ros_driver2.cpp\\n    src/lddc.cpp",
+         "    src/livox_ros_driver2.cpp\\n"
+         "    src/robodog_livox_session/internal_info_parser.cpp\\n"
+         "    src/robodog_livox_session/device_metadata_registry.cpp\\n"
+         "    src/robodog_livox_session/sample_association.cpp\\n"
+         "    src/lddc.cpp", "ROS2 sources")
+    edit(cm, "    \${LIVOX_INTERFACES_INCLUDE_DIRECTORIES}   # for custom msgs\\n    3rdparty",
+         "    \${LIVOX_INTERFACES_INCLUDE_DIRECTORIES}   # for custom msgs\\n"
+         "    src/robodog_livox_session/include\\n    3rdparty", "ROS2 includes")
+    subprocess.run(["git","-C",str(d),"diff","--check"],check=True)
+    print("Association capture and queue propagation applied to isolated pinned driver.")
+    print("Unknown metadata is diagnostic only; sample_admission_allowed remains false.")
+    print("No ROS companion topic, SDK query callback, reboot epoch, or Point-LIO re-arm is added.")
+    return 0
+
+if __name__ == "__main__":
+    try: sys.exit(main())
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        raise
