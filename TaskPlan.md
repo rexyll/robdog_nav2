@@ -5216,3 +5216,10 @@
 - Git `apply --verbose --check` 明确搜索的上下文只有这两行，字节内容与源码相同；本次将 hunk 起始位置改为 `@@ -25,2 +25,5 @@`，与 `nl -ba` 结果一致。
 - 用户此次 verbose 检查显示 Patch 0002 其余多个文件/hunk 均能定位，唯一失败为 select.cpp include hunk。Patch 0001 reverse-check 已通过；Patch 0002 尚未应用。
 - **验证状态：** 仅完成补丁定位修正。待用户拉取后再次 apply-check；通过后才可应用并进行 select backend 构建/测试。此前误判行号原因已明确记录，后续以 `nl -ba` 为准，不再根据截断 sed 片段推断行号。
+
+
+## Livox SDK2 Patch 0002 select include hunk context-anchor correction（2026-12-27 / v0.3.570）
+
+- 用户再次确认 Patch 0002 在 select.cpp include hunk 失败；verbose 输出明确其余 patch 文件/hunks 可匹配。此前以行号调整未解决问题，停止继续猜测行号。
+- 将 include 插入 hunk 从两行 include 上下文改为以源文件中唯一的 `#ifdef HAVE_SELECT` 宏行作为锚点，并在该 guard 内加入非 Windows 的 `<sys/select.h>`。这保持 include 仅对 HAVE_SELECT 构建生效，并避免依赖 include 行号/相邻空白上下文。
+- **验证状态：** 本次只更新补丁文本，尚未由用户重新 apply-check；Patch 0002 未应用，select 测试未构建/运行。若仍失败，下一步将用最小独立 hunk 复现并检查 Git index/worktree/补丁重复路径，不再盲改上下文。
