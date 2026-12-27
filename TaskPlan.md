@@ -5201,3 +5201,10 @@
 - 用户在固定 SDK2 pin 的既有 verify 工作树中已成功应用 Patch 0001；Patch 0002 的 apply-check 仅在 `multiple_io_select.cpp` 的 include hunk 失败。用户提供的实际文件与 `HEAD` 原始文件字节一致，include 上下文本身完全匹配，工作树中该文件无本地 diff。
 - 对照带行号内容发现该 include 实际位于原文件第 25–26 行，而 Patch 0002 hunk 错标为 `@@ -22,2 +22,5 @@`。将其修正为 `@@ -25,2 +25,5 @@`；其余 select.cpp hunk 与 CMake hunk 保持不变。此为补丁定位行号修正，不是 SDK 源码行为变更。
 - **验证状态：** 仅完成补丁静态修正；用户需在已应用 Patch 0001 的 verify 工作树重新执行 Patch 0002 `git apply --check`，通过后再 apply。select backend 测试尚无 VM 构建/运行证据；不得宣称通过。
+
+
+## Livox SDK2 Patch 0002 select include hunk exact-line correction（2026-12-27 / v0.3.568）
+
+- 用户应用 v0.3.567 后，Patch 0001 reverse-check 成功，但 Patch 0002 select include hunk 仍无法 apply。重新按 `sed -n '20,32l'` 的实际行序计数：版权注释末尾之后有两个空行，`#include "multiple_io_select.h"` 实际为第 26 行（不是此前误判的第 25 行）。
+- 将 Patch 0002 中该 hunk 从 `@@ -25,2 +25,5 @@` 修正为 `@@ -26,2 +26,5 @@`；只改变 unified diff 定位行号，不改变补丁代码内容。
+- **验证状态：** Patch 0001 已由用户 `git apply --reverse --check` 验证处于已应用状态；Patch 0002 尚未通过 apply-check，也尚未应用。待用户拉取本次修正后再次执行 apply-check；不得提前宣称 select 测试通过。
