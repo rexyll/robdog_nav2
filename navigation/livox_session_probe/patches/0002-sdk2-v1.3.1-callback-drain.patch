@@ -551,3 +551,149 @@ index fcd69d7217dcdd1b6bbde87d5755e6dc8af6c610..00000000000000000000000000000000
    DataHandler::GetInstance().Destory();
    GeneralCommandHandler::GetInstance().Destory();
  
+
+diff --git a/sdk_core/base/multiple_io/multiple_io_base.h b/sdk_core/base/multiple_io/multiple_io_base.h
+--- a/sdk_core/base/multiple_io/multiple_io_base.h
++++ b/sdk_core/base/multiple_io/multiple_io_base.h
+@@ -70,1 +70,1 @@
+-  virtual void WakeUpInit();
++  virtual bool WakeUpInit();
+diff --git a/sdk_core/base/multiple_io/multiple_io_base.cpp b/sdk_core/base/multiple_io/multiple_io_base.cpp
+--- a/sdk_core/base/multiple_io/multiple_io_base.cpp
++++ b/sdk_core/base/multiple_io/multiple_io_base.cpp
+@@ -45,23 +45,29 @@
+-void MultipleIOBase::WakeUpInit() {
+-  //Initialize wake up pipe
+-  wake_up_pipe_.reset(new WakeUpPipe());
+-  wake_up_pipe_->PipeCreate();
+-  //register wake_fd to multiple io
+-  PollFd wake_fd = {};
+-  wake_fd.fd = wake_up_pipe_->GetPipeOut();
+-  wake_fd.event = READBLE_EVENT;
+-  wake_fd.event_callback = [this](FdEvent event) {
+-    if (event & READBLE_EVENT) {
+-      if (wake_up_pipe_) {
+-        wake_up_pipe_->Drain();
+-      }
+-      for (auto & descriptor : descriptors_) {
+-        PollFd pollfd =  descriptor.second;
+-        if (pollfd.wake_callback) {
+-          pollfd.wake_callback();
+-        }
+-      }
+-    }
+-  };
+-  PollSetAdd(wake_fd);
+-}
++bool MultipleIOBase::WakeUpInit() {
++  // Initialize the wakeup pipe before registering its read end.
++  wake_up_pipe_.reset(new WakeUpPipe());
++  if (!wake_up_pipe_->PipeCreate()) {
++    wake_up_pipe_.reset();
++    return false;
++  }
++  PollFd wake_fd = {};
++  wake_fd.fd = wake_up_pipe_->GetPipeOut();
++  wake_fd.event = READBLE_EVENT;
++  wake_fd.event_callback = [this](FdEvent event) {
++    if (event & READBLE_EVENT) {
++      if (wake_up_pipe_) {
++        wake_up_pipe_->Drain();
++      }
++      for (auto & descriptor : descriptors_) {
++        PollFd pollfd = descriptor.second;
++        if (pollfd.wake_callback) {
++          pollfd.wake_callback();
++        }
++      }
++    }
++  };
++  if (!PollSetAdd(wake_fd)) {
++    wake_up_pipe_.reset();
++    return false;
++  }
++  return true;
++}
+diff --git a/sdk_core/base/multiple_io/multiple_io_base.cpp b/sdk_core/base/multiple_io/multiple_io_base.cpp
+--- a/sdk_core/base/multiple_io/multiple_io_base.cpp
++++ b/sdk_core/base/multiple_io/multiple_io_base.cpp
+@@ -75,10 +89,12 @@
+-void MultipleIOBase::WakeUpUninit() {
+-  PollFd wake_fd = {};
+-  wake_fd.fd = wake_up_pipe_->GetPipeOut();
+-  wake_fd.event = READBLE_EVENT | WRITABLE_EVENT;
+-  PollSetRemove(wake_fd);
+-  if (wake_up_pipe_) {
+-    wake_up_pipe_->PipeDestroy();
+-    wake_up_pipe_ = nullptr;
+-  }
+-}
++void MultipleIOBase::WakeUpUninit() {
++  if (!wake_up_pipe_) {
++    return;
++  }
++  PollFd wake_fd = {};
++  wake_fd.fd = wake_up_pipe_->GetPipeOut();
++  wake_fd.event = READBLE_EVENT | WRITABLE_EVENT;
++  PollSetRemove(wake_fd);
++  // WakeUpPipe owns its descriptors and closes them in its destructor.
++  // Do not call PipeDestroy here as well: that would close them twice.
++  wake_up_pipe_.reset();
++}
+diff --git a/sdk_core/base/multiple_io/multiple_io_epoll.cpp b/sdk_core/base/multiple_io/multiple_io_epoll.cpp
+--- a/sdk_core/base/multiple_io/multiple_io_epoll.cpp
++++ b/sdk_core/base/multiple_io/multiple_io_epoll.cpp
+@@ -48,3 +48,8 @@
+-  pollset_.reset(new struct epoll_event[size]);
+-  WakeUpInit();
+-  return true;
++  pollset_.reset(new struct epoll_event[size]);
++  if (!WakeUpInit()) {
++    pollset_.reset();
++    close(epoll_fd_);
++    epoll_fd_ = -1;
++    return false;
++  }
++  return true;
+diff --git a/sdk_core/base/multiple_io/multiple_io_poll.cpp b/sdk_core/base/multiple_io/multiple_io_poll.cpp
+--- a/sdk_core/base/multiple_io/multiple_io_poll.cpp
++++ b/sdk_core/base/multiple_io/multiple_io_poll.cpp
+@@ -53,3 +53,6 @@
+-  pollset_.reset(new struct pollfd[max_poll_size_]);
+-  WakeUpInit();
+-  return true;
++  pollset_.reset(new struct pollfd[max_poll_size_]);
++  if (!WakeUpInit()) {
++    pollset_.reset();
++    return false;
++  }
++  return true;
+diff --git a/sdk_core/base/multiple_io/multiple_io_select.cpp b/sdk_core/base/multiple_io/multiple_io_select.cpp
+--- a/sdk_core/base/multiple_io/multiple_io_select.cpp
++++ b/sdk_core/base/multiple_io/multiple_io_select.cpp
+@@ -49,3 +49,7 @@
+-  max_poll_size_ = size + 1;
+-  WakeUpInit();
+-  return true;
++  max_poll_size_ = size + 1;
++  if (!WakeUpInit()) {
++    FD_ZERO(&rfds_);
++    FD_ZERO(&wfds_);
++    return false;
++  }
++  return true;
+diff --git a/sdk_core/base/multiple_io/multiple_io_kqueue.cpp b/sdk_core/base/multiple_io/multiple_io_kqueue.cpp
+--- a/sdk_core/base/multiple_io/multiple_io_kqueue.cpp
++++ b/sdk_core/base/multiple_io/multiple_io_kqueue.cpp
+@@ -58,3 +58,8 @@
+-  kevent_set_.reset(new struct kevent[set_size_]);
+-  WakeUpInit();
+-  return true;
++  kevent_set_.reset(new struct kevent[set_size_]);
++  if (!WakeUpInit()) {
++    kevent_set_.reset();
++    close(kqueue_fd_);
++    kqueue_fd_ = -1;
++    return false;
++  }
++  return true;
