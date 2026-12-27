@@ -5232,3 +5232,13 @@
 - Patch 0002 新提交：0db04c7d3346ceb4baf8a99eddd5cd88c82ef758。此修改只移除一个冗余 include hunk，不更改 SDK 运行逻辑；尚未由用户重新 apply-check/apply，也未编译/运行 select 测试。
 - 下一步在已应用 Patch 0001 的同一工作树执行 Patch 0002 git apply --check；成功后再 apply、git diff --check，核对 select source 与 CMake，之后 Debug ASan/UBSan 六项 CTest ×20，再做 Release。若仍有失败，先收集完整 git apply --verbose --check 与 git status --short，不再猜测上下文。
 - Linux epoll/poll 既有 Debug ASan/UBSan 与 Release 100/100 证据不变；select 仍未验证。kqueue、TSan、真实 MID-360、Windows、ARM64/Orin 无新增证据。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
+
+
+## Livox SDK2 Linux select backend Debug sanitizer build fix（2026-12-27）
+
+- 用户在独立目录 `livox_sdk2_select_verify1_20261227`、固定 SDK2 pin 上按顺序应用 Patch 0001 与 Patch 0002；Patch 0002 apply rc=0，`git diff --check` rc=0。
+- Debug + ASan/UBSan CMake configure rc=0。完整 SDK shared/static library 与 Linux epoll/poll 相关测试目标均编译成功；全量 build 在新 select 测试源文件第 110 行失败：`READBLE_EVENT` 是宏，不能写成 `livox::lidar::READBLE_EVENT`，编译器报 `expected unqualified-id before numeric constant`。这是测试源码宏限定错误，不是 SDK library 编译失败。
+- 已修正 Patch 0002 中新增测试代码：`invalid_fd.event = READBLE_EVENT;`，不再对宏使用命名空间限定。新 Patch 0002 提交 `e2f2f5865a342fae05ffe88129525cfc210b5893`，blob `daba6c0e11b286de3290da08ce117d87160c4023`。
+- **验证状态：** 新修正尚未由用户拉取/应用；当前 VM verify 工作树仍包含旧版 Patch 0002 应用结果，不能直接继续 build 并声称已包含修复。CTest 显示六项已注册，但 select 测试未生成；ACK/IOThread 测试目标也未完成生成，因此本轮无 CTest 通过证据。
+- 下一步：在主 repo `git pull --ff-only origin nav` 更新补丁文件；在已应用 Patch 0001/0002 的 verify SDK 工作树中只对 select test 这处做受控修正，或使用干净固定 pin 目录按顺序重放最新两份 patch。不得对已有应用状态直接重复 `git apply`。随后重跑 Debug build、确认六个测试二进制齐全，再执行 CTest 与 repeat 20。
+- 现有 Linux epoll/poll Debug sanitizer 与 Release 测试证据不变；select 尚未通过编译/运行。TSan、kqueue、Windows、ARM64/Orin、真实 MID-360 设备均无新增证据。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
