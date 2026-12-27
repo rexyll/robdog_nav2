@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.565
+- 文档版本：v0.3.566
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5168,6 +5168,14 @@
 - 最新 Patch 0002 提交：`d316c951d5877dc6424bccbb3c6405131789298e`；对统一 diff 所有 hunks 执行 old/new 行数静态计数，`hunkErrors=[]`。此结果只证明 patch 文本的 hunk 结构计数自洽，尚未由用户在干净 SDK2 pin checkout 上完成 apply-check/apply、编译或运行。
 - 下一步使用新的独立 SDK2 verify 目录，固定 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`，依次应用 Patch 0001/0002，执行 `git diff --check`，核对 select source/header/CMake 与测试，再做 Debug ASan/UBSan 完整构建、CTest 6 项及 repeat 20；通过后再做 Release 同样验证。不要复用旧 verify5 build 目录或污染两个原始 driver checkout。
 - 既有 epoll 与 poll Debug ASan/UBSan 100/100 + Release 100/100 证据保持有效；本节新增 select 仍为实现待验证。kqueue、TSan、真实 MID-360、Windows、ARM64/Orin 未新增证据。Livox `sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不 reset/re-arm，不启动 Nav2 motion。
+
+## Livox SDK2 select backend patch apply-order correction（2026-12-27 / v0.3.566）
+
+- 用户在已有隔离目录 `livox_sdk2_select_verify1_20261227/Livox-SDK2` 中确认 HEAD 为固定 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`；目录已存在导致再次 `git clone` 返回 128，但没有覆盖或删除目录。Patch 0001 的 `git apply --check` rc=0，`git diff --check` rc=0。
+- 首次 Patch 0002 apply-check 报两个上下文错误：`sdk_core/CMakeLists.txt:169` 与 `sdk_core/base/multiple_io/multiple_io_select.cpp:22`。源码核对确认 CMake hunk 是有意依赖 Patch 0001 添加的 ACK test/CMake 段落；之前只执行 Patch 0001 apply-check、尚未真正应用 Patch 0001，就检查 Patch 0002，因此 CMake 上下文缺失。后续必须按顺序先 apply Patch 0001，再 check/apply Patch 0002，不能把两个补丁的 apply-check 都安排在任何一个 apply 之前。
+- select.cpp 的 include hunk（旧行 22）原先排在 PollCreate hunk（旧行 34）之后，导致统一 diff hunk 顺序倒置；已将该文件的三个 hunks 按旧行号 22、34、45 递增排序。Patch 0002 最新提交 `d6864c8885a4041be3d7bc86331be523d062f332`，blob `8e3e067e8289fc27fa23dc3f34caf71bc8c69b62`。此修复尚未由用户 VM 重新 apply-check。
+- 下一步在现有目录先检查工作树状态，确认没有已应用/用户改动；若干净，先对 Patch 0001 执行 `git apply`，再对最新 Patch 0002 执行 `git apply --check`，成功后才执行 `git apply` 并 `git diff --check`。若 Patch 0001 已应用，则通过 `git apply --reverse --check` 判断，不要重复应用。随后核对 CMake 六个测试目标、select include 与 FD_SETSIZE guard，再进行 Debug ASan/UBSan 构建和六项 CTest ×20；通过后再 Release。
+- 当前仅是补丁顺序/上下文修复，不增加 select backend 的编译或运行证据。此前 Linux epoll/poll Debug sanitizer 与 Release 100/100 证据保持有效；select、kqueue、TSan、真实 MID-360、Windows、ARM64/Orin 尚无新增验证。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
 
 ## Livox SDK2 Linux poll backend Release verification（2026-12-27 / v0.3.564）
 
