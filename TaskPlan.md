@@ -5032,3 +5032,11 @@
 - `ctest --output-on-failure --repeat until-fail:20` 最终 **100% tests passed, 0 tests failed out of 3**；每项各运行 20 次，共 **60 次成功执行**，总耗时约 1.24s。此前 verify9 的 “0 tests discovered” 是配置选项遗漏；本次才是实际测试执行证据。
 - 当前验证范围：固定 SDK2 pin + Patch 0001/0002 的 x86-64 Linux VM Release 编译与三个合成测试重复执行通过。不能外推为所有 SDK callback 路径、外部 API 并发 Uninit、故障注入回滚、TSan race-free、Windows、真实 MID-360 或 ARM64/Orin 已验证。TSan 仍受当前 VM `unexpected memory mapping` 阻断。下一步优先对 WakeUpInit/PollSetAdd 失败传播建立可控 fault-injection 测试，并在临时副本核对补丁分层；不在当前证据工作树反复撤销/重放补丁。
 - Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed；不启用真实样本 admission、不 reset/re-arm、不启动 Nav2 motion。
+
+
+
+## Livox SDK2 verify9 patch layering confirmed in disposable copy（2026-12-27 / v0.3.549）
+
+- 用户在独立副本 `livox_sdk2_patch_layer_check_verify9_20261227` 中执行分层撤销：Patch 0002 `git apply --reverse --check` rc=0，反向应用 rc=0；随后 Patch 0001 `git apply --reverse --check` rc=0；副本 `git diff --check` rc=0。由此确认两个补丁在当前固定 pin 和应用状态下按逆序可独立撤销。当前 verify9 主证据工作树未被撤销或重放。
+- Patch 0002 反向应用输出的 trailing-whitespace warning 定位到补丁第 17 行的删除行：原始上游 `ThreadBase::Join()` 日志输出语句本身在行尾有空白。该行是 diff 的 `-` 行，反向应用时恢复原始上游行才触发提示；它不是本补丁新增到最终源码的尾随空白。临时副本最终 `git diff --check` rc=0，故不为消除提示而篡改精确匹配上游的删除行。
+- 结论：Patch 0001/0002 的层叠依赖问题已通过 disposable-copy 逆序撤销验证解决；verify9 Release build 与 3 项 CTest ×20（60/60）结果保持有效。当前尚未验证 WakeUpInit/PollSetAdd 故障注入、所有 backend 编译运行、TSan、真实 MID-360、Windows 或 ARM64/Orin。Point-LIO admission 继续 false，OutputGate 继续 Closed。
