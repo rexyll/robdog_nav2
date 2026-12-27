@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.542
+- 文档版本：v0.3.543
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4972,3 +4972,14 @@
 - 本轮测试证据只覆盖三个已注册的合成/回归测试；IO-thread shutdown 测试验证阻塞 OnData callback 场景下 StopAndJoin 等待回调退出，不等于所有 SDK callback 路径或外部 API 并发调用安全的证明。尚未完成 Debug ASan/UBSan、TSan、Windows、真实 MID-360 UDP/关机循环或 Orin 验证。
 - `log/log185.txt` 中包含一次针对 `sdk_core/CMakeLists.txt:145` 的 patch integrity error 输出，但日志命令拼接/上下文不完整；用户随后单独给出的明确结果是 `git diff --check` 与 Patch 0002 reverse-check 均 rc=0。保留该日志异常作为待解释的历史输出，不覆盖已确认的当前工作树检查结果，也不据此声称 Patch 0001 reverse-check 通过。
 - 下一步：在同一 verify8 工作树配置独立 Debug ASan/UBSan build，先确认测试发现仍为 3 项，再完整构建并运行三项测试；若通过，再进行 TSan（若当前工具链/平台支持）。不进入真实数据 admission；Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed。
+
+
+## Livox SDK2 callback-drain verify8 TSan runtime blocked（2026-12-27 / v0.3.543）
+
+- 用户在 verify8 固定 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 工作树中，确认 Patch 0002 reverse-check 与源码 diff-check 均通过；使用独立 `build-tsan-audit1` 目录配置 GCC ThreadSanitizer Debug 构建。
+- TSan CMake configure rc=0；完整 SDK、shared/static library、samples 与三个测试可执行文件均构建成功，build rc=0；CTest 正确发现 protocol bounds、command-handler ACK、IO-thread shutdown 三项测试。
+- 实际运行三项测试均在启动约 0.01–0.02 秒时被 TSan runtime 终止，错误均为 `FATAL: ThreadSanitizer: unexpected memory mapping`；CTest 0/3，rc=8。该错误发生在测试逻辑开始前，当前 VM 的 TSan runtime/地址空间布局不兼容；**不能解释为代码数据竞争，也不能记作 TSan 通过或发现 race**。本轮只证明 TSan-instrumented SDK 与测试可编译链接，未获得有效动态 race 检测结果。
+- 既有 verify8 Release 与 Debug ASan/UBSan 证据不受影响：各三项 CTest 每项重复 20 次通过（Release 60 + ASan/UBSan 60 次）。TSan 需在支持的宿主/容器/内核地址空间配置或兼容工具链上另行执行；不建议在当前 VM 无变化地重复同一运行。
+- 本轮复核 Patch 0002 的线程所有权：正常 logger 收包路径由单一 cmd IO worker 调用，handlers_ 在三个 IO worker join 后才销毁；devices_info_ 使用 mutex，LoggerStopCallback 只修改该 map。仍有明确调用前置条件：外部控制线程串行调用 Uninit；不得从 SDK callback 内 self-join，也不得多个应用线程并发调用 Uninit。StopAndJoin 的顺序重复调用有测试，竞争并发调用没有保护。
+- 初始化失败路径复核：CreateIOThread 的阶段失败发生在 socket/channel 创建之前；CreateChannel 部分失败发生在三个 IO worker 成功创建之后，因此当前 DeviceManager::Destory 的线程/通道清理顺序有相应对象基础。当前没有逐阶段故障注入证据。Linux epoll PollCreate 的显式 false 路径在 epoll_create 失败时尚未建立后续资源；不能据此声称已发现 PollCreate 失败泄漏。WakeUpInit 对 pipe/PollSetAdd 失败结果的处理仍需独立审计/故障注入。
+- 状态边界：Patch 0002 仍是 x86 Linux callback-drain 候选；没有 TSan race-free 证明、真实 MID-360 停流/关机压力测试、Windows 或 ARM64/Orin 证据。Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed，不 reset/re-arm，不启动 Nav2 motion。
