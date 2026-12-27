@@ -5003,3 +5003,12 @@
 - Patch 0002 更新提交：`60938a8f097d1cebc77de02885af6da202c15419`。目前只是将新 unified-diff hunks 写入补丁文件；尚未在固定 SDK pin clone 执行 `git apply --stat`、`git apply --check`、apply、diff-check、构建或测试。不能宣称该修复已生效。
 - 下一步在新的独立 verify clone（避免覆盖 verify8 证据目录）固定 SDK pin，依次应用最新 Patch 0001 和最新 Patch 0002；先验证 patch parser/context，再检查实际 diff。若 apply 失败，保留现场并报告具体 hunk，不在原工作树盲目重试。通过后先编译，再为 PipeCreate/PollSetAdd 失败建立可控 fault-injection seam，覆盖各 backend PollCreate 回滚与 IOThread Init failure。
 - README 已记录 shutdown API caller contract 与本次 patch-only 状态。外部 SDK API 必须在 Uninit 前停止；Uninit 由单一外部线程调用，不得从 SDK callback 内调用或并发调用。TSan 仍受当前 VM runtime mapping 错误阻断；sample admission=false，Point-LIO OutputGate 保持 Closed。
+
+
+## Livox SDK2 wakeup init hunk context repair after verify9 check（2026-12-27 / v0.3.546）
+
+- 用户在 verify9 固定 SDK2 pin clone 上确认 Patch 0001 check/apply 成功；Patch 0002 的既有 callback-drain hunks 均能匹配，但新增 wakeup backend hunks 全部在 `git apply --check --verbose` 阶段失败。Patch 0002 未应用，verify9 当前仍为 Patch 0001-only；没有构建。
+- 对照精确 pin 原始源码发现上一版新增 wakeup unified-diff hunks 未带足够上下文，属于补丁生成错误，并非 pin 不匹配。已重新从该 pin 的原始文件生成六个文件的差异，加入三行上下文，修正实际旧/新行计数，并保持其余 Patch 0002 callback-drain 内容不变。
+- 修订 Patch 0002 提交：`6b4662121e76e55267836b3e21819893cdf849fa`。新 hunk 目标仍为：WakeUpInit 返回 bool、检查 pipe create/PollSetAdd、WakeUpUninit 空指针安全且避免重复 PipeDestroy、epoll/poll/select/kqueue PollCreate 传播失败并回收部分资源。
+- 该次重新生成只做了源码文本差异构造与补丁文件更新，**尚未**在 VM 验证 `git apply --stat` / `git apply --check`。下一步在 verify9 的 Patch 0001-only 工作树上拉取最新 nav 后，只运行 Patch 0002 stat/check；通过后再 apply、diff-check、review。若仍失败，不强制应用，不构建。
+- TSan 仍未能在当前 VM 启动（unexpected memory mapping）；既有 Release 与 ASan/UBSan 结果范围不变。Point-LIO admission 仍 false，OutputGate 保持 Closed。
