@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.589
+- 文档版本：v0.3.592
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5428,3 +5428,12 @@
 - 已修复脚本 main 中的实际换行，并加强 StorageImuData() 规范化后置条件：局部 association 声明、CaptureSampleAssociation(imu_data->handle, ...) 捕获调用、imu_data->association = association 赋值分别必须恰好出现一次，否则 fail-fast。提交：f437df2a3b48507f7ecb3d77b5ab6251289072e4。
 - 待用户验证：拉取最新 nav；先执行 python3 -m py_compile；再运行 overlay，核对 Lds declaration/definition 各为 1、StorageImuData 三项计数各为 1、git diff --check 通过。只有这些检查通过后，才重新执行完整 ROS 2 Jazzy driver build。上轮构建失败后残留的 install 目录不得用于 runtime 结论。
 - 安全边界不变：association 仅诊断/追踪，sample_admission_allowed=false，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion；当前证据不外推至 ARM64/Orin 或真实 MID-360。
+
+
+## Livox ROS2 Jazzy full-driver build and install verification pass（2026-12-27 / v0.3.592）
+
+- 用户在独立 verify workspace `~/workspace/livox_driver2_m1_verify_20261227` 对固定上游 Livox ROS2 driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 与当前 sample-association overlay 执行完整 ROS 2 Jazzy package build。colcon 输出 `Summary: 1 package finished`，`COLCON_BUILD_RC=0`；C++ 编译/链接成功，实际编译包含 `lds.cpp`、`lddc.cpp`、`lidar_imu_data_queue.cpp`、metadata registry 与 sample association sources。
+- build 后 source 当前 verify workspace install overlay，`ros2 pkg prefix livox_ros_driver2` 指向该 workspace 的 `install/livox_ros_driver2`；`ros2 pkg executables livox_ros_driver2` 返回 `livox_ros_driver2_node`；安装目录列出 MID360 配置与 `launch_ROS2` 下多个 launch 文件。此前重复 Lds 声明/定义及 StorageImuData 重复关联注入问题已不再阻挡完整 package build。
+- 这首次验证当前 association overlay 与固定 Livox driver 在 Ubuntu 24.04 / ROS 2 Jazzy x86-64 VM 中完成全包构建和安装集成。用户最后复制的检查命令尾部被终端粘贴破坏，但完整 build rc、package prefix、executable 与安装文件输出均明确，不影响 build pass 结论。
+- **证据边界：** 这是 x86-64 VM 上的源码构建/安装验证，不是设备在线验证；没有真实 MID-360 UDP 点云/IMU、SDK internal-info query callback、metadata validation、ROS companion association topic、Point-LIO admission 或 ARM64/Orin 证据。Unknown metadata 仍 diagnostic-only，`sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+- 下一步：对已安装 driver 执行无设备启动与 SIGINT 退出路径验证，确认启动日志、节点退出/析构路径和进程清理；该验证通过后，再推进 SDK metadata query callback 与真实 association/metadata 对外契约设计。不能因 no-device startup pass 而放开 Point-LIO 输入门。
