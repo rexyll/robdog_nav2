@@ -5040,3 +5040,13 @@
 - 用户在独立副本 `livox_sdk2_patch_layer_check_verify9_20261227` 中执行分层撤销：Patch 0002 `git apply --reverse --check` rc=0，反向应用 rc=0；随后 Patch 0001 `git apply --reverse --check` rc=0；副本 `git diff --check` rc=0。由此确认两个补丁在当前固定 pin 和应用状态下按逆序可独立撤销。当前 verify9 主证据工作树未被撤销或重放。
 - Patch 0002 反向应用输出的 trailing-whitespace warning 定位到补丁第 17 行的删除行：原始上游 `ThreadBase::Join()` 日志输出语句本身在行尾有空白。该行是 diff 的 `-` 行，反向应用时恢复原始上游行才触发提示；它不是本补丁新增到最终源码的尾随空白。临时副本最终 `git diff --check` rc=0，故不为消除提示而篡改精确匹配上游的删除行。
 - 结论：Patch 0001/0002 的层叠依赖问题已通过 disposable-copy 逆序撤销验证解决；verify9 Release build 与 3 项 CTest ×20（60/60）结果保持有效。当前尚未验证 WakeUpInit/PollSetAdd 故障注入、所有 backend 编译运行、TSan、真实 MID-360、Windows 或 ARM64/Orin。Point-LIO admission 继续 false，OutputGate 继续 Closed。
+
+
+## Livox SDK2 wakeup-init deterministic failure injection seam added to Patch 0002（2026-12-27 / v0.3.550）
+
+- 在 Patch 0002 中增加内部测试注入点：`MultipleIOBase::CreateWakeUpPipe()` 默认创建生产 `WakeUpPipe`，可由测试派生类替换；`WakeUpPipe::PipeCreate()` 改为 virtual，以允许确定性注入创建失败。生产默认行为不变，接口仅位于 SDK 内部实现头文件。
+- 新增 POSIX `wakeup_init_failure_test.cpp`，直接编译固定 pin 的 `multiple_io_base.cpp` 与 Unix `wake_up_pipe.cpp`，避免链接共享 SDK 后重复定义内部类实现。测试分别注入 PipeCreate 失败与 PollSetAdd 失败，要求 `WakeUpInit/PollCreate` 返回 false、pipe 对象恰好析构一次，并在后续重复 cleanup 时不重复释放。
+- 将测试注册进 Patch 0001 建立、Patch 0002 扩展的 `LIVOX_SDK_BUILD_TESTS` / UNIX 测试块。修订提交序列：`9c93906e`（初次注入 seam/test）、`c52a1cd5`（测试注册块修正）、`8b14235f`（测试自包含编译源）、`15c54718`（修正新增测试 hunk 行数）。
+- **当前仅修改了补丁文本和文档，尚未在固定 SDK2 pin clone 上执行 patch parse/apply/check、编译或测试。** 下一步在新的独立验证副本上应用 Patch 0001/0002，先检查 unified-diff parser 和 `git apply --check`；通过后检查最终 CMake 目标确实包含 `multiple_io_base.cpp` 与 Unix wakeup 源，再 Release build/CTest。
+- 当前测试设计只覆盖 `MultipleIOBase::WakeUpInit()` 的两个失败分支、对象释放次数与重复 cleanup。它尚未实例化实际 epoll/poll/select/kqueue backend，不能证明 backend `PollCreate()` 资源回滚、IOThread::Init 失败传播或内核 fd 泄漏。后续应在此基础上单独覆盖实际 Linux epoll PollCreate 回滚；非 Linux backend 需在对应平台构建/测试。
+- 既有 verify9 Release 3 项 CTest ×20（60/60）结果仍有效，但不覆盖新加测试。TSan 当前 VM 仍被 `unexpected memory mapping` 阻断；无真实 MID-360、Windows 或 ARM64/Orin 新证据。Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed，不开放 admission、不 reset/re-arm、不启动 Nav2 motion。
