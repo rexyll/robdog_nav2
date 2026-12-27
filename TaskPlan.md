@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.535
+- 文档版本：v0.3.536
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4900,4 +4900,12 @@
 - 用户在新建 verify4 clone 上再次确认：Patch 0001 check/apply 均 rc=0；Patch 0002 可解析（`git apply --stat` rc=0），但 `git apply --check --verbose` 仍仅在 `LoggerManager::Init()` hunk 匹配失败。Patch 0002 未应用，未构建。
 - 上一轮仅调整 hunk 行号未解决匹配；现将该 hunk 扩展为函数签名 + 函数体开头的多行上下文，并将三个生命周期状态重置插入函数开头，提交 `d82066d2ac13c20f19b72122958a1b6aedb061db`。
 - 下一步必须使用全新 verify5 clone（verify4 保留为证据现场），固定相同 SDK pin，先应用 Patch 0001，再执行 Patch 0002 `--stat` 与 `--check --verbose`。通过后才 apply、diff-check、reverse-check 和源码审阅。仍无 Patch 0002 build/test 证据。
+- Point-LIO admission 保持关闭，`sample_admission_allowed=false`，OutputGate 保持 Closed。
+
+
+## Livox SDK2 callback-drain patch unified-diff count repair（2026-12-27 / v0.3.536）
+
+- 用户在 verify5 固定 SDK2 pin clone 上确认 Patch 0001 check/apply 均 rc=0；Patch 0002 在 `git apply --stat` 阶段即报 `corrupt patch at line 237`，未进入上下文匹配，也未应用/构建。
+- 逐个核对 unified-diff hunk 发现 logger_manager.cpp 的 Init hunk 实际含 3 行旧上下文、6 行新内容，头部却声明 4/7 行。已修正为 `@@ -69,3 +70,6 @@`，提交 `3144949cf40cf95917625f2fd9366a3891b7ccb8`。其余 hunk 的声明计数核对一致；新文件 hunk 与末尾 hunk 的空行边界不属于 hunk 内容。
+- 下一步使用全新 verify6 clone，重新应用 Patch 0001，再执行 Patch 0002 `--stat` / `--check --verbose`。只有解析和上下文检查均通过后才 apply 并审阅。无 Patch 0002 build/test 证据。
 - Point-LIO admission 保持关闭，`sample_admission_allowed=false`，OutputGate 保持 Closed。
