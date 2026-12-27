@@ -694,3 +694,144 @@ diff --git a/sdk_core/base/multiple_io/multiple_io_kqueue.cpp b/sdk_core/base/mu
  }
  
 
+
+diff --git a/sdk_core/base/wake_up/wake_up_pipe.h b/sdk_core/base/wake_up/wake_up_pipe.h
+--- a/sdk_core/base/wake_up/wake_up_pipe.h
++++ b/sdk_core/base/wake_up/wake_up_pipe.h
+@@ -30,7 +30,7 @@ class WakeUpPipe {
+  public:
+   WakeUpPipe(): pipe_in_(0), pipe_out_(0) {}
+   virtual ~WakeUpPipe();
+-  bool PipeCreate();
++  virtual bool PipeCreate();
+   bool PipeDestroy();
+   bool WakeUp();
+   bool Drain();
+diff --git a/sdk_core/base/multiple_io/multiple_io_base.h b/sdk_core/base/multiple_io/multiple_io_base.h
+--- a/sdk_core/base/multiple_io/multiple_io_base.h
++++ b/sdk_core/base/multiple_io/multiple_io_base.h
+@@ -66,6 +66,7 @@ class MultipleIOBase {
+ 
+   virtual bool WakeUpInit();
+   virtual void WakeUpUninit();
++  virtual std::unique_ptr<WakeUpPipe> CreateWakeUpPipe();
+   std::unique_ptr<WakeUpPipe> wake_up_pipe_;
+ };
+diff --git a/sdk_core/base/multiple_io/multiple_io_base.cpp b/sdk_core/base/multiple_io/multiple_io_base.cpp
+--- a/sdk_core/base/multiple_io/multiple_io_base.cpp
++++ b/sdk_core/base/multiple_io/multiple_io_base.cpp
+@@ -40,9 +40,13 @@ void MultipleIOBase::CheckTimer() {
+   }
+ }
+ 
++std::unique_ptr<WakeUpPipe> MultipleIOBase::CreateWakeUpPipe() {
++  return std::unique_ptr<WakeUpPipe>(new WakeUpPipe());
++}
++
+ bool MultipleIOBase::WakeUpInit() {
+   // Initialize the wakeup pipe before registering its read end.
+-  wake_up_pipe_.reset(new WakeUpPipe());
++  wake_up_pipe_ = CreateWakeUpPipe();
++  if (!wake_up_pipe_) {
++    return false;
++  }
+   if (!wake_up_pipe_->PipeCreate()) {
+     wake_up_pipe_.reset();
+     return false;
+diff --git a/sdk_core/tests/wakeup_init_failure_test.cpp b/sdk_core/tests/wakeup_init_failure_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/sdk_core/tests/wakeup_init_failure_test.cpp
+@@ -0,0 +1,113 @@
++#include "base/multiple_io/multiple_io_base.h"
++
++#include <iostream>
++#include <memory>
++
++namespace {
++
++enum class FailurePoint {
++  kPipeCreate,
++  kPollSetAdd,
++};
++
++int destroyed_pipes = 0;
++
++class InjectedWakeUpPipe : public livox::lidar::WakeUpPipe {
++ public:
++  explicit InjectedWakeUpPipe(bool fail_create) : fail_create_(fail_create) {}
++  ~InjectedWakeUpPipe() override { ++destroyed_pipes; }
++
++  bool PipeCreate() override { return !fail_create_; }
++
++ private:
++  bool fail_create_;
++};
++
++class TestMultipleIO : public livox::lidar::MultipleIOBase {
++ public:
++  explicit TestMultipleIO(FailurePoint failure) : failure_(failure) {}
++
++  bool PollCreate(int) override { return WakeUpInit(); }
++  void PollDestroy() override { WakeUpUninit(); }
++  bool PollSetAdd(livox::lidar::PollFd) override {
++    return failure_ != FailurePoint::kPollSetAdd;
++  }
++  bool PollSetRemove(livox::lidar::PollFd) override { return true; }
++  void Poll(int) override {}
++
++ protected:
++  std::unique_ptr<livox::lidar::WakeUpPipe> CreateWakeUpPipe() override {
++    return std::unique_ptr<livox::lidar::WakeUpPipe>(
++        new InjectedWakeUpPipe(failure_ == FailurePoint::kPipeCreate));
++  }
++
++ private:
++  FailurePoint failure_;
++};
++
++int Fail(const char* message, int code) {
++  std::cerr << message << std::endl;
++  return code;
++}
++
++}  // namespace
++
++int main() {
++  destroyed_pipes = 0;
++  {
++    TestMultipleIO io(FailurePoint::kPipeCreate);
++    if (io.PollCreate(4)) {
++      return Fail("PollCreate accepted injected PipeCreate failure", 1);
++    }
++    if (destroyed_pipes != 1) {
++      return Fail("failed pipe was not released exactly once", 2);
++    }
++    io.PollDestroy();
++  }
++
++  destroyed_pipes = 0;
++  {
++    TestMultipleIO io(FailurePoint::kPollSetAdd);
++    if (io.PollCreate(4)) {
++      return Fail("PollCreate accepted injected PollSetAdd failure", 3);
++    }
++    if (destroyed_pipes != 1) {
++      return Fail("unregistered pipe was not released exactly once", 4);
++    }
++    io.PollDestroy();
++    if (destroyed_pipes != 1) {
++      return Fail("repeated cleanup destroyed pipe more than once", 5);
++    }
++  }
++  return 0;
++}
++
+diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
+--- a/sdk_core/CMakeLists.txt
++++ b/sdk_core/CMakeLists.txt
+@@ -180,5 +180,14 @@ if(LIVOX_SDK_BUILD_TESTS)
+             ${SDK_LIBRARY_SHARED})
+     add_test(NAME livox_sdk_wakeup_init_failure_test
+             COMMAND livox_sdk_wakeup_init_failure_test)
+   endif()
