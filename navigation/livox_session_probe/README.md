@@ -325,3 +325,28 @@ diff check was clean, so the exact upstream context line was preserved.
 Patch layering is therefore confirmed by reverse-order checks. This does not
 add evidence for deterministic wakeup-init fault injection, TSan, other
 platforms, or physical MID-360 operation.
+
+
+### Wakeup initialization deterministic failure-injection seam (2026-12-27)
+
+Patch 0002 now adds a narrow internal test seam: `MultipleIOBase::CreateWakeUpPipe()`
+is virtual and returns the production `WakeUpPipe` by default; `WakeUpPipe::PipeCreate()`
+is virtual so a test double can deterministically fail pipe creation. The POSIX
+regression test injects both failure points in `WakeUpInit()`:
+
+- PipeCreate returns false: initialization must fail and the allocated pipe
+  object must be released exactly once.
+- PollSetAdd returns false: initialization must fail, the created pipe must
+  be released exactly once, and a subsequent cleanup call must remain safe.
+
+The test compiles the actual pinned `multiple_io_base.cpp` and Unix
+`wake_up_pipe.cpp` directly, avoiding a second copy of SDK library symbols.
+It is registered only on UNIX under `LIVOX_SDK_BUILD_TESTS`.
+
+This is a **patch-source change only**. It has not yet passed
+`git apply --check`, build, CTest, or ASan/UBSan on the user's VM. The test
+covers the shared WakeUpInit failure branches and cleanup idempotence; it does
+**not** yet exercise the real epoll/poll/select/kqueue PollCreate rollback
+implementations, IOThread::Init failure propagation, or OS-level pipe/epoll
+resource accounting. Those remain separate follow-up tests. TSan remains
+blocked in the current VM by its previously observed runtime mapping error.
