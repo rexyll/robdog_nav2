@@ -5126,3 +5126,10 @@
 - 最新 Patch 0002 更新包含上述修正及测试文件修订；这是基于源码诊断的待验证修复，尚未在干净 SDK2 pin clone 上完成 git apply --check、编译或 CTest。用户当前验证工作树中的上一次构建仍失败，不应把它当作修复后的结果。
 - 下一步应从 SDK2 固定 pin 新建独立临时验证目录，依次应用 Patch 0001/0002 并检查 diff；先 Debug ASan/UBSan 完整 build，再确认 CTest 5 项并 repeat 20；随后 Release build/CTest ×20。若 patch apply 或编译失败，保留现场并根据完整错误继续修正。
 - 证据边界不变：真实 Linux epoll backend 已有 Debug ASan/UBSan 80/80 与 Release 80/80；poll 尚未有成功编译/运行证据。select/kqueue、TSan、真实 MID-360、Windows、ARM64/Orin 仍未验证。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
+
+## Livox SDK2 poll backend patch structural correction（2026-12-27 / v0.3.559）
+
+- 对 v0.3.558 新增的 poll backend 生产源码修正执行统一 diff hunk 结构计数时，发现三个 hunk 的行数声明/上下文长度不匹配。已按固定 SDK2 pin 原始文件行号和实际上下文修正：multiple_io_poll.h 两处 hunk、multiple_io_poll.cpp 三处 hunk；重新检查 Patch 0002 全部 hunks，old/new 行数计数均匹配（无 hunk_errors）。
+- 当前 Patch 0002 最新更新提交为 96e4296488c5abbf0af3e674b788c715e7859887（poll backend pollfd 类型/系统头文件修复及 diff hunk 计数修正）。此项只证明补丁文本结构计数一致；尚未证明 git apply --check 或实际编译成功。
+- 下一步从新的独立 SDK2 固定 pin 验证目录应用 Patch 0001/0002，先做 apply-check、apply 与 git diff --check，再进行 Debug ASan/UBSan build + CTest ×20；成功后再做 Release build + CTest ×20。旧验证目录的构建失败状态保留，不覆盖、不把手工修改的测试源当作最终补丁证据。
+- 真实 poll backend 尚无成功构建或测试结果。既有 epoll Debug ASan/UBSan 80/80 + Release 80/80 仍有效；select/kqueue、TSan、真实 MID-360、Windows、ARM64/Orin 仍未验证。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
