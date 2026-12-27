@@ -358,3 +358,37 @@ WakeUpInit changes were consolidated into one pinned-source diff for
 corrected. A local structural audit of every unified-diff hunk now finds
 matching old/new line counts. This is only a textual consistency check, not a
 substitute for `git apply --check` against a fresh checkout.
+
+
+## SDK device-discovery identity callback extension (patch 0003)
+
+The pinned SDK's configured-device detection path receives a bounded
+`DetectionData::sn[16]` field and stores it in its internal `DeviceInfo`,
+but the public API does not expose that identity on first discovery. The
+driver's existing `LivoxLidarInfoChangeCallback` is a later configuration
+change callback and is not a reliable first-discovery source.
+
+`patches/0003-sdk2-v1.3.1-device-discovery-callback.patch` adds a separate
+`SetLivoxLidarDeviceDiscoveredCallback()` API. It reports the SDK handle,
+device type, bounded SN bytes, and IP when a configured device is first
+detected. Register it before `LivoxLidarSdkInit()`, because SDK initialization
+starts the detection and command I/O workers. The callback runs on the command
+I/O worker and the `LivoxLidarInfo*` is borrowed only for the callback
+duration; consumers must copy the SN bytes immediately and must not start a
+blocking operation or wait for another SDK callback from this callback.
+
+Apply order on a fresh checkout at the exact SDK2 pin:
+
+1. Apply patch 0001 (size-aware internal-info callback and packet bounds).
+2. Apply patch 0002 (SDK callback drain and Uninit lifecycle).
+3. Apply patch 0003 (device discovery identity callback).
+
+Patch 0003 is a source-integration candidate only. Its unified-diff hunk
+contexts and declared line counts were checked against the pinned source after
+applying patch 0001/0002 in a local structural check; it has not yet been
+applied with `git apply`, compiled, or runtime-tested by the user. It does not
+start metadata queries, modify the driver overlay, or authorize sample
+admission. The next implementation step is to register this callback in the
+pinned ROS2 driver before SDK init, copy the discovered SN into the
+thread-safe metadata adapter, and only then start a size-aware internal-info
+query from a non-SDK-callback context.
