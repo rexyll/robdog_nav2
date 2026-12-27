@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.572
+- 文档版本：v0.3.573
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5270,3 +5270,13 @@
 - 仍未覆盖 kqueue、Windows、TSan、ARM64/Orin、真实 MID-360 UDP/设备关机压力、所有 SDK 分阶段初始化失败路径。此前 TSan 在该 VM 启动时报 `unexpected memory mapping`，不能记为 TSan pass，也不据此判定代码存在 race。
 - Patch 0002 外部调用约束继续有效：应用先停止外部 SDK 调用，再由外部控制线程串行调用 Uninit；不得从 SDK callback 内调用，也不得多个线程并发 Uninit。Livox sample association 尚未接入 driver/ROS messages，`sample_admission_allowed=false`；Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
 - 下一步：在干净固定 pin clone 上重新验证 Patch 0001、Patch 0002 的严格 apply 顺序及 `git apply --check`，并核对生成的 patch 与当前验证工作树实际改动一致；随后审阅剩余 kqueue/跨平台与初始化失败路径，不把当前 Linux 测试结果外推为跨平台或真机证明。
+
+
+## Livox SDK2 Patch 0001 unified-diff hunk-count correction（2026-12-27 / v0.3.573）
+
+- 对 `navigation/livox_session_probe/patches/0001-sdk2-v1.3.1-size-aware-callback-and-packet-bounds.patch` 的当前 GitHub blob 做 unified-diff hunk old/new 行数静态计数，发现两个 hunk header 声明与实际 diff 内容不一致：
+  - `include/livox_lidar_def.h`：原声明 `@@ -541,6 +541,15 @@`，实际计数为 old=7/new=16。
+  - `3rdparty/FastCRC/FastCRCsw.cpp`：原声明 `@@ -29,11 +29,15 @@`，实际计数为 old=13/new=17。
+- 已仅修正上述两个 hunk header 为 `@@ -541,7 +541,16 @@` 与 `@@ -29,13 +29,17 @@`；未改变任何源代码增删内容。Patch 0001 新提交：`4c68b2ac8ea549e5ca9bf1871dc163e1ba6d1838`。
+- 同轮静态计数确认 Patch 0002 的 47 个 hunk old/new 行数均匹配。**静态计数不等于 Git apply 成功**；两份补丁仍须在固定 SDK2 pin 的全新 clone 中按顺序验证：先 apply Patch 0001，再对 Patch 0002 执行 apply-check，成功后 apply，最后 diff-check。
+- 当前 Release 与 Debug ASan/UBSan 6 项测试 ×20（各 120/120）的 VM 证据针对用户实际构建的 verify 工作树；不能单独证明修正后的 Patch 0001 可从干净 pin 应用。待 clean apply-check/apply 结果回报后再更新该证据链。kqueue、Windows、TSan、ARM64/Orin、真实 MID-360 仍未验证；sample admission false，Point-LIO OutputGate 保持 Closed。
