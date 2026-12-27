@@ -1052,3 +1052,125 @@ new file mode 100644
 +  }
 +  return 0;
 +}
+diff --git a/sdk_core/tests/poll_wakeup_init_failure_test.cpp b/sdk_core/tests/poll_wakeup_init_failure_test.cpp
+new file mode 100644
+--- /dev/null
++++ b/sdk_core/tests/poll_wakeup_init_failure_test.cpp
+@@ -0,0 +1,133 @@
++#include "base/multiple_io/multiple_io_poll.h"
++
++#include <dirent.h>
++#include <iostream>
++#include <memory>
++#include <unistd.h>
++
++namespace {
++
++int destroyed_pipes = 0;
++
++class InjectedWakeUpPipe : public livox::lidar::WakeUpPipe {
++ public:
++  explicit InjectedWakeUpPipe(bool fail_create) : fail_create_(fail_create) {}
++  ~InjectedWakeUpPipe() override { ++destroyed_pipes; }
++  bool PipeCreate() override {
++    return fail_create_ ? false : WakeUpPipe::PipeCreate();
++  }
++ private:
++  bool fail_create_;
++};
++
++class TestMultipleIOPoll : public livox::lidar::MultipleIOPoll {
++ public:
++  explicit TestMultipleIOPoll(bool fail_create) : fail_create_(fail_create) {}
++ protected:
++  std::unique_ptr<livox::lidar::WakeUpPipe> CreateWakeUpPipe() override {
++    return std::unique_ptr<livox::lidar::WakeUpPipe>(
++        new InjectedWakeUpPipe(fail_create_));
++  }
++ private:
++  bool fail_create_;
++};
++
++int CountOpenFds() {
++  DIR* dir = opendir("/proc/self/fd");
++  if (dir == nullptr) {
++    return -1;
++  }
++  int count = 0;
++  while (const dirent* entry = readdir(dir)) {
++    if (entry->d_name[0] != '.') {
++      ++count;
++    }
++  }
++  closedir(dir);
++  return count;
++}
++
++int Fail(const char* message, int code) {
++  std::cerr << message << std::endl;
++  return code;
++}
++
++}  // namespace
++
++int main() {
++  const int baseline = CountOpenFds();
++  if (baseline < 0) {
++    return Fail("could not count /proc/self/fd", 1);
++  }
++
++  destroyed_pipes = 0;
++  {
++    TestMultipleIOPoll io(true);
++    if (io.PollCreate(4)) {
++      return Fail("real poll PollCreate accepted PipeCreate failure", 2);
++    }
++    io.PollDestroy();
++    io.PollDestroy();
++    if (destroyed_pipes != 1) {
++      return Fail("poll PipeCreate failure cleanup count mismatch", 3);
++    }
++  }
++  if (CountOpenFds() != baseline) {
++    return Fail("poll PipeCreate failure leaked file descriptors", 4);
++  }
++
++  destroyed_pipes = 0;
++  {
++    // size=-1 makes max_poll_size_ zero; the real PollSetAdd capacity
++    // guard rejects the wakeup descriptor after a real pipe is created.
++    TestMultipleIOPoll io(false);
++    if (io.PollCreate(-1)) {
++      return Fail("real poll PollCreate accepted PollSetAdd capacity failure", 5);
++    }
++    io.PollDestroy();
++    io.PollDestroy();
++    if (destroyed_pipes != 1) {
++      return Fail("poll PollSetAdd failure cleanup count mismatch", 6);
++    }
++  }
++  if (CountOpenFds() != baseline) {
++    return Fail("poll PollSetAdd failure leaked file descriptors", 7);
++  }
++
++  destroyed_pipes = 0;
++  {
++    TestMultipleIOPoll io(false);
++    if (!io.PollCreate(4)) {
++      return Fail("real poll PollCreate rejected valid wakeup pipe", 8);
++    }
++    io.PollDestroy();
++    io.PollDestroy();
++    if (destroyed_pipes != 1) {
++      return Fail("successful poll cleanup count mismatch", 9);
++    }
++    if (!io.PollCreate(4)) {
++      return Fail("real poll PollCreate failed after cleanup/re-init", 10);
++    }
++    io.PollDestroy();
++  }
++  if (CountOpenFds() != baseline) {
++    return Fail("poll success/re-init path leaked file descriptors", 11);
++  }
++  return 0;
++}
