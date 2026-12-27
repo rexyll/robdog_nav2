@@ -64,7 +64,11 @@ def main():
          "  float acc_z;         /**< Accelerometer Z axis, Unit:g */\n"
          "  robodog_livox_session::SampleAssociation association;\n} ImuData;",
          "ImuData")
-    edit(d/"src/comm/lidar_imu_data_queue.cpp", "  data.acc_z = imu_data->acc_z;\n",
+    edit(d/"src/comm/lidar_imu_data_queue.cpp", "  data.handle = imu_data->handle;\n",
+          "  data.handle = imu_data->handle;\n  data.slot = imu_data->slot;\n",
+          "IMU queue slot copy")
+
+     edit(d/"src/comm/lidar_imu_data_queue.cpp", "  data.acc_z = imu_data->acc_z;\n",
          "  data.acc_z = imu_data->acc_z;\n  data.association = imu_data->association;\n",
          "IMU queue copy")
 
