@@ -247,3 +247,21 @@ only then should IOThread initialization-failure injection tests be added.
 
 This is a source-audit finding, not a reproduced runtime failure. Patch 0002
 has not yet been revised to fix it, and no failure-injection result exists.
+
+
+### Wakeup initialization propagation patch update (2026-12-27)
+
+Patch 0002 has now been extended to make `WakeUpInit()` return a status,
+check both pipe creation and poll-set registration, and propagate failure from
+the epoll, poll, select, and kqueue `PollCreate()` implementations. The epoll
+and kqueue failure branches release their partially created poll resources;
+the poll/select branches reset their local poll storage/state. The wakeup
+uninit path now checks for a missing pipe and relies on the `WakeUpPipe`
+destructor for descriptor cleanup rather than explicitly destroying and then
+destroying the same pipe again.
+
+This is a **patch-source change only**. It has not yet passed unified-diff
+parse/apply against the exact SDK pin, compilation, backend tests, or failure
+injection. The pipe-create and poll-set-add failure branches still require
+explicit deterministic injection tests. Do not treat the existing Release or
+ASan/UBSan callback-drain results as evidence for these new hunks.
