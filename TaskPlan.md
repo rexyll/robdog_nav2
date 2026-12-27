@@ -5012,3 +5012,12 @@
 - 修订 Patch 0002 提交：`6b4662121e76e55267836b3e21819893cdf849fa`。新 hunk 目标仍为：WakeUpInit 返回 bool、检查 pipe create/PollSetAdd、WakeUpUninit 空指针安全且避免重复 PipeDestroy、epoll/poll/select/kqueue PollCreate 传播失败并回收部分资源。
 - 该次重新生成只做了源码文本差异构造与补丁文件更新，**尚未**在 VM 验证 `git apply --stat` / `git apply --check`。下一步在 verify9 的 Patch 0001-only 工作树上拉取最新 nav 后，只运行 Patch 0002 stat/check；通过后再 apply、diff-check、review。若仍失败，不强制应用，不构建。
 - TSan 仍未能在当前 VM 启动（unexpected memory mapping）；既有 Release 与 ASan/UBSan 结果范围不变。Point-LIO admission 仍 false，OutputGate 保持 Closed。
+
+
+## Livox SDK2 callback-drain verify9 wakeup patch applied and Release build（2026-12-27 / v0.3.547）
+
+- 用户上传 `log/log188.txt`。verify9 工作树 SDK HEAD 为固定 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`；源文件状态包含 Patch 0001 与 Patch 0002 涉及的修改，且 `git diff --check` 未报告错误。尤其 `multiple_io_base`、epoll、poll、select、kqueue 等 wakeup 初始化传播文件均已修改，表明修订后的 Patch 0002 已进入工作树；本日志没有保留 apply/check/reverse-check 命令的完整前置输出，因此不单独据此记录 Patch 0002 apply-check 或 reverse-check 通过。
+- Release CMake configure rc=0，完整 SDK/shared+static libraries 与 samples build rc=0。编译出现 spdlog `char8_t`、RapidJSON pragma 等兼容性 warning，但无构建失败。
+- 本轮 CMake configure 命令只设置 `CMAKE_BUILD_TYPE=Release`，没有设置 `-DLIVOX_SDK_BUILD_TESTS=ON`；该选项默认 OFF。因此 build 未包含三个 SDK regression test targets，根目录 `ctest -N` 显示 `Total Tests: 0`，重复测试命令输出 `No tests were found!!!`。CTest 返回 rc=0 只是无测试可运行，**不能记作测试通过**。
+- 下一步在现有 verify9 源码工作树和独立 build 目录中重新 configure，明确添加 `-DLIVOX_SDK_BUILD_TESTS=ON`，再 build；首先要求 `ctest -N` 发现 protocol bounds、command-handler ACK dispatch、IO-thread shutdown 三项测试，随后执行 `ctest --output-on-failure --repeat until-fail:20`。不要重新 apply 已经进入工作树的补丁，也不要删除现有 build/source 数据。
+- 本轮仅有 x86-64 VM Release 编译证据；没有新增 CTest、ASan/UBSan、TSan（当前 VM 仍有 unexpected memory mapping 阻断）、真实 MID-360/Windows/ARM64/Orin 证据。SDK 调用方仍须在 Uninit 前停止外部 API 调用，由单一外部控制线程调用 Uninit；Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed。
