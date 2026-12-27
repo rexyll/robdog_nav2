@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.541
+- 文档版本：v0.3.542
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -12,6 +12,19 @@
 - 当前状态：**工作重心已从 Linux 内核专项审计转向完整导航系统的设计、代码实现和分层验证**。已完成 `nav` 分支代码资产首轮盘点：原先源码审查确认 5 个 ROS 2 包集中在 GNSS 与 Lite3 mock/只读监测；用户 VM 实际 `colcon list` 后发现 7 个可识别构建单元，其中新增 description/bringup 两个 ROS 2 包，另有 `navigation/ubx_rtcm_stream` 独立 CMake 工程（需纳入统一构建/测试，但不应误称为 ROS 2 节点包）。系统骨架正在建立，后续按 VM 实际发现结果校正资产清单。VM 结果只证明对应 VM 环境中的软件行为，不作为 ARM64、真实传感器、Lite3 运动性能或真机安全的替代证据。
 
 
+
+
+## Livox SDK2 callback-drain Patch 0002 lifecycle second-pass audit（2026-12-27 / v0.3.542）
+
+- 针对固定 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 逐项复核 Patch 0002 与原始实现：`IOLoop::Loop()` 先执行 poll，再交换并执行 pending tasks；`RemoveDelegate()` 只是 PostTask；`IOThread::ThreadFunc()` 在每轮结束后检查 quit。Patch 0002 的实际屏障是 StopAndJoin 设置 quit 并 join worker，因此正在执行的 OnData/OnTimer callback 返回后才会 join 完成；最多约一个 50ms poll timeout 后 worker 可退出。待处理 RemoveDelegate task 在退出前的本轮 poll 返回后仍会被执行。
+- **修正前一轮对 Init 失败资源泄漏的初步判断：** 固定 pin 的 Linux epoll backend 中，`PollCreate()` 唯一显式 false 路径是 `epoll_create()` 失败，此时尚未分配 pollset 或创建 wake pipe；kqueue backend 的两个 fcntl 失败路径会先 close kqueue fd 再返回 false；select/poll backend 的 PollCreate 不返回 false。因此不能仅凭 `IOThread::Uninit()` 在 `initialized_ == false` 时跳过清理，就断言当前这些 backend 存在已证实的部分资源泄漏。仍需注意 `MultipleIOBase::WakeUpInit()` 忽略 `WakeUpPipe::PipeCreate()` 与 `PollSetAdd()` 的失败结果；该问题会使 wakeup 通道退化/失效，而非本轮证明的 callback drain 失败。当前 Poll timeout 为 50ms，PostTask 仍可在下一轮 poll 后被处理。此路径没有故障注入测试。
+- `DeviceManager::StopDetection()` 设置 stop flag 并 join detection thread；DetectionLidars 每轮调用 Detection 后 sleep 1s，因此 shutdown 可能等待当前轮结束及 sleep，随后才关闭 detection sockets。Patch 0002 将两个 Init overload 的 stop flag 初始化移到 detection thread 创建之前，避免新线程先读到旧 stop 状态。显式 Uninit 中 StopDetection 与 Destory 内再次 StopDetection 是串行调用，第一次 reset thread pointer 后第二次为空操作。
+- `DeviceManager::Destory()` 在关闭 sockets、清空 command/data maps 与销毁 handlers 前，先对 detection/cmd/data 三个 IOThread 执行 StopAndJoin；部分 CreateIOThread/CreateChannel 失败的路径需保持指针/已创建 socket 一致。按当前源码顺序，IO thread 初始化失败时尚未创建 channels；CreateChannel 部分失败时三个 IO thread 已经成功创建。当前测试尚未覆盖这些逐阶段注入失败分支。
+- `LoggerManager::handlers_` 本身没有 mutex。进一步沿固定 pin 调用路径核对：`LoggerManager::Handler()` 由 `DeviceManager::OnData()` 的 log-port 分支调用；log sockets 通过 `CreateCmdSocketAndAddDelegate()` 注册到单一 `cmd_io_thread_`，所以 OnLoggerCreate/Stopped/Transfer 的正常 SDK 收包路径由同一个 worker 串行执行。正常显式 `LivoxLidarSdkUninit()` 在 LoggerManager::Destory 前已 join 三个 IO worker，故此路径不会与这些 callback 并发访问 handlers_。因此目前没有证据证明正常 API Uninit 路径存在 handlers_ map 数据竞争；但若应用跳过 LivoxLidarSdkUninit()，依赖静态对象析构顺序清理，LoggerManager 可能先于 DeviceManager 的 IO worker 销毁，仍不能保证安全。调用方必须显式 Uninit。
+- `ThreadBase::Join()` 仍不支持并发 Join 或 worker 自身调用 Join（self-join）；`IOThread::StopAndJoin()` 也没有并发调用序列化。当前 SDK Uninit 假设由外部控制线程单次、串行调用，不能从 SDK callback 内调用 Uninit，也不能让多个应用线程并发调用 Uninit。该 API 使用前置条件应写入 patch README/SDK wrapper contract，并由调用方遵守；当前合成测试只覆盖顺序重复 StopAndJoin。
+- `livox_sdk_io_thread_shutdown_test` 的 50ms observation 是时序回归检查，不是形式证明：stopper 线程在调用 StopAndJoin 前发出 started 通知，理论上可能在通知后被调度器暂停，测试主线程观察到 stop_done=false 后释放 callback。因此测试能提供实际回归信号，但不能单独证明每次调度下 join 已进入阻塞状态。
+- 当前第二轮审计没有证明必须立即改写 `initialized_` 清理逻辑或给 `handlers_` 加全局锁；避免为了消除表面风险而引入更大改动。仍需补充的高价值验证是：可控故障注入覆盖 epoll/wake pipe/channel 创建失败和各 IO worker 分阶段创建失败；调用约束文档；更确定性的 callback-drain 测试；Linux TSan（SDK 和测试目标均启用）以及真实设备停止数据流压力测试。
+- 验证边界：verify8 Release 与 Debug ASan/UBSan 均已完整构建，3 项 CTest 每项重复 20 次通过；尚无 TSan、故障注入、真实 MID-360、Windows 或 ARM64/Orin 证据。此补丁仅能作为 x86 Linux SDK callback-drain 候选。Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
 
 ## Livox SDK2 callback-drain verify8 Debug ASan/UBSan verification pass（2026-12-27 / v0.3.541）
 
