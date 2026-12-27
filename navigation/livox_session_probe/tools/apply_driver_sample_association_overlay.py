@@ -78,9 +78,9 @@ def main():
     association_copy_line = "  data.association = imu_data->association;"
     normalized_lines = []
     for line in imu_queue_lines:
-        if (line.rstrip("\\r\\n") == association_copy_line and
+        if (line.rstrip("\r\n") == association_copy_line and
                 normalized_lines and
-                normalized_lines[-1].rstrip("\\r\\n") == association_copy_line):
+                normalized_lines[-1].rstrip("\r\n") == association_copy_line):
             continue
         normalized_lines.append(line)
     imu_queue_cpp.write_text("".join(normalized_lines))
