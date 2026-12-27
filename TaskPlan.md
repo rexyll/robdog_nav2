@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.536
+- 文档版本：v0.3.537
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4909,3 +4909,13 @@
 - 逐个核对 unified-diff hunk 发现 logger_manager.cpp 的 Init hunk 实际含 3 行旧上下文、6 行新内容，头部却声明 4/7 行。已修正为 `@@ -69,3 +70,6 @@`，提交 `3144949cf40cf95917625f2fd9366a3891b7ccb8`。其余 hunk 的声明计数核对一致；新文件 hunk 与末尾 hunk 的空行边界不属于 hunk 内容。
 - 下一步使用全新 verify6 clone，重新应用 Patch 0001，再执行 Patch 0002 `--stat` / `--check --verbose`。只有解析和上下文检查均通过后才 apply 并审阅。无 Patch 0002 build/test 证据。
 - Point-LIO admission 保持关闭，`sample_admission_allowed=false`，OutputGate 保持 Closed。
+
+
+## Livox SDK2 callback-drain Patch 0002 apply verified（2026-12-27 / v0.3.537）
+
+- 用户在全新 verify6 clone（SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`）确认 Patch 0001 `git apply --check` / apply 均 rc=0。
+- Patch 0002 `git apply --stat`、`git apply --check --verbose`、apply、`git diff --check`、`git apply --reverse --check` 均 rc=0；10 个文件的 16 个 hunks 匹配成功（部分有偏移）；LoggerManager::Init 三个 lifecycle flag reset 已落在函数体内。
+- 静态审查确认 IOLoop 单次 Loop 在 Poll 返回后会执行已排队任务，IOThread Join 等待当前 Loop 退出；DeviceManager 先排队 RemoveDelegate，再 join detection/cmd/data 三个 IO worker，然后才关闭 sockets/清理对象；检测线程先停止并 join。LoggerManager 的 devices_info map 访问已加 mutex；handlers_ 的回调访问依赖单一 command IO worker 串行执行，并且 Destory 在该 worker join 后进行。外部 SDK API 调用不得与 Uninit 并发，当前 patch 未提供该类并发保护。
+- IOThread::Init 的 PollCreate 失败路径仍依赖 backend 对失败初始化的资源处理；Epoll PollCreate 只有 epoll_create 成功后才执行 WakeUpInit，失败时没有建立 epoll/wakeup 资源。后续如加入故障注入，应覆盖 Init 失败与部分 worker 创建失败。
+- 新增 socketpair 阻塞 OnData synthetic test，属于时间窗回归测试（50ms），不是对所有 SDK callback 的形式化证明。
+- 当前状态：Patch 0002 已应用、diff clean；尚未编译、尚未执行 CTest、ASan/UBSan 或 TSan；未进行 Windows/真实 MID-360 验证。OutputGate 保持 Closed，sample admission remains disabled。
