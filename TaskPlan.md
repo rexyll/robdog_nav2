@@ -4919,3 +4919,11 @@
 - IOThread::Init 的 PollCreate 失败路径仍依赖 backend 对失败初始化的资源处理；Epoll PollCreate 只有 epoll_create 成功后才执行 WakeUpInit，失败时没有建立 epoll/wakeup 资源。后续如加入故障注入，应覆盖 Init 失败与部分 worker 创建失败。
 - 新增 socketpair 阻塞 OnData synthetic test，属于时间窗回归测试（50ms），不是对所有 SDK callback 的形式化证明。
 - 当前状态：Patch 0002 已应用、diff clean；尚未编译、尚未执行 CTest、ASan/UBSan 或 TSan；未进行 Windows/真实 MID-360 验证。OutputGate 保持 Closed，sample admission remains disabled。
+
+
+## Livox SDK2 callback-drain Release build and CTest root discovery correction（2026-12-27 / v0.3.538）
+
+- 用户在 verify6 的固定 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 上，按 Patch 0001 + Patch 0002 应用后的源码完成 Release configure 与完整 SDK/samples/test executable build；configure、build 均 rc=0。静态库、动态库、samples，以及 `livox_sdk_protocol_bounds_test`、`livox_sdk_command_handler_ack_test`、`livox_sdk_io_thread_shutdown_test` 均成功编译。
+- 用户在 build 根目录运行 `ctest -N` 得到 `Total Tests: 0`，repeat 与 shutdown test 命令均显示 `No tests were found!!!`。因此本次没有任何 CTest 执行证据；ctest rc=0 只是“没有测试”而非通过。根因是 Patch 0001 在 `sdk_core/CMakeLists.txt` 子目录调用 `enable_testing()`，但 SDK 顶层 `CMakeLists.txt` 没有生成顶层 CTestTestfile，根目录 CTest 不会递归发现子目录测试。
+- 已修订 Patch 0001，在 SDK 顶层 `CMakeLists.txt` 加入 `enable_testing()`，保持现有 `LIVOX_SDK_BUILD_TESTS` 开关与 SDK 源码逻辑不变；提交 `751eefcbfa67fe4faa80d153cb37c62b6c7793f2`。该 patch 修订尚待用户在**全新 SDK pin clone** 上验证应用、重新 configure/build 和 CTest 发现/执行。
+- 当前验证结论：Release compile/build PASS；CTest NOT RUN（0 tests discovered）；callback-drain runtime correctness 尚未由测试证明。下一步应先用全新 clone 应用修订 Patch 0001、Patch 0002，确认根目录 `ctest -N` 能发现 3 项测试，再运行全部测试并重复；之后再做 Debug ASan/UBSan 与可用时的 TSan。无真实 MID-360/Windows/Orin 证据；Point-LIO admission 继续关闭，`sample_admission_allowed=false`，OutputGate 保持 Closed。
