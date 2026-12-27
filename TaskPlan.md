@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.597
+- 文档版本：v0.3.598
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5485,3 +5485,13 @@
 - Patch 0001 已在 livox_lidar_api.h 增加 size-aware query API；Patch 0003 原 API hunk 仅以单行 setter 作为上下文，应用时未能匹配。已修正 Patch 0003 的 API hunk，改用 setter 前完整、稳定的 Doxygen 注释与声明作为上下文，避免仅依赖过短 hunk/原始行号。修正提交：c3c1cbb5c6d9218dc9caa4eb6f8f71824512d4e3。
 - 尚未验证修正后的 Patch 0003。不要在当前混合 audit checkout 直接 apply。下一步在全新目录从固定 SDK pin 开始，依次验证并应用 Patch 0001、0002、0003；每个补丁分别记录 git apply --check、apply rc 与 git diff --check，随后 Release build/CTest。现有 audit checkout 和构建目录继续保留。
 - 证据边界：本轮只更新补丁文本上下文，没有 SDK apply/build/runtime 证据。Patch 0003 callback 线程、SN 缓冲区语义、device-discovery 时序仍需在固定 pin 源码与集成测试中复核。metadata association 仍 diagnostic-only，sample_admission_allowed=false，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox SDK2 Patch 0003 API hunk re-anchored against Patch 0001 state（2026-12-27 / v0.3.598）
+
+- 用户在全新固定 SDK2 pin checkout 中确认 Patch 0001 与 0002 均按序成功应用且各自 `git diff --check` 通过；Patch 0003 的唯一失败仍在 `include/livox_lidar_api.h`。
+- 对照本地实际文件：Patch 0001 已在 `SetLivoxLidarInfoChangeCallback()` 之后插入 `QueryLivoxLidarInternalInfoWithSize()`；Patch 0003 原 hunk 虽以 setter 的完整 Doxygen 注释为上下文，但在组合状态下仍未匹配。终端输出显示行内容与空白可见形式相同，未发现 CRLF 或明显尾随空格证据；具体 Git apply 匹配失败原因仍未被证明。
+- 已将 Patch 0003 API hunk 改为以 Patch 0001 保持不变的 `livox_status QueryLivoxLidarInternalInfo(...)` 声明作为唯一上下文，并在该声明之前插入 discovery callback API。新 hunk 预期旧行数 1、新行数 5，避免继续依赖 setter 周围的 Doxygen/context。
+- 本次只修改 `0003-sdk2-v1.3.1-device-discovery-callback.patch`；尚未在 VM 验证新 hunk，也未应用 Patch 0003、构建 SDK 或运行 callback。不得将其记录为通过。
+- 下一步：用户 pull 后，在**新的全新 checkout** 固定 SDK pin，依次 apply/check Patch 0001、0002、0003；每个 patch 分别保存 rc 并执行 `git diff --check`。原 `livox_sdk2_patch0001_0003_clean_20261227` 保留不动。只有三补丁完整 apply 后才进入 Release build/CTest。
+- 安全边界不变：即使补丁通过构建，也不能据此证明真实 MID-360 callback/UDP 行为、ARM64/Orin 或硬件 session fencing；metadata association 仍 diagnostic-only，`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
