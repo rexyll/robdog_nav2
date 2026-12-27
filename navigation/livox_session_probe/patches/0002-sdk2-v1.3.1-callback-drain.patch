@@ -319,7 +319,7 @@ index fb1240ad442241e9541f35cb095443c151d06efb..00000000000000000000000000000000
 diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
 --- a/sdk_core/CMakeLists.txt
 +++ b/sdk_core/CMakeLists.txt
-@@ -169,3 +169,25 @@ if(LIVOX_SDK_BUILD_TESTS)
+@@ -169,3 +169,36 @@ if(LIVOX_SDK_BUILD_TESTS)
    add_test(NAME livox_sdk_command_handler_ack_test
            COMMAND livox_sdk_command_handler_ack_test)
 +
@@ -343,6 +343,17 @@ diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
 +    target_compile_definitions(livox_sdk_wakeup_init_failure_test PRIVATE HAVE_EPOLL)
 +    add_test(NAME livox_sdk_wakeup_init_failure_test
 +            COMMAND livox_sdk_wakeup_init_failure_test)
++
++    add_executable(livox_sdk_poll_wakeup_init_failure_test
++            tests/poll_wakeup_init_failure_test.cpp
++            base/multiple_io/multiple_io_base.cpp
++            base/multiple_io/multiple_io_poll.cpp
++            base/wake_up/unix/wake_up_pipe.cpp)
++    target_include_directories(livox_sdk_poll_wakeup_init_failure_test PRIVATE
++            . ../include ../3rdparty ../3rdparty/spdlog)
++    target_compile_definitions(livox_sdk_poll_wakeup_init_failure_test PRIVATE HAVE_POLL)
++    add_test(NAME livox_sdk_poll_wakeup_init_failure_test
++            COMMAND livox_sdk_poll_wakeup_init_failure_test)
 +  endif()
  endif()
 diff --git a/sdk_core/tests/io_thread_shutdown_test.cpp b/sdk_core/tests/io_thread_shutdown_test.cpp
@@ -1056,7 +1067,7 @@ diff --git a/sdk_core/tests/poll_wakeup_init_failure_test.cpp b/sdk_core/tests/p
 new file mode 100644
 --- /dev/null
 +++ b/sdk_core/tests/poll_wakeup_init_failure_test.cpp
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,117 @@
 +#include "base/multiple_io/multiple_io_poll.h"
 +
 +#include <dirent.h>
