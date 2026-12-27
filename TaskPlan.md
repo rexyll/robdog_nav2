@@ -5157,3 +5157,13 @@
 - Patch 0002 修订提交：2c1d0758fc5cdd83a89dcd7bb7f9143a4c91d84e。尚未在用户 VM 的干净 SDK2 checkout 上验证 apply-check/apply，也未编译或运行 CTest。
 - 下一步新建 verify5，固定 SDK2 pin，依次应用 Patch 0001/0002；必须独立捕获各命令返回码。Patch 0002 应用成功后执行 diff --check 并核对 poll header/source，再进入 Debug ASan/UBSan build。
 - 真实 epoll backend Debug ASan/UBSan 80/80 + Release 80/80 证据仍有效；poll backend 无成功应用/编译/测试证据。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
+
+
+## Livox SDK2 Linux poll backend Debug sanitizer verification（2026-12-27 / v0.3.563）
+
+- 用户在全新独立验证目录 `livox_sdk2_poll_verify5_20261227`，固定 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 上依次应用 Patch 0001 与 Patch 0002；两份补丁 apply-check/apply 均 rc=0，`git diff --check` rc=0。
+- poll backend 头文件包含系统 `<poll.h>`，成员使用全局 `::pollfd`；实现分配、局部变量与 `::poll()` 均显式使用全局类型/函数。测试直接编译固定 SDK2 的真实 `multiple_io_poll.cpp`，不是 mock backend。
+- Debug + ASan/UBSan 完整 SDK shared/static libraries、samples 与测试目标构建成功：configure rc=0、build rc=0。CTest 注册 5 项：protocol bounds、ACK dispatch、IOThread shutdown、epoll wakeup init failure、poll wakeup init failure。
+- 单轮 CTest 5/5 通过；`ctest --repeat until-fail:20` 五个测试各重复 20 次，合计 100 次执行，全部通过（`ctest_repeat20_rc=0`）。日志未见 ASan/UBSan 报告。编译期间有上游 spdlog/RapidJSON/CMake 兼容性警告，不影响构建或测试。
+- 此证据证明 x86-64 Ubuntu VM / GCC 13/14 环境下固定 SDK2 pin 的 Linux poll backend Debug 构建和指定失败/清理路径测试通过；不代表 Release、select/kqueue、Windows、TSan、ARM64/Orin、真实 MID-360 UDP 或真实设备回调生命周期验证。
+- 下一步对同一 verify5 源码工作树执行 Release 全量构建、CTest 5/5 与 repeat 20；不要重新 clone 或重新应用补丁。sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
