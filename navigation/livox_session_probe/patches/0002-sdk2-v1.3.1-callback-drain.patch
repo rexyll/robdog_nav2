@@ -987,11 +987,15 @@ diff --git a/sdk_core/base/multiple_io/multiple_io_poll.cpp b/sdk_core/base/mult
 diff --git a/sdk_core/base/multiple_io/multiple_io_select.cpp b/sdk_core/base/multiple_io/multiple_io_select.cpp
 --- a/sdk_core/base/multiple_io/multiple_io_select.cpp
 +++ b/sdk_core/base/multiple_io/multiple_io_select.cpp
-@@ -25,2 +25,3 @@
+@@ -24,6 +24,7 @@
+ 
  #include "multiple_io_select.h"
  #include <thread>
 +#include <cstring>
-@@ -34,6 +34,10 @@
+ 
+ #ifdef HAVE_SELECT
+ namespace livox {
+@@ -34,7 +35,11 @@
    FD_ZERO(&wfds_);
    //wake up fd + 1
    max_poll_size_ = size + 1;
@@ -1003,15 +1007,17 @@ diff --git a/sdk_core/base/multiple_io/multiple_io_select.cpp b/sdk_core/base/mu
 +  }
    return true;
  }
-@@ -45,3 +49,6 @@ bool MultipleIOSelect:: PollSetAdd(PollFd poll_fd) {
+ 
+@@ -49,6 +54,9 @@
+     return false;
    }
    int fd = poll_fd.fd;
 +  if (fd < 0 || fd >= FD_SETSIZE) {
 +    return false;
 +  }
    descriptors_[fd] = poll_fd;
-
-
+   if (max_fd_ < fd) {
+     max_fd_ = fd;
 diff --git a/sdk_core/base/multiple_io/multiple_io_kqueue.cpp b/sdk_core/base/multiple_io/multiple_io_kqueue.cpp
 --- a/sdk_core/base/multiple_io/multiple_io_kqueue.cpp
 +++ b/sdk_core/base/multiple_io/multiple_io_kqueue.cpp
