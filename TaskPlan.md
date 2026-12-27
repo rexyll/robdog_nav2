@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.539
+- 文档版本：v0.3.540
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4937,3 +4937,14 @@
 - 本轮日志在 CTest discovery 后结束，没有出现实际 CTest 执行结果；因此三个测试均为 **built + discovered，NOT RUN**，不得记作 pass。日志第 4 节另出现 `git apply` 在 `sdk_core/CMakeLists.txt:145` 的 integrity error，但该节未保留足够命令上下文以确定具体是哪条 post-apply 检查；不能据此宣称 reverse-check 或 patch integrity 通过。下一步在现有 verify8 工作树先明确检查 `git diff --check`、Patch 0002 reverse-check 与关键 CMake diff，再执行 CTest repeat。
 - Release build 中 spdlog `char8_t` 与 RapidJSON pragma 等既有兼容性 warnings 非致命；构建完成。
 - 当前证据仅为固定 pin 的 x86 VM Release build 与测试发现；无 CTest 运行、ASan/UBSan、TSan、真实 MID-360、Windows 或 Orin 证据。Point-LIO admission 继续关闭，`sample_admission_allowed=false`，OutputGate 保持 Closed。
+
+
+## Livox SDK2 callback-drain verify8 Release CTest execution（2026-12-27 / v0.3.540）
+
+- 用户在 verify8 固定 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 的现有工作树上补充确认：`git diff --check` rc=0；Patch 0002 `git apply --reverse --check` rc=0，说明 Patch 0002 已应用且可反向识别。
+- 审阅 `sdk_core/CMakeLists.txt` diff，确认三个回归测试目标和 `add_test` 注册均存在；build 根目录 `ctest -N` 发现 3 项测试：protocol bounds、command-handler ACK dispatch、IO-thread shutdown。
+- 用户随后执行 `ctest --test-dir "$BUILD" --output-on-failure --repeat until-fail:20`，最终 **100% tests passed, 0 tests failed out of 3**；三项测试各重复 20 次，共 **60 次成功执行**，总耗时约 1.24s。IO-thread shutdown synthetic test 每次约 0.05s。
+- 因此此前 v0.3.539 的“测试已发现但 NOT RUN”状态已更新为：固定 SDK2 pin + Patch 0001/0002 的 x86-64 VM Release build PASS；CTest discovery PASS；3/3 测试重复 20 轮 PASS；Patch 0002 reverse-check 与工作树 diff-check PASS。
+- 本轮测试证据只覆盖三个已注册的合成/回归测试；IO-thread shutdown 测试验证阻塞 OnData callback 场景下 StopAndJoin 等待回调退出，不等于所有 SDK callback 路径或外部 API 并发调用安全的证明。尚未完成 Debug ASan/UBSan、TSan、Windows、真实 MID-360 UDP/关机循环或 Orin 验证。
+- `log/log185.txt` 中包含一次针对 `sdk_core/CMakeLists.txt:145` 的 patch integrity error 输出，但日志命令拼接/上下文不完整；用户随后单独给出的明确结果是 `git diff --check` 与 Patch 0002 reverse-check 均 rc=0。保留该日志异常作为待解释的历史输出，不覆盖已确认的当前工作树检查结果，也不据此声称 Patch 0001 reverse-check 通过。
+- 下一步：在同一 verify8 工作树配置独立 Debug ASan/UBSan build，先确认测试发现仍为 3 项，再完整构建并运行三项测试；若通过，再进行 TSan（若当前工具链/平台支持）。不进入真实数据 admission；Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed。
