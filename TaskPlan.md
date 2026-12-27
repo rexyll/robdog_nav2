@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.537
+- 文档版本：v0.3.539
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -4927,3 +4927,13 @@
 - 用户在 build 根目录运行 `ctest -N` 得到 `Total Tests: 0`，repeat 与 shutdown test 命令均显示 `No tests were found!!!`。因此本次没有任何 CTest 执行证据；ctest rc=0 只是“没有测试”而非通过。根因是 Patch 0001 在 `sdk_core/CMakeLists.txt` 子目录调用 `enable_testing()`，但 SDK 顶层 `CMakeLists.txt` 没有生成顶层 CTestTestfile，根目录 CTest 不会递归发现子目录测试。
 - 已修订 Patch 0001，在 SDK 顶层 `CMakeLists.txt` 加入 `enable_testing()`，保持现有 `LIVOX_SDK_BUILD_TESTS` 开关与 SDK 源码逻辑不变；提交 `751eefcbfa67fe4faa80d153cb37c62b6c7793f2`。该 patch 修订尚待用户在**全新 SDK pin clone** 上验证应用、重新 configure/build 和 CTest 发现/执行。
 - 当前验证结论：Release compile/build PASS；CTest NOT RUN（0 tests discovered）；callback-drain runtime correctness 尚未由测试证明。下一步应先用全新 clone 应用修订 Patch 0001、Patch 0002，确认根目录 `ctest -N` 能发现 3 项测试，再运行全部测试并重复；之后再做 Debug ASan/UBSan 与可用时的 TSan。无真实 MID-360/Windows/Orin 证据；Point-LIO admission 继续关闭，`sample_admission_allowed=false`，OutputGate 保持 Closed。
+
+
+## Livox SDK2 callback-drain verify8 Release build and CTest discovery（2026-12-27 / v0.3.539）
+
+- 用户在全新 verify8 clone 对固定 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 执行 Patch 0001 与 Patch 0002 检查；Patch 0001 check/apply 通过，Patch 0002 `git apply --check --verbose` 的全部列出 hunks 均成功，随后工作树出现两组补丁预期的修改和 `sdk_core/tests/io_thread_shutdown_test.cpp`。
+- 用户完成 Release configure 与完整 SDK/samples/test executable build，均显示成功（`configure_ok=1`、`build_ok=1`）。编译包含 shared/static SDK、samples，以及 protocol bounds、command-handler ACK、IO-thread shutdown 三个测试可执行文件。
+- 关键进展：build 根目录 `ctest -N` 现已发现 **3 项测试**（`livox_sdk_protocol_bounds_test`、`livox_sdk_command_handler_ack_test`、`livox_sdk_io_thread_shutdown_test`），修复了此前 CTest 根目录发现 0 项的问题。
+- 本轮日志在 CTest discovery 后结束，没有出现实际 CTest 执行结果；因此三个测试均为 **built + discovered，NOT RUN**，不得记作 pass。日志第 4 节另出现 `git apply` 在 `sdk_core/CMakeLists.txt:145` 的 integrity error，但该节未保留足够命令上下文以确定具体是哪条 post-apply 检查；不能据此宣称 reverse-check 或 patch integrity 通过。下一步在现有 verify8 工作树先明确检查 `git diff --check`、Patch 0002 reverse-check 与关键 CMake diff，再执行 CTest repeat。
+- Release build 中 spdlog `char8_t` 与 RapidJSON pragma 等既有兼容性 warnings 非致命；构建完成。
+- 当前证据仅为固定 pin 的 x86 VM Release build 与测试发现；无 CTest 运行、ASan/UBSan、TSan、真实 MID-360、Windows 或 Orin 证据。Point-LIO admission 继续关闭，`sample_admission_allowed=false`，OutputGate 保持 Closed。
