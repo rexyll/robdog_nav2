@@ -336,9 +336,11 @@ diff --git a/sdk_core/CMakeLists.txt b/sdk_core/CMakeLists.txt
 +    add_executable(livox_sdk_wakeup_init_failure_test
 +            tests/wakeup_init_failure_test.cpp
 +            base/multiple_io/multiple_io_base.cpp
++            base/multiple_io/multiple_io_epoll.cpp
 +            base/wake_up/unix/wake_up_pipe.cpp)
 +    target_include_directories(livox_sdk_wakeup_init_failure_test PRIVATE
 +            . ../include ../3rdparty ../3rdparty/spdlog)
++    target_compile_definitions(livox_sdk_wakeup_init_failure_test PRIVATE HAVE_EPOLL)
 +    add_test(NAME livox_sdk_wakeup_init_failure_test
 +            COMMAND livox_sdk_wakeup_init_failure_test)
 +  endif()
@@ -861,17 +863,21 @@ diff --git a/sdk_core/tests/wakeup_init_failure_test.cpp b/sdk_core/tests/wakeup
 new file mode 100644
 --- /dev/null
 +++ b/sdk_core/tests/wakeup_init_failure_test.cpp
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,188 @@
 +#include "base/multiple_io/multiple_io_base.h"
++#include "base/multiple_io/multiple_io_epoll.h"
 +
++#include <dirent.h>
 +#include <iostream>
 +#include <memory>
++#include <unistd.h>
 +
 +namespace {
 +
 +enum class FailurePoint {
 +  kPipeCreate,
 +  kPollSetAdd,
++  kNone,
 +};
 +
 +int destroyed_pipes = 0;
@@ -880,9 +886,7 @@ new file mode 100644
 + public:
 +  explicit InjectedWakeUpPipe(bool fail_create) : fail_create_(fail_create) {}
 +  ~InjectedWakeUpPipe() override { ++destroyed_pipes; }
-+
 +  bool PipeCreate() override { return !fail_create_; }
-+
 + private:
 +  bool fail_create_;
 +};
@@ -890,7 +894,6 @@ new file mode 100644
 +class TestMultipleIO : public livox::lidar::MultipleIOBase {
 + public:
 +  explicit TestMultipleIO(FailurePoint failure) : failure_(failure) {}
-+
 +  bool PollCreate(int) override { return WakeUpInit(); }
 +  void PollDestroy() override { WakeUpUninit(); }
 +  bool PollSetAdd(livox::lidar::PollFd) override {
@@ -898,16 +901,63 @@ new file mode 100644
 +  }
 +  bool PollSetRemove(livox::lidar::PollFd) override { return true; }
 +  void Poll(int) override {}
-+
 + protected:
 +  std::unique_ptr<livox::lidar::WakeUpPipe> CreateWakeUpPipe() override {
 +    return std::unique_ptr<livox::lidar::WakeUpPipe>(
 +        new InjectedWakeUpPipe(failure_ == FailurePoint::kPipeCreate));
 +  }
-+
 + private:
 +  FailurePoint failure_;
 +};
++
++class EpollFailureWakeUpPipe : public livox::lidar::WakeUpPipe {
++ public:
++  explicit EpollFailureWakeUpPipe(FailurePoint failure) : failure_(failure) {}
++  ~EpollFailureWakeUpPipe() override { ++destroyed_pipes; }
++  bool PipeCreate() override {
++    if (failure_ == FailurePoint::kPipeCreate) {
++      return false;
++    }
++    if (!WakeUpPipe::PipeCreate()) {
++      return false;
++    }
++    if (failure_ == FailurePoint::kPollSetAdd) {
++      // Force the real epoll_ctl(EPOLL_CTL_ADD) call to fail with EBADF.
++      close(pipe_out_);
++      pipe_out_ = -1;
++    }
++    return true;
++  }
++ private:
++  FailurePoint failure_;
++};
++
++class TestMultipleIOEpoll : public livox::lidar::MultipleIOEpoll {
++ public:
++  explicit TestMultipleIOEpoll(FailurePoint failure) : failure_(failure) {}
++ protected:
++  std::unique_ptr<livox::lidar::WakeUpPipe> CreateWakeUpPipe() override {
++    return std::unique_ptr<livox::lidar::WakeUpPipe>(
++        new EpollFailureWakeUpPipe(failure_));
++  }
++ private:
++  FailurePoint failure_;
++};
++
++int CountOpenFds() {
++  DIR* dir = opendir("/proc/self/fd");
++  if (dir == nullptr) {
++    return -1;
++  }
++  int count = 0;
++  while (const dirent* entry = readdir(dir)) {
++    if (entry->d_name[0] != '.') {
++      ++count;
++    }
++  }
++  closedir(dir);
++  return count;
++}
 +
 +int Fail(const char* message, int code) {
 +  std::cerr << message << std::endl;
@@ -921,10 +971,10 @@ new file mode 100644
 +  {
 +    TestMultipleIO io(FailurePoint::kPipeCreate);
 +    if (io.PollCreate(4)) {
-+      return Fail("PollCreate accepted injected PipeCreate failure", 1);
++      return Fail("base PollCreate accepted injected PipeCreate failure", 1);
 +    }
 +    if (destroyed_pipes != 1) {
-+      return Fail("failed pipe was not released exactly once", 2);
++      return Fail("failed base pipe was not released exactly once", 2);
 +    }
 +    io.PollDestroy();
 +  }
@@ -933,16 +983,72 @@ new file mode 100644
 +  {
 +    TestMultipleIO io(FailurePoint::kPollSetAdd);
 +    if (io.PollCreate(4)) {
-+      return Fail("PollCreate accepted injected PollSetAdd failure", 3);
++      return Fail("base PollCreate accepted injected PollSetAdd failure", 3);
 +    }
 +    if (destroyed_pipes != 1) {
-+      return Fail("unregistered pipe was not released exactly once", 4);
++      return Fail("unregistered base pipe was not released exactly once", 4);
 +    }
 +    io.PollDestroy();
 +    if (destroyed_pipes != 1) {
-+      return Fail("repeated cleanup destroyed pipe more than once", 5);
++      return Fail("repeated base cleanup destroyed pipe more than once", 5);
 +    }
++  }
++
++  const int baseline = CountOpenFds();
++  if (baseline < 0) {
++    return Fail("could not count /proc/self/fd", 6);
++  }
++
++  destroyed_pipes = 0;
++  {
++    TestMultipleIOEpoll io(FailurePoint::kPipeCreate);
++    if (io.PollCreate(4)) {
++      return Fail("real epoll PollCreate accepted PipeCreate failure", 7);
++    }
++    io.PollDestroy();
++    io.PollDestroy();
++    if (destroyed_pipes != 1) {
++      return Fail("real epoll PipeCreate failure cleanup count mismatch", 8);
++    }
++  }
++  if (CountOpenFds() != baseline) {
++    return Fail("real epoll PipeCreate failure leaked file descriptors", 9);
++  }
++
++  destroyed_pipes = 0;
++  {
++    TestMultipleIOEpoll io(FailurePoint::kPollSetAdd);
++    if (io.PollCreate(4)) {
++      return Fail("real epoll PollCreate accepted epoll_ctl EBADF", 10);
++    }
++    io.PollDestroy();
++    io.PollDestroy();
++    if (destroyed_pipes != 1) {
++      return Fail("real epoll_ctl failure cleanup count mismatch", 11);
++    }
++  }
++  if (CountOpenFds() != baseline) {
++    return Fail("real epoll_ctl failure leaked file descriptors", 12);
++  }
++
++  destroyed_pipes = 0;
++  {
++    TestMultipleIOEpoll io(FailurePoint::kNone);
++    if (!io.PollCreate(4)) {
++      return Fail("real epoll PollCreate rejected a valid wakeup pipe", 13);
++    }
++    io.PollDestroy();
++    io.PollDestroy();
++    if (destroyed_pipes != 1) {
++      return Fail("successful real epoll cleanup count mismatch", 14);
++    }
++    if (!io.PollCreate(4)) {
++      return Fail("real epoll PollCreate failed after cleanup/re-init", 15);
++    }
++    io.PollDestroy();
++  }
++  if (CountOpenFds() != baseline) {
++    return Fail("real epoll success/re-init path leaked file descriptors", 16);
 +  }
 +  return 0;
 +}
-+
