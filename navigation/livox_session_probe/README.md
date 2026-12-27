@@ -279,3 +279,29 @@ revision still requires a fresh `git apply --check` before use.
 The user's verify9 log (`log/log188.txt`) records the fixed SDK2 pin, Patch 0001/0002 source modifications, a clean `git diff --check`, and a successful Release configure plus full SDK/shared+static library and sample build. The build emitted upstream spdlog/RapidJSON compatibility warnings but completed successfully.
 
 The same configure omitted `-DLIVOX_SDK_BUILD_TESTS=ON`. Because this option defaults to OFF, no regression test targets were generated: root `ctest -N` reported zero tests and CTest printed `No tests were found!!!`. This is **not** a test pass. Reconfigure the existing verify9 build directory with the option explicitly ON, build, confirm all three tests are discovered, and only then run the repeated CTest suite. Do not re-apply patches already present in the verify9 working tree.
+
+
+
+### verify9 Release CTest result and patch overlap note (2026-12-27)
+
+After explicitly configuring the existing Release build with
+`-DLIVOX_SDK_BUILD_TESTS=ON`, the SDK, shared/static libraries, samples, and
+all three regression test executables built successfully. Root `ctest -N`
+discovered the protocol-bounds, command-handler ACK-dispatch, and IO-thread
+shutdown tests. Repeating the complete CTest suite 20 times resulted in
+3/3 tests passing on every iteration (60 successful test executions total).
+
+The user's Patch 0002 reverse-check passed and `git diff --check` passed.
+Patch 0001's independent reverse-check did not: it stops at
+`sdk_core/CMakeLists.txt` because Patch 0002 adds the IO-thread shutdown test
+inside the test block introduced by Patch 0001. This is an overlapping-hunk
+dependency, not evidence that Patch 0001's changes are absent. Do not claim
+both patches independently reverse-check while Patch 0002 remains applied.
+For strict layer-by-layer verification, use a disposable copy: reverse Patch
+0002 first, then check Patch 0001, without disturbing the evidence worktree.
+
+These are x86-64 Linux Release build and synthetic-test results only. The
+wakeup initialization failure paths still need deterministic fault injection;
+TSan remains blocked by the current VM's unexpected-memory-mapping runtime
+failure. No Windows, real MID-360, or ARM64/Orin validation is implied.
+Point-LIO sample admission remains disabled and OutputGate remains Closed.
