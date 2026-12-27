@@ -4983,3 +4983,13 @@
 - 本轮复核 Patch 0002 的线程所有权：正常 logger 收包路径由单一 cmd IO worker 调用，handlers_ 在三个 IO worker join 后才销毁；devices_info_ 使用 mutex，LoggerStopCallback 只修改该 map。仍有明确调用前置条件：外部控制线程串行调用 Uninit；不得从 SDK callback 内 self-join，也不得多个应用线程并发调用 Uninit。StopAndJoin 的顺序重复调用有测试，竞争并发调用没有保护。
 - 初始化失败路径复核：CreateIOThread 的阶段失败发生在 socket/channel 创建之前；CreateChannel 部分失败发生在三个 IO worker 成功创建之后，因此当前 DeviceManager::Destory 的线程/通道清理顺序有相应对象基础。当前没有逐阶段故障注入证据。Linux epoll PollCreate 的显式 false 路径在 epoll_create 失败时尚未建立后续资源；不能据此声称已发现 PollCreate 失败泄漏。WakeUpInit 对 pipe/PollSetAdd 失败结果的处理仍需独立审计/故障注入。
 - 状态边界：Patch 0002 仍是 x86 Linux callback-drain 候选；没有 TSan race-free 证明、真实 MID-360 停流/关机压力测试、Windows 或 ARM64/Orin 证据。Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed，不 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox SDK2 callback-drain follow-up: wakeup initialization failure propagation audit（2026-12-27 / v0.3.544）
+
+- 对固定 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 的原始源码继续审计：`MultipleIOBase::WakeUpInit()` 当前为 void，调用 `WakeUpPipe::PipeCreate()` 后未检查返回值，随后调用 `PollSetAdd()` 也未检查返回值。
+- Linux `MultipleIOEpoll::PollCreate()` 在 `epoll_create()` 成功后分配 pollset 并调用上述 WakeUpInit，然后无条件返回 true。因此 pipe 创建失败或 wake fd epoll 注册失败时，IOLoop/IOThread 仍可能被视为初始化成功，但 PostTask 的唤醒路径并未建立。这是一个已由源码定位的初始化失败传播缺口；尚未做故障注入或运行时复现。
+- `WakeUpUninit()` 还假设 `wake_up_pipe_` 非空并直接取其 fd；失败回滚需先建立明确的“pipe 已创建/已注册”状态，避免对部分初始化对象执行无效移除或空指针访问。Linux epoll 路径应在 WakeUpInit 失败时撤销已创建的 epoll/pollset 资源并返回 false；其他 backend 的返回值传播也需同步审查，避免接口签名改变后出现行为不一致。
+- README 已补充 SDK shutdown 调用前置条件：应用先停止所有外部 SDK API 调用；由单一外部控制线程调用 Uninit；不得从 SDK callback 内调用（可能 self-join），不得并发多线程调用 Uninit；callback-owned 状态须存活至 Uninit 返回。顺序重复 StopAndJoin 有合成测试，并发 StopAndJoin 未支持/未测试。
+- 当前 Patch 0002 尚未修复 WakeUpInit 缺陷；本轮没有修改 SDK patch 内容，没有构建或测试。下一步先修复 bool 错误传播、partial-init rollback 与 WakeUpUninit 幂等性，再增加可注入 pipe-create / PollSetAdd 失败的 backend 测试，以及 IOThread/DeviceManager 分阶段初始化失败测试。不能把当前 Release/ASan/UBSan 通过结果外推为这些失败路径已覆盖。
+- TSan 当前 VM 仍因 `unexpected memory mapping` 无法运行测试；Release 与 ASan/UBSan 既有结果保持有效但范围不变。无真实 MID-360、Windows、ARM64/Orin 证据。Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed。
