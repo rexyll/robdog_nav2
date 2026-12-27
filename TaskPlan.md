@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.592
+- 文档版本：v0.3.593
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5437,3 +5437,12 @@
 - 这首次验证当前 association overlay 与固定 Livox driver 在 Ubuntu 24.04 / ROS 2 Jazzy x86-64 VM 中完成全包构建和安装集成。用户最后复制的检查命令尾部被终端粘贴破坏，但完整 build rc、package prefix、executable 与安装文件输出均明确，不影响 build pass 结论。
 - **证据边界：** 这是 x86-64 VM 上的源码构建/安装验证，不是设备在线验证；没有真实 MID-360 UDP 点云/IMU、SDK internal-info query callback、metadata validation、ROS companion association topic、Point-LIO admission 或 ARM64/Orin 证据。Unknown metadata 仍 diagnostic-only，`sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
 - 下一步：对已安装 driver 执行无设备启动与 SIGINT 退出路径验证，确认启动日志、节点退出/析构路径和进程清理；该验证通过后，再推进 SDK metadata query callback 与真实 association/metadata 对外契约设计。不能因 no-device startup pass 而放开 Point-LIO 输入门。
+
+
+## Livox installed no-device startup and SIGINT shutdown verification pass（2026-12-27 / v0.3.593）
+
+- 用户在已构建安装的独立 verify workspace `~/workspace/livox_driver2_m1_verify_20261227` source ROS 2 Jazzy 与 driver install overlay，`ros2 pkg prefix` 指向该 workspace，`ros2 pkg executables` 正确列出 `livox_ros_driver2_node`。
+- 使用独立最小配置 `no_device.json`（`lidar_summary_info.lidar_type=0`），在 `ROS_DOMAIN_ID=101` 下运行 `timeout --signal=INT --kill-after=5s 8s ros2 run livox_ros_driver2 livox_ros_driver2_node`。日志确认 Driver Version 1.2.6、raw lidar source、配置文件加载、`config lidar type: 0`、`Init lds lidar success!`。
+- 到期后 `timeout` 发送 SIGINT，日志出现 rclcpp signal handler、`DistributeImuData is RequestExit`、`DistributePointCloudData is RequestExit`，随后 `lddc` 与 `lds` destructor 日志。返回码 `NO_DEVICE_RUN_RC=124` 与 timeout 到期预期一致；进程检查 `PROCESS_CHECK_RC=1`，未发现残留 `livox_ros_driver2_node`。
+- **验证结论：** 固定 upstream pin + 当前 association overlay 在 Ubuntu 24.04 / ROS 2 Jazzy x86-64 VM 上通过全包构建/安装、无设备初始化、SIGINT shutdown/destructor 与无残留进程检查。不是实际 LiDAR 连接、SDK callback in-flight drain、真实设备断电/拔线或 ARM64/Orin 证据。
+- 下一步进入 SDK internal-info 查询回调与 metadata registry 的生命周期/线程安全审计和实现：先明确 SDK 回调签名、响应对象所有权/生命周期、回调并发与 Uninit drain 顺序，再接入 registry 状态更新及 point/IMU association snapshot。必须继续保持 Unknown metadata diagnostic-only、`sample_admission_allowed=false`、Point-LIO OutputGate Closed；没有 metadata validation 与独立数据链验收前不得放行 Point-LIO。
