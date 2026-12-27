@@ -5050,3 +5050,11 @@
 - **当前仅修改了补丁文本和文档，尚未在固定 SDK2 pin clone 上执行 patch parse/apply/check、编译或测试。** 下一步在新的独立验证副本上应用 Patch 0001/0002，先检查 unified-diff parser 和 `git apply --check`；通过后检查最终 CMake 目标确实包含 `multiple_io_base.cpp` 与 Unix wakeup 源，再 Release build/CTest。
 - 当前测试设计只覆盖 `MultipleIOBase::WakeUpInit()` 的两个失败分支、对象释放次数与重复 cleanup。它尚未实例化实际 epoll/poll/select/kqueue backend，不能证明 backend `PollCreate()` 资源回滚、IOThread::Init 失败传播或内核 fd 泄漏。后续应在此基础上单独覆盖实际 Linux epoll PollCreate 回滚；非 Linux backend 需在对应平台构建/测试。
 - 既有 verify9 Release 3 项 CTest ×20（60/60）结果仍有效，但不覆盖新加测试。TSan 当前 VM 仍被 `unexpected memory mapping` 阻断；无真实 MID-360、Windows 或 ARM64/Orin 新证据。Point-LIO `sample_admission_allowed=false`，OutputGate 保持 Closed，不开放 admission、不 reset/re-arm、不启动 Nav2 motion。
+
+
+## Patch 0002 unified-diff structural audit after fault-injection seam（2026-12-27 / v0.3.551）
+
+- 为避免同一文件的两个重叠 hunk 在应用时发生上下文/偏移问题，将 `multiple_io_base.cpp` 的 WakeUpInit 修复与 `CreateWakeUpPipe()` 注入 seam 合并为一个相对固定 SDK pin 的完整文件差异；修正 `multiple_io_base.h` hunk 旧/新行数及 SDK CMake 测试块行数。
+- 对 Patch 0002 所有 unified-diff hunk 做结构计数，逐项核对 header 声明的 old/new 行数与实际 ` ` / `+` / `-` 行数；当前全部匹配。最新补丁修订 commit：`7333a052423ddde54e9600d7718343f1e783051d`。该检查只证明 diff 文本计数一致，**不等于** `git apply --check` 已在固定 pin clone 通过。
+- 下一步：在新的独立 SDK2 pin 验证目录应用 Patch 0001、Patch 0002；先执行 `git apply --stat` 与 `git apply --check`，不通过则停止并保留现场；通过后 apply，再做 `git diff --check`、检查 CMake 测试目标和源码差异。随后 Release build、CTest discovery 与 repeat。新加 WakeUpInit failure test 未有任何运行证据。
+- 验证边界不变：既有 verify9 3 项 CTest ×20 的 60/60 结果不覆盖新增故障注入测试；当前 VM TSan `unexpected memory mapping` 阻断仍在；没有 backend rollback、真实 MID-360、Windows、ARM64/Orin 新证据。Point-LIO `sample_admission_allowed=false`，OutputGate Closed。
