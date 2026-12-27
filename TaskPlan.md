@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.579
+- 文档版本：v0.3.580
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5333,3 +5333,12 @@
 - 当前 `SampleAssociationTracker` 通过一个共享 tracker 为同一 handle 分配 per-handle process-local sequence；point 和 IMU ingress 分别 capture，因此正常情况下序号来自同一计数器，但尚未有 driver 级测试证明跨两条队列的实际保真。Metadata registry 目前通过 `observe_device()` 建立 Unknown entry，未接 SDK metadata query callback。
 - 下一步：基于固定上游 driver pin 与当前 overlay，增加专用 CTest，直接编译实际 `src/comm/ldq.cpp` 和 `src/comm/lidar_imu_data_queue.cpp`，分别验证 point queue 与 IMU queue association 完整 round-trip、点云/IMU 同 handle sequence 单调且唯一、不同 handle sequence 独立、metadata snapshot 字段复制、队列多样本 FIFO 保真；并审计 point queue 对空点/容量边界及当前 lock 语义。测试通过前不声称 driver queue runtime pass。
 - ROS companion association message/topic 与 SDK internal-info query callback 尚未实现；metadata generation / ingress sequence 不是 reboot epoch。继续保持 `sample_admission_allowed=false`、Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+## Pinned Livox driver queue association regression harness added（2026-12-27 / v0.3.580）
+
+- 新增 `navigation/livox_session_probe/tests/test_driver_queue_association.cpp`，针对实际 driver queue API 编写回归测试：point queue association 全字段 round-trip、queued lidar identity/base_time/point payload、FIFO 与 ring wrap、满队列拒绝、point count/null pointer 输入拒绝；IMU queue association 全字段 round-trip 与 FIFO；共享 `SampleAssociationTracker` 在 point/IMU 两条队列间同 handle sequence 唯一、不同 handle sequence 独立；point 与 IMU 两队列各自 4 producer × 1500 samples 的并发写入后完整出队与关联/payload一致性检查。
+- 扩展 `navigation/livox_session_probe/CMakeLists.txt`：新增可选 `ROBODOG_DRIVER_ROOT` cache path。设置后，CTest target 直接编译该独立 checkout 的实际 `src/comm/ldq.cpp`、`src/comm/lidar_imu_data_queue.cpp` 和 driver 内的 association/registry/parser sources；不编译复制版队列实现。默认未设置该路径时，原有 5 项 core tests 不受影响。driver queue test 支持现有 ASan/UBSan 开关。
+- **当前状态：测试代码和 CMake wiring 已提交，尚未在用户 VM 编译/执行。** 它依赖已经运行 association overlay 的固定 pin driver 工作树，需确认 `ROBODOG_DRIVER_ROOT` 指向 `.../src/livox_ros_driver2`，其中存在 `src/robodog_livox_session` 和新签名的 `QueuePushAny(..., association)`。
+- 建议先 Release 构建并运行单项 CTest；通过后再用独立 Debug ASan/UBSan build dir 重复。并发测试验证 queue container 的多 producer retention，不证明 ROS callback线程整体调度、SDK callback drain、实时deadline或跨设备物理时间同步。sequence只用于测试关联记录一致性，仍是 per-handle process-local ingress order。
+- 本测试不调用真实 SDK、没有 ROS publisher/topic、没有 SDK metadata query callback；Unknown metadata 仍只用于诊断。不得据此打开 sample admission；`sample_admission_allowed=false`，Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
