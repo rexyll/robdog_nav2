@@ -5242,3 +5242,11 @@
 - **验证状态：** 新修正尚未由用户拉取/应用；当前 VM verify 工作树仍包含旧版 Patch 0002 应用结果，不能直接继续 build 并声称已包含修复。CTest 显示六项已注册，但 select 测试未生成；ACK/IOThread 测试目标也未完成生成，因此本轮无 CTest 通过证据。
 - 下一步：在主 repo `git pull --ff-only origin nav` 更新补丁文件；在已应用 Patch 0001/0002 的 verify SDK 工作树中只对 select test 这处做受控修正，或使用干净固定 pin 目录按顺序重放最新两份 patch。不得对已有应用状态直接重复 `git apply`。随后重跑 Debug build、确认六个测试二进制齐全，再执行 CTest 与 repeat 20。
 - 现有 Linux epoll/poll Debug sanitizer 与 Release 测试证据不变；select 尚未通过编译/运行。TSan、kqueue、Windows、ARM64/Orin、真实 MID-360 设备均无新增证据。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
+
+
+## Livox SDK2 Linux select backend memcpy include correction（2026-12-27）
+
+- 用户在既有 `livox_sdk2_select_verify1_20261227` Debug + ASan/UBSan 构建目录中修正 select 测试的 `READBLE_EVENT` 宏限定后，构建继续编译真实 `multiple_io_select.cpp`，随后失败于 `Poll()` 中 `memcpy` 未声明（编译器明确提示缺少 `<cstring>`）。此前 SDK shared/static library、epoll/poll 测试目标已成功构建；select 测试尚未完成，故没有 CTest 结果。
+- 已在 Patch 0002 的 `multiple_io_select.cpp` 同一 diff section 顶部增加 `<cstring>`，使实际 select backend 翻译单元显式声明 `memcpy`；不依赖测试源文件或其他头文件的传递包含。补丁提交：7d57ed4d445e062ea0fba9e554af73ff510c6154；blob：5f0d179ff211f78c3e50accf3300c86d856d23f7。
+- **验证状态：** 本轮只修正 Patch 0002 文本，用户现有 verify 工作树中的 `multiple_io_select.cpp` 尚未包含此 include。待拉取新 Patch 0002 后，在已应用 Patch 0001/0002 的工作树只增加该 include（不要重复应用补丁），重跑 Debug build；成功后确认六个测试二进制齐全，再执行 CTest 单轮与 repeat 20。之后再做 Release。
+- 证据边界：select backend 仍未成功构建或测试；Linux epoll/poll 既有 Debug ASan/UBSan 与 Release 100/100 证据不变。TSan、kqueue、Windows、ARM64/Orin、真实 MID-360 无新增证据。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
