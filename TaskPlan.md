@@ -5148,3 +5148,12 @@
 - Patch 0002 本轮修订提交：a8ce809a3917b3377af3b621d45f6251e9950b3c。尚未由用户验证 apply-check/apply、编译或 CTest。
 - 下一步新建第四个独立目录，固定 SDK2 pin，先应用 Patch 0001，再单独捕获 Patch 0002 的 apply-check 返回码（不要在 echo 后读取 `$?`），仅在 check 成功时 apply；成功后执行 `git diff --check` 并检查 poll 头/源代码，随后才开始 Debug ASan/UBSan build。
 - 证据边界不变：真实 epoll backend Debug ASan/UBSan 80/80 + Release 80/80；poll 仍无成功应用/编译/测试证据。sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
+
+
+## Livox SDK2 poll backend unified-diff fragment correction（2026-12-27 / v0.3.562）
+
+- 用户在 verify4 固定 pin checkout 上确认 Patch 0001 apply-check/apply rc=0；Patch 0002 因 unified diff fragment malformed 而未应用：`patch fragment without header`，指向 poll backend Poll() hunk。
+- 复核发现 PollSetAdd hunk 的声明长度少计了末尾空白上下文行，导致下一条 Poll() hunk 被解析为 fragment without header。已将该 hunk old/new 行数由 15/15 修正为 16/16；没有改变源代码变更内容。
+- Patch 0002 修订提交：2c1d0758fc5cdd83a89dcd7bb7f9143a4c91d84e。尚未在用户 VM 的干净 SDK2 checkout 上验证 apply-check/apply，也未编译或运行 CTest。
+- 下一步新建 verify5，固定 SDK2 pin，依次应用 Patch 0001/0002；必须独立捕获各命令返回码。Patch 0002 应用成功后执行 diff --check 并核对 poll header/source，再进入 Debug ASan/UBSan build。
+- 真实 epoll backend Debug ASan/UBSan 80/80 + Release 80/80 证据仍有效；poll backend 无成功应用/编译/测试证据。Livox sample admission 继续 false，Point-LIO OutputGate 继续 Closed。
