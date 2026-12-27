@@ -305,3 +305,23 @@ wakeup initialization failure paths still need deterministic fault injection;
 TSan remains blocked by the current VM's unexpected-memory-mapping runtime
 failure. No Windows, real MID-360, or ARM64/Orin validation is implied.
 Point-LIO sample admission remains disabled and OutputGate remains Closed.
+
+
+
+### verify9 disposable-copy patch-layer reverse check (2026-12-27)
+
+The user verified patch layering in a separate copy of the SDK source:
+Patch 0002 reverse-check and reverse-apply both succeeded; after that,
+Patch 0001 reverse-check also succeeded. The remaining diff passed
+`git diff --check`. The primary verify9 evidence tree was not rolled back.
+
+The reverse-apply emitted one trailing-whitespace warning for a removed
+line in Patch 0002: the original pinned upstream `ThreadBase::Join()`
+logging statement already has trailing whitespace. It is a deleted upstream
+line in the forward patch, restored only during reverse application; it is
+not whitespace introduced into the patched source. The final disposable-copy
+diff check was clean, so the exact upstream context line was preserved.
+
+Patch layering is therefore confirmed by reverse-order checks. This does not
+add evidence for deterministic wakeup-init fault injection, TSan, other
+platforms, or physical MID-360 operation.
