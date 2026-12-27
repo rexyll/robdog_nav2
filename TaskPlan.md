@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.581
+- 文档版本：v0.3.582
 - 更新日期：2026-12-27
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5349,3 +5349,9 @@
 - 为可选 driver queue CTest 增加配置期 Git HEAD 校验：`ROBODOG_DRIVER_ROOT` 必须是固定 Livox ROS2 driver commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`；错误 pin 或非 Git checkout 会在 CMake configure 阶段 fail-fast。overlay 改动应保持为该 checkout 的未提交工作树改动。
 - `ROBODOG_ENABLE_SANITIZERS=ON` 时，实际 driver queue sources 与测试 executable 均启用 ASan/UBSan instrumentation。
 - 测试代码/构建集成尚待用户 VM 首次编译；尤其需要验证当前 overlay API 与真实 queue source 编译链接无误。不得将已提交测试视作测试通过。
+
+
+## Driver queue CMake minimum-version compatibility correction（2026-12-27 / v0.3.582）
+
+- 将 Git 可执行文件查找从 `find_program(... REQUIRED)` 改为 CMake 3.16 可用的显式查找与缺失时报错，保持 probe 工程声明的 CMake 最低版本兼容。
+- 此次仅修正 CMake 配置语法兼容性；仍待用户 VM 对 Release 与 Debug ASan/UBSan driver queue target 实际 configure/build/CTest。
