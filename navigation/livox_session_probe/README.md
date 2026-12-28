@@ -372,10 +372,14 @@ change callback and is not a reliable first-discovery source.
 `SetLivoxLidarDeviceDiscoveredCallback()` API. It reports the SDK handle,
 device type, bounded SN bytes, and IP when a configured device is first
 detected. Register it before `LivoxLidarSdkInit()`, because SDK initialization
-starts the detection and command I/O workers. The callback runs on the command
-I/O worker and the `LivoxLidarInfo*` is borrowed only for the callback
-duration; consumers must copy the SN bytes immediately and must not start a
-blocking operation or wait for another SDK callback from this callback.
+starts the detection and command I/O workers. The callback runs on the
+detection I/O worker (the detection socket is registered with
+`detection_io_thread_`, not `cmd_io_thread_`). The `LivoxLidarInfo*` is
+borrowed only for the callback duration; consumers must copy the SN bytes
+immediately and must not start a blocking operation or wait for another SDK
+callback from this callback. The SDK invokes it when a handle is first added
+to `devices_`; repeated detection for an existing handle returns before the
+discovery callback, including the later SN-conflict logging path.
 
 Apply order on a fresh checkout at the exact SDK2 pin:
 
