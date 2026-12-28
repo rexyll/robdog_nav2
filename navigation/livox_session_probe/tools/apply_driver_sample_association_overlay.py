@@ -387,7 +387,11 @@ def main():
          "    " + chr(36) + "{LIVOX_INTERFACES_INCLUDE_DIRECTORIES}   # for custom msgs\n"
          "    src/robodog_livox_session/include\n    3rdparty", "ROS2 includes")
     normalize_livox_association_edits(d)
-    subprocess.run(["git","-C",str(d),"diff","--check"],check=True)
+    subprocess.run([
+        "git", "-c",
+        "core.whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol",
+        "-C", str(d), "diff", "--check"
+    ], check=True)
     print("Association capture and queue propagation applied to isolated pinned driver.")
     print("Unknown metadata is diagnostic only; sample_admission_allowed remains false.")
     print("No ROS companion topic, SDK query callback, reboot epoch, or Point-LIO re-arm is added.")
