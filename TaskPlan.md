@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.600
+- 文档版本：v0.3.601
 - 更新日期：2026-12-28
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5511,3 +5511,13 @@
 
 - **v0.3.600 语义补充：** 继续审阅固定 pin 的 `VerifyNetSegment()` 发现，view mode 只做 host/lidar subnet 校验；configured mode 不在该函数按配置过滤检测设备。因此 Patch 0003 类型注释与 README 不再声称 callback 只报告“configured device”，改为“SDK 接受首次检测记录并为新 handle 建立 `DeviceInfo`”。它不是配置匹配结果、reboot event 或 identity-change event。相同 handle 后续 SN 不一致时 upstream 仅记录 conflict 并提前返回，不会重新触发该 callback。
 - 因为最终 patch 文件在 v0.3.599 后又有一处**新增注释措辞**调整，clean2/此前 clean3 均不代表最终字节版本的应用证据。请在新 clean checkout 上对当前 Patch 0001→0002→0003 完整重做 apply/check/diff-check，再进行构建。
+
+
+## Final SDK2 Patch 0001–0003 clean3 application pass（2026-12-28 / v0.3.601）
+
+- 用户在新建的 `~/workspace/livox_sdk2_patch0001_0003_clean3_20261228` 验证最终版补丁栈；clone 与 detached checkout 成功，初始 HEAD 精确为 SDK2 固定 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`。
+- 最终版 Patch 0001、0002、0003 顺序应用，所有阶段均成功：三个 `git apply --check`、三个实际 `git apply`、三个 `git diff --check` 均为 rc=0，最终 `STACK_OK=1`。变更统计为 32 个文件、约 430 insertions / 58 deletions，包含 `sdk_core/tests/`。
+- 此结果验证的是 v0.3.600 最终补丁字节版本的 fresh-pin sequential application 和 whitespace；不是 SDK configure/build/CTest。clean3 作为最终应用证据工作树保留，不重复应用 patch、不覆盖或清理。
+- README 已同步为最终状态：patch stack fresh-apply pass；combined Release build + 六项 CTest pending；discovery callback 尚无 runtime evidence；仍未发起 SDK metadata query，也未集成到 ROS2 driver。
+- 下一步在 clean3 新建独立 `build-release-final`，显式设置 `-DLIVOX_SDK_BUILD_TESTS=ON`、`-DCMAKE_BUILD_TYPE=Release`，执行 SDK 顶层完整 configure/build；先用顶层 `ctest -N` 确认六项全部注册，再运行单轮 CTest 及 `--repeat until-fail:20`。要求看到 shared/static SDK、samples 和六个测试目标均完成构建；CTest 未发现测试不能算通过。通过后，再在独立 Debug ASan/UBSan build dir 完成同样六项验证。
+- 验证边界：Ubuntu 24.04 / ROS 2 Jazzy 主工作区当前不是本 SDK build 的测试范围；本 SDK 构建/合成 CTest 仅为用户 x86-64 Linux VM 的 fixed-pin patch stack 证据，不能外推到 ARM64/Orin、Windows、真实 MID-360 UDP、设备发现 callback 实时线程/重入或真实关机行为。Patch 0003 callback 的实际线程是 detection IO worker，报告首次为新 handle 建立 `DeviceInfo` 的 detection；同 handle SN conflict/reboot 不产生第二次 callback。metadata association 仍 diagnostic-only，`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
