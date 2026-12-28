@@ -98,7 +98,7 @@ bool TestPointQueueRoundTripAndWrap() {
   return failures == 0;
 }
 
-bool TestPointQueueFullAndInvalidInput() {
+bool TestPointQueueCapacityAndInputGuards() {
   LidarDataQueue queue{};
   CHECK(livox_ros::InitQueue(&queue, 2));
   PointXyzlt point{};
@@ -114,18 +114,65 @@ bool TestPointQueueFullAndInvalidInput() {
   CHECK(livox_ros::QueuePushAny(&queue, reinterpret_cast<std::uint8_t*>(&packet), 2, a2) == 1);
   CHECK(livox_ros::QueueIsFull(&queue));
   CHECK(livox_ros::QueuePushAny(&queue, reinterpret_cast<std::uint8_t*>(&packet), 3, a3) == 0);
-
-  packet.points_num = livox_ros::kMaxPointPerEthPacket + 1;
-  CHECK(livox_ros::QueuePushAny(&queue, reinterpret_cast<std::uint8_t*>(&packet), 4, a3) == 0);
-  packet.points_num = 1;
-  packet.points = nullptr;
-  CHECK(livox_ros::QueuePushAny(&queue, reinterpret_cast<std::uint8_t*>(&packet), 5, a3) == 0);
+  CHECK(livox_ros::QueueUsedSize(&queue) == 2);
 
   StoragePacket out{};
   CHECK(livox_ros::QueuePop(&queue, &out));
   CHECK(SameAssociation(out.association, a1));
   CHECK(livox_ros::QueuePop(&queue, &out));
   CHECK(SameAssociation(out.association, a2));
+  CHECK(livox_ros::QueueIsEmpty(&queue));
+
+  // PubHandler aggregates a whole publish interval into PointPacket. The
+  // legacy kMaxPointPerEthPacket constant is not a cap on this vector.
+  std::vector<PointXyzlt> aggregated_points(
+      static_cast<std::size_t>(livox_ros::kMaxPointPerEthPacket) + 1U);
+  for (std::size_t i = 0; i < aggregated_points.size(); ++i) {
+    aggregated_points[i].x = static_cast<float>(i);
+    aggregated_points[i].offset_time = static_cast<std::uint64_t>(i + 1000U);
+  }
+  packet.points_num = static_cast<std::uint32_t>(aggregated_points.size());
+  packet.points = aggregated_points.data();
+  CHECK(livox_ros::QueuePushAny(
+      &queue, reinterpret_cast<std::uint8_t*>(&packet), 30000, a3) == 1);
+  CHECK(livox_ros::QueuePop(&queue, &out));
+  CHECK(out.points_num == aggregated_points.size());
+  CHECK(out.points.size() == aggregated_points.size());
+  CHECK(out.handle == packet.handle);
+  CHECK(out.lidar_type == livox_ros::kLivoxLidarType);
+  CHECK(out.base_time == 30000);
+  CHECK(SameAssociation(out.association, a3));
+  if (out.points.size() == aggregated_points.size()) {
+    CHECK(out.points.front().offset_time == 1000);
+    CHECK(out.points.back().offset_time ==
+          static_cast<std::uint64_t>(aggregated_points.size() - 1U + 1000U));
+  }
+
+  packet.points_num = 1;
+  packet.points = nullptr;
+  CHECK(livox_ros::QueuePushAny(
+      &queue, reinterpret_cast<std::uint8_t*>(&packet), 4, a3) == 0);
+  packet.points = &point;
+  packet.points_num = 0;
+  CHECK(livox_ros::QueuePushAny(
+      &queue, reinterpret_cast<std::uint8_t*>(&packet), 5, a3) == 0);
+  packet.points_num = 1;
+
+  auto mismatched_association = a3;
+  mismatched_association.handle = packet.handle + 1;
+  CHECK(livox_ros::QueuePushAny(
+      &queue, reinterpret_cast<std::uint8_t*>(&packet), 6,
+      mismatched_association) == 0);
+
+  auto admission_enabled_association = a3;
+  admission_enabled_association.sample_admission_allowed = true;
+  CHECK(livox_ros::QueuePushAny(
+      &queue, reinterpret_cast<std::uint8_t*>(&packet), 7,
+      admission_enabled_association) == 0);
+  CHECK(livox_ros::QueuePushAny(&queue, nullptr, 8, a3) == 0);
+  CHECK(livox_ros::QueuePushAny(
+      nullptr, reinterpret_cast<std::uint8_t*>(&packet), 9, a3) == 0);
+  CHECK(livox_ros::QueueIsEmpty(&queue));
   CHECK(!livox_ros::QueuePop(&queue, &out));
   CHECK(livox_ros::DeInitQueue(&queue));
   return failures == 0;
@@ -338,7 +385,7 @@ bool TestConcurrentQueueRetention() {
 
 int main() {
   TestPointQueueRoundTripAndWrap();
-  TestPointQueueFullAndInvalidInput();
+  TestPointQueueCapacityAndInputGuards();
   TestImuQueueRoundTripAndFifo();
   TestSharedTrackerAcrossPointAndImuQueues();
   TestConcurrentQueueRetention();
