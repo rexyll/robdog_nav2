@@ -5640,3 +5640,9 @@
 
 - README 中此前仍保留“patched SDK 尚未安装到隔离前缀”的历史前置说明；现根据用户 `SDK_INSTALL_RC=0`、安装头文件 API 声明检查及 shared-library 导出符号检查，将其更新为准确状态：SDK artifact 已安装且导出接口已确认，但 ROS2 driver 是否链接/运行时加载该前缀仍 pending。
 - 不改变验证边界：SDK install/header/symbol pass 不等于 driver consumption、设备 runtime 或硬件验证。
+
+
+## Discovery overlay preflight newline-anchor fix（2026-12-28 / v0.3.614）
+
+- 静态复核第二阶段 overlay 的完整写入前锚点时，发现新增的多行 source anchors 在 Python 字符串中多转义了一层换行，可能会把实际 LF 文件片段错误地当作字面 `\\n` 查找，从而在修改前拒绝执行。
+- 已将 preflight anchor 字符串统一修正为运行时真实换行，同时保持后续 `edit()` 操作中的 Python 换行转义不变。该修正尚未在 VM fresh clone 执行；下一步执行时应单独记录 preflight 结果。
