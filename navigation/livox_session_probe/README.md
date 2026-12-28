@@ -527,14 +527,15 @@ return and use the strict parser/registry. Start the query worker only after
 LivoxLidarSdkInit() returns success so discovery records received during Init
 remain queued until the SDK is fully initialized.
 
-The patched SDK build is currently proven in its separate source/build
-workspace, but no isolated install-prefix consumption by the driver has yet
-been recorded. Before compiling new driver code that calls
-SetLivoxLidarDeviceDiscoveredCallback() and
-QueryLivoxLidarInternalInfoWithSize(), install the patched SDK to an isolated
-prefix and pass that exact include directory and shared-library path to the
-driver build. The SDK CMake installs both shared/static libraries and public
-headers; do not silently compile against an older /usr/local SDK.
+The patched SDK has now been installed to the isolated prefix
+`~/workspace/livox_sdk2_install_prefix_20261228`; the installed public
+headers contain the discovery/query declarations and the shared library
+exports both new API symbols. This confirms the SDK install artifact, but the
+ROS2 driver has not yet been shown to consume it. The driver build must still
+pass the exact include directory and shared-library path via
+`LIVOX_LIDAR_SDK_INCLUDE_DIR` and `LIVOX_LIDAR_SDK_LIBRARY`, and verify the
+CMake cache plus runtime loader resolution. Do not silently compile against
+an older `/usr/local` SDK.
 
 
 ## SDK discovery callback and post-init metadata query worker

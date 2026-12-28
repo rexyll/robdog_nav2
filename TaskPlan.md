@@ -5634,3 +5634,9 @@
 
 - 对第二阶段 `apply_driver_sdk_discovery_overlay.py` 增加完整写入前锚点检查：除 base association overlay 状态外，逐一验证 Lds registry include/capture block、LdsLidar 头文件成员、source include/destructor、SDK Init/失败路径、worker 插入点、legacy callback 注册点和 Uninit block 均在预期 pinned/base-overlay 位置且恰好出现一次；检查已存在的 discovery/query marker，防止重复叠加。所有 checks 在复制新 helper header 或修改任何 driver 文件之前执行。
 - 该修改降低了因锚点不匹配造成部分 overlay 写入的风险；仍需 fresh exact-pin checkout 执行才能确认实际 anchors 全匹配。此脚本以及 bounded queue CTest 目前都尚未在 VM 运行/构建。
+
+
+## README SDK install-state correction（2026-12-28 / v0.3.613）
+
+- README 中此前仍保留“patched SDK 尚未安装到隔离前缀”的历史前置说明；现根据用户 `SDK_INSTALL_RC=0`、安装头文件 API 声明检查及 shared-library 导出符号检查，将其更新为准确状态：SDK artifact 已安装且导出接口已确认，但 ROS2 driver 是否链接/运行时加载该前缀仍 pending。
+- 不改变验证边界：SDK install/header/symbol pass 不等于 driver consumption、设备 runtime 或硬件验证。
