@@ -100,3 +100,28 @@ This remains source-only. Fresh driver application, full compile/link against
 the isolated SDK prefix, queue CTest, no-device startup/SIGINT teardown, and
 real-device callback/query behavior are pending. No sensor epoch or admission
 authority is introduced.
+
+
+## verify6 evidence: base overlay and patched SDK link pass; discovery overlay pending
+
+The user completed verify6 on the pinned driver revision
+13eb05e4e6dd7a765b934d0c5fd6236676a57b49. The base sample-association
+overlay returned success; the SDK discovery second-stage preflight failed
+before writes because its C++ DeInit string anchor mishandled the literal
+\n inside the printf() string. That anchor is now corrected.
+
+The base-overlaid ROS2 driver built successfully against the exact isolated
+patched SDK include and shared-library paths. CMakeCache and generated link
+command confirm the selected paths. The sanitizer-enabled standalone build
+discovered seven CTest tests; all passed once and through 20 repeats
+(140/140). The test set includes the bounded discovery-queue component test,
+but does not compile the driver discovery adapter: the queue component is
+tested independently and the second overlay did not apply.
+
+The attempted ldd inspection targeted a ROSIDL typesupport library by
+mistake, so runtime loading of the SDK from the main driver shared object
+remains unverified. Use the exact install/livox_ros_driver2/lib/liblivox_ros_driver2.so
+path for that check.
+
+No real device detection/query, callback drain or driver SIGINT teardown has
+been established by these results.

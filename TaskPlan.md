@@ -5663,3 +5663,15 @@
 ## Livox discovery adapter direct standard-library includes（2026-12-28 / v0.3.617）
 
 - 为第二阶段生成的 `lds_lidar.cpp` 显式补齐 `<iostream>`（worker diagnostics）、`<utility>`（`std::move`）以及头文件中的 `<string>`，不再依赖 ROS/SDK 传递包含。无行为变化；driver build 尚 pending。
+
+
+## Livox verify6 base overlay, patched SDK link and seven-test ASan/UBSan pass（2026-12-28 / v0.3.618）
+
+- 用户在全新目录 ~/workspace/livox_driver2_m1_verify6_20261228/src/livox_ros_driver2 clone 并 detached checkout pinned driver commit 13eb05e4e6dd7a765b934d0c5fd6236676a57b49，HEAD 精确，初始状态干净。主仓库已 fast-forward 到 5f3a87fde；原仓库 log/latest* 五个本地变化为 colcon log symlinks，保持不动。
+- base apply_driver_sample_association_overlay.py 成功，BASE_OVERLAY_RC=0；CRLF-aware diff-check DIFF_CHECK_RC=0。diff 仅涉及8个文件，76 insertions / 8 deletions；基础 overlay 含 sample association 在 point/IMU ingress 捕获、queue 传播及 point queue fail-closed guard。
+- 第二阶段 apply_driver_sdk_discovery_overlay.py 的完整 preflight 在任何写入前失败，错误锚点为 pinned src/lds_lidar.cpp DeInit block。根因是 Python preflight string 把 C printf("...!\\n") 内部转义按真实 newline 解析，未匹配源码里字面反斜线+n。用户的 verify6 git status --short 只有 base overlay 八个 tracked paths 和 copied base helper directory，没有第二阶段 lds_lidar.* 变更，因此 verify6 可继续作为 base overlay build/test 证据。现已修复第二阶段脚本锚点，仍待用户重新执行。
+- 用户复制 ROS2 package manifest 后运行 Jazzy colcon build，DRIVER_BUILD_RC=0。虽然 discovery adapter 未应用，该构建确实证明 fixed-pin base association overlay 可编译。CMakeCache 明确 LIVOX_LIDAR_SDK_INCLUDE_DIR=/home/earl/workspace/livox_sdk2_install_prefix_20261228/include；LIVOX_LIDAR_SDK_LIBRARY=/home/earl/workspace/livox_sdk2_install_prefix_20261228/lib/liblivox_lidar_sdk_shared.so。生成的 build/livox_ros_driver2/CMakeFiles/livox_ros_driver2.dir/link.txt 也包含该隔离 shared library 的绝对路径。故已证实 base driver 构建的 link command 选择 patched SDK artifact；仍未凭此证明实际运行时加载。
+- 用户首次 ldd 检查因 find ... -name 'liblivox_ros_driver2*.so*' | head -n1 选择了 liblivox_ros_driver2__rosidl_typesupport_fastrtps_c.so，不是主 liblivox_ros_driver2.so。该输出不能用于判断 driver 主库是否加载 SDK。下一步对 install/livox_ros_driver2/lib/liblivox_ros_driver2.so 精确执行 ldd 和 readelf -d 检查 DT_NEEDED/RUNPATH。
+- 独立 ASan/UBSan 测试构建 TEST_BUILD_RC=0，CTest discovery 明确7项。单轮7/7 pass，TEST_CTEST_RC=0；--repeat until-fail:20 各7项连续20轮，共140/140，TEST_REPEAT_RC=0，提供输出没有 ASan/LSan/UBSan 报告。第6项验证新增 bounded discovery queue 本身（pre-init buffering/FIFO/overflow/close-wakeup/reopen）；第7项仍为实际 base-overlaid pinned queue 的 harness，编译 verify6 src/comm/ldq.cpp、src/comm/lidar_imu_data_queue.cpp 和 parser/registry/tracker 源码。由于第二阶段 discovery overlay 未应用，这7项不包含 driver callback/query worker 的集成编译或测试。
+- 下一步：用户在 verify6 上再次运行修正后的 apply_driver_sdk_discovery_overlay.py，它要求 base overlay 已存在，且第二阶段所有 preflight anchors 匹配。成功后检查 diff/status/CRLF whitespace，再重新运行 colcon build（cache已有 isolated SDK path，但仍核对），并对主 driver .so 做 ldd/readelf。随后进行 no-device/SIGINT shutdown；确认 discovery overlay通过构建后才能记录该集成 compile pass。
+- 验证边界：目前是 Ubuntu24.04 x86-64 VM 的 fixed-pin base overlay 编译、isolated SDK link selection、独立合成测试；没有真实 MID-360 discovery/query、真实 UDP、driver teardown/SIGINT、ARM64/Orin/物理机器人证据。metadata仍 diagnostic-only，sample_admission_allowed=false，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。

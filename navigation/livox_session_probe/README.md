@@ -591,3 +591,39 @@ the Lds registry wrappers, LdsLidar header members, SDK Init/failure path,
 worker insertion point, existing info-change callback, and SDK Uninit block
 before copying or modifying any driver file. This is a source preflight only;
 fresh-clone application and compile remain pending.
+
+
+## verify6 base overlay, patched-SDK link and sanitizer result（2026-12-28）
+
+On the new verify6 checkout, the base sample-association overlay passed
+(BASE_OVERLAY_RC=0) and the CRLF-aware diff check passed. The second-stage
+SDK discovery overlay stopped during its preflight before modifying any
+driver files. The failure was traced to its DeInit anchor: the Python source
+string interpreted the escaped newline in the embedded C printf() literal
+as an actual line break. The overlay script has been corrected to retain the
+literal backslash-n in that source anchor.
+
+The user nevertheless completed a valid build of the base-overlaid pinned
+driver. ROS 2 Jazzy colcon build returned DRIVER_BUILD_RC=0. The driver
+CMake cache resolves both LIVOX_LIDAR_SDK_INCLUDE_DIR and
+LIVOX_LIDAR_SDK_LIBRARY to the isolated SDK install prefix, and the generated
+link.txt includes the exact shared-library path from that prefix. This proves
+the base-overlaid driver link command selected the patched SDK shared
+library; discovery/query source was not yet part of this build.
+
+The standalone suite configured and built with ASan/UBSan, discovered all
+seven CTest cases, and passed 7/7 once plus 20 consecutive repetitions of
+every test (140/140 total). The shown output contains no ASan/LSan/UBSan
+diagnostic. The pinned queue harness compiles the actual overlaid driver
+ldq.cpp and lidar_imu_data_queue.cpp.
+
+The user's first ldd check accidentally selected
+liblivox_ros_driver2__rosidl_typesupport_fastrtps_c.so rather than the
+main liblivox_ros_driver2.so; therefore runtime loader resolution is still
+unverified. The next check must target the exact main library path and may
+also inspect its DT_NEEDED/RUNPATH entries with readelf -d.
+
+The second-stage discovery overlay still needs to be applied on verify6 after
+the preflight fix. Only after successful application and a subsequent
+driver rebuild can the discovery callback, post-init query worker, callback
+context lifetime and teardown order be considered compile-tested.

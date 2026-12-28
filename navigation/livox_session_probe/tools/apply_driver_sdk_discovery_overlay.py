@@ -101,7 +101,7 @@ def check_preconditions(driver: pathlib.Path):
         ("src/lds_lidar.cpp",
          "  SetLivoxLidarInfoChangeCallback(LivoxLidarCallback::LidarInfoChangeCallback, g_lds_ldiar);"),
         ("src/lds_lidar.cpp",
-         '  if (lidar_summary_info_.lidar_type & kLivoxLidarType) {\n    LivoxLidarSdkUninit();\n    printf("Livox Lidar SDK Deinit completely!\n");\n  }\n\n  return 0;'),
+         '  if (lidar_summary_info_.lidar_type & kLivoxLidarType) {\n    LivoxLidarSdkUninit();\n    printf("Livox Lidar SDK Deinit completely!\\n");\n  }\n\n  return 0;'),
     )
     for relative, needle in anchors:
         source, _ = read_source_text(driver / relative)
