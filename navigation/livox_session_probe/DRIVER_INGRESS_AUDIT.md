@@ -265,3 +265,38 @@ interface list does not by itself explain the failure. The configured
 192.168.1.5 address is absent from the VM (ens33 is 192.168.255.128/24),
 making the second bind the leading hypothesis for EADDRNOTAVAIL. A strace
 bind trace remains the definitive check.
+
+
+## verify6 GDB result: logger static-destruction ABI diagnosis (2026-12-28)
+
+GDB caught SIGSEGV after SDK Uninit returned and after the Lddc/Lds
+destruction messages. The main thread was in `__run_exit_handlers`, not
+in either point-cloud/IMU poll thread. The stack passes through fmt v9,
+spdlog `log_msg_buffer`, circular queue, backtracer, logger, and the SDK
+global `std::shared_ptr<spdlog::logger>` destructor. GDB also shows the
+system `libspdlog.so.1.12` and `libfmt.so.9` loaded in the process.
+
+At SDK pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`,
+`sdk_core/CMakeLists.txt` selects `../3rdparty/spdlog` as a private
+include directory and bundled `version.h` declares spdlog 1.3.1. This
+strongly matches upstream Livox-SDK2 issue #44: the SDK logger is compiled
+with bundled spdlog headers while ROS 2 loads the system spdlog library.
+This is a stronger explanation than a driver semaphore or Lds object
+destructor failure.
+
+Also avoid the separate registry hazard described in upstream issue #122:
+the current SDK `UninitLogger()` calls `spdlog::drop_all()`, which can
+remove unrelated application loggers.
+
+Added `tools/apply_sdk_spdlog_abi_overlay.py` and
+`tests/sdk_logger_abi_test.cpp`. The overlay is for a fresh exact-pin SDK
+checkout after patches 0001-0003. It selects system spdlog headers/library,
+links both SDK library variants to `spdlog::spdlog`, makes the SDK logger
+private/unregistered, and flushes/resets only that logger on Uninit. Its
+CTest checks repeat init/uninit and application-default-logger preservation.
+
+Not yet applied, compiled, installed, or runtime-verified. Keep clean3 and
+verify6 unchanged; use a fresh SDK workspace and install prefix, rebuild the
+pinned driver, then repeat no-device SIGINT under GDB. Require clean process
+exit (RC=0) and no static-destruction SIGSEGV. SDK partial-Init rollback
+remains a separate issue.

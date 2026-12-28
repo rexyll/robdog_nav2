@@ -5733,3 +5733,44 @@
 - 已修正 nav 分支 apply_driver_shutdown_overlay.py：后半段 DeInit rewrite 不再重复插入 guard，保留前一个 guard，并继续执行 sdk_initialized_ 条件下的 SDK Uninit。该修正只影响后续 fresh/stage2 checkout 上应用脚本的结果。
 - 用户当前 verify6 已基于旧 generator 成功编译并完成 8/8 CTest ×20；当前本地 driver source 中重复 guard 仍存在，但功能冗余且 build 通过。后续若修订同一工作树，可用一个精确删除重复相邻 guard 的小修复；不需要为此重新创建历史 verify 目录。
 - 进一步确认 Linux ip(7) 文档规定 INADDR_BROADCAST (255.255.255.255) 在 bind() 上与 INADDR_ANY 具有相同效果，因此 SDK detection broadcast socket 的该 bind 通常不是因为地址不属于接口而失败。MID360 config 中的 192.168.1.5 则确实不在 VM 地址清单中；若 SDK 下一次用它作为本地 bind 地址，EADDRNOTAVAIL 是高度可能原因。仍须 strace 捕获准确 bind() 和 errno 后定论。参考 Ubuntu 24.04 ip(7): https://manpages.ubuntu.com/manpages/noble/man7/ip.7.html
+
+
+### verify6 GDB shutdown crash: spdlog ABI mismatch identified (2026-12-28 / v0.3.624)
+
+The VM-local no-device run initialized the SDK successfully and returned from
+`LivoxLidarSdkUninit()`, but GDB captured a SIGSEGV during process-exit
+static destruction. The main-thread stack passes through fmt v9 memory buffer,
+spdlog `log_msg_buffer`, circular queue, backtracer, logger, the SDK-owned
+`std::shared_ptr<spdlog::logger>`, and finally `__run_exit_handlers`.
+
+GDB's loaded libraries include system `libspdlog.so.1.12` and
+`libfmt.so.9`. Source inspection of SDK pin
+`f5d9375f84efe2b15bc0a052d3e18482ed13adf4` found that
+`sdk_core/CMakeLists.txt` adds `../3rdparty/spdlog` to the SDK private
+include path; its bundled `version.h` declares spdlog 1.3.1. The SDK logger
+is therefore compiled against bundled 1.3.1 headers while the ROS 2 process
+loads the system 1.12 shared library. This strongly matches upstream
+Livox-SDK2 issue #44, which reports the same ROS 2 exit-time shared_ptr/logger
+destructor failure and identifies the bundled-header/system-library mismatch.
+
+A separate upstream issue #122 documents that SDK `UninitLogger()` calling
+`spdlog::drop_all()` can destroy loggers owned by the application or other
+libraries. The new overlay also removes this global-registry side effect.
+
+Added `tools/apply_sdk_spdlog_abi_overlay.py` and
+`tests/sdk_logger_abi_test.cpp`. Apply them to a fresh SDK checkout after
+SDK patches 0001-0003. The overlay selects the system spdlog CMake package
+on Unix, removes the bundled include path, links both SDK library variants
+to `spdlog::spdlog`, creates an unregistered private logger, and makes
+UninitLogger flush/reset only that SDK-owned logger. The CTest exercises
+repeated init/uninit and checks that the application default logger survives.
+
+This is a source-level diagnosis and committed overlay, not yet a build or
+runtime pass. Preserve the previous clean3 SDK build/install prefix and
+verify6 driver workspace. Use a fresh SDK checkout and fresh install prefix,
+rebuild the pinned driver against that prefix, and repeat VM-local no-device
+SIGINT. Require process RC=0 and no signal during static destruction.
+SDK partial-Init rollback remains a separate unresolved issue.
+
+Security invariant unchanged: `sample_admission_allowed=false`;
+Point-LIO OutputGate remains Closed; metadata remains diagnostic only.

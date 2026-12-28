@@ -788,3 +788,44 @@ fail merely because 255.255.255.255 is not assigned to the interface. The
 next configured unicast host-address bind to 192.168.1.5 is the likely
 failure point and would be consistent with EADDRNOTAVAIL. Capture the exact
 bind sockaddr and errno with strace before changing the test config.
+
+
+### verify6 GDB shutdown crash: spdlog ABI mismatch identified (2026-12-28 / v0.3.624)
+
+The VM-local no-device run initialized the SDK successfully and returned from
+`LivoxLidarSdkUninit()`, but GDB captured a SIGSEGV during process-exit
+static destruction. The main-thread stack passes through fmt v9 memory buffer,
+spdlog `log_msg_buffer`, circular queue, backtracer, logger, the SDK-owned
+`std::shared_ptr<spdlog::logger>`, and finally `__run_exit_handlers`.
+
+GDB's loaded libraries include system `libspdlog.so.1.12` and
+`libfmt.so.9`. Source inspection of SDK pin
+`f5d9375f84efe2b15bc0a052d3e18482ed13adf4` found that
+`sdk_core/CMakeLists.txt` adds `../3rdparty/spdlog` to the SDK private
+include path; its bundled `version.h` declares spdlog 1.3.1. The SDK logger
+is therefore compiled against bundled 1.3.1 headers while the ROS 2 process
+loads the system 1.12 shared library. This strongly matches upstream
+Livox-SDK2 issue #44, which reports the same ROS 2 exit-time shared_ptr/logger
+destructor failure and identifies the bundled-header/system-library mismatch.
+
+A separate upstream issue #122 documents that SDK `UninitLogger()` calling
+`spdlog::drop_all()` can destroy loggers owned by the application or other
+libraries. The new overlay also removes this global-registry side effect.
+
+Added `tools/apply_sdk_spdlog_abi_overlay.py` and
+`tests/sdk_logger_abi_test.cpp`. Apply them to a fresh SDK checkout after
+SDK patches 0001-0003. The overlay selects the system spdlog CMake package
+on Unix, removes the bundled include path, links both SDK library variants
+to `spdlog::spdlog`, creates an unregistered private logger, and makes
+UninitLogger flush/reset only that SDK-owned logger. The CTest exercises
+repeated init/uninit and checks that the application default logger survives.
+
+This is a source-level diagnosis and committed overlay, not yet a build or
+runtime pass. Preserve the previous clean3 SDK build/install prefix and
+verify6 driver workspace. Use a fresh SDK checkout and fresh install prefix,
+rebuild the pinned driver against that prefix, and repeat VM-local no-device
+SIGINT. Require process RC=0 and no signal during static destruction.
+SDK partial-Init rollback remains a separate unresolved issue.
+
+Security invariant unchanged: `sample_admission_allowed=false`;
+Point-LIO OutputGate remains Closed; metadata remains diagnostic only.
