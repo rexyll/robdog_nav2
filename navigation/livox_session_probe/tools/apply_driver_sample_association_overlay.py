@@ -166,6 +166,10 @@ def preflight_pinned_driver(driver_root: pathlib.Path) -> None:
          "uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time) {",
          1, "point queue push signature"),
         ("src/comm/ldq.cpp",
+         "  uint32_t wr_idx = queue->wr_idx & queue->mask;\n"
+         "  PointPacket* lidar_point_data = reinterpret_cast<PointPacket*>(data);\n",
+         1, "point queue push validation insertion point"),
+        ("src/comm/ldq.cpp",
          "  queue->storage_packet[wr_idx].base_time = base_time;\n"
          "  queue->storage_packet[wr_idx].points_num = lidar_point_data->points_num;\n",
          1, "point queue push fields"),
@@ -304,6 +308,17 @@ def main():
          "uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time,\n"
          "                      const robodog_livox_session::SampleAssociation& association) {",
          "queue push signature")
+    edit(d/"src/comm/ldq.cpp",
+         "  uint32_t wr_idx = queue->wr_idx & queue->mask;\n"
+         "  PointPacket* lidar_point_data = reinterpret_cast<PointPacket*>(data);\n",
+         "  if (queue == nullptr || queue->storage_packet == nullptr || data == nullptr) return 0;\n"
+         "  PointPacket* lidar_point_data = reinterpret_cast<PointPacket*>(data);\n"
+         "  if (QueueIsFull(queue) || lidar_point_data->points_num == 0 ||\n"
+         "      lidar_point_data->points == nullptr ||\n"
+         "      association.handle != lidar_point_data->handle ||\n"
+         "      association.sample_admission_allowed) return 0;\n"
+         "  uint32_t wr_idx = queue->wr_idx & queue->mask;\n",
+         "queue push fail-closed validation");
     edit(d/"src/comm/ldq.cpp",
          "  queue->storage_packet[wr_idx].base_time = base_time;\n"
          "  queue->storage_packet[wr_idx].points_num = lidar_point_data->points_num;\n",
