@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.606
+- 文档版本：v0.3.607
 - 更新日期：2026-12-28
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5572,3 +5572,13 @@
 - 源码换行审计发现 pinned src/comm/ldq.cpp 与 src/lds.cpp 使用 CRLF。原脚本的 Path.read_text()/write_text() 会将 CRLF 改写为 LF，可能产生整文件换行 diff。已新增 read_source_text() / write_source_text()：以内存 LF 形式匹配和编辑，落盘时保持每个文件原本 LF/CRLF；normalize_livox_association_edits() 与 IMU queue duplicate-copy normalization 也统一使用该机制。对混合或裸 CR 换行采取 fail-fast，避免静默重写未知格式。
 - 以上属于 GitHub 源码锚点审计与脚本修正，尚未在 VM 执行 overlay、构建或 CTest。此前 SDK2 patch 0001–0003 Release 与 ASan/UBSan 证据不受影响。下一步用户 pull 当前 nav，确认 verify3 git status --short 为空，运行 overlay；成功后检查 git diff --check、git diff --stat 及 CRLF 文件 diff，确认只有预期代码变更，再复制 package_ROS2.xml 为 package.xml 并构建固定 pin driver，最后运行 queue-association CTest（单轮及 sanitizer/repeat）。
 - 安全边界不变：sample association 仅诊断用途，sample_admission_allowed=false；不建立 reboot/session epoch，不做 Point-LIO reset/re-arm，OutputGate 保持 Closed，不启动 Nav2 motion。
+
+
+## Livox driver overlay CRLF-aware diff-check correction（2026-12-28 / v0.3.607）
+
+- 用户在 ~/workspace/livox_driver2_m1_verify3_20261228/src/livox_ros_driver2 确认 exact pin 13eb05e4e6dd7a765b934d0c5fd6236676a57b49，初始工作树干净。此次 overlay 已通过 source preflight，并执行文件复制/源码插入；在脚本最后 git diff --check 失败。输出中新增 CRLF 行均以 ^M 显示并被默认 Git whitespace 规则报告为 trailing whitespace，错误并非脚本内的 patch anchor 或编译错误。该目录现在已被修改，必须保留为 overlay/whitespace 失败现场；不可再次运行要求 clean checkout 的脚本，不可据此构建或把 overlay 记为通过。
+- 在本地 Git fixture 中复现：默认 git diff --check 会把新增 CRLF 行的 CR 报为 trailing whitespace；使用 core.whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol 后，纯 CRLF 修改通过，而真实行尾空格仍然失败。
+- 已修改 overlay 脚本末尾 whitespace gate，使用上述显式 whitespace 项并启用 cr-at-eol，确保保留 upstream CRLF 的同时仍检测实际尾随空白、文件末尾空白和 space-before-tab。脚本修正 commit 已进入 nav；README 同步记录。
+- 该 Git 配置修正尚未在 VM 的新 clean clone 上运行。下一步创建全新 ~/workspace/livox_driver2_m1_verify4_20261228，clone 并 checkout pinned driver，确认 clean tree，再运行 overlay；必须看到 Python 脚本 rc=0、CRLF-aware git diff --check rc=0，审查 diff stat/numstat 及 ldq.cpp、lds.cpp 差异。只有完整成功后才复制 package_ROS2.xml 为 package.xml、执行 Jazzy colcon build，再构建和运行 queue-association CTest。
+- verify2（queue-pop anchor 部分写入失败）与 verify3（本轮 CRLF default whitespace gate 失败）均为历史证据目录，全部保留，不重试、不清理。SDK2 patch 0001–0003 Release / ASan+UBSan 既有证据不受影响。
+- 安全边界保持：association diagnostic-only，sample_admission_allowed=false；不建立 sensor reboot/session epoch，不执行 Point-LIO reset/re-arm，OutputGate Closed，不启动 Nav2 motion。
