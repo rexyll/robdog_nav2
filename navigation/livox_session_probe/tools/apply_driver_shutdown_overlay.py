@@ -192,7 +192,6 @@ def apply(driver: pathlib.Path):
     )
     edit(
         lidar_cpp,
-        "#ifdef BUILDING_ROS2\n  StopMetadataQueryWorker();\n#endif\n"
         "  if (lidar_summary_info_.lidar_type & kLivoxLidarType) {\n"
         "    LivoxLidarSdkUninit();\n"
         "    printf(\"Livox Lidar SDK Deinit completely!\\n\");\n"
