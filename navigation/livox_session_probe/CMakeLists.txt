@@ -129,4 +129,20 @@ if(ROBODOG_BUILD_TESTS AND ROBODOG_DRIVER_ROOT)
   endif()
   add_test(NAME livox_pinned_driver_queue_association_tests
     COMMAND test_driver_queue_association)
+  add_executable(test_driver_shutdown_semaphore
+    tests/test_driver_shutdown_semaphore.cpp
+    "${ROBODOG_DRIVER_ROOT}/src/comm/semaphore.cpp")
+  target_include_directories(test_driver_shutdown_semaphore PRIVATE
+    "${ROBODOG_DRIVER_ROOT}/src/comm")
+  target_link_libraries(test_driver_shutdown_semaphore PRIVATE Threads::Threads)
+  target_compile_features(test_driver_shutdown_semaphore PRIVATE cxx_std_11)
+  target_compile_options(test_driver_shutdown_semaphore PRIVATE
+    -Wall -Wextra -Wpedantic)
+  if(ROBODOG_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(test_driver_shutdown_semaphore PRIVATE
+      -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(test_driver_shutdown_semaphore PRIVATE -fsanitize=address,undefined)
+  endif()
+  add_test(NAME livox_pinned_driver_shutdown_semaphore_tests
+    COMMAND test_driver_shutdown_semaphore)
 endif()
