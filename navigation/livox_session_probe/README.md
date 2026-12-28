@@ -701,3 +701,38 @@ SDK partial-init rollback; then repeat no-device startup and SIGINT. Do not
 edit the installed default/vendor config as part of diagnosis. No actual
 device discovery or query was observed. sample_admission_allowed remains
 false.
+
+## Third-stage pinned-driver shutdown overlay (VM verification pending)
+
+A third-stage overlay is now available at
+navigation/livox_session_probe/tools/apply_driver_shutdown_overlay.py. It
+requires the exact pinned driver revision plus the already-applied base
+sample-association and SDK discovery/query stages.
+
+It changes the driver's real Semaphore to a terminal closeable semaphore:
+Close wakes all waiters, Wait returns false after close, and Signal cannot
+reopen a closed semaphore. Lds::RequestExit uses an atomic exit flag and
+closes both point-cloud and IMU semaphores. The two Lddc poll paths check the
+wait result and exit flag, so DriverNode's thread joins no longer depend on
+new LiDAR packets arriving after SIGINT.
+
+The overlay also tracks successful SDK initialization separately from the
+higher-level driver initialized flag. This lets DeInit stop/join the query
+worker and call SDK Uninit if SDK Init succeeded but a later driver setup
+step failed. It does not claim to repair partial SDK internals when
+LivoxLidarSdkInit itself returns false; that rollback path is still under
+review.
+
+A new integration test compiles the actual pinned driver's
+src/comm/semaphore.cpp and checks counting, multi-waiter Close wakeup, and
+terminal post-close behavior. The ROBODOG_DRIVER_ROOT CTest suite will have
+eight tests after this third-stage overlay. The script and test are staged
+on nav but have not yet been applied, compiled, or run on the VM.
+
+The recent no-device attempt did confirm runtime loading of the isolated
+patched SDK prefix, but SDK Init failed with bind failed and the query worker
+never started. The launch then escalated SIGINT to SIGTERM and SIGKILL. The
+configured host IP is 192.168.1.5; inspect VM IPv4 addresses and UDP socket
+usage before assigning a bind failure cause. Use a temporary VM-specific
+test config in the isolated verify workspace if the configured address is
+not assigned; do not modify the vendor/default config.
