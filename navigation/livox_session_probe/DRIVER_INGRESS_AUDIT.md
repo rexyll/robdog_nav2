@@ -192,3 +192,26 @@ Also audit partial SDK Init cleanup when socket/channel creation fails.
 
 The loader path is verified; SDK startup, discovery/query worker runtime,
 SDK Uninit, and clean driver shutdown remain unverified.
+
+## Third-stage shutdown fix staged; runtime failure details
+
+The repository now contains a third-stage pinned-driver overlay that
+connects the already-tested closeable-semaphore semantics to the actual
+Livox driver. It changes the driver's Semaphore API and implementation,
+makes Lds::RequestExit atomically set the exit state and close both poll
+semaphores, and makes both Lddc poll paths return on a closed wait. It also
+tracks SDK Init success independently so a later driver setup failure can
+still run the query-worker stop and SDK Uninit sequence.
+
+The new CTest target compiles the exact pinned driver's semaphore.cpp, not
+a helper reimplementation. It covers counting and terminal Close behavior
+with multiple waiters. The target is included only when the standalone probe
+is configured with ROBODOG_DRIVER_ROOT. The third-stage overlay and its
+integration test are committed but remain VM-unverified; expected CTest
+count becomes eight after application.
+
+This change does not fix the SDK's internal partial-initialization rollback
+when LivoxLidarSdkInit returns false. The recent runtime attempt failed at
+SDK bind before the discovery/query worker was started, so its SIGINT test
+does not validate worker shutdown. A separate SDK cleanup audit is required
+if bind/channel creation fails after some SDK threads have already started.
