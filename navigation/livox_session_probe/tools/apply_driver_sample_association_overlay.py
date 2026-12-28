@@ -186,19 +186,29 @@ def main():
          "uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time,\n"
          "                      const robodog_livox_session::SampleAssociation& association);",
          "queue declaration")
-    edit(d/"src/comm/ldq.cpp", "  storage_packet->points = source.points;\n  return true;",
-         "  storage_packet->points = source.points;\n"
-         "  storage_packet->association = source.association;\n  return true;",
-         "queue pop copy")
+    edit(d/"src/comm/ldq.cpp",
+         "  storage_packet->base_time = queue->storage_packet[rd_idx].base_time;\n"
+         "  storage_packet->points_num = queue->storage_packet[rd_idx].points_num;\n",
+         "  storage_packet->base_time = queue->storage_packet[rd_idx].base_time;\n"
+         "  storage_packet->handle = queue->storage_packet[rd_idx].handle;\n"
+         "  storage_packet->lidar_type = queue->storage_packet[rd_idx].lidar_type;\n"
+         "  storage_packet->association = queue->storage_packet[rd_idx].association;\n"
+         "  storage_packet->points_num = queue->storage_packet[rd_idx].points_num;\n",
+         "queue pop metadata copy")
     edit(d/"src/comm/ldq.cpp",
          "uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time) {",
          "uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time,\n"
          "                      const robodog_livox_session::SampleAssociation& association) {",
          "queue push signature")
     edit(d/"src/comm/ldq.cpp",
-         "  dest.points_num = source->points_num;\n  dest.points.resize(source->points_num);",
-         "  dest.points_num = source->points_num;\n  dest.association = association;\n"
-         "  dest.points.resize(source->points_num);", "queue push copy")
+         "  queue->storage_packet[wr_idx].base_time = base_time;\n"
+         "  queue->storage_packet[wr_idx].points_num = lidar_point_data->points_num;\n",
+         "  queue->storage_packet[wr_idx].base_time = base_time;\n"
+         "  queue->storage_packet[wr_idx].handle = lidar_point_data->handle;\n"
+         "  queue->storage_packet[wr_idx].lidar_type = static_cast<LidarProtoType>(lidar_point_data->lidar_type);\n"
+         "  queue->storage_packet[wr_idx].association = association;\n"
+         "  queue->storage_packet[wr_idx].points_num = lidar_point_data->points_num;\n",
+         "queue push metadata copy")
 
     lh=d/"src/lds.h"
     edit(lh, '#include "comm/cache_index.h"\n',
