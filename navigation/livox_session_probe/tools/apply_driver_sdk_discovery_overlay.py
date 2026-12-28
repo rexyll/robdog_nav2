@@ -92,7 +92,7 @@ def check_preconditions(driver: pathlib.Path):
          "  char broadcast_code_whitelist_[kMaxLidarCount][kBroadcastCodeSize];"),
         ("src/lds_lidar.cpp", "#include <thread>"),
         ("src/lds_lidar.cpp",
-         "LdsLidar::~LdsLidar() {}\n\nvoid LdsLidar::ResetLdsLidar(void) {"),
+         "LdsLidar::~LdsLidar() {}\n\nvoid LdsLidar::ResetLdsLidar(void) { ResetLds(kSourceRawLidar); }"),
         ("src/lds_lidar.cpp",
          "  // SDK initialization\n  if (!LivoxLidarSdkInit(path_.c_str())) {"),
         ("src/lds_lidar.cpp",
@@ -367,10 +367,10 @@ void LdsLidar::StopMetadataQueryWorker() {
 '''
     edit(
         source,
-        "LdsLidar::~LdsLidar() {}\n\nvoid LdsLidar::ResetLdsLidar(void) {",
+        "LdsLidar::~LdsLidar() {}\n\nvoid LdsLidar::ResetLdsLidar(void) { ResetLds(kSourceRawLidar); }",
         "LdsLidar::~LdsLidar() {}\n\n"
         + worker_implementation
-        + "\nvoid LdsLidar::ResetLdsLidar(void) {",
+        + "\nvoid LdsLidar::ResetLdsLidar(void) { ResetLds(kSourceRawLidar); }",
         "LdsLidar discovery/query worker implementations",
     )
 

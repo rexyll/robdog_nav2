@@ -5646,3 +5646,9 @@
 
 - 静态复核第二阶段 overlay 的完整写入前锚点时，发现新增的多行 source anchors 在 Python 字符串中多转义了一层换行，可能会把实际 LF 文件片段错误地当作字面 `\\n` 查找，从而在修改前拒绝执行。
 - 已将 preflight anchor 字符串统一修正为运行时真实换行，同时保持后续 `edit()` 操作中的 Python 换行转义不变。该修正尚未在 VM fresh clone 执行；下一步执行时应单独记录 preflight 结果。
+
+
+## Livox discovery overlay ResetLdsLidar anchor correction（2026-12-28 / v0.3.615）
+
+- 对照 pinned driver `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 原始 `src/lds_lidar.cpp`，确认 `ResetLdsLidar()` 是单行定义：`void LdsLidar::ResetLdsLidar(void) { ResetLds(kSourceRawLidar); }`。第二阶段 overlay 的 worker 插入点及对应 preflight 已改为该精确签名，避免在开始修改其他文件后才发现不匹配。
+- 这仍是 source-anchor correction；尚未在 clean driver clone 运行。下一步先验证 base overlay，然后执行 discovery overlay，并保留完整 diff 供审查。
