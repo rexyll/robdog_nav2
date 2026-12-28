@@ -1,7 +1,7 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.598
-- 更新日期：2026-12-27
+- 文档版本：v0.3.599
+- 更新日期：2026-12-28
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
 - 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
@@ -5495,3 +5495,15 @@
 - 本次只修改 `0003-sdk2-v1.3.1-device-discovery-callback.patch`；尚未在 VM 验证新 hunk，也未应用 Patch 0003、构建 SDK 或运行 callback。不得将其记录为通过。
 - 下一步：用户 pull 后，在**新的全新 checkout** 固定 SDK pin，依次 apply/check Patch 0001、0002、0003；每个 patch 分别保存 rc 并执行 `git diff --check`。原 `livox_sdk2_patch0001_0003_clean_20261227` 保留不动。只有三补丁完整 apply 后才进入 Release build/CTest。
 - 安全边界不变：即使补丁通过构建，也不能据此证明真实 MID-360 callback/UDP 行为、ARM64/Orin 或硬件 session fencing；metadata association 仍 diagnostic-only，`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox SDK2 Patch 0001–0003 clean application pass and discovery-worker context correction（2026-12-28 / v0.3.599）
+
+- 用户在全新独立 checkout `~/workspace/livox_sdk2_patch0001_0003_clean2_20261227` 上确认基线 HEAD 精确为 SDK2 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`，clone 与 detached checkout 均 rc=0。随后 Patch 0001、0002、0003 按顺序分别执行 `git apply --check`、实际 `git apply` 和 `git diff --check`，九项 rc 全部为 0；最终 diff 覆盖 32 个文件，约 430 insertions / 58 deletions，包含 `sdk_core/tests/`。
+- 这首次证明当时仓库版本中的 Patch 0001+0002+0003 可以在干净固定 pin checkout 上顺序完整应用。该结果仍只是 patch application / whitespace gate，不是 SDK configure/build/CTest，更不是 callback runtime 或真实设备验证。clean2 checkout 应保留，不在其上重新应用或混入后续修改。
+- 对固定 pin 的 `DeviceManager::CreateDetectionChannel()` 与 `CreateCommandChannel()` 复核发现：detection socket 与 broadcast detection socket 注册到 `detection_io_thread_->GetLoop()`；command/data channel 分别注册到各自 IO worker。因此 `GeneralCommandHandler::HandleDetectionData()` 中新增的 device-discovery callback 实际运行在 detection IO worker，而不是 command IO worker。此前 v0.3.595 对回调线程的描述不准确，现由本条及 README 修正；Patch 0003 API 注释也改为 detection IO worker。
+- 同时核对 `HandleDetectionData()`：若 `devices_.find(handle)` 已存在，函数会在现有设备更新/handle/SN 冲突日志路径后提前返回；新增 callback 位于新 handle 的 `DeviceInfo` 首次建立分支。因此它按当前源码只在每个 handle 首次登记时调用，不会对同一 handle 的每次周期检测重复触发；同一 handle 后续 SN 冲突也不会触发新的 discovery callback。调用方不能把该 callback 当作 reboot/change event。
+- callback 使用栈上临时 `LivoxLidarInfo discovered_info{}`；`sn[16]` 通过固定长度 memcpy 复制，指针仅在 callback 期间有效。消费者必须立即复制全部 16 字节并按 bounded bytes 处理，不得假设 NUL 终止。callback 应保持轻量、非阻塞；后续 metadata query 应由独立控制/工作队列发起。注册仍必须发生在 `LivoxLidarSdkInit()` 前。
+- 为纠正错误线程注释，已更新 Patch 0003 与 `navigation/livox_session_probe/README.md`。**clean2 的成功应用记录发生在这次注释文字修正之前**；尽管补丁 hunk 上下文和代码变更未改变，仍须在新的 clean3 checkout 对最终 patch 0001→0002→0003 再做一次 apply/check/diff-check，之后才使用该 final patch set 运行 Release build 与六项 CTest。
+- 下一步：保留 clean2；用户 pull 最新 nav 后创建新 clean3，从固定 pin 顺序应用最终版三个补丁。全部通过再做 SDK Release configure/build、确认六个 CTest 注册并运行全部六项；通过后再运行 ASan/UBSan 组合验证。不要在未构建前宣称三补丁 SDK 构建通过。
+- 安全边界不变：此 patch application 不证明真实 MID-360 discovery callback 执行、设备 SN 语义/重启 epoch、UDP/point/IMU session fence、ARM64/Orin 或 Windows。association 仍 diagnostic-only，`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
