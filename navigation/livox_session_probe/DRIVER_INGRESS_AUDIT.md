@@ -252,3 +252,16 @@ back partial resources.
 
 The driver launch files are installed under launch_ROS2. No physical
 MID-360 or actual discovery/query evidence was produced.
+
+
+
+### Linux bind semantics and likely failing socket
+
+The SDK's detection channel first binds a socket using
+255.255.255.255, then binds its detection socket using the configured host
+IP. Linux ip(7) specifies that INADDR_BROADCAST has the same bind(2) effect
+as INADDR_ANY. Therefore, the absence of 255.255.255.255 from the VM's
+interface list does not by itself explain the failure. The configured
+192.168.1.5 address is absent from the VM (ens33 is 192.168.255.128/24),
+making the second bind the leading hypothesis for EADDRNOTAVAIL. A strace
+bind trace remains the definitive check.
