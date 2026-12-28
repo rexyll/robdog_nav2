@@ -164,8 +164,7 @@ def preflight_pinned_driver(driver_root: pathlib.Path) -> None:
         ("src/lds.cpp", "    PushLidarData(&lidar_point, index, base_time);", 2,
          "point ingress insertion points"),
         ("src/lds.cpp",
-         "void Lds::PushLidarData(PointPacket* lidar_data, const uint8_t index,\n"
-         "                          const uint64_t base_time) {",
+         "void Lds::PushLidarData(PointPacket* lidar_data, const uint8_t index, const uint64_t base_time) {",
          1, "Lds point push implementation"),
         ("src/lds.cpp",
          "  QueuePushAny(queue, (uint8_t *)lidar_data, base_time);", 1,
@@ -342,8 +341,7 @@ def main():
          "    PushLidarData(&lidar_point, index, base_time, association);")
     edit(lc, old, new, "point ingress", count=2)
     edit(lc,
-         "void Lds::PushLidarData(PointPacket* lidar_data, const uint8_t index,\n"
-         "                          const uint64_t base_time) {",
+         "void Lds::PushLidarData(PointPacket* lidar_data, const uint8_t index, const uint64_t base_time) {",
          "void Lds::PushLidarData(PointPacket* lidar_data, const uint8_t index,\n"
          "                          const uint64_t base_time,\n"
          "                          const robodog_livox_session::SampleAssociation& association) {",
