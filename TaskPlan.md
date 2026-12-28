@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.608
+- 文档版本：v0.3.609
 - 更新日期：2026-12-28
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5592,3 +5592,14 @@
 - 该结果证明 fixed-pin source overlay application、intended diff 与 whitespace gate；尚未证明 ROS2 driver build 或 queue harness CTest。下一步在相同 verify4 overlay 完成后才执行 cp package_ROS2.xml package.xml，再以 ROS 2 Jazzy colcon build --packages-select livox_ros_driver2 --allow-overriding livox_ros_driver2 编译。随后在独立 CMake build directory 用 ROBODOG_DRIVER_ROOT=$SRC、ROBODOG_BUILD_TESTS=ON、ROBODOG_ENABLE_SANITIZERS=ON 构建六项 CTest，确认 discovery 后运行单轮及 --repeat until-fail:20；重点为直接编译该 pinned driver 的真实 ldq.cpp / lidar_imu_data_queue.cpp 的 livox_pinned_driver_queue_association_tests。
 - verify2（旧 queue-copy anchor 部分写入）、verify3（默认 CRLF diff-check 误报）均保留为历史失败现场；verify4 为当前唯一可继续构建的 clean overlay。此前 SDK2 patch 0001–0003 Release、ASan/UBSan 证据不受影响。
 - 安全边界：association 仍 diagnostic-only，sample_admission_allowed=false；无 reboot/session epoch 证明，不自动 reset/re-arm Point-LIO，OutputGate Closed，不启动 Nav2 motion。
+
+
+## Livox verify4 driver build pass; ASan exposed queue-test contract mismatch（2026-12-28 / v0.3.609）
+
+- 用户在 verify4（driver pin 13eb05e4e6dd7a765b934d0c5fd6236676a57b49，base association overlay clean application）上复制 package_ROS2.xml 为 package.xml，ROS 2 Jazzy colcon build --packages-select livox_ros_driver2 --allow-overriding livox_ros_driver2 --cmake-args -DROS_EDITION=ROS2 -DDISTRO_ROS=jazzy 成功，DRIVER_BUILD_RC=0。PCL FindFLANN / CMP0144 developer warning 非致命。
+- 独立 navigation/livox_session_probe ASan/UBSan 工程配置成功（TEST_CONFIG_RC=0）、构建成功（TEST_BUILD_RC=0），发现六项 CTest（TEST_DISCOVERY_RC=0）。前五项全部通过；livox_pinned_driver_queue_association_tests 失败，DRIVER_ASSOCIATION_CTEST_RC=8。输出首先显示 harness 期望 raw QueuePushAny() 在满队列时返回 0，但 pinned upstream 原实现无容量检查，随后 harness 将 points_num=101 却仍把 points 指向只有一个元素的栈变量，触发真实 ASan stack-buffer-overflow。该调用本身构造了越界的 synthetic input，不能用作有效数据样本，但也暴露了底层 queue push 入口缺少防御性检查。
+- 对 pinned src/comm/pub_handler.cpp 的 PubHandler 审计发现，PointPacket.points_num 来自 GetLidarPointClouds(points_[id]) 的发布周期聚合 vector size；kMaxPointPerEthPacket=100 不是一个 queued PointPacket 的上限。不得在 queue ingress 将聚合点数限制为 100；有效测试必须为 101 个点分配完整的 backing vector 并验证 round-trip。
+- 已修改 overlay script，为新签名 QueuePushAny(..., association) 加入 fail-closed 入口检查：queue/storage/data 非空、队列未满、points_num 非零、points 指针非空、association.handle 与 PointPacket.handle 匹配、sample_admission_allowed 必须为 false。该检查与 Lds::PushLidarData() 既有容量检查并存；point ring 仍遵循 pinned driver 的单 producer 运行模型。
+- 已重写 queue harness 中容量/输入测试：满队列拒绝；构造并往返 101 个真实分配的聚合点；拒绝 null queue/data/points、零点 packet、association handle mismatch 和 sample_admission_allowed=true。测试不再把 kMaxPointPerEthPacket 错当聚合云上限。代码修改已推送 nav，但尚未在 VM 新 clone 应用、构建或 CTest。
+- verify4 应保留为 base overlay clean + ROS2 driver build pass + 首轮 ASan test fail 的历史证据；不要在其上重跑 clean-tree-only overlay。下一步创建新 verify5 exact-pin clone，运行更新后的 preflight/overlay、CRLF-aware diff check、Jazzy driver build，随后重新 configure/build/discover/run 六项 ASan/UBSan CTest 和 --repeat until-fail:20。
+- 安全边界不变：association diagnostic-only；sample_admission_allowed=true 的输入在 queue push boundary fail closed；Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
