@@ -535,3 +535,51 @@ QueryLivoxLidarInternalInfoWithSize(), install the patched SDK to an isolated
 prefix and pass that exact include directory and shared-library path to the
 driver build. The SDK CMake installs both shared/static libraries and public
 headers; do not silently compile against an older /usr/local SDK.
+
+
+## SDK discovery callback and post-init metadata query worker
+
+The driver integration is split into two idempotence-protected stages on a
+fresh clone of driver commit
+`13eb05e4e6dd7a765b934d0c5fd6236676a57b49`:
+
+1. Run the base `apply_driver_sample_association_overlay.py` to add per-sample
+   association capture/queue retention.
+2. Run `apply_driver_sdk_discovery_overlay.py` to add the SDK2 discovery and
+   metadata-query lifecycle. It requires the base overlay and refuses an
+   already modified discovery/query source tree.
+
+The second stage registers `SetLivoxLidarDeviceDiscoveredCallback()` before
+`LivoxLidarSdkInit()`, buffering events in a fixed-capacity 64-record queue.
+Each record stores only the handle, device type, and all 16 SN bytes. The
+detection I/O callback does not parse, query, log, allocate, wait, or retain
+the borrowed `LivoxLidarInfo*`. Events that arrive during Init remain queued.
+The worker starts only after SDK Init returns success and makes one
+`QueryLivoxLidarInternalInfoWithSize()` attempt per handle.
+
+The response callback copies exactly the SDK-reported response length before
+passing owned bytes to the strict parser/metadata registry. Expected SN
+extraction is bounded to the copied 16-byte discovery field. On shutdown the
+event queue is closed and pending events discarded, the worker is joined,
+and then SDK Uninit runs. Query callback contexts remain allocated until
+Uninit returns; the patched SDK Patch 0002 IO-thread join is the callback-drain
+barrier. Query failure is not automatically retried.
+
+The standalone bounded-queue test covers pre-worker buffering/FIFO,
+capacity/overflow accounting, deterministic blocked-consumer wakeup, and
+reopen. The SDK setter's state is retained by the pinned SDK's Init path:
+the patched callback field is reset in `GeneralCommandHandler::Destory()`,
+not in its Init overloads; Uninit performs Destory after the SDK's IO drain.
+
+**Verification status:** the SDK artifact has been installed to the user's
+isolated prefix and its headers/shared-library exports verified. The new
+driver discovery overlay and its CTest have not yet been applied/built on the
+VM. The next build must explicitly set
+`LIVOX_LIDAR_SDK_LIBRARY=<prefix>/lib/liblivox_lidar_sdk_shared.so` and
+`LIVOX_LIDAR_SDK_INCLUDE_DIR=<prefix>/include`, inspect CMakeCache, and then
+confirm runtime loading with `ldd` or `LD_DEBUG=libs`.
+
+Discovery is a first accepted detection record for a new handle, not a
+reboot/identity-change event. Query generation does not establish a point/IMU
+session epoch; `sample_admission_allowed` remains false and Point-LIO
+OutputGate remains Closed.

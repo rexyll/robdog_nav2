@@ -72,3 +72,31 @@ Accordingly:
 7. Build/test only in a fresh driver clone against the patched SDK install prefix. Keep the original two driver checkouts and original SDK checkout untouched.
 
 All of the above are pending implementation and verification.
+
+
+## SDK discovery/query adapter implementation staged (VM verification pending)
+
+The new `apply_driver_sdk_discovery_overlay.py` is a separate second-stage
+overlay that runs only after the verified base association overlay on a fresh
+pinned driver clone. It adds a bounded 64-entry event queue containing the SDK
+handle, device type, and fixed 16-byte SN. The SDK discovery callback only
+copies this identity record. It is registered before SDK Init; a worker starts
+only after Init succeeds and then issues one size-aware internal-info query
+per handle.
+
+The query completion callback copies the exact byte count inside the callback
+and then uses the existing strict parser/registry. Query contexts remain
+stable until SDK Uninit returns. Shutdown closes/discards pending discovery
+events, joins the query worker, and only then calls Uninit. The implementation
+depends on the patched SDK's IO-thread join barrier.
+
+Pinned SDK lifecycle was cross-checked: `GeneralCommandHandler::Init()`
+does not clear the discovery callback field; Patch 0003 clears it in
+`GeneralCommandHandler::Destory()`, called by SDK Uninit after the Patch 0002
+IO-thread drain. This permits registration before Init without losing the
+callback, and ensures the callback field is cleared at teardown.
+
+This remains source-only. Fresh driver application, full compile/link against
+the isolated SDK prefix, queue CTest, no-device startup/SIGINT teardown, and
+real-device callback/query behavior are pending. No sensor epoch or admission
+authority is introduced.

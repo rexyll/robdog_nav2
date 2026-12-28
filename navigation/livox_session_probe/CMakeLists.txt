@@ -54,10 +54,18 @@ if(ROBODOG_BUILD_TESTS)
   target_compile_options(test_mutex_ring_queue PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME livox_mutex_ring_queue_tests COMMAND test_mutex_ring_queue)
 
+  add_executable(test_device_discovery_queue tests/test_device_discovery_queue.cpp)
+  target_include_directories(test_device_discovery_queue PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(test_device_discovery_queue PRIVATE Threads::Threads)
+  target_compile_features(test_device_discovery_queue PRIVATE cxx_std_17)
+  target_compile_options(test_device_discovery_queue PRIVATE -Wall -Wextra -Wpedantic)
+  add_test(NAME livox_device_discovery_queue_tests COMMAND test_device_discovery_queue)
+
   # These standalone concurrency tests do not link the parser library, so
   # propagate sanitizer instrumentation to them explicitly.
   if(ROBODOG_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    foreach(test_target test_shutdown_semaphore test_mutex_ring_queue)
+    foreach(test_target test_shutdown_semaphore test_mutex_ring_queue test_device_discovery_queue)
       target_compile_options(${test_target} PRIVATE
         -fsanitize=address,undefined -fno-omit-frame-pointer)
       target_link_options(${test_target} PRIVATE -fsanitize=address,undefined)
