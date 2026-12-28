@@ -5725,3 +5725,11 @@
 - 后续步骤：先用 strace -f -e trace=bind -s 128 针对 driver executable 的短启动捕获首个失败 sockaddr/errno；在确认是哪次 bind 失败后再决定临时 VM-local host config 是否只需替换 192.168.1.5。不要把 255.255.255.255 bind 假设忽略。成功初始化前，不宣称 idle query worker 或 SDK Uninit runtime 已测试。之后再运行 no-device start/SIGINT，确认完整进程 clean exit。
 - 仍待独立审查 SDK LivoxLidarSdkInit() 失败返回时部分已启动 IO threads / sockets 是否 rollback。Patch 0002 强化 Uninit drain，但 Public Uninit 在 SDK global is_initialized 为 false 时 early-return；Init partial failure rollback 尚未被本轮 compile/tests 覆盖。
 - 安全不变量：sample_admission_allowed=false；Point-LIO OutputGate Closed；metadata diagnostic only；不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+## Third-stage overlay DeInit guard normalization（2026-12-28 / v0.3.623）
+
+- 审阅用户 verify6 的第三阶段 insertion-point rg 输出时发现 DeInitLdsLidar() 中同一条件（!is_initialized_ && !sdk_initialized_）被生成两次；这是重复的 early return guard，不改变当前分支结果，但不应留在 overlay generator。
+- 已修正 nav 分支 apply_driver_shutdown_overlay.py：后半段 DeInit rewrite 不再重复插入 guard，保留前一个 guard，并继续执行 sdk_initialized_ 条件下的 SDK Uninit。该修正只影响后续 fresh/stage2 checkout 上应用脚本的结果。
+- 用户当前 verify6 已基于旧 generator 成功编译并完成 8/8 CTest ×20；当前本地 driver source 中重复 guard 仍存在，但功能冗余且 build 通过。后续若修订同一工作树，可用一个精确删除重复相邻 guard 的小修复；不需要为此重新创建历史 verify 目录。
+- 进一步确认 Linux ip(7) 文档规定 INADDR_BROADCAST (255.255.255.255) 在 bind() 上与 INADDR_ANY 具有相同效果，因此 SDK detection broadcast socket 的该 bind 通常不是因为地址不属于接口而失败。MID360 config 中的 192.168.1.5 则确实不在 VM 地址清单中；若 SDK 下一次用它作为本地 bind 地址，EADDRNOTAVAIL 是高度可能原因。仍须 strace 捕获准确 bind() 和 errno 后定论。参考 Ubuntu 24.04 ip(7): https://manpages.ubuntu.com/manpages/noble/man7/ip.7.html
