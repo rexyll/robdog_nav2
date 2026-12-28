@@ -300,3 +300,39 @@ verify6 unchanged; use a fresh SDK workspace and install prefix, rebuild the
 pinned driver, then repeat no-device SIGINT under GDB. Require clean process
 exit (RC=0) and no static-destruction SIGSEGV. SDK partial-Init rollback
 remains a separate issue.
+
+
+## verify6 no-device SIGINT clean-exit pass with system spdlog SDK (2026-12-28)
+
+A fresh SDK checkout at pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`
+received patches 0001-0003 and the system-spdlog ABI overlay. The SDK Release
+build passed; seven CTests passed under repeat-until-fail 20
+(140 successful executions); install completed. CMakeCache selected the
+Ubuntu system spdlog package. The installed SDK shared library has NEEDED
+entries for `libspdlog.so.1.12` and `libfmt.so.9`, both resolved by
+`ldd` to the system libraries.
+
+The user ran the verify6 driver under GDB using the new SDK install prefix
+and VM-local no-device config. SDK Init succeeded, SIGINT was delivered,
+SDK Uninit returned, Lddc/Lds destruction completed, and GDB reported the
+inferior exited normally. No logger static-destructor SIGSEGV occurred.
+This is a full host-side no-device ROS 2 clean-exit pass; no physical
+MID-360 discovery/data test is implied.
+
+### Follow-up source finding: ThreadBase no-worker join edge
+
+Reviewing Patch 0002 failed-Init cleanup found that
+`ThreadBase::Join()` accesses `thread_->joinable()` in its else branch
+even when `thread_ == nullptr`. During partial DeviceManager IOThread
+creation, cleanup may call `IOThread::StopAndJoin()` for an allocated
+thread object whose Init failed before Start created its worker. This
+boundary is not covered by the existing successful IOThread shutdown test.
+
+Added `tools/apply_sdk_init_failure_rollback_overlay.py` with two new
+tests: an actual IOThread no-worker/initialized-but-not-started teardown
+test, and an SDK public-API Init rollback test that chooses an unassigned
+test-net IPv4 address, forces DeviceManager to fail after creating I/O
+threads and the broadcast socket, and repeats the failing Init twice in
+one process. The overlay makes ThreadBase::Join null-safe. These files are
+not yet applied or verified. Keep the successful spdlog-ABI build and
+existing verify6 directory unchanged; use a fresh SDK checkout/install.

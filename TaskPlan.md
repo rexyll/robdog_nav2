@@ -5774,3 +5774,43 @@ SDK partial-Init rollback remains a separate unresolved issue.
 
 Security invariant unchanged: `sample_admission_allowed=false`;
 Point-LIO OutputGate remains Closed; metadata remains diagnostic only.
+
+
+### verify6 clean SIGINT and next partial-init rollback guard (2026-12-28 / v0.3.625)
+
+The user built the SDK in a new workspace with the system-spdlog ABI overlay.
+Release build succeeded; all seven registered CTests passed through
+`--repeat until-fail:20` (140 successful executions). SDK install succeeded.
+CMakeCache selected `/usr/lib/x86_64-linux-gnu/cmake/spdlog`; the installed
+SDK shared library NEEDED entries are `libspdlog.so.1.12` and `libfmt.so.9`,
+and `ldd` resolves both to the system libraries.
+
+The user then ran the existing verify6 ROS 2 driver against the new SDK
+install prefix with the VM-local no-device config. SDK Init succeeded;
+SIGINT reached the process; SDK Uninit returned; Lddc and Lds destructors
+completed; GDB reported `[Inferior ... exited normally]`. This is the first
+full no-device ROS 2 driver SIGINT clean-exit runtime pass after the
+spdlog ABI repair. It confirms the earlier static logger destructor SIGSEGV
+is absent in this test configuration. The driver binary remained the
+previous verify6 build; its public SDK API is unchanged. GDB confirms it
+loaded the new isolated SDK library.
+
+Further source review of partial SDK Init cleanup found a boundary in the
+existing Patch 0002 thread teardown: `ThreadBase::Join()` dereferences
+`thread_->joinable()` in its else branch even when `thread_ == nullptr`.
+The SDK cleanup path may call `IOThread::StopAndJoin()` for an allocated
+IOThread whose Init failed before Start created a worker. A new
+`tools/apply_sdk_init_failure_rollback_overlay.py` and two CTests are added:
+one covers never-initialized and initialized-but-not-started IOThread objects;
+the other triggers a real view-mode DeviceManager partial Init failure by
+binding to an unassigned test-net host IP and repeats the failed Init twice
+in one process. The overlay makes ThreadBase::Join null-safe.
+
+These new rollback changes are source-only and not yet applied or tested.
+Use a fresh SDK workspace and install prefix; retain the successful
+spdlog-ABI SDK workspace and the original verify6 workspace. The
+partial-init test does not send commands to a real LiDAR; it exercises
+host-side socket/thread initialization and rollback only.
+
+Safety invariants remain unchanged: `sample_admission_allowed=false`;
+Point-LIO OutputGate remains Closed; no Nav2 motion.
