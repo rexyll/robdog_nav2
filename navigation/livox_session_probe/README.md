@@ -627,3 +627,39 @@ The second-stage discovery overlay still needs to be applied on verify6 after
 the preflight fix. Only after successful application and a subsequent
 driver rebuild can the discovery callback, post-init query worker, callback
 context lifetime and teardown order be considered compile-tested.
+
+
+## verify6 driver discovery/query overlay build status
+
+On 2026-12-28, the user applied the second-stage discovery/query overlay to
+the existing verify6 checkout after the base association overlay. The
+pinned driver checkout remained at
+`13eb05e4e6dd7a765b934d0c5fd6236676a57b49`. The script returned
+`DISCOVERY_OVERLAY_RC=0`, and an independent CRLF-aware
+`git diff --check` returned `DIFF_CHECK_RC=0`. The second-stage diff
+changed 10 tracked source/build files (310 insertions, 9 deletions) and
+added the discovery-queue header under the driver helper directory.
+
+The complete ROS 2 Jazzy target build then passed
+(`DISCOVERY_DRIVER_BUILD_RC=0`). This compile-tests the discovery callback,
+post-init metadata-query worker and shutdown integration against the
+installed patched SDK headers/library. It does not exercise actual SDK
+callbacks or a physical LiDAR.
+
+The main driver library
+`install/livox_ros_driver2/lib/liblivox_ros_driver2.so` has a
+`DT_NEEDED` entry for `liblivox_lidar_sdk_shared.so`. With
+`LD_LIBRARY_PATH` explicitly prefixed by the isolated SDK install
+directory, `ldd` resolves the dependency to that exact SDK artifact.
+The inspected `readelf -d` output did not contain an RPATH or RUNPATH
+entry, so this is an environment-assisted resolution result, not proof
+that the SDK is found without the environment variable. Set the SDK prefix
+in `LD_LIBRARY_PATH` for runtime tests and use `LD_DEBUG=libs` to verify
+the actual process load.
+
+Next gate: run the MID-360 launch file with no device connected, verify the
+SDK is loaded from the isolated prefix, then send SIGINT and confirm the
+idle discovery worker wakes, joins, and allows SDK Uninit/process shutdown.
+Until that passes, driver runtime shutdown is not verified. Metadata remains
+diagnostic only; `sample_admission_allowed` remains false and Point-LIO's
+OutputGate remains Closed.
