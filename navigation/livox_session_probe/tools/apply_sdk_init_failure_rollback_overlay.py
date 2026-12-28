@@ -139,8 +139,11 @@ def apply(sdk: pathlib.Path) -> None:
         "    set_tests_properties(livox_sdk_init_failure_rollback_test PROPERTIES\n"
         "            TIMEOUT 15 SKIP_RETURN_CODE 77)\n"
     )
+    insertion = tests + "  endif()\\nendif()"
+    # Keep the select wakeup test registration that forms the insertion anchor.
     cmake = replace_once(
-        cmake, anchor, tests + "  endif()\nendif()",
+        cmake, anchor,
+        anchor.replace("  endif()\\nendif()", insertion),
         "partial-init CTest targets",
     )
     write_text(cmake_path, cmake, newline)
