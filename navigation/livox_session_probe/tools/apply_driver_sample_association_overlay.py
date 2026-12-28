@@ -273,7 +273,8 @@ def main():
 
     # Normalize adjacent duplicate association copies from earlier overlay runs.
     imu_queue_cpp = d/"src/comm/lidar_imu_data_queue.cpp"
-    imu_queue_lines = imu_queue_cpp.read_text().splitlines(keepends=True)
+    imu_queue_text, imu_queue_newline = read_source_text(imu_queue_cpp)
+    imu_queue_lines = imu_queue_text.splitlines(keepends=True)
     association_copy_line = "  data.association = imu_data->association;"
     normalized_lines = []
     for line in imu_queue_lines:
@@ -282,7 +283,7 @@ def main():
                 normalized_lines[-1].rstrip("\r\n") == association_copy_line):
             continue
         normalized_lines.append(line)
-    imu_queue_cpp.write_text("".join(normalized_lines))
+    write_source_text(imu_queue_cpp, "".join(normalized_lines), imu_queue_newline)
 
     edit(d/"src/comm/ldq.h",
          "uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time);",
