@@ -736,3 +736,42 @@ configured host IP is 192.168.1.5; inspect VM IPv4 addresses and UDP socket
 usage before assigning a bind failure cause. Use a temporary VM-specific
 test config in the isolated verify workspace if the configured address is
 not assigned; do not modify the vendor/default config.
+
+
+
+## verify6 third-stage driver shutdown compile and sanitizer result
+
+On 2026-12-28, the user applied the third-stage shutdown overlay to the
+existing verify6 checkout after the base association and SDK discovery/query
+overlays. The script returned SHUTDOWN_OVERLAY_RC=0, and the CRLF-aware
+diff check returned SHUTDOWN_DIFF_CHECK_RC=0.
+
+The ROS 2 Jazzy pinned driver build passed
+(SHUTDOWN_DRIVER_BUILD_RC=0). A fresh ASan/UBSan standalone build with
+ROBODOG_DRIVER_ROOT set to verify6 discovered eight CTest tests and built
+successfully. All eight tests passed 20 consecutive runs (160/160 total),
+with no sanitizer report in the supplied output. Test 8 compiles the actual
+pinned driver's src/comm/semaphore.cpp, exercising counting, multi-waiter
+close, and terminal post-close behavior. This is a component integration
+test, not a complete ROS DriverNode/poll-thread SIGINT runtime test.
+
+The VM has 192.168.255.128/24 on ens33; the MID360 config requests
+192.168.1.5 as its host-side IP, which is not assigned locally. The route
+to that address uses gateway 192.168.255.2 with source
+192.168.255.128. Binding a socket to the unassigned .5 address can
+produce EADDRNOTAVAIL. However, the SDK first tries to create its
+detection broadcast socket with 255.255.255.255 as the bind address, so
+the first failing bind is not yet known. The inspected UDP port set had no
+matching listeners. Run strace -f -e trace=bind -s 128 and identify the
+first failed sockaddr and errno before editing the test config.
+
+The prior no-device attempt did load the SDK from the isolated prefix, but
+SDK Init failed before starting the discovery/query worker. SIGINT escalated
+through SIGTERM to SIGKILL. The third-stage compile and semaphore tests
+have passed; full process shutdown has not yet been runtime-verified.
+
+The launch files are installed under share/livox_ros_driver2/launch_ROS2/,
+not share/livox_ros_driver2/launch/. SDK Init partial-failure rollback
+also remains separately unverified; do not assume Patch 0002's Uninit drain
+can clean an Init that returned false while the global SDK initialized flag
+remained false.
