@@ -160,3 +160,35 @@ an idle queue consumer wakes and joins on shutdown and that SDK Uninit
 returns without hanging. No physical-device discovery/query, ARM64/Orin
 runtime, session-epoch proof, or sample-admission authority is established.
 `sample_admission_allowed` remains false.
+
+
+## verify6 runtime attempt findings
+
+The user ran the verify6 driver launch with the isolated SDK prefix in
+LD_LIBRARY_PATH and LD_DEBUG=libs. The process log confirmed that the
+patched liblivox_lidar_sdk_shared.so under
+livox_sdk2_install_prefix_20261228/lib was actually initialized by the
+dynamic loader.
+
+The SDK then printed bind failed, followed by driver SDK-init failure.
+The installed MID360 config uses 192.168.1.5 for its host-side addresses.
+The pinned SDK's Linux util::CreateSocket() uses a non-empty netif
+argument as the local address passed to bind(). If that IP is absent from
+the VM, it will fail to bind; if present, a conflicting UDP port must be
+considered. No errno or specific address/port was captured, so inspect
+ip -4 -o addr show, ip route get 192.168.1.5, and listening UDP sockets
+or trace bind() before asserting the cause.
+
+The failed SDK Init means the post-init metadata worker did not start. It is
+therefore not evidence for idle discovery-queue shutdown.
+
+Ctrl+C did not stop the driver cleanly: ROS launch escalated from SIGINT to
+SIGTERM and then SIGKILL. This reproduces the previously identified
+poll-thread shutdown risk. Lds::RequestExit() only sets the exit flag,
+while Semaphore::Wait() blocks until its count is positive; the driver
+destructor joins both poll threads. Add a shutdown-aware wake/close protocol
+to the actual driver semaphore and test it before claiming a clean exit.
+Also audit partial SDK Init cleanup when socket/channel creation fails.
+
+The loader path is verified; SDK startup, discovery/query worker runtime,
+SDK Uninit, and clean driver shutdown remain unverified.
