@@ -5688,3 +5688,14 @@
 - 当前下一门槛：在无 MID-360 设备连接的条件下启动 `msg_MID360_launch.py`，显式设置 patched SDK `LD_LIBRARY_PATH`，用 `LD_DEBUG=libs` 确认实际加载路径；随后 Ctrl+C，确认 idle discovery worker 能被 close/wakeup/join，SDK Uninit 正常返回且进程退出不挂起。
 - 证据边界：到目前为止只有 fixed-pin driver overlay 应用、CRLF diff check、Jazzy 编译和 environment-assisted dynamic loader 解析。尚无 driver no-device startup/SIGINT 结果、真实 MID-360 discovery/query、真实 UDP、ARM64/Jetson Orin 或物理机器人验证。未证明默认无环境变量时的 loader path。
 - 安全不变量未改变：discovery 是新 handle 首次识别通知而非 reboot/identity-change 事件；query generation 不是 point/IMU common session epoch；`sample_admission_allowed=false`；Point-LIO OutputGate 保持 Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+## verify6 no-device startup failure and SIGINT shutdown hang（2026-12-28 / v0.3.620）
+
+- 用户从主仓库 fast-forward 到 aeb7969c6 后，在 verify6 source overlay/build 结果上执行 ros2 launch livox_ros_driver2 msg_MID360_launch.py。package prefix 指向 verify6 install，driver 主库存在。检查 launch 文件时使用了错误的 share/livox_ros_driver2/launch/ 路径；实际 CMake ament_auto_package(INSTALL_TO_SHARE config launch_ROS2) 安装目录为 share/livox_ros_driver2/launch_ROS2/。该路径检查错误不妨碍 ros2 launch 命令本身解析并运行 launch file。
+- 进程实际加载 patched SDK 的证据通过：LD_DEBUG=libs log 显示 PID 2072372 对 /home/earl/workspace/livox_sdk2_install_prefix_20261228/lib/liblivox_lidar_sdk_shared.so 执行 calling init。这是 runtime loader path 的直接证据。
+- driver 读取安装目录的 config/MID360_config.json（日志确认路径），输出 config lidar type 8，SDK 随即报 bind failed，driver 报 Failed to init livox lidar sdk. / Init lds lidar fail!。SDK2 pinned network_util.cpp 在 Linux CreateSocket 中将非空 netif 直接转成 IPv4 地址并传给 bind()；MID360_config.json 的 host IP 均为 192.168.1.5。如果该 IP 没有配置在 VM 接口上，预期 errno 是 EADDRNOTAVAIL；如果它确实存在，则应检查 SDK UDP bind 端口冲突。当前日志未包含 errno/地址/端口，故原因尚待 ip -4 -o addr show、ip route get 192.168.1.5、ss -H -lunp 或 bind syscall trace 确认，不将猜测记为结论。
+- SDK Init 因 bind 失败返回 false，InitLdsLidar() 因而没有置 is_initialized_=true；query worker 在 SDK Init 成功后才创建，所以本次 worker 未启动，不能作为 idle worker close/wakeup/join 测试。需要进一步审查 SDK Init 局部失败回滚，避免部分 IO workers/sockets 在 DeviceManager::Init() 失败后残留。
+- Ctrl+C 后 launch 等待 5s SIGINT、再等待 10s SIGTERM，最终 SIGKILL driver 子进程（exit code -9）。因此 DRIVER_SIGINT_RC=0 不是 clean-shutdown pass。该 hang 与已经审计过的 ROS driver poll threads 阻塞 semaphore wait 的缺陷一致：Lds::RequestExit() 仅置 flag，没有唤醒 pcd_semaphore_ / imu_semaphore_；DriverNode::~DriverNode() 随后 join 两个 poll threads。此次日志支持确认 no-device failure 场景仍可复现 shutdown hang，但尚未用 stack trace 证明唯一 hang 点。
+- 当前需要分两条线处理：A) 查清 host IP/UDP bind errno，给 VM no-device test 准备只存在于 verify6 测试目录的 host-local config，不直接改 vendor default config；B) 在 driver third-stage overlay 中实现 shutdown-aware poll semaphore / RequestExit wake，增加真实 Semaphore + poll-loop shutdown regression test；另行审核 SDK Init failure rollback 后再复测失败初始化清理。
+- 动态加载路径已解决；no-device SDK init、query worker runtime、正常 SIGINT/Uninit 仍未通过。安全不变量不变：无设备测试不允许通过伪造发现事件代替硬件；sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm，不启动 Nav2 motion。
