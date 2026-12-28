@@ -389,3 +389,21 @@ before retrying the overlay in that same clone. After overlay success, inspect
 the diff to ensure the CRLF files show only intended code edits rather than a
 whole-file newline conversion, then continue with the Jazzy driver build and
 the corrected queue-association tests.
+
+
+### CRLF-aware overlay whitespace check
+
+The first execution of the newline-preserving overlay reached its final
+git diff --check, after writing the association changes, but Git flagged
+new CRLF lines as trailing whitespace (^M). This is Git's default
+core.whitespace treatment of carriage returns at end of line, not evidence
+of added spaces within those lines. The modified verification clone is
+therefore a failed/incomplete overlay record and must be preserved; do not
+rerun the clean-tree-only script or build from that checkout.
+
+The overlay now runs git diff --check with the normal whitespace checks
+(blank-at-eol, blank-at-eof, and space-before-tab) plus cr-at-eol. A local Git
+fixture confirmed that this accepts clean CRLF additions while still
+rejecting actual trailing spaces. Revalidate from a new clean clone at the
+exact pinned driver commit. Only a successful script return and a clean
+CRLF-aware diff check permit the driver build.
