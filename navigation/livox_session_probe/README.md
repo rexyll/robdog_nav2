@@ -871,7 +871,7 @@ Safety invariants remain unchanged: `sample_admission_allowed=false`;
 Point-LIO OutputGate remains Closed; no Nav2 motion.
 
 
-### Partial-init rollback overlay compatibility correction (2026-12-28)
+### Partial-init rollback overlay compatibility correction (2026-12-28) (2026-12-28)
 
 The first VM application exposed an overlay-anchor mismatch before any of
 the new CTest targets were inserted. SDK patches 0001-0003 and the system
