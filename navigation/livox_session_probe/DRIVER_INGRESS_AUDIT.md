@@ -421,3 +421,25 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - The diagnostic overlay has not yet been applied or compiled in the VM. Preserve the completed verify6 and verify2 workspaces unchanged. Create a fresh verify7 driver clone at the pinned driver commit, then apply the sample-association, SDK discovery/query, shutdown, and lifecycle-diagnostics overlays in that order; build livox_ros_driver2 against SDK install livox_sdk2_init_rollback_verify2_20261228/install. Create a fresh config copy with the actual VM-local source IP; run the node directly under GDB (avoids launch-parent signal timeout behavior); wait for SDK Init and metadata worker start events; then Ctrl+C and require poller exit messages, metadata worker stopped + joined=true, SDK DeInit-complete output, Lddc/Lds destruction, GDB inferior exited normally, and no remaining threads. Use LD_DEBUG_OUTPUT to prove the running process loaded the verify2 SDK library.
 - The SDK's no-device detection loop sends UDP discovery broadcast traffic (port 56000) on the selected VM network. It sends no device-directed query unless a LiDAR is actually discovered; metadata query handling is queued after discovery. Keep no physical MID-360 attached/reachable for this test. Do not interpret a successful empty-queue worker start as a real discovery/query/data test.
 - Evidence boundary remains unchanged: no actual MID-360 discovery, directed device command, point-cloud/IMU stream, ARM64/Orin or physical robot validation. sample_admission_allowed=false; Point-LIO OutputGate Closed; no reset/re-arm; no Nav2 motion.
+
+
+### verify7 Driver build stopped before compilation (2026-12-28)
+
+The four source overlays applied to the pinned Driver checkout, but direct
+colcon configuration failed because the ROS 2 manifest had not been staged:
+the upstream checkout provides `package_ROS2.xml`, and CMake/ament expects
+the generated root `package.xml`. The missing-manifest error also caused
+the rosidl interface-group complaint. The build command additionally needs
+`ROS_EDITION=ROS2` and `DISTRO_ROS=jazzy`; the upstream Jazzy build script
+copies `launch_ROS2/` to `launch/` before colcon.
+
+Do not invoke upstream `build.sh jazzy` blindly: it removes workspace
+build/devel/install directories. Manually stage the ROS 2 manifest and launch
+directory and use an explicit isolated colcon command instead. Plain
+`git diff --check` reports preserved CRLF as trailing whitespace; use the
+CRLF-aware `core.whitespace=...cr-at-eol` check employed by the overlays.
+
+No Driver shared library, node executable, installed config, or runtime GDB
+log was produced by verify7. No successful-Init/Uninit or hardware evidence
+is established. Continue in a new verify8 workspace, leaving verify7
+unchanged.
