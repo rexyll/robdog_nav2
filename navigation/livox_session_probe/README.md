@@ -362,3 +362,30 @@ the VM. Next gate: a new clean clone at the exact driver pin, successful
 overlay, `git diff --check`, Jazzy build, and the corrected queue-association
 CTest under ASan/UBSan. The prior partial checkout is retained as a failed
 audit record and is not to be reused or cleaned.
+
+
+### Pinned driver Lds signature and newline-preserving overlay correction
+
+The next clean verification clone reached the new source preflight and stopped
+before any overlay writes. The exact pinned driver definition is a single-line
+Lds::PushLidarData(PointPacket*, uint8_t, uint64_t) signature; both the
+preflight and edit anchor had incorrectly expected the parameter list to be
+split across two lines. The overlay now uses the exact pinned signature for
+both checks.
+
+Review of the pinned source blobs also showed CRLF line endings in
+src/comm/ldq.cpp and src/lds.cpp. The overlay now normalizes line endings
+only in memory and writes each edited file back using its original LF or CRLF
+convention. The IMU queue duplicate-copy normalization uses the same
+newline-preserving helpers. The previously unchecked src/lds.h include
+insertion anchor is now included in preflight.
+
+A direct pinned-source comparison checked all 22 critical anchors across the
+eight affected upstream files; each had its expected match count. This is
+source-anchor review only: the updated overlay has not yet been run or built
+on the VM. The failed preflight left the new verify clone unmodified
+(git diff --check returned 0); confirm git status --short is still empty
+before retrying the overlay in that same clone. After overlay success, inspect
+the diff to ensure the CRLF files show only intended code edits rather than a
+whole-file newline conversion, then continue with the Jazzy driver build and
+the corrected queue-association tests.
