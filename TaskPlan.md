@@ -5521,3 +5521,14 @@
 - README 已同步为最终状态：patch stack fresh-apply pass；combined Release build + 六项 CTest pending；discovery callback 尚无 runtime evidence；仍未发起 SDK metadata query，也未集成到 ROS2 driver。
 - 下一步在 clean3 新建独立 `build-release-final`，显式设置 `-DLIVOX_SDK_BUILD_TESTS=ON`、`-DCMAKE_BUILD_TYPE=Release`，执行 SDK 顶层完整 configure/build；先用顶层 `ctest -N` 确认六项全部注册，再运行单轮 CTest 及 `--repeat until-fail:20`。要求看到 shared/static SDK、samples 和六个测试目标均完成构建；CTest 未发现测试不能算通过。通过后，再在独立 Debug ASan/UBSan build dir 完成同样六项验证。
 - 验证边界：Ubuntu 24.04 / ROS 2 Jazzy 主工作区当前不是本 SDK build 的测试范围；本 SDK 构建/合成 CTest 仅为用户 x86-64 Linux VM 的 fixed-pin patch stack 证据，不能外推到 ARM64/Orin、Windows、真实 MID-360 UDP、设备发现 callback 实时线程/重入或真实关机行为。Patch 0003 callback 的实际线程是 detection IO worker，报告首次为新 handle 建立 `DeviceInfo` 的 detection；同 handle SN conflict/reboot 不产生第二次 callback。metadata association 仍 diagnostic-only，`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+## SDK2 Patch 0001–0003 combined Release build and CTest pass（2026-12-28 / v0.3.602）
+
+- 用户在最终 clean3 工作树 `~/workspace/livox_sdk2_patch0001_0003_clean3_20261228`、SDK2 固定 pin `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`、Patch 0001→0002→0003 最终版完整应用状态下执行顶层 Release 构建。configure 使用 `-DCMAKE_BUILD_TYPE=Release -DLIVOX_SDK_BUILD_TESTS=ON`，返回 `CONFIG_RC=0`；顶层完整构建包含静态库、共享库、samples 和六个 CTest 目标，100% 完成并返回 `BUILD_RC=0`。
+- CTest discovery `ctest -N` 返回 `DISCOVERY_RC=0`，明确注册六项：`livox_sdk_protocol_bounds_test`、`livox_sdk_command_handler_ack_test`、`livox_sdk_io_thread_shutdown_test`、`livox_sdk_wakeup_init_failure_test`（Linux epoll）、`livox_sdk_poll_wakeup_init_failure_test`、`livox_sdk_select_wakeup_init_failure_test`。
+- Release 单轮 CTest 六项全部通过（6/6，`CTEST_RC=0`）。随后 `ctest --repeat until-fail:20` 对六项测试分别连续运行 20 次，累计 120 次执行全部通过（`REPEAT_RC=0`），没有 test failure。
+- 构建输出存在旧版 bundled spdlog 的 `char8_t` C++20 compatibility warning、RapidJSON 诊断 pragma warning，以及项目 CMake 最低版本 deprecation warning；它们未导致 configure/build 失败。当前无证据表明这些 warning 是本次 patch 新引入，后续可独立评估，不阻塞本次 Release gate。
+- **验证结论：** 最终 Patch 0001+0002+0003 组合在固定 SDK2 pin 的全新 clean3 checkout 上通过 patch sequential application、Release configure/build、六项 CTest 单轮及 20 次重复回归。证据范围为用户 Ubuntu 24.04 x86-64 VM 的 Release 构建与合成测试；不证明 ASan/UBSan、TSan、ARM64/Orin、Windows、真实 MID-360 UDP/设备发现 callback/设备断电或真实硬件关机行为。
+- 下一步：在 clean3 中使用独立 build dir 进行 Debug ASan+UBSan configure/build，确认六项测试均注册并全部运行，再评估 sanitizer 输出。TSan 仍受该 VM GCC runtime 的 `unexpected memory mapping` 历史限制，不将其失败解释为 race，也不记录为通过。其后再推进 discovery callback 的 driver 集成及 metadata registry 查询适配；目前尚无该 callback 的真实设备 runtime evidence，亦未完成 SDK metadata query 集成。
+- 安全边界不变：device-discovery callback 仅在 detection IO worker 首次为新 handle 建立 `DeviceInfo` 时触发，不能作为 reboot/identity-change 通知；临时 `LivoxLidarInfo*` 和固定 16-byte SN 必须在 callback 内深拷贝。metadata association 仍 diagnostic-only，`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
