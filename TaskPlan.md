@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.607
+- 文档版本：v0.3.608
 - 更新日期：2026-12-28
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5582,3 +5582,13 @@
 - 该 Git 配置修正尚未在 VM 的新 clean clone 上运行。下一步创建全新 ~/workspace/livox_driver2_m1_verify4_20261228，clone 并 checkout pinned driver，确认 clean tree，再运行 overlay；必须看到 Python 脚本 rc=0、CRLF-aware git diff --check rc=0，审查 diff stat/numstat 及 ldq.cpp、lds.cpp 差异。只有完整成功后才复制 package_ROS2.xml 为 package.xml、执行 Jazzy colcon build，再构建和运行 queue-association CTest。
 - verify2（queue-pop anchor 部分写入失败）与 verify3（本轮 CRLF default whitespace gate 失败）均为历史证据目录，全部保留，不重试、不清理。SDK2 patch 0001–0003 Release / ASan+UBSan 既有证据不受影响。
 - 安全边界保持：association diagnostic-only，sample_admission_allowed=false；不建立 sensor reboot/session epoch，不执行 Point-LIO reset/re-arm，OutputGate Closed，不启动 Nav2 motion。
+
+
+## Livox pinned ROS2 driver association overlay verify4 clean application pass（2026-12-28 / v0.3.608）
+
+- 用户在新鲜工作树 ~/workspace/livox_driver2_m1_verify4_20261228/src/livox_ros_driver2 clone 并 detached checkout 固定 driver pin 13eb05e4e6dd7a765b934d0c5fd6236676a57b49，clone/checkout 均 rc=0，HEAD 精确，初始 git status --short 为空。
+- 当前 overlay script 成功执行，OVERLAY_RC=0；随后独立 CRLF-aware whitespace check git diff --check 返回 DIFF_RC=0。Diff 仅涉及 8 个文件，68 insertions / 7 deletions。src/comm/ldq.cpp numstat 为 8/1，src/lds.cpp 为 35/4，确认 CRLF 文件没有整文件换行转换；reviewed diff 只包含预期数据传递/ingress变更。
+- Point path：StorageLvxPointData() 和 StoragePointData() 两处 ingress capture association；带 association 调用 Lds::PushLidarData()；后者将 association 传给 QueuePushAny()；point ring QueuePushAny() 写入 handle、lidar_type、association，QueuePrePop() 将其复制回 StoragePacket。IMU ingress 同样 capture association，并经已有 IMU queue copy path 传递。sample_admission_allowed 保持 false，未知 metadata 仅诊断。
+- 该结果证明 fixed-pin source overlay application、intended diff 与 whitespace gate；尚未证明 ROS2 driver build 或 queue harness CTest。下一步在相同 verify4 overlay 完成后才执行 cp package_ROS2.xml package.xml，再以 ROS 2 Jazzy colcon build --packages-select livox_ros_driver2 --allow-overriding livox_ros_driver2 编译。随后在独立 CMake build directory 用 ROBODOG_DRIVER_ROOT=$SRC、ROBODOG_BUILD_TESTS=ON、ROBODOG_ENABLE_SANITIZERS=ON 构建六项 CTest，确认 discovery 后运行单轮及 --repeat until-fail:20；重点为直接编译该 pinned driver 的真实 ldq.cpp / lidar_imu_data_queue.cpp 的 livox_pinned_driver_queue_association_tests。
+- verify2（旧 queue-copy anchor 部分写入）、verify3（默认 CRLF diff-check 误报）均保留为历史失败现场；verify4 为当前唯一可继续构建的 clean overlay。此前 SDK2 patch 0001–0003 Release、ASan/UBSan 证据不受影响。
+- 安全边界：association 仍 diagnostic-only，sample_admission_allowed=false；无 reboot/session epoch 证明，不自动 reset/re-arm Point-LIO，OutputGate Closed，不启动 Nav2 motion。
