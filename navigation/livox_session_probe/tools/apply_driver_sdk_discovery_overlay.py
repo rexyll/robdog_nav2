@@ -231,14 +231,18 @@ void LdsLidar::OnDeviceDiscovered(uint32_t handle, const LivoxLidarInfo* info,
   auto* self = static_cast<LdsLidar*>(client_data);
   if (self == nullptr || info == nullptr) return;
 
-  robodog_livox_session::DeviceDiscoveryRecord record{};
-  record.handle = handle;
-  record.device_type = info->dev_type;
-  std::memcpy(record.serial_number.data(), info->sn,
-              record.serial_number.size());
-  // Keep this detection-I/O callback bounded: no query, parsing, logging,
-  // allocation, borrowed-pointer retention, or blocking wait.
-  (void)self->discovery_queue_.try_push(record);
+  try {
+    robodog_livox_session::DeviceDiscoveryRecord record{};
+    record.handle = handle;
+    record.device_type = info->dev_type;
+    std::memcpy(record.serial_number.data(), info->sn,
+                record.serial_number.size());
+    // Keep this detection-I/O callback bounded: no query, parsing, logging,
+    // allocation, borrowed-pointer retention, or blocking wait.
+    (void)self->discovery_queue_.try_push(record);
+  } catch (...) {
+    // Never let a C++ exception cross the SDK's C callback boundary.
+  }
 }
 
 void LdsLidar::OnInternalInfo(livox_status status, uint32_t handle,

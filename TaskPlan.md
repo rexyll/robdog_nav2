@@ -5652,3 +5652,9 @@
 
 - 对照 pinned driver `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 原始 `src/lds_lidar.cpp`，确认 `ResetLdsLidar()` 是单行定义：`void LdsLidar::ResetLdsLidar(void) { ResetLds(kSourceRawLidar); }`。第二阶段 overlay 的 worker 插入点及对应 preflight 已改为该精确签名，避免在开始修改其他文件后才发现不匹配。
 - 这仍是 source-anchor correction；尚未在 clean driver clone 运行。下一步先验证 base overlay，然后执行 discovery overlay，并保留完整 diff 供审查。
+
+
+## Livox discovery callback exception boundary guard（2026-12-28 / v0.3.616）
+
+- 将 detection discovery callback 的固定记录构造、16-byte SN copy 与 bounded-queue push 包入 catch-all，避免极端 mutex/system runtime 异常穿越 SDK 的 C callback boundary；正常路径仍不分配、不解析、不查询、不等待、不写日志。
+- 该修改只强化 callback 异常边界，fresh driver overlay/build 证据仍 pending。
