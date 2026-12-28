@@ -954,3 +954,26 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - The diagnostic overlay has not yet been applied or compiled in the VM. Preserve the completed verify6 and verify2 workspaces unchanged. Create a fresh verify7 driver clone at the pinned driver commit, then apply the sample-association, SDK discovery/query, shutdown, and lifecycle-diagnostics overlays in that order; build livox_ros_driver2 against SDK install livox_sdk2_init_rollback_verify2_20261228/install. Create a fresh config copy with the actual VM-local source IP; run the node directly under GDB (avoids launch-parent signal timeout behavior); wait for SDK Init and metadata worker start events; then Ctrl+C and require poller exit messages, metadata worker stopped + joined=true, SDK DeInit-complete output, Lddc/Lds destruction, GDB inferior exited normally, and no remaining threads. Use LD_DEBUG_OUTPUT to prove the running process loaded the verify2 SDK library.
 - The SDK's no-device detection loop sends UDP discovery broadcast traffic (port 56000) on the selected VM network. It sends no device-directed query unless a LiDAR is actually discovered; metadata query handling is queued after discovery. Keep no physical MID-360 attached/reachable for this test. Do not interpret a successful empty-queue worker start as a real discovery/query/data test.
 - Evidence boundary remains unchanged: no actual MID-360 discovery, directed device command, point-cloud/IMU stream, ARM64/Orin or physical robot validation. sample_admission_allowed=false; Point-LIO OutputGate Closed; no reset/re-arm; no Nav2 motion.
+
+
+### Pinned Driver ROS 2 Jazzy build staging
+
+The pinned upstream source keeps the ROS 2 manifest as `package_ROS2.xml`.
+Before invoking colcon directly, create the expected root `package.xml`
+from that file and stage `launch_ROS2/` as `launch/`. Also pass
+`-DROS_EDITION=ROS2 -DDISTRO_ROS=jazzy`, along with the isolated SDK
+include/library paths. These steps mirror the preparation performed by the
+upstream `build.sh jazzy`. Do not invoke that script blindly in an isolated
+verification workspace: it removes workspace-relative build/devel/install
+directories before building. The manual staging/build path avoids that
+cleanup while retaining the upstream ROS 2 package metadata.
+
+The overlays preserve CRLF source files. For whitespace validation, use
+`git -c core.whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol diff --check`
+rather than treating preserved CRLF line endings as trailing whitespace.
+
+The 2026-12-28 verify7 attempt stopped in CMake package metadata setup because
+the ROS 2 manifest staging and ROS edition/distro flags were omitted. It
+produced no Driver install tree or executable; its later config, ldd and GDB
+checks therefore did not run. Preserve that attempt and use a fresh workspace
+for the corrected build procedure.
