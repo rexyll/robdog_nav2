@@ -5658,3 +5658,8 @@
 
 - 将 detection discovery callback 的固定记录构造、16-byte SN copy 与 bounded-queue push 包入 catch-all，避免极端 mutex/system runtime 异常穿越 SDK 的 C callback boundary；正常路径仍不分配、不解析、不查询、不等待、不写日志。
 - 该修改只强化 callback 异常边界，fresh driver overlay/build 证据仍 pending。
+
+
+## Livox discovery adapter direct standard-library includes（2026-12-28 / v0.3.617）
+
+- 为第二阶段生成的 `lds_lidar.cpp` 显式补齐 `<iostream>`（worker diagnostics）、`<utility>`（`std::move`）以及头文件中的 `<string>`，不再依赖 ROS/SDK 传递包含。无行为变化；driver build 尚 pending。

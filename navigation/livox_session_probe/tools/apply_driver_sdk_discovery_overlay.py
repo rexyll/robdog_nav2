@@ -177,7 +177,7 @@ def add_overlay(driver: pathlib.Path, repo: pathlib.Path):
         '#include "livox_lidar_def.h"\n',
         '#include "livox_lidar_def.h"\n'
         "#ifdef BUILDING_ROS2\n"
-        "#include <cstdint>\n#include <set>\n#include <thread>\n"
+        "#include <cstdint>\n#include <set>\n#include <string>\n#include <thread>\n"
         '#include "robodog_livox_session/device_discovery_queue.hpp"\n'
         "#endif\n",
         "LdsLidar discovery includes",
@@ -219,7 +219,7 @@ def add_overlay(driver: pathlib.Path, repo: pathlib.Path):
         "#include <thread>\n",
         "#include <thread>\n"
         "#ifdef BUILDING_ROS2\n"
-        "#include <algorithm>\n#include <cstring>\n#include <exception>\n"
+        "#include <algorithm>\n#include <cstring>\n#include <exception>\n#include <iostream>\n#include <utility>\n"
         "#endif\n",
         "LdsLidar query worker standard includes",
     )
