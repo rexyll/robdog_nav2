@@ -214,15 +214,12 @@ def main():
          "  bool CaptureSampleAssociation(uint32_t handle, robodog_livox_session::SampleAssociation& output);\n"
          "#endif\n", "capture declaration")
     edit(lh,
-         "  void PushLidarDataLocked(PointPacket* lidar_data, const uint8_t index,\n"
-         "                           const uint64_t base_time);",
-         "  void PushLidarDataLocked(PointPacket* lidar_data, const uint8_t index,\n"
-         "                           const uint64_t base_time,\n"
-         "                           const robodog_livox_session::SampleAssociation& association);\n"
+         "  volatile bool request_exit_;\n};",
+         "  volatile bool request_exit_;\n"
          "#ifdef BUILDING_ROS2\n"
          "  robodog_livox_session::DeviceMetadataRegistry metadata_registry_;\n"
          "  robodog_livox_session::SampleAssociationTracker association_tracker_{metadata_registry_};\n"
-         "#endif", "Lds members")
+         "#endif\n};", "Lds members")
     lc=d/"src/lds.cpp"
     edit(lc, "void Lds::RequestExit() {",
          "#ifdef BUILDING_ROS2\nbool Lds::CaptureSampleAssociation(\n"
@@ -243,12 +240,12 @@ def main():
          "  LidarDevice *p_lidar = &lidars_[index];\n"
          "  LidarImuDataQueue* imu_queue = &p_lidar->imu_data;\n"
          "  imu_queue->Push(imu_data);", "IMU ingress")
-    old="    PushLidarDataLocked(&lidar_point, index, base_time);"
+    old="    PushLidarData(&lidar_point, index, base_time);"
     new=("    robodog_livox_session::SampleAssociation association;\n"
          "#ifdef BUILDING_ROS2\n"
          "    if (!CaptureSampleAssociation(lidar_point.handle, association)) continue;\n"
          "#else\n    association.handle = lidar_point.handle;\n#endif\n"
-         "    PushLidarDataLocked(&lidar_point, index, base_time, association);")
+         "    PushLidarData(&lidar_point, index, base_time, association);")
     edit(lc, old, new, "point ingress", count=2)
     edit(lc,
          "void Lds::PushLidarData(PointPacket* lidar_data, const uint8_t index,\n"
@@ -257,19 +254,10 @@ def main():
          "                          const uint64_t base_time,\n"
          "                          const robodog_livox_session::SampleAssociation& association) {",
          "public push signature")
-    edit(lc, "  PushLidarDataLocked(lidar_data, index, base_time);",
-         "  PushLidarDataLocked(lidar_data, index, base_time, association);", "public push call")
     edit(lc,
-         "void Lds::PushLidarDataLocked(PointPacket* lidar_data, const uint8_t index,\n"
-         "                              const uint64_t base_time) {",
-         "void Lds::PushLidarDataLocked(PointPacket* lidar_data, const uint8_t index,\n"
-         "                              const uint64_t base_time,\n"
-         "                              const robodog_livox_session::SampleAssociation& association) {",
-         "locked push signature")
-    edit(lc,
-         "  if (QueuePushAny(queue, reinterpret_cast<uint8_t *>(lidar_data), base_time) != 0) {",
-         "  if (QueuePushAny(queue, reinterpret_cast<uint8_t *>(lidar_data), base_time,\n"
-         "                   association) != 0) {", "queue call")
+         "  QueuePushAny(queue, (uint8_t *)lidar_data, base_time);",
+         "  QueuePushAny(queue, (uint8_t *)lidar_data, base_time, association);",
+         "queue call")
 
     cm=d/"CMakeLists.txt"
     edit(cm, "    src/livox_ros_driver2.cpp\n    src/lddc.cpp",
