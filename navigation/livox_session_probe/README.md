@@ -276,132 +276,23 @@ revision still requires a fresh `git apply --check` before use.
 
 ### verify9 VM result and CTest option reminder (2026-12-27)
 
-The user's verify9 log (`log/log188.txt`) records the fixed SDK2 pin, Patch 0001/0002 source modifications, a clean `git diff --check`, and a successful Release configure plus full SDK/shared+static library and sample build. The build emitted upstream spdlog/RapidJSON compatibility warnings but completed successfully.
+The user's verify9 log (`log/log188.txt`) records the fixed SDK2 pin, Patch 0001/0002 source modifications, a clean `git diff --check`, and a successful Release configure plus full SDK/shared+static library and sample build. The build emitted upstream spdlog/RapidJSON compatibility and CMake
+deprecation warnings, but no build failures. These are Ubuntu 24.04 x86-64
+VM results. The independent Debug ASan+UBSan configure/build also passed with
+leak detection and halt-on-error enabled; all six tests were discovered and
+passed once, then each passed 20 consecutive runs (120 executions total),
+with no sanitizer report in the supplied output. TSan has not passed and
+remains blocked by the previously observed VM GCC runtime mapping failure.
+No discovery callback runtime test has yet been run. The patches do not start
+metadata queries, modify the ROS2 driver overlay, or authorize sample
+admission.
 
-The same configure omitted `-DLIVOX_SDK_BUILD_TESTS=ON`. Because this option defaults to OFF, no regression test targets were generated: root `ctest -N` reported zero tests and CTest printed `No tests were found!!!`. This is **not** a test pass. Reconfigure the existing verify9 build directory with the option explicitly ON, build, confirm all three tests are discovered, and only then run the repeated CTest suite. Do not re-apply patches already present in the verify9 working tree.
-
-
-
-### verify9 Release CTest result and patch overlap note (2026-12-27)
-
-After explicitly configuring the existing Release build with
-`-DLIVOX_SDK_BUILD_TESTS=ON`, the SDK, shared/static libraries, samples, and
-all three regression test executables built successfully. Root `ctest -N`
-discovered the protocol-bounds, command-handler ACK-dispatch, and IO-thread
-shutdown tests. Repeating the complete CTest suite 20 times resulted in
-3/3 tests passing on every iteration (60 successful test executions total).
-
-The user's Patch 0002 reverse-check passed and `git diff --check` passed.
-Patch 0001's independent reverse-check did not: it stops at
-`sdk_core/CMakeLists.txt` because Patch 0002 adds the IO-thread shutdown test
-inside the test block introduced by Patch 0001. This is an overlapping-hunk
-dependency, not evidence that Patch 0001's changes are absent. Do not claim
-both patches independently reverse-check while Patch 0002 remains applied.
-For strict layer-by-layer verification, use a disposable copy: reverse Patch
-0002 first, then check Patch 0001, without disturbing the evidence worktree.
-
-These are x86-64 Linux Release build and synthetic-test results only. The
-wakeup initialization failure paths still need deterministic fault injection;
-TSan remains blocked by the current VM's unexpected-memory-mapping runtime
-failure. No Windows, real MID-360, or ARM64/Orin validation is implied.
-Point-LIO sample admission remains disabled and OutputGate remains Closed.
-
-
-
-### verify9 disposable-copy patch-layer reverse check (2026-12-27)
-
-The user verified patch layering in a separate copy of the SDK source:
-Patch 0002 reverse-check and reverse-apply both succeeded; after that,
-Patch 0001 reverse-check also succeeded. The remaining diff passed
-`git diff --check`. The primary verify9 evidence tree was not rolled back.
-
-The reverse-apply emitted one trailing-whitespace warning for a removed
-line in Patch 0002: the original pinned upstream `ThreadBase::Join()`
-logging statement already has trailing whitespace. It is a deleted upstream
-line in the forward patch, restored only during reverse application; it is
-not whitespace introduced into the patched source. The final disposable-copy
-diff check was clean, so the exact upstream context line was preserved.
-
-Patch layering is therefore confirmed by reverse-order checks. This does not
-add evidence for deterministic wakeup-init fault injection, TSan, other
-platforms, or physical MID-360 operation.
-
-
-### Wakeup initialization deterministic failure-injection seam (2026-12-27)
-
-Patch 0002 now adds a narrow internal test seam: `MultipleIOBase::CreateWakeUpPipe()`
-is virtual and returns the production `WakeUpPipe` by default; `WakeUpPipe::PipeCreate()`
-is virtual so a test double can deterministically fail pipe creation. The POSIX
-regression test injects both failure points in `WakeUpInit()`:
-
-- PipeCreate returns false: initialization must fail and the allocated pipe
-  object must be released exactly once.
-- PollSetAdd returns false: initialization must fail, the created pipe must
-  be released exactly once, and a subsequent cleanup call must remain safe.
-
-The test compiles the actual pinned `multiple_io_base.cpp` and Unix
-`wake_up_pipe.cpp` directly, avoiding a second copy of SDK library symbols.
-It is registered only on UNIX under `LIVOX_SDK_BUILD_TESTS`.
-
-This is a **patch-source change only**. It has not yet passed
-`git apply --check`, build, CTest, or ASan/UBSan on the user's VM. The test
-covers the shared WakeUpInit failure branches and cleanup idempotence; it does
-**not** yet exercise the real epoll/poll/select/kqueue PollCreate rollback
-implementations, IOThread::Init failure propagation, or OS-level pipe/epoll
-resource accounting. Those remain separate follow-up tests. TSan remains
-blocked in the current VM by its previously observed runtime mapping error.
-
-
-Patch assembly follow-up: the new base-class test seam and the earlier
-WakeUpInit changes were consolidated into one pinned-source diff for
-`multiple_io_base.cpp`; the base header and CMake hunk counts were also
-corrected. A local structural audit of every unified-diff hunk now finds
-matching old/new line counts. This is only a textual consistency check, not a
-substitute for `git apply --check` against a fresh checkout.
-
-
-## SDK device-discovery identity callback extension (patch 0003)
-
-The pinned SDK's configured-device detection path receives a bounded
-`DetectionData::sn[16]` field and stores it in its internal `DeviceInfo`,
-but the public API does not expose that identity on first discovery. The
-driver's existing `LivoxLidarInfoChangeCallback` is a later configuration
-change callback and is not a reliable first-discovery source.
-
-`patches/0003-sdk2-v1.3.1-device-discovery-callback.patch` adds a separate
-`SetLivoxLidarDeviceDiscoveredCallback()` API. It reports the SDK handle,
-device type, bounded SN bytes, and IP when the SDK accepts the first
-detection record for a new handle and creates its `DeviceInfo`. This is not a
-configuration-match, reboot, or identity-change notification. Register it
-before `LivoxLidarSdkInit()`, because SDK initialization
-starts the detection and command I/O workers. The callback runs on the
-detection I/O worker (the detection socket is registered with
-`detection_io_thread_`, not `cmd_io_thread_`). The `LivoxLidarInfo*` is
-borrowed only for the callback duration; consumers must copy the SN bytes
-immediately and must not start a blocking operation or wait for another SDK
-callback from this callback. The SDK invokes it when a handle is first added
-to `devices_`; repeated detection for an existing handle returns before the
-discovery callback, including the later SN-conflict logging path.
-
-Apply order on a fresh checkout at the exact SDK2 pin:
-
-1. Apply patch 0001 (size-aware internal-info callback and packet bounds).
-2. Apply patch 0002 (SDK callback drain and Uninit lifecycle).
-3. Apply patch 0003 (device discovery identity callback).
-
-The final patch stack (0001 -> 0002 -> 0003) has passed
-`git apply --check`, application, and `git diff --check` for each patch in a
-fresh checkout at the exact SDK2 pin. The combined top-level Release configure
-and build also passed with `LIVOX_SDK_BUILD_TESTS=ON`, including the static
-and shared SDK libraries, samples, and all six test executables. CTest
-discovered all six tests; the single run passed 6/6, and
-`--repeat until-fail:20` passed all six tests on every iteration (120
-successful executions total). The build emitted upstream spdlog/RapidJSON
-compatibility and CMake deprecation warnings, but no build failures. These
-are Ubuntu 24.04 x86-64 VM results; ASan/UBSan is the next verification gate,
-and no discovery callback runtime test has yet been run. The patches do not
-start metadata queries, modify the ROS2 driver overlay, or authorize sample
-admission. The next integration step is to register this callback in the
-pinned ROS2 driver before SDK init, copy the discovered SN into the
-thread-safe metadata adapter, and only then start a size-aware internal-info
-query from a non-SDK-callback context.
+The next integration step is to register this callback in the pinned ROS2
+driver before SDK init and copy the discovered 16-byte SN immediately. The
+callback must only enqueue the bounded identity record; a separate worker
+must not issue the size-aware internal-info query until
+`LivoxLidarSdkInit()` has returned successfully. Stop and drain this worker
+before `LivoxLidarSdkUninit()`, while respecting the SDK's external-control
+thread-only serialized Uninit contract. The query completion updates
+diagnostic metadata only; it does not establish a sample session epoch or
+authorize Point-LIO admission.
