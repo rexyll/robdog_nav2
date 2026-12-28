@@ -296,3 +296,36 @@ before `LivoxLidarSdkUninit()`, while respecting the SDK's external-control
 thread-only serialized Uninit contract. The query completion updates
 diagnostic metadata only; it does not establish a sample session epoch or
 authorize Point-LIO admission.
+
+
+### Final SDK patch-stack sanitizer verification and driver-overlay revalidation
+
+The final SDK2 patch stack has passed a fresh pinned checkout application
+(0001 -> 0002 -> 0003), full Release configure/build, and all six Release
+CTest cases both once and for 20 consecutive iterations (120 executions).
+A separate Debug build with AddressSanitizer and UndefinedBehaviorSanitizer
+also passed configure/build, discovered all six tests, passed 6/6 once, and
+passed 20 consecutive iterations for each test (120 executions) with
+`ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` and
+`UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`. No sanitizer report
+appeared in the user's supplied output. These results are limited to the
+Ubuntu 24.04 x86-64 VM and the six synthetic SDK tests. TSan has not passed;
+the previous VM GCC runtime mapping failure remains unresolved.
+
+A pinned-source audit also found that this driver's upstream
+`Lds::PushLidarData()` is direct; the pinned source has no
+`PushLidarDataLocked()`. The association overlay script was corrected to
+anchor its registry members on the real `request_exit_` member, capture
+associations at the two real point ingress call sites, and pass the captured
+association through the real `PushLidarData()` / `QueuePushAny()` path.
+This script correction has **not yet** been applied to a fresh pinned driver
+clone or built. Re-run it only in a new isolated clone at driver pin
+`13eb05e4e6dd7a765b934d0c5fd6236676a57b49`; preserve prior verify workspaces.
+
+Before adding SDK device-discovery registration and the metadata query worker,
+revalidate this corrected base overlay. The discovery callback must only copy
+the bounded 16-byte SN and enqueue an event. Start the query worker only after
+`LivoxLidarSdkInit()` returns success; stop and join the worker before
+`LivoxLidarSdkUninit()`, then rely on the SDK callback-drain barrier before
+releasing query callback contexts. Metadata remains diagnostic only and never
+opens Point-LIO sample admission.
