@@ -389,12 +389,13 @@ Apply order on a fresh checkout at the exact SDK2 pin:
 2. Apply patch 0002 (SDK callback drain and Uninit lifecycle).
 3. Apply patch 0003 (device discovery identity callback).
 
-Patch 0003 is a source-integration candidate only. Its unified-diff hunk
-contexts and declared line counts were checked against the pinned source after
-applying patch 0001/0002 in a local structural check; it has not yet been
-applied with `git apply`, compiled, or runtime-tested by the user. It does not
-start metadata queries, modify the driver overlay, or authorize sample
-admission. The next implementation step is to register this callback in the
-pinned ROS2 driver before SDK init, copy the discovered SN into the
+The final patch stack (0001 -> 0002 -> 0003) has now passed
+`git apply --check`, application, and `git diff --check` for each patch in a
+fresh checkout at the exact SDK2 pin. This proves patch applicability only;
+the combined SDK Release build and all six CTests are the next verification
+gate, and no discovery callback runtime test has yet been run. The patches do
+not start metadata queries, modify the ROS2 driver overlay, or authorize
+sample admission. The next integration step is to register this callback in
+the pinned ROS2 driver before SDK init, copy the discovered SN into the
 thread-safe metadata adapter, and only then start a size-aware internal-info
 query from a non-SDK-callback context.
