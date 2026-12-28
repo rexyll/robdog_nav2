@@ -81,26 +81,39 @@ def check_preconditions(driver: pathlib.Path):
 
     anchors = (
         ("src/lds.h",
-         "bool CaptureSampleAssociation(uint32_t handle, robodog_livox_session::SampleAssociation& output);"),
+         '#include "robodog_livox_session/device_metadata_registry.hpp"'),
+        ("src/lds.h",
+         "  bool CaptureSampleAssociation(uint32_t handle, robodog_livox_session::SampleAssociation& output);"),
         ("src/lds.cpp",
-         "  return result.accepted && !output.sample_admission_allowed;"),
+         "  return result.accepted && !output.sample_admission_allowed;\\n}\\n#endif\\n\\nvoid Lds::RequestExit() {"),
+        ("src/lds_lidar.h", '#include "livox_lidar_def.h"'),
+        ("src/lds_lidar.h", "  LdsLidar(double publish_freq);"),
+        ("src/lds_lidar.h",
+         "  char broadcast_code_whitelist_[kMaxLidarCount][kBroadcastCodeSize];"),
+        ("src/lds_lidar.cpp", "#include <thread>"),
         ("src/lds_lidar.cpp",
-         "  // SDK initialization\n  if (!LivoxLidarSdkInit(path_.c_str())) {"),
+         "LdsLidar::~LdsLidar() {}\\n\\nvoid LdsLidar::ResetLdsLidar(void) {"),
+        ("src/lds_lidar.cpp",
+         "  // SDK initialization\\n  if (!LivoxLidarSdkInit(path_.c_str())) {"),
+        ("src/lds_lidar.cpp",
+         '    std::cout << "Failed to init livox lidar sdk." << std::endl;\\n    return false;'),
+        ("src/lds_lidar.cpp", "  // fill in lidar devices\\n"),
         ("src/lds_lidar.cpp",
          "  SetLivoxLidarInfoChangeCallback(LivoxLidarCallback::LidarInfoChangeCallback, g_lds_ldiar);"),
-        ("src/lds_lidar.cpp", "    LivoxLidarSdkUninit();"),
-        ("src/lds_lidar.h", '#include "livox_lidar_def.h"'),
+        ("src/lds_lidar.cpp",
+         '  if (lidar_summary_info_.lidar_type & kLivoxLidarType) {\\n    LivoxLidarSdkUninit();\\n    printf("Livox Lidar SDK Deinit completely!\\n");\\n  }\\n\\n  return 0;'),
     )
     for relative, needle in anchors:
         source, _ = read_source_text(driver / relative)
         if source.count(needle) != 1:
             raise RuntimeError(
-                f"unexpected pinned-source anchor count in {relative}: {needle!r}"
+                f"unexpected pinned/base-overlay anchor count in {relative}: {needle!r}"
             )
 
     for relative in ("src/lds_lidar.cpp", "src/lds_lidar.h"):
         source, _ = read_source_text(driver / relative)
-        if "OnDeviceDiscovered" in source or "MetadataQueryWorker" in source:
+        if ("OnDeviceDiscovered" in source or "MetadataQueryWorker" in source
+                or "discovery_queue_" in source):
             raise RuntimeError(
                 f"discovery/query overlay already appears in {relative}; use a fresh clone"
             )

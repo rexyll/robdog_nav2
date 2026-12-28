@@ -5628,3 +5628,9 @@
 - 关闭顺序为 close/discard queue → join query worker → SDK Uninit；每个 query client context 在 Uninit 返回前保持稳定，依赖 Patch 0002 IO drain barrier，之后才释放。Uninit 不从任何 SDK callback 内调用。overflow 记录丢弃并计数，任何状态均不授予 sample admission。
 - **当前为 GitHub source 变更，未在 VM 应用或构建。** 下一步创建全新 exact-pin driver clone，依次运行 base overlay 和 discovery overlay；然后复制 ROS2 package.xml，colcon build 显式指定 `-DLIVOX_LIDAR_SDK_LIBRARY=$SDK_PREFIX/lib/liblivox_lidar_sdk_shared.so` 与 `-DLIVOX_LIDAR_SDK_INCLUDE_DIR=$SDK_PREFIX/include`。核对 build CMakeCache、link command、`ldd`/runtime load path；standalone CMake应发现7项CTest，执行普通和ASan/UBSan回归，随后 no-device SIGINT teardown。
 - 证据边界：SDK install/header/symbol pass 只证明本地 SDK artifact 安装完整；不证明 driver 已链接/加载、不证明真实 MID-360 discovery/query/UDP/Uninit行为、ARM64/Orin或硬件安全。discovery不是 reboot event，metadata query generation不构成 point/IMU session epoch；`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox discovery/query overlay preflight hardening（2026-12-28 / v0.3.612）
+
+- 对第二阶段 `apply_driver_sdk_discovery_overlay.py` 增加完整写入前锚点检查：除 base association overlay 状态外，逐一验证 Lds registry include/capture block、LdsLidar 头文件成员、source include/destructor、SDK Init/失败路径、worker 插入点、legacy callback 注册点和 Uninit block 均在预期 pinned/base-overlay 位置且恰好出现一次；检查已存在的 discovery/query marker，防止重复叠加。所有 checks 在复制新 helper header 或修改任何 driver 文件之前执行。
+- 该修改降低了因锚点不匹配造成部分 overlay 写入的风险；仍需 fresh exact-pin checkout 执行才能确认实际 anchors 全匹配。此脚本以及 bounded queue CTest 目前都尚未在 VM 运行/构建。

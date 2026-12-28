@@ -583,3 +583,10 @@ Discovery is a first accepted detection record for a new handle, not a
 reboot/identity-change event. Query generation does not establish a point/IMU
 session epoch; `sample_admission_allowed` remains false and Point-LIO
 OutputGate remains Closed.
+
+
+The second-stage discovery overlay now validates all source-edit anchors for
+the Lds registry wrappers, LdsLidar header members, SDK Init/failure path,
+worker insertion point, existing info-change callback, and SDK Uninit block
+before copying or modifying any driver file. This is a source preflight only;
+fresh-clone application and compile remain pending.
