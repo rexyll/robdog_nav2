@@ -110,6 +110,89 @@ def normalize_livox_association_edits(driver_root: pathlib.Path) -> None:
         raise RuntimeError("Lds source must contain exactly one CaptureSampleAssociation definition")
 
 
+
+def preflight_pinned_driver(driver_root: pathlib.Path) -> None:
+    """Validate critical pinned-source anchors and cleanliness before any writes."""
+    status = subprocess.check_output(
+        ["git", "-C", str(driver_root), "status", "--porcelain"], text=True
+    )
+    if status.strip():
+        raise RuntimeError(
+            "driver checkout is not clean; use a fresh checkout at the required pin"
+        )
+
+    checks = [
+        ("src/comm/comm.h",
+         '#include "lidar_imu_data_queue.h"\n', 1, "comm queue include"),
+        ("src/comm/comm.h",
+         "typedef struct {\n  LidarProtoType lidar_type;\n  uint32_t handle;\n  uint64_t base_time;\n  uint32_t points_num;\n  std::vector<PointXyzlt> points;\n} StoragePacket;", 1,
+         "StoragePacket definition"),
+        ("src/comm/lidar_imu_data_queue.h",
+         "#include <cstdint>\n", 1, "IMU header include"),
+        ("src/comm/lidar_imu_data_queue.h",
+         "  float acc_z;         /**< Accelerometer Z axis, Unit:g */\n} ImuData;", 1,
+         "ImuData definition"),
+        ("src/comm/lidar_imu_data_queue.cpp",
+         "  data.handle = imu_data->handle;\n", 1, "IMU handle copy"),
+        ("src/comm/lidar_imu_data_queue.cpp",
+         "  data.acc_z = imu_data->acc_z;\n", 1, "IMU payload copy"),
+        ("src/comm/ldq.h",
+         "uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time);",
+         1, "point queue declaration"),
+        ("src/comm/ldq.cpp",
+         "  storage_packet->base_time = queue->storage_packet[rd_idx].base_time;\n"
+         "  storage_packet->points_num = queue->storage_packet[rd_idx].points_num;\n",
+         1, "point queue pop fields"),
+        ("src/comm/ldq.cpp",
+         "uint32_t QueuePushAny(LidarDataQueue *queue, uint8_t *data, const uint64_t base_time) {",
+         1, "point queue push signature"),
+        ("src/comm/ldq.cpp",
+         "  queue->storage_packet[wr_idx].base_time = base_time;\n"
+         "  queue->storage_packet[wr_idx].points_num = lidar_point_data->points_num;\n",
+         1, "point queue push fields"),
+        ("src/lds.h",
+         "  void PushLidarData(PointPacket* lidar_data, const uint8_t index, const uint64_t base_time);",
+         1, "Lds point push declaration"),
+        ("src/lds.h", "  void RequestExit();\n", 1, "Lds request-exit declaration"),
+        ("src/lds.h", "  volatile bool request_exit_;\n};", 1, "Lds member insertion point"),
+        ("src/lds.cpp", "void Lds::RequestExit() {", 1, "Lds implementation insertion point"),
+        ("src/lds.cpp",
+         "  LidarDevice *p_lidar = &lidars_[index];\n"
+         "  LidarImuDataQueue* imu_queue = &p_lidar->imu_data;\n"
+         "  imu_queue->Push(imu_data);",
+         1, "IMU ingress insertion point"),
+        ("src/lds.cpp", "    PushLidarData(&lidar_point, index, base_time);", 2,
+         "point ingress insertion points"),
+        ("src/lds.cpp",
+         "void Lds::PushLidarData(PointPacket* lidar_data, const uint8_t index,\n"
+         "                          const uint64_t base_time) {",
+         1, "Lds point push implementation"),
+        ("src/lds.cpp",
+         "  QueuePushAny(queue, (uint8_t *)lidar_data, base_time);", 1,
+         "Lds queue push call"),
+        ("CMakeLists.txt",
+         "    src/livox_ros_driver2.cpp\n    src/lddc.cpp", 1,
+         "ROS2 source list"),
+        ("CMakeLists.txt",
+         "  target_include_directories(" + chr(36) + "{PROJECT_NAME} PRIVATE " + chr(36) + "{livox_sdk_INCLUDE_DIRS})",
+         1, "ROS2 target include list"),
+        ("CMakeLists.txt",
+         "    " + chr(36) + "{LIVOX_INTERFACES_INCLUDE_DIRECTORIES}   # for custom msgs\n    3rdparty",
+         1, "ROS2 include directory insertion point"),
+    ]
+
+    failures = []
+    for relative, needle, expected, label in checks:
+        source = (driver_root / relative).read_text()
+        actual = source.count(needle)
+        if actual != expected:
+            failures.append(f"{label}: expected {expected} matches, found {actual}")
+    if failures:
+        raise RuntimeError(
+            "pinned driver source preflight failed before modifications: "
+            + "; ".join(failures)
+        )
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--driver-root", required=True, type=pathlib.Path)
@@ -119,6 +202,7 @@ def main():
     head = subprocess.check_output(["git","-C",str(d),"rev-parse","HEAD"],text=True).strip()
     if head != PIN:
         raise RuntimeError(f"Refusing HEAD {head}; required {PIN}")
+    preflight_pinned_driver(d)
     ov = repo / "navigation/livox_session_probe"
     core_h, core_c = ov/"include/robodog_livox_session", ov/"src"
     dst = d/"src/robodog_livox_session"
