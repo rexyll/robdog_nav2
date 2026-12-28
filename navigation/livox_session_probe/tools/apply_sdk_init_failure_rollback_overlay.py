@@ -96,9 +96,9 @@ def apply(sdk: pathlib.Path) -> None:
         "}"
     )
     new = (
-        f"// {MARKER}: partial Init may leave an IOThread object without a worker.\n"
+        f"// {MARKER}: preserve Patch 0002 null-safe cleanup for a missing worker.\n"
         "void ThreadBase::Join() {\n"
-        "  quit_.store(true, std::memory_order_release);\n"
+        "  quit_ = true;\n"
         "  if (!thread_) {\n"
         "    return;\n"
         "  }\n"
