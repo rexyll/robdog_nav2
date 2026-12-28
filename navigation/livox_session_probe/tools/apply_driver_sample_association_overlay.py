@@ -5,14 +5,32 @@ import argparse, pathlib, re, shutil, subprocess, sys
 
 PIN = "13eb05e4e6dd7a765b934d0c5fd6236676a57b49"
 
+def read_source_text(path):
+    """Read UTF-8 source with normalized LF internally and remember its disk EOL."""
+    raw = path.read_bytes()
+    crlf_count = raw.count(b"\r\n")
+    lf_count = raw.count(b"\n")
+    if crlf_count and crlf_count != lf_count:
+        raise RuntimeError(f"mixed LF/CRLF line endings in {path}")
+    if b"\r" in raw.replace(b"\r\n", b""):
+        raise RuntimeError(f"unsupported bare CR line endings in {path}")
+    newline = "\r\n" if crlf_count else "\n"
+    return raw.replace(b"\r\n", b"\n").decode("utf-8"), newline
+
+
+def write_source_text(path, content, newline):
+    """Write normalized text using the file's original line-ending convention."""
+    path.write_bytes(content.replace("\n", newline).encode("utf-8"))
+
+
 def edit(path, old, new, label, count=1):
-    s = path.read_text()
+    s, newline = read_source_text(path)
     if new in s:
         return
     n = s.count(old)
     if n != count:
         raise RuntimeError(f"{label}: expected {count} matches, found {n} in {path}")
-    path.write_text(s.replace(old, new))
+    write_source_text(path, s.replace(old, new), newline)
 
 def normalize_livox_association_edits(driver_root: pathlib.Path) -> None:
     """Repair duplicate fragments left by earlier non-idempotent overlay runs."""
@@ -21,7 +39,7 @@ def normalize_livox_association_edits(driver_root: pathlib.Path) -> None:
 
     # Keep one declaration, regardless of whether earlier runs left duplicate
     # BUILDING_ROS2 guards around it.
-    text = header.read_text()
+    text, newline = read_source_text(header)
     declaration = "  bool CaptureSampleAssociation(uint32_t handle, robodog_livox_session::SampleAssociation& output);"
     lines = text.splitlines(keepends=True)
     seen = False
@@ -32,11 +50,11 @@ def normalize_livox_association_edits(driver_root: pathlib.Path) -> None:
                 continue
             seen = True
         normalized.append(line)
-    header.write_text("".join(normalized))
+    write_source_text(header, "".join(normalized), newline)
 
     # A previous overlay run could insert the complete method more than once.
     # Match each function body by brace depth and retain only the first.
-    text = source.read_text()
+    text, newline = read_source_text(source)
     signature = "bool Lds::CaptureSampleAssociation("
     positions = []
     offset = 0
@@ -64,11 +82,11 @@ def normalize_livox_association_edits(driver_root: pathlib.Path) -> None:
     for start, end in reversed(positions[1:]):
         text = text[:start] + text[end:]
     if positions:
-        source.write_text(text)
+        write_source_text(source, text, newline)
 
     # StorageImuData must capture exactly once per ingress. Remove repeated
     # association declaration/capture snippets inside that function only.
-    text = source.read_text()
+    text, newline = read_source_text(source)
     start = text.find("void Lds::StorageImuData(ImuData* imu_data) {")
     end = text.find("\nvoid Lds::StorageLvxPointData", start)
     if start < 0 or end < 0:
@@ -102,13 +120,14 @@ def normalize_livox_association_edits(driver_root: pathlib.Path) -> None:
             "StorageImuData association block must occur exactly once; "
             f"declaration/capture/assignment counts={counts}"
         )
-    source.write_text(text[:start] + region + text[end:])
+    write_source_text(source, text[:start] + region + text[end:], newline)
 
-    if header.read_text().count(declaration) != 1:
+    header_text, _ = read_source_text(header)
+    source_text, _ = read_source_text(source)
+    if header_text.count(declaration) != 1:
         raise RuntimeError("Lds header must contain exactly one CaptureSampleAssociation declaration")
-    if source.read_text().count(signature) != 1:
+    if source_text.count(signature) != 1:
         raise RuntimeError("Lds source must contain exactly one CaptureSampleAssociation definition")
-
 
 
 def preflight_pinned_driver(driver_root: pathlib.Path) -> None:
@@ -150,6 +169,7 @@ def preflight_pinned_driver(driver_root: pathlib.Path) -> None:
          "  queue->storage_packet[wr_idx].base_time = base_time;\n"
          "  queue->storage_packet[wr_idx].points_num = lidar_point_data->points_num;\n",
          1, "point queue push fields"),
+        ("src/lds.h", '#include "comm/cache_index.h"\n', 1, "Lds header include edit anchor"),
         ("src/lds.h",
          "  void PushLidarData(PointPacket* lidar_data, const uint8_t index, const uint64_t base_time);",
          1, "Lds point push declaration"),
