@@ -86,14 +86,13 @@ def apply(sdk: pathlib.Path) -> None:
     old = (
         "void ThreadBase::Join() {\n"
         "  quit_ = true;\n"
-        "  if (thread_ && thread_->joinable()) {\n"
-        "    thread_->join();\n"
-        "    thread_ = nullptr;\n"
-        "  } else {\n"
-        '    std::cout << "failed to join thread, joinable: "\n'
-        '              << thread_->joinable() << std::endl;\n'
-        "    thread_ = nullptr;\n"
+        "  if (!thread_) {\n"
+        "    return;\n"
         "  }\n"
+        "  if (thread_->joinable()) {\n"
+        "    thread_->join();\n"
+        "  }\n"
+        "  thread_.reset();\n"
         "}"
     )
     new = (
@@ -126,7 +125,7 @@ def apply(sdk: pathlib.Path) -> None:
         "    target_include_directories(livox_sdk_io_thread_unstarted_join_test PRIVATE\n"
         "            . ../include)\n"
         "    target_link_libraries(livox_sdk_io_thread_unstarted_join_test PRIVATE\n"
-        "            \${SDK_LIBRARY_SHARED})\n"
+        "            ${SDK_LIBRARY_SHARED})\n"
         "    add_test(NAME livox_sdk_io_thread_unstarted_join_test\n"
         "            COMMAND livox_sdk_io_thread_unstarted_join_test)\n\n"
         "    add_executable(livox_sdk_init_failure_rollback_test\n"
@@ -134,7 +133,7 @@ def apply(sdk: pathlib.Path) -> None:
         "    target_include_directories(livox_sdk_init_failure_rollback_test PRIVATE\n"
         "            ../include)\n"
         "    target_link_libraries(livox_sdk_init_failure_rollback_test PRIVATE\n"
-        "            \${SDK_LIBRARY_SHARED})\n"
+        "            ${SDK_LIBRARY_SHARED})\n"
         "    add_test(NAME livox_sdk_init_failure_rollback_test\n"
         "            COMMAND livox_sdk_init_failure_rollback_test)\n"
         "    set_tests_properties(livox_sdk_init_failure_rollback_test PROPERTIES\n"
