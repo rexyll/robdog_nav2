@@ -99,17 +99,17 @@ def apply(sdk: pathlib.Path) -> None:
 
     cmake = replace_once(
         cmake,
-        "target_sources(\${SDK_LIBRARY_SHARED}\n"
+        "target_sources(${SDK_LIBRARY_SHARED}\n"
         "        PRIVATE\n"
-        "        \${LIVOX_SOURCES}\n"
+        "        ${LIVOX_SOURCES}\n"
         "        )\n",
-        "target_sources(\${SDK_LIBRARY_SHARED}\n"
+        "target_sources(${SDK_LIBRARY_SHARED}\n"
         "        PRIVATE\n"
-        "        \${LIVOX_SOURCES}\n"
+        "        ${LIVOX_SOURCES}\n"
         "        )\n\n"
         "if(UNIX)\n"
-        "  target_link_libraries(\${SDK_LIBRARY_STATIC} PUBLIC spdlog::spdlog)\n"
-        "  target_link_libraries(\${SDK_LIBRARY_SHARED} PRIVATE spdlog::spdlog)\n"
+        "  target_link_libraries(${SDK_LIBRARY_STATIC} PUBLIC spdlog::spdlog)\n"
+        "  target_link_libraries(${SDK_LIBRARY_SHARED} PRIVATE spdlog::spdlog)\n"
         "endif()\n",
         "SDK library system spdlog linkage",
     )
@@ -144,8 +144,8 @@ def apply(sdk: pathlib.Path) -> None:
         "          livox_sdk_wakeup_init_failure_test\n" \
         "          livox_sdk_poll_wakeup_init_failure_test\n" \
         "          livox_sdk_select_wakeup_init_failure_test)\n" \
-        "    if(TARGET \${_robodog_sdk_test_target})\n" \
-        "      target_link_libraries(\${_robodog_sdk_test_target} PRIVATE spdlog::spdlog)\n" \
+        "    if(TARGET ${_robodog_sdk_test_target})\n" \
+        "      target_link_libraries(${_robodog_sdk_test_target} PRIVATE spdlog::spdlog)\n" \
         "    endif()\n" \
         "  endforeach()\n" \
         "endif()\n"
