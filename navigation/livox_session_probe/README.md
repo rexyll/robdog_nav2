@@ -407,3 +407,25 @@ fixture confirmed that this accepts clean CRLF additions while still
 rejecting actual trailing spaces. Revalidate from a new clean clone at the
 exact pinned driver commit. Only a successful script return and a clean
 CRLF-aware diff check permit the driver build.
+
+
+### Pinned Livox ROS2 driver association overlay applied cleanly in verify4
+
+A fresh verification checkout at driver pin
+13eb05e4e6dd7a765b934d0c5fd6236676a57b49 passed the association overlay.
+The script returned OVERLAY_RC=0, and an independent CRLF-aware
+git diff --check returned DIFF_RC=0. The resulting diff changes eight files
+with 68 insertions and 7 deletions. The CRLF source files were modified only
+at the intended hunks: ldq.cpp has 8 additions / 1 deletion and lds.cpp
+35 additions / 4 deletions, with no whole-file newline conversion.
+
+The reviewed point path captures the sample association at both point ingress
+call sites, passes it through Lds::PushLidarData() into QueuePushAny(), stores
+handle / lidar type / association in the ring slot, and copies them back from
+QueuePrePop() to StoragePacket. IMU ingress captures association and retains
+the queue-copy path. This is source integration plus clean-diff evidence only;
+the ROS 2 driver has not yet been built and the pinned queue CTest has not yet
+run. Next gate: copy package_ROS2.xml to package.xml only after the overlay,
+build livox_ros_driver2 with ROS 2 Jazzy, then configure the standalone probe
+with ROBODOG_DRIVER_ROOT pointing at this exact overlaid checkout and run all
+six CTests, including the pinned driver queue association test.
