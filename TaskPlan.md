@@ -5710,3 +5710,18 @@
 - 并行需诊断 bind failed：当前 MID360 config host IP 为 192.168.1.5；SDK Linux CreateSocket 将非空 host IP 直接 bind。本轮尚无 errno/本地 IPv4 地址/UDP port 状态。用 ip -4 -o addr show、ip route get 192.168.1.5、ss -H -lunp，必要时 strace bind，确认 EADDRNOTAVAIL 还是 EADDRINUSE；只在 verify6 独立目录生成临时 VM-local test config，不改安装/vendor 默认配置。
 - no-device run 曾确认 LD_DEBUG 实际加载 isolated SDK prefix，但 SDK Init bind failed，query worker 未启动；SIGINT 后子进程 SIGKILL。loader path pass 单独保留，不等同 runtime init/worker/shutdown pass。
 - 安全边界不变：metadata diagnostic only，sample_admission_allowed=false，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+
+## verify6 third-stage driver shutdown build and eight-test sanitizer result（2026-12-28 / v0.3.622）
+
+- 用户在主仓库 fast-forward 到 4ec8c9fb7 后，对既有 verify6 pinned driver checkout 应用第三阶段 apply_driver_shutdown_overlay.py，SHUTDOWN_OVERLAY_RC=0；CRLF-aware git diff --check 为 SHUTDOWN_DIFF_CHECK_RC=0。base association 与 discovery/query 两个先前阶段保留，未重跑。
+- 第三阶段新增实际 driver Semaphore Close()/bool Wait()，Lds::RequestExit 同时 close pcd/imu semaphore，request_exit 改 atomic，Lddc 两个等待点检查 Wait 返回；并加入 sdk_initialized_ 区分 SDK Init 成功与完整 driver Init 成功，允许后续 driver setup 失败时尝试 DeInit/Uninit。
+- ROS2 Jazzy pinned driver target build 成功，SHUTDOWN_DRIVER_BUILD_RC=0。独立 ASan/UBSan probe 使用 ROBODOG_DRIVER_ROOT=verify6 配置，构建成功，CTest 显示8项（新增第8项 livox_pinned_driver_shutdown_semaphore_tests）；--repeat until-fail:20 全部通过，每项20次，共160/160，SHUTDOWN_TEST_REPEAT_RC=0，输出未见 ASan/LSan/UBSan 报告。第8项直接编译 verify6 pinned driver 的实际 src/comm/semaphore.cpp，覆盖 counting、多个 waiter close、close 后 terminal semantics。该测试不等于完整 ROS DriverNode 析构/poll-thread runtime test。
+- bind 诊断：安装 config host_net_info 使用 192.168.1.5；VM 当前 ens33 地址为 192.168.255.128/24（另有 loopback/docker bridges），并无 192.168.1.5；ip route get 192.168.1.5 显示经 192.168.255.2 从 ens33、source 192.168.255.128 路由。说明 .5 不是本地已分配地址，SDK 若将其作为 bind local address 会失败，EADDRNOTAVAIL 是一个具体可能原因；但尚不能断定本次首先失败的 socket，因为 SDK CreateDetectionChannel 首先调用 CreateSocket(...,"255.255.255.255","") 创建 detection broadcast socket，其次才 bind config host IP。必须用 strace 记录 bind sockaddr+errno 确定首个失败的 bind 调用。
+- 用户对相关 UDP 端口 56000、56101、56201、56301、56401、56501 的 ss -H -lunp 检查未找到匹配项；这减弱了该组端口已被本机 UDP listener 占用的可能，但不替代 bind trace。
+- 第一次 SDK no-device launch 的 LD_DEBUG 仍证明真实加载 isolated patched SDK prefix；SDK Init bind failed，所以 post-init metadata worker 没启动。SIGINT 后 launch 先 SIGINT timeout、再 SIGTERM timeout，最后 SIGKILL。这不是正常退出 pass。第三阶段编译及 semaphore CTest 已通过，但尚未用完整 driver runtime 验证 SIGINT。
+- 安装 launch 目录实际在 share/livox_ros_driver2/launch_ROS2/（CMake 安装 launch_ROS2），不是 share/livox_ros_driver2/launch/；launch 命令自身已成功解析运行。
+- 后续步骤：先用 strace -f -e trace=bind -s 128 针对 driver executable 的短启动捕获首个失败 sockaddr/errno；在确认是哪次 bind 失败后再决定临时 VM-local host config 是否只需替换 192.168.1.5。不要把 255.255.255.255 bind 假设忽略。成功初始化前，不宣称 idle query worker 或 SDK Uninit runtime 已测试。之后再运行 no-device start/SIGINT，确认完整进程 clean exit。
+- 仍待独立审查 SDK LivoxLidarSdkInit() 失败返回时部分已启动 IO threads / sockets 是否 rollback。Patch 0002 强化 Uninit drain，但 Public Uninit 在 SDK global is_initialized 为 false 时 early-return；Init partial failure rollback 尚未被本轮 compile/tests 覆盖。
+- 安全不变量：sample_admission_allowed=false；Point-LIO OutputGate Closed；metadata diagnostic only；不自动 reset/re-arm，不启动 Nav2 motion。
