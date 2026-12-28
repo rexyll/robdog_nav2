@@ -215,3 +215,40 @@ when LivoxLidarSdkInit returns false. The recent runtime attempt failed at
 SDK bind before the discovery/query worker was started, so its SIGINT test
 does not validate worker shutdown. A separate SDK cleanup audit is required
 if bind/channel creation fails after some SDK threads have already started.
+
+
+
+## verify6 third-stage shutdown compile and bind diagnosis
+
+The user applied the third-stage shutdown overlay to verify6. The script
+passed (SHUTDOWN_OVERLAY_RC=0), the CRLF-aware diff check passed, and the
+pinned driver built under ROS 2 Jazzy (SHUTDOWN_DRIVER_BUILD_RC=0).
+The standalone ASan/UBSan suite configured and built with
+ROBODOG_DRIVER_ROOT pointing at verify6, discovered eight CTests, and
+passed every test 20 consecutive times (160/160). The eighth test compiles
+the actual pinned driver src/comm/semaphore.cpp and covers close/wakeup
+and terminal semantics. This does not yet exercise the complete
+DriverNode destructor and poll-thread join at runtime.
+
+The VM address evidence is now explicit: ens33 owns
+192.168.255.128/24, but the installed MID360 config sets host-side bind
+addresses to 192.168.1.5. ip route get 192.168.1.5 shows the address is
+routed via 192.168.255.2 with source 192.168.255.128; that does not make
+.5 a local bindable address. The checked SDK UDP port set had no matching
+listeners. The likely host-address bind failure remains to be confirmed by
+tracing the actual bind call, because CreateDetectionChannel first attempts
+a socket bound to 255.255.255.255 for broadcast before binding the
+configured host address. Capture sockaddr and errno using strace, then
+select the test-only config change from that evidence.
+
+No-device SDK Init still failed in the supplied runtime attempt, so the
+metadata worker never started. The process required SIGKILL after SIGINT
+and SIGTERM timeouts. The SDK library loader path is confirmed, but clean
+driver shutdown remains unverified. Also review the SDK's partial Init
+failure rollback: the external Uninit API returns immediately while the
+global initialized flag is false, so a failed Init cannot automatically be
+cleaned through ordinary Uninit unless the SDK explicitly tracks and rolls
+back partial resources.
+
+The driver launch files are installed under launch_ROS2. No physical
+MID-360 or actual discovery/query evidence was produced.
