@@ -338,7 +338,7 @@ not yet applied or verified. Keep the successful spdlog-ABI build and
 existing verify6 directory unchanged; use a fresh SDK checkout/install.
 
 
-### Partial-init rollback overlay compatibility correction (2026-12-28)
+### Partial-init rollback overlay compatibility correction (2026-12-28) (2026-12-28)
 
 The first VM application exposed an overlay-anchor mismatch before any of
 the new CTest targets were inserted. SDK patches 0001-0003 and the system
