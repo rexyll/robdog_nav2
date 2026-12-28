@@ -311,6 +311,8 @@ def main():
     edit(d/"src/comm/ldq.cpp",
          "  uint32_t wr_idx = queue->wr_idx & queue->mask;\n"
          "  PointPacket* lidar_point_data = reinterpret_cast<PointPacket*>(data);\n",
+         "  // Fail closed when callers bypass the Lds capacity/ingress checks.\n"
+         "  // PointPacket contains a publish-interval aggregate, not one Ethernet packet.\n"
          "  if (queue == nullptr || queue->storage_packet == nullptr || data == nullptr) return 0;\n"
          "  PointPacket* lidar_point_data = reinterpret_cast<PointPacket*>(data);\n"
          "  if (QueueIsFull(queue) || lidar_point_data->points_num == 0 ||\n"
