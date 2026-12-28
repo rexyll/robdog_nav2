@@ -663,3 +663,41 @@ idle discovery worker wakes, joins, and allows SDK Uninit/process shutdown.
 Until that passes, driver runtime shutdown is not verified. Metadata remains
 diagnostic only; `sample_admission_allowed` remains false and Point-LIO's
 OutputGate remains Closed.
+
+
+## verify6 runtime attempt: loader pass, SDK bind failure, shutdown hang
+
+The first no-device launch attempt on 2026-12-28 confirmed that the process
+actually loaded the patched SDK shared object from the isolated install
+prefix: LD_DEBUG=libs recorded its calling init path under
+livox_sdk2_install_prefix_20261228.
+
+The driver then failed during LivoxLidarSdkInit() with bind failed.
+The installed MID360 config contains host addresses 192.168.1.5; the
+pinned SDK's Linux CreateSocket() binds directly to the supplied non-empty
+local interface address. A missing local address would cause an address-not-
+available bind failure, while an occupied UDP endpoint is another
+possibility. The captured log does not report errno or the failed endpoint,
+so inspect local IPv4 addresses, configured ports and/or the bind() syscall
+before deciding which cause applies.
+
+Because SDK Init failed, the discovery/query worker (started only after
+successful Init) was never started. This attempt does not test its idle
+queue shutdown path.
+
+After Ctrl+C, ROS launch waited for SIGINT and SIGTERM grace periods and
+then killed the driver with SIGKILL (exit code -9). This is a failed
+shutdown, regardless of the launch command's final shell return code.
+The pinned driver has an already-audited issue where Lds::RequestExit()
+sets a flag but does not wake the point-cloud and IMU semaphore waiters;
+DriverNode then joins those poll threads. A driver shutdown-aware
+semaphore change and regression test are required before repeating the
+runtime shutdown test.
+
+Next: identify the exact bind address/port/errno; create a temporary
+VM-local config only inside the isolated verify workspace if the configured
+host IP is absent; implement and test poll-thread wakeup on shutdown; inspect
+SDK partial-init rollback; then repeat no-device startup and SIGINT. Do not
+edit the installed default/vendor config as part of diagnosis. No actual
+device discovery or query was observed. sample_admission_allowed remains
+false.
