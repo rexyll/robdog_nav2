@@ -389,13 +389,19 @@ Apply order on a fresh checkout at the exact SDK2 pin:
 2. Apply patch 0002 (SDK callback drain and Uninit lifecycle).
 3. Apply patch 0003 (device discovery identity callback).
 
-The final patch stack (0001 -> 0002 -> 0003) has now passed
+The final patch stack (0001 -> 0002 -> 0003) has passed
 `git apply --check`, application, and `git diff --check` for each patch in a
-fresh checkout at the exact SDK2 pin. This proves patch applicability only;
-the combined SDK Release build and all six CTests are the next verification
-gate, and no discovery callback runtime test has yet been run. The patches do
-not start metadata queries, modify the ROS2 driver overlay, or authorize
-sample admission. The next integration step is to register this callback in
-the pinned ROS2 driver before SDK init, copy the discovered SN into the
+fresh checkout at the exact SDK2 pin. The combined top-level Release configure
+and build also passed with `LIVOX_SDK_BUILD_TESTS=ON`, including the static
+and shared SDK libraries, samples, and all six test executables. CTest
+discovered all six tests; the single run passed 6/6, and
+`--repeat until-fail:20` passed all six tests on every iteration (120
+successful executions total). The build emitted upstream spdlog/RapidJSON
+compatibility and CMake deprecation warnings, but no build failures. These
+are Ubuntu 24.04 x86-64 VM results; ASan/UBSan is the next verification gate,
+and no discovery callback runtime test has yet been run. The patches do not
+start metadata queries, modify the ROS2 driver overlay, or authorize sample
+admission. The next integration step is to register this callback in the
+pinned ROS2 driver before SDK init, copy the discovered SN into the
 thread-safe metadata adapter, and only then start a size-aware internal-info
 query from a non-SDK-callback context.
