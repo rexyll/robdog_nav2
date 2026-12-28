@@ -429,3 +429,39 @@ run. Next gate: copy package_ROS2.xml to package.xml only after the overlay,
 build livox_ros_driver2 with ROS 2 Jazzy, then configure the standalone probe
 with ROBODOG_DRIVER_ROOT pointing at this exact overlaid checkout and run all
 six CTests, including the pinned driver queue association test.
+
+
+### First verify4 build pass and queue-test contract correction
+
+The pinned driver overlay in verify4 built successfully with ROS 2 Jazzy
+(DRIVER_BUILD_RC=0). The standalone association project configured and built
+with ASan/UBSan (TEST_CONFIG_RC=0, TEST_BUILD_RC=0), discovered all six tests,
+and passed five. The pinned driver queue association test failed: its
+capacity assertion expected QueuePushAny() itself to reject a full ring, but
+the upstream queue primitive had no such guard. The next test then declared
+101 points while retaining a pointer to only one stack point, causing a
+real ASan stack-buffer-overflow during memcpy. This is an invalid test input,
+not a valid proof that ordinary queue round-trip corrupts data; nevertheless,
+the absence of defensive checks at the queue entrypoint was worth hardening.
+
+Pinned PubHandler source review confirmed that PointPacket.points_num is set
+from an aggregated points_[handle] vector returned by GetLidarPointClouds()
+for a publish interval. Therefore the legacy kMaxPointPerEthPacket value
+(100) is not the upper bound for one queued PointPacket; valid aggregated
+clouds may contain more than 100 points. Do not add that cap to QueuePushAny.
+
+The overlay now adds fail-closed QueuePushAny guards for null queue/storage/
+data, a full ring, empty point input, null point storage, a mismatched
+association handle, and sample_admission_allowed=true. The queue remains
+single-producer as dictated by the pinned SDK/driver topology; this guard
+also protects callers that bypass Lds::PushLidarData's existing full check.
+The queue harness test was rewritten to verify full-ring rejection, a valid
+101-point aggregate round-trip, null inputs, handle mismatch, and the
+never-open-admission invariant. The 101-point test allocates actual storage
+for every point.
+
+These new production-guard and harness edits have not yet been applied to a
+fresh pinned clone, built, or tested on the VM. Preserve verify4 as the
+previous successful base-overlay/driver-build plus failed sanitizer-test
+record. Revalidate the revised overlay from a new clean clone, then rebuild
+the driver and run the six ASan/UBSan CTests before claiming a test pass.
