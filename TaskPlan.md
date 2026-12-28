@@ -5699,3 +5699,14 @@
 - Ctrl+C 后 launch 等待 5s SIGINT、再等待 10s SIGTERM，最终 SIGKILL driver 子进程（exit code -9）。因此 DRIVER_SIGINT_RC=0 不是 clean-shutdown pass。该 hang 与已经审计过的 ROS driver poll threads 阻塞 semaphore wait 的缺陷一致：Lds::RequestExit() 仅置 flag，没有唤醒 pcd_semaphore_ / imu_semaphore_；DriverNode::~DriverNode() 随后 join 两个 poll threads。此次日志支持确认 no-device failure 场景仍可复现 shutdown hang，但尚未用 stack trace 证明唯一 hang 点。
 - 当前需要分两条线处理：A) 查清 host IP/UDP bind errno，给 VM no-device test 准备只存在于 verify6 测试目录的 host-local config，不直接改 vendor default config；B) 在 driver third-stage overlay 中实现 shutdown-aware poll semaphore / RequestExit wake，增加真实 Semaphore + poll-loop shutdown regression test；另行审核 SDK Init failure rollback 后再复测失败初始化清理。
 - 动态加载路径已解决；no-device SDK init、query worker runtime、正常 SIGINT/Uninit 仍未通过。安全不变量不变：无设备测试不允许通过伪造发现事件代替硬件；sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm，不启动 Nav2 motion。
+
+## Livox pinned driver third-stage shutdown overlay（2026-12-28 / v0.3.621）
+
+- 根据 verify6 no-device launch 输出，确认 SIGINT->SIGTERM->SIGKILL 的 poller hang 与已知 driver semaphore 缺陷一致，新增第三阶段 overlay 工具 navigation/livox_session_probe/tools/apply_driver_shutdown_overlay.py，要求 pinned driver HEAD 13eb05e4e6dd7a765b934d0c5fd6236676a57b49，且 base association + SDK discovery/query 两阶段 overlay 已存在。
+- 第三阶段改动计划：把 driver 实际 Semaphore 改为 terminal Close() + bool Wait()；Close() notify_all，Wait() 在 closed 时返回 false，Signal() 在 closed 后无效；Lds::RequestExit() 使用 atomic exit flag 并同时关闭 point-cloud / IMU semaphores；Lddc 两个 poll path 检查 Wait() 返回与退出 flag，DriverNode 析构 join 不再依赖后续 LiDAR 数据唤醒。
+- 第三阶段还增加 sdk_initialized_ 生命周期状态，区分 SDK init 成功与更高层 Lds init 全部成功；DeInit 先 stop/join metadata worker，再仅在 SDK 已成功初始化时执行 Uninit，因此后续 driver setup 失败也可进入正常 SDK cleanup。SDK Init 自身返回 false 后的 SDK 内部部分初始化 rollback 仍是另一个待审查问题，不由该 driver overlay 假定已经解决。
+- standalone probe 新增 test_driver_shutdown_semaphore.cpp，并在 ROBODOG_DRIVER_ROOT integration suite 中编译 pinned driver 实际 src/comm/semaphore.cpp；覆盖实际 Semaphore counting、多个等待者 Close 全部释放、Close 后 Wait/Signal 不能重开。CTest 在 stage3 applied checkout 下预期由7项增至8项。该测试和 overlay 尚未在 VM 执行，不能记录 pass。
+- stage3 script / CTest / 文档发布在 nav 分支；VM 下一步先 git pull --ff-only origin nav，再在 verify6 上只执行第三阶段脚本（不重跑 base/discovery），审查 diff 并 build driver，然后用 ROBODOG_DRIVER_ROOT=verify6 配置 standalone ASan/UBSan suite，验证8项 CTest。
+- 并行需诊断 bind failed：当前 MID360 config host IP 为 192.168.1.5；SDK Linux CreateSocket 将非空 host IP 直接 bind。本轮尚无 errno/本地 IPv4 地址/UDP port 状态。用 ip -4 -o addr show、ip route get 192.168.1.5、ss -H -lunp，必要时 strace bind，确认 EADDRNOTAVAIL 还是 EADDRINUSE；只在 verify6 独立目录生成临时 VM-local test config，不改安装/vendor 默认配置。
+- no-device run 曾确认 LD_DEBUG 实际加载 isolated SDK prefix，但 SDK Init bind failed，query worker 未启动；SIGINT 后子进程 SIGKILL。loader path pass 单独保留，不等同 runtime init/worker/shutdown pass。
+- 安全边界不变：metadata diagnostic only，sample_admission_allowed=false，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
