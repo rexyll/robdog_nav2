@@ -203,10 +203,6 @@ def apply(driver: pathlib.Path):
         "#endif\n"
         "  is_initialized_ = false;",
         "#ifdef BUILDING_ROS2\n  StopMetadataQueryWorker();\n#endif\n"
-        "  if (!is_initialized_ && !sdk_initialized_) {\n"
-        "    printf(\"LiDAR data source is not initialized\\n\");\n"
-        "    return -1;\n"
-        "  }\n"
         "  if (sdk_initialized_ && (lidar_summary_info_.lidar_type & kLivoxLidarType)) {\n"
         "    LivoxLidarSdkUninit();\n"
         "    printf(\"Livox Lidar SDK Deinit completely!\\n\");\n"
