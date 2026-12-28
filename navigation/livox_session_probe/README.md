@@ -775,3 +775,16 @@ not share/livox_ros_driver2/launch/. SDK Init partial-failure rollback
 also remains separately unverified; do not assume Patch 0002's Uninit drain
 can clean an Init that returned false while the global SDK initialized flag
 remained false.
+
+
+
+### Linux bind-address clarification from verify6 diagnostics
+
+The user's VM address list shows 192.168.255.128/24 on ens33 and no
+192.168.1.5, while the configured host_net_info uses 192.168.1.5. On Linux,
+INADDR_BROADCAST (255.255.255.255) has the same bind(2) effect as
+INADDR_ANY, so the SDK's initial broadcast-socket bind is not expected to
+fail merely because 255.255.255.255 is not assigned to the interface. The
+next configured unicast host-address bind to 192.168.1.5 is the likely
+failure point and would be consistent with EADDRNOTAVAIL. Capture the exact
+bind sockaddr and errno with strace before changing the test config.
