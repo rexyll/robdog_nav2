@@ -329,3 +329,36 @@ the bounded 16-byte SN and enqueue an event. Start the query worker only after
 `LivoxLidarSdkUninit()`, then rely on the SDK callback-drain barrier before
 releasing query callback contexts. Metadata remains diagnostic only and never
 opens Point-LIO sample admission.
+
+
+### 2026-12-28 pinned driver overlay attempt and queue-path correction
+
+A fresh driver clone at pin
+`13eb05e4e6dd7a765b934d0c5fd6236676a57b49` exposed another mismatch in the
+overlay script. The pinned `ldq.cpp` copies ring-slot fields in
+`QueuePrePop()` and populates ring slots in `QueuePushAny()`; it does not
+contain the previously assumed assignment from a `source` object. The
+script now copies handle, lidar type, and sample association at those real
+queue boundaries. It also validates a clean checkout and all critical source
+anchors before writing any overlay changes. Consequently, copy
+`package_ROS2.xml` to `package.xml` only after the overlay succeeds.
+
+The failed attempt partially modified its isolated clone and stopped before
+the CMake include-directory edit. Its subsequent colcon error about the
+missing `robodog_livox_session/sample_association.hpp` therefore does not
+represent a complete overlay build. Preserve that failed checkout and use a
+new clean clone for the next verification.
+
+The queue harness was also corrected after checking the pinned SDK's shared
+`data_io_thread_` and the driver's point ring queue, which has no internal
+mutex. The point ring is now tested serially; concurrent sequence assignment
+is tested on the mutex-protected `SampleAssociationTracker`, and the IMU
+queue retains its multi-producer test because it has an internal mutex. The
+previous multi-producer test against the unsynchronized point ring must not
+be cited as concurrency-safety evidence.
+
+The corrected preflight, overlay, and harness have not yet been executed on
+the VM. Next gate: a new clean clone at the exact driver pin, successful
+overlay, `git diff --check`, Jazzy build, and the corrected queue-association
+CTest under ASan/UBSan. The prior partial checkout is retained as a failed
+audit record and is not to be reused or cleaned.
