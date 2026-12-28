@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.609
+- 文档版本：v0.3.610
 - 更新日期：2026-12-28
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5603,3 +5603,17 @@
 - 已重写 queue harness 中容量/输入测试：满队列拒绝；构造并往返 101 个真实分配的聚合点；拒绝 null queue/data/points、零点 packet、association handle mismatch 和 sample_admission_allowed=true。测试不再把 kMaxPointPerEthPacket 错当聚合云上限。代码修改已推送 nav，但尚未在 VM 新 clone 应用、构建或 CTest。
 - verify4 应保留为 base overlay clean + ROS2 driver build pass + 首轮 ASan test fail 的历史证据；不要在其上重跑 clean-tree-only overlay。下一步创建新 verify5 exact-pin clone，运行更新后的 preflight/overlay、CRLF-aware diff check、Jazzy driver build，随后重新 configure/build/discover/run 六项 ASan/UBSan CTest 和 --repeat until-fail:20。
 - 安全边界不变：association diagnostic-only；sample_admission_allowed=true 的输入在 queue push boundary fail closed；Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
+
+
+## Livox verify5 fixed-pin driver build and queue-association ASan/UBSan pass（2026-12-28 / v0.3.610）
+
+- 用户在新建 ~/workspace/livox_driver2_m1_verify5_20261228/src/livox_ros_driver2 clone/checkout 固定 pin 13eb05e4e6dd7a765b934d0c5fd6236676a57b49，clone、checkout 成功，HEAD 精确，初始树干净。修正后的 overlay 成功（OVERLAY_RC=0），CRLF-aware diff check 成功（DIFF_RC=0）。确认 QueuePushAny 新增 fail-closed validation 已准确写入，无点数100聚合上限。
+- package_ROS2.xml -> package.xml 复制成功。固定 pin livox_ros_driver2 在 Ubuntu 24.04 / ROS 2 Jazzy 用户 VM 上 colcon build --packages-select livox_ros_driver2 --allow-overriding livox_ros_driver2 --cmake-args -DROS_EDITION=ROS2 -DDISTRO_ROS=jazzy 成功，DRIVER_BUILD_RC=0。唯一 stderr 是 PCL FindFLANN / CMP0144 developer warning，非致命。
+- 独立 navigation/livox_session_probe ASan/UBSan build 配置成功（TEST_CONFIG_RC=0）、全部构建成功（TEST_BUILD_RC=0），CTest discovery 显示六项（parser、metadata registry、sample association、shutdown semaphore、mutex ring queue、pinned driver queue association）。单轮六项全部通过（6/6，DRIVER_ASSOCIATION_CTEST_RC=0）；--repeat until-fail:20 六项分别20次均通过，总计120次（DRIVER_ASSOCIATION_REPEAT_RC=0）。用户提供输出中未出现 ASan/LSan/UBSan 报告。
+- 核心 pinned queue 测试直接编译 verify5 overlaid 的 upstream src/comm/ldq.cpp、src/comm/lidar_imu_data_queue.cpp 与 association registry/tracker 源码。已覆盖 point FIFO/wrap、metadata+association round-trip、ring full fail-closed、合法完整 backing storage 的101点发布周期聚合点云、null queue/data/points、zero point count、association handle mismatch、禁止 sample_admission_allowed=true、IMU FIFO与多 producer mutex queue，以及 tracker 四线程唯一序列。此前 verify4 的 ASan 报告源于错误的合成测试输入；修正后 verify5 六项 sanitizer test 全通过。
+- 验证结论：driver fixed-pin source overlay、CRLF whitespace gate、Jazzy driver build、六项 ASan/UBSan CTest 单轮与20次重复均通过。范围仅为用户 Ubuntu24.04 x86-64 VM 与合成测试，不证明真实 MID-360 discovery/UDP、真实设备 query、ARM64/Orin、物理机器人安全或 Point-LIO reset/recovery。
+- 同步完成 SDK2 discovery/query 生命周期源码审计：固定 driver LdsLidar::InitLivoxLidar() 当前在 LivoxLidarSdkInit() 成功之后才注册旧 SetLivoxLidarInfoChangeCallback。新 discovery callback 必须在 Init 前注册；它可能在 Init 内触发，必须在 detection IO worker 上只复制 handle、device type、固定16字节 SN 到有界非阻塞队列，不保留借用的 LivoxLidarInfo*，不解析、不查询、不等待。query worker 只能在 SDK Init 成功返回后启动并消费 Init 期间积压的事件。
+- driver 关闭路径：DriverNode destructor 先 RequestExit、通知 future 并 join point cloud/IMU poll threads；随后 Lddc destructor 调用 PrepareExit -> LdsLidar::PrepareExit -> DeInitLdsLidar -> SDK Uninit。必须先 stop + join query worker，再调用 SDK Uninit；异步 query callback context 保留到 Uninit 返回后再释放。绝不从 SDK callback 线程调用 Uninit。
+- 固定 SDK2 Patch 0002 的 Uninit 顺序源审计确认：StopDetection；LoggerManager PrepareForShutdown；DeviceManager Destory 并 StopAndJoin detection/command/data IO workers；之后才 Destroy logger、data handler、general command handler。IO线程 join 完成即 SDK callback drain barrier；Uninit 返回后可释放 query callback contexts。Query size-aware callback 的 response buffer 借用期仅限 callback，需要在 callback 内按 response_size 深拷贝并经严格 parser/registry 更新。
+- SDK依赖部署缺口：SDK2 三补丁 fixed-pin Release 与 ASan/UBSan build/CTest 已通过，但目前没有证据表明该 patched SDK 已安装并被 ROS2 driver 采用。SDK sdk_core/CMakeLists.txt 安装 shared/static libraries 与 public headers。下一步先在最终 SDK clean3 checkout 下使用独立 install prefix 执行 cmake --install，核对该 prefix 的 include/livox_lidar_api.h 含新 callback/query API 且 lib/liblivox_lidar_sdk_shared.so 为 patched build；随后在 driver 构建显式指定该 prefix 下 include 与 shared library，防止误链接旧 /usr/local SDK。其后再接入 discovery bounded queue、post-init query worker、worker-before-Uninit 与 callback-context-after-drain 生命周期。
+- 安全不变量：discovery callback 不是 reboot/identity-change event；同 handle 后续 SN conflict 不产生新 callback。registry generation 不构成跨流 sensor epoch；sample association diagnostic-only，sample_admission_allowed=false，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。
