@@ -465,3 +465,73 @@ fresh pinned clone, built, or tested on the VM. Preserve verify4 as the
 previous successful base-overlay/driver-build plus failed sanitizer-test
 record. Revalidate the revised overlay from a new clean clone, then rebuild
 the driver and run the six ASan/UBSan CTests before claiming a test pass.
+
+
+### Verify5 pinned driver build and queue-association ASan/UBSan pass
+
+A fresh driver clone at pin
+13eb05e4e6dd7a765b934d0c5fd6236676a57b49 passed the revised overlay
+(OVERLAY_RC=0) and independent CRLF-aware whitespace validation
+(DIFF_RC=0). The overlay adds fail-closed validation at QueuePushAny()
+without treating the legacy 100-point Ethernet packet constant as a limit
+on publish-interval aggregates.
+
+The user then copied package_ROS2.xml to package.xml and built the exact
+pinned livox_ros_driver2 target under ROS 2 Jazzy successfully
+(DRIVER_BUILD_RC=0). The standalone probe configured and built with ASan and
+UBSan (TEST_CONFIG_RC=0, TEST_BUILD_RC=0), discovered all six tests, and
+passed all six in one run (DRIVER_ASSOCIATION_CTEST_RC=0). The
+--repeat until-fail:20 run also passed every test 20 consecutive times
+(REPEAT_RC=0), for 120 successful test executions. No ASan, LSan, or UBSan
+diagnostic appeared in the supplied output. The only driver-build diagnostic
+was the existing non-fatal PCL FindFLANN/CMP0144 developer warning.
+
+The queue test now verifies a valid 101-point publish-interval aggregate
+using a fully allocated backing vector, ring full rejection, null/empty
+inputs, association-handle consistency, and sample admission remaining
+disabled. The integration target compiles the actual overlaid pinned
+ldq.cpp and lidar_imu_data_queue.cpp, not a reimplementation.
+
+Scope: Ubuntu 24.04 x86-64 VM, exact driver source pin, synthetic test
+fixtures. This does not prove real MID-360 discovery/UDP behavior, SDK
+query-worker runtime, ARM64/Jetson AGX Orin, physical robot safety, or
+Point-LIO reset/recovery. Keep Point-LIO OutputGate closed.
+
+### SDK2 device-discovery integration lifecycle audit
+
+The pinned driver currently registers its older InfoChange callback only
+after LivoxLidarSdkInit(). The new device-discovery callback must instead be
+registered before SDK Init, because the SDK may emit discovery while Init is
+still running. Its callback runs on the detection IO worker and is only a
+first-new-handle detection notification; it must immediately copy handle,
+device type, and exactly 16 SN bytes into a bounded queue, without parsing,
+querying, waiting, or retaining the borrowed LivoxLidarInfo pointer.
+
+Driver shutdown order was source-audited: DriverNode destructor requests
+Lds exit, signals the poll-thread future, and joins the point-cloud and IMU
+poll threads. Destruction of Lddc then calls PrepareExit(), which calls
+LdsLidar::PrepareExit() and DeInitLdsLidar(), where SDK Uninit currently
+occurs. The metadata-query worker must therefore be stopped and joined in
+DeInitLdsLidar before calling LivoxLidarSdkUninit(). Query callback contexts
+must remain allocated until SDK Uninit returns.
+
+The pinned SDK callback-drain patch provides the required barrier when used
+as built: Uninit stops the detection producer, prepares logger shutdown,
+destroys DeviceManager while joining detection/command/data IO workers with
+StopAndJoin(), and only then destroys logger/data/command handler state.
+The external driver control thread must call Uninit; never call it from an
+SDK callback. After Uninit returns, no SDK IO callback remains in flight, so
+query contexts can be released. Size-aware internal-info callback data is
+borrowed only during callback; copy the exact response_size bytes before
+return and use the strict parser/registry. Start the query worker only after
+LivoxLidarSdkInit() returns success so discovery records received during Init
+remain queued until the SDK is fully initialized.
+
+The patched SDK build is currently proven in its separate source/build
+workspace, but no isolated install-prefix consumption by the driver has yet
+been recorded. Before compiling new driver code that calls
+SetLivoxLidarDeviceDiscoveredCallback() and
+QueryLivoxLidarInternalInfoWithSize(), install the patched SDK to an isolated
+prefix and pass that exact include directory and shared-library path to the
+driver build. The SDK CMake installs both shared/static libraries and public
+headers; do not silently compile against an older /usr/local SDK.
