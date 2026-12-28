@@ -60,9 +60,17 @@ def preflight(sdk: pathlib.Path) -> bool:
 
     done = MARKER in join_source
     if done:
-        if "livox_sdk_init_failure_rollback_test" not in cmake or \
-           "livox_sdk_io_thread_unstarted_join_test" not in cmake:
-            raise RuntimeError("partial-init CTests are missing despite the source marker")
+        required_tests = (
+            "livox_sdk_init_failure_rollback_test",
+            "livox_sdk_io_thread_unstarted_join_test",
+            "add_test(NAME livox_sdk_select_wakeup_init_failure_test",
+        )
+        missing = [item for item in required_tests if item not in cmake]
+        if missing:
+            raise RuntimeError(
+                "partial-init overlay marker exists but CTest registrations are missing: "
+                + ", ".join(missing)
+            )
         return True
     if "void ThreadBase::Join() {" not in join_source:
         raise RuntimeError("ThreadBase::Join implementation anchor not found")
