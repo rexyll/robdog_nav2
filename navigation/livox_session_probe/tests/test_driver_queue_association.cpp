@@ -226,33 +226,27 @@ bool TestConcurrentQueueRetention() {
   constexpr std::uint32_t kPerProducer = 1500;
   constexpr std::uint32_t kTotal = kProducers * kPerProducer;
 
+  // The pinned driver's point ring queue has no internal mutex and is fed by
+  // the SDK's single data IO worker. Exercise it serially; do not invent a
+  // multi-producer contract that the upstream queue does not provide.
   LidarDataQueue point_queue{};
   CHECK(livox_ros::InitQueue(&point_queue, 8192));
-  std::atomic<bool> push_failed{false};
-  std::vector<std::thread> producers;
-  for (std::uint32_t producer = 0; producer < kProducers; ++producer) {
-    producers.emplace_back([&, producer]() {
-      for (std::uint32_t i = 0; i < kPerProducer; ++i) {
-        const std::uint64_t seq =
-            static_cast<std::uint64_t>(producer) * kPerProducer + i + 1;
-        PointXyzlt point{};
-        point.x = static_cast<float>(producer);
-        point.offset_time = seq;
-        PointPacket packet{};
-        packet.handle = 100 + producer;
-        packet.lidar_type = static_cast<std::uint8_t>(livox_ros::kLivoxLidarType);
-        packet.points_num = 1;
-        packet.points = &point;
-        const auto association = MakeAssociation(packet.handle, seq);
-        if (livox_ros::QueuePushAny(&point_queue,
-              reinterpret_cast<std::uint8_t*>(&packet), seq, association) != 1) {
-          push_failed.store(true, std::memory_order_relaxed);
-        }
-      }
-    });
+  for (std::uint64_t seq = 1; seq <= kTotal; ++seq) {
+    const std::uint32_t producer =
+        static_cast<std::uint32_t>((seq - 1) / kPerProducer);
+    PointXyzlt point{};
+    point.x = static_cast<float>(producer);
+    point.offset_time = seq;
+    PointPacket packet{};
+    packet.handle = 100 + producer;
+    packet.lidar_type = static_cast<std::uint8_t>(livox_ros::kLivoxLidarType);
+    packet.points_num = 1;
+    packet.points = &point;
+    const auto association = MakeAssociation(packet.handle, seq);
+    CHECK(livox_ros::QueuePushAny(
+        &point_queue, reinterpret_cast<std::uint8_t*>(&packet), seq,
+        association) == 1);
   }
-  for (auto& producer : producers) producer.join();
-  CHECK(!push_failed.load(std::memory_order_relaxed));
   CHECK(livox_ros::QueueUsedSize(&point_queue) == kTotal);
 
   std::set<std::uint64_t> point_sequences;
@@ -269,9 +263,46 @@ bool TestConcurrentQueueRetention() {
   CHECK(point_sequences.size() == kTotal);
   CHECK(livox_ros::DeInitQueue(&point_queue));
 
+  // The association tracker itself is shared by point and IMU ingress. Its
+  // per-handle sequence assignment must remain unique under concurrent calls.
+  robodog_livox_session::DeviceMetadataRegistry registry;
+  registry.observe_device(500);
+  robodog_livox_session::SampleAssociationTracker tracker(registry);
+  std::vector<std::vector<std::uint64_t>> tracker_sequences(kProducers);
+  std::atomic<bool> tracker_failed{false};
+  std::vector<std::thread> producers;
+  for (std::uint32_t producer = 0; producer < kProducers; ++producer) {
+    producers.emplace_back([&, producer]() {
+      auto& local_sequences = tracker_sequences[producer];
+      local_sequences.reserve(kPerProducer);
+      for (std::uint32_t i = 0; i < kPerProducer; ++i) {
+        SampleAssociation association;
+        const auto result = tracker.capture(500, association);
+        if (!result.accepted || association.handle != 500 ||
+            association.sample_admission_allowed) {
+          tracker_failed.store(true, std::memory_order_relaxed);
+          continue;
+        }
+        local_sequences.push_back(association.ingress_sequence);
+      }
+    });
+  }
+  for (auto& producer : producers) producer.join();
+  CHECK(!tracker_failed.load(std::memory_order_relaxed));
+  std::set<std::uint64_t> tracker_sequence_set;
+  for (const auto& local_sequences : tracker_sequences) {
+    for (const auto sequence : local_sequences) {
+      CHECK(tracker_sequence_set.insert(sequence).second);
+    }
+  }
+  CHECK(tracker_sequence_set.size() == kTotal);
+  if (tracker_sequence_set.size() == kTotal) {
+    CHECK(*tracker_sequence_set.begin() == 1);
+    CHECK(*tracker_sequence_set.rbegin() == kTotal);
+  }
+
   LidarImuDataQueue imu_queue;
   producers.clear();
-  push_failed.store(false, std::memory_order_relaxed);
   for (std::uint32_t producer = 0; producer < kProducers; ++producer) {
     producers.emplace_back([&, producer]() {
       for (std::uint32_t i = 0; i < kPerProducer; ++i) {
