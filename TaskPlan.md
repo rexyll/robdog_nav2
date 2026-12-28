@@ -5814,3 +5814,53 @@ host-side socket/thread initialization and rollback only.
 
 Safety invariants remain unchanged: `sample_admission_allowed=false`;
 Point-LIO OutputGate remains Closed; no Nav2 motion.
+
+
+## Partial-init rollback overlay compatibility correction (2026-12-28)
+
+The first VM application exposed an overlay-anchor mismatch before any of
+the new CTest targets were inserted. SDK patches 0001-0003 and the system
+spdlog ABI overlay had applied successfully. The rollback overlay then
+expected the pre-Patch-0002 `ThreadBase::Join()` body, but the freshly
+patched SDK source already contained Patch 0002's null-safe form:
+`quit_ = true`, an early return when `thread_` is null, conditional join,
+and `thread_.reset()`. The earlier v0.3.625 note that Patch 0002 retained
+a null dereference was incorrect; Patch 0002 itself already removed that
+null dereference.
+
+The overlay generator has now been corrected to match the post-Patch-0002
+function exactly, retain its existing atomic assignment ordering, add only
+an idempotence marker, and install the two intended regression tests.
+Python string literals for CMake target references were also corrected so
+the generator no longer emits invalid-escape SyntaxWarnings. Final source
+fix is on `nav` at commit
+`a45a6712c1c1f27906ea7c9ce84e32f65cf089f2`.
+
+VM evidence from the first attempt:
+- Release SDK build and install succeeded with patches 0001-0003 plus the
+  spdlog ABI overlay. The registered suite still contained only the
+  original seven CTests; `--repeat until-fail:20` passed all seven tests
+  for 140 successful executions. This is a regression pass for the
+  existing suite, not a pass for either new rollback test.
+- The installed SDK resolves `libspdlog.so.1.12` and `libfmt.so.9` to
+  the system libraries.
+- The verify6 driver loaded this SDK install, then failed SDK Init at
+  `bind failed` using the installed VM-no-device MID360 configuration.
+  After Ctrl+C, Driver Lddc/Lds destruction messages appeared and GDB
+  reported that the inferior exited normally. This is a failed-Init
+  no-device process-exit observation; the log does not identify the
+  failing bind sockaddr/errno and does not prove a successful SDK
+  Init/Uninit cycle.
+- Because the overlay stopped before adding its CTest targets, neither
+  `livox_sdk_io_thread_unstarted_join_test` nor
+  `livox_sdk_init_failure_rollback_test` was built or run.
+
+Next verification must use a fresh SDK checkout/build/install workspace,
+apply patches 0001-0003, the spdlog ABI overlay, and the corrected rollback
+overlay in that order, then require nine registered CTests and run the
+full suite repeatedly. Keep the first attempt workspace and the previously
+successful spdlog-ABI/driver workspaces unchanged. The failed-init test is
+host-side socket/thread cleanup only; no real MID-360 commands or motion.
+
+Safety invariants remain unchanged: `sample_admission_allowed=false`;
+Point-LIO OutputGate remains Closed; no Nav2 motion.
