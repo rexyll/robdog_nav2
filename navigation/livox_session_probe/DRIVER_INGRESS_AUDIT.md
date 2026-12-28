@@ -125,3 +125,38 @@ path for that check.
 
 No real device detection/query, callback drain or driver SIGINT teardown has
 been established by these results.
+
+
+## verify6 SDK discovery/query adapter compile result
+
+The user applied the second-stage overlay to the verify6 checkout after the
+base association overlay. The driver remained at pin
+`13eb05e4e6dd7a765b934d0c5fd6236676a57b49`. The overlay returned
+`DISCOVERY_OVERLAY_RC=0`, the CRLF-aware diff check returned
+`DIFF_CHECK_RC=0`, and the ROS 2 Jazzy driver target build returned
+`DISCOVERY_DRIVER_BUILD_RC=0`. The resulting diff changed 10 tracked files
+(310 insertions, 9 deletions) and added the fixed-capacity discovery queue
+header. This is source application plus compile evidence; no real SDK
+discovery or query callback has yet been observed.
+
+The exact main driver shared object declares
+`liblivox_lidar_sdk_shared.so` in `DT_NEEDED`. `ldd` resolves it to
+the isolated patched SDK prefix when that prefix is explicitly added to
+`LD_LIBRARY_PATH`. Since `readelf -d` showed no RPATH/RUNPATH entry,
+this does not prove default runtime resolution without that variable.
+Use an explicit SDK-prefix `LD_LIBRARY_PATH` and `LD_DEBUG=libs` in the
+next startup test.
+
+Source review of the applied adapter confirms: register discovery callback
+before SDK Init; the detection callback copies only handle, device type and
+the fixed 16-byte SN into the bounded queue; start the metadata worker only
+after successful Init; issue one size-aware query per handle; copy the exact
+callback response length before parsing; retain callback contexts until
+SDK Uninit has drained SDK I/O workers; and close/discard the queue and join
+the metadata worker before Uninit. The query registry is diagnostic only.
+
+The no-device startup/SIGINT test remains the next gate. It must confirm that
+an idle queue consumer wakes and joins on shutdown and that SDK Uninit
+returns without hanging. No physical-device discovery/query, ARM64/Orin
+runtime, session-epoch proof, or sample-admission authority is established.
+`sample_admission_allowed` remains false.
