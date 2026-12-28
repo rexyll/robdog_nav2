@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.601
+- 文档版本：v0.3.606
 - 更新日期：2026-12-28
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5563,3 +5563,12 @@
 - 顺带复核 SDK2 pinned `DeviceManager`：configured path 使用单个 `data_io_thread_`，多个数据 socket 注册到同一 IO loop，再由其 `OnData()` 顺序调用 DataHandler。Livox driver point ring queue 本身无 mutex，原 queue harness 的四个 producer 同时写同一个 point ring queue 不符合 pinned source 暴露的并发契约，是不合法的 MPSC 测试；已修正 harness：point ring retention 使用单线程串行 push/pop，独立对共享 SampleAssociationTracker 做四线程 sequence uniqueness 测试，IMU queue 仍保留其内部 mutex 支持的四线程 producer 测试。旧 harness 6,000 point multi-producer 通过结果不作为有效并发安全证据。
 - 当前脚本与 harness 改动尚未在 VM 应用/构建/测试。下一步新建 clean3 verify workspace，从 exact driver pin 重新 clone；运行 overlay preflight + apply，确认 rc=0、git diff --check、diff stat；然后复制 ROS2 package.xml、完整构建 driver，再运行 association CTest（单轮及 ASan/UBSan）。verify2 保留为失败现场，不复用、不清理、不覆盖。
 - SDK2 三补丁栈的 Release 与 Debug ASan/UBSan 验证继续有效；本条只影响 driver overlay/harness 后续证据。安全不变量保持：metadata/association diagnostic-only，`sample_admission_allowed=false`，不建立 reboot epoch，不做 Point-LIO reset/re-arm，OutputGate Closed，不启动 Nav2 motion。
+
+
+## Livox driver overlay one-line Lds anchor and newline preservation correction（2026-12-28 / v0.3.606）
+
+- 用户在新验证目录 ~/workspace/livox_driver2_m1_verify3_20261228/src/livox_ros_driver2 完成 pinned driver clone 与 detached checkout，HEAD 精确为 13eb05e4e6dd7a765b934d0c5fd6236676a57b49。新 overlay 在 preflight 阶段退出：src/lds.cpp 的真实 Lds::PushLidarData(PointPacket*, uint8_t, uint64_t) 定义位于单行，而 preflight 与后续 edit 两处均错误地要求旧式两行签名。脚本在 preflight 完成所有 clean-tree 检查后、任何 overlay 写入前失败；用户 git diff --check 返回 0，输出未见文件 diff。该 verify3 不属于部分 overlay；先确认 git status --short 仍为空，再在同一目录重试即可。与 verify2 的 queue-pop 失败不同，本轮没有任何文件被 overlay 改写。
+- 已将 preflight 和实际函数 edit 的两个锚点都改为 pinned upstream 的精确单行函数签名。进一步直接对照 pin 13eb05e4e6dd7a765b934d0c5fd6236676a57b49 的八个上游文件，逐项验证 overlay preflight 的 22 个 critical anchors（包含补充的 src/lds.h comm/cache_index.h include 插入点），所有匹配数量均符合预期。
+- 源码换行审计发现 pinned src/comm/ldq.cpp 与 src/lds.cpp 使用 CRLF。原脚本的 Path.read_text()/write_text() 会将 CRLF 改写为 LF，可能产生整文件换行 diff。已新增 read_source_text() / write_source_text()：以内存 LF 形式匹配和编辑，落盘时保持每个文件原本 LF/CRLF；normalize_livox_association_edits() 与 IMU queue duplicate-copy normalization 也统一使用该机制。对混合或裸 CR 换行采取 fail-fast，避免静默重写未知格式。
+- 以上属于 GitHub 源码锚点审计与脚本修正，尚未在 VM 执行 overlay、构建或 CTest。此前 SDK2 patch 0001–0003 Release 与 ASan/UBSan 证据不受影响。下一步用户 pull 当前 nav，确认 verify3 git status --short 为空，运行 overlay；成功后检查 git diff --check、git diff --stat 及 CRLF 文件 diff，确认只有预期代码变更，再复制 package_ROS2.xml 为 package.xml 并构建固定 pin driver，最后运行 queue-association CTest（单轮及 sanitizer/repeat）。
+- 安全边界不变：sample association 仅诊断用途，sample_admission_allowed=false；不建立 reboot/session epoch，不做 Point-LIO reset/re-arm，OutputGate 保持 Closed，不启动 Nav2 motion。
