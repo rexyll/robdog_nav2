@@ -20,6 +20,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 //
+#include "comm/lidar_imu_data_queue.h"
+
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -33,11 +35,54 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <std_msgs/msg/header.hpp>
 
-#include "comm/lidar_imu_data_queue.h"
 #include "lddc.h"
 #include "robodog_livox_session/sample_association.hpp"
 
 namespace livox_ros {
+
+// Friend access is kept in this narrow shim. TEST_F bodies are generated in
+// subclasses of the fixture, and friendship granted to the fixture itself
+// does not extend to those generated subclasses.
+class LddcRosPublishTestAccess {
+ public:
+  static PublisherPtr GetCurrentPublisher(Lddc& lddc, uint8_t index) {
+    return lddc.GetCurrentPublisher(index);
+  }
+
+  static PublisherPtr GetCurrentLidarAssociationPublisher(Lddc& lddc,
+                                                           uint8_t index) {
+    return lddc.GetCurrentLidarAssociationPublisher(index);
+  }
+
+  static PublisherPtr GetCurrentImuPublisher(Lddc& lddc, uint8_t index) {
+    return lddc.GetCurrentImuPublisher(index);
+  }
+
+  static PublisherPtr GetCurrentImuAssociationPublisher(Lddc& lddc,
+                                                          uint8_t index) {
+    return lddc.GetCurrentImuAssociationPublisher(index);
+  }
+
+  static void PublishPointcloud2Data(
+      Lddc& lddc, uint8_t index, uint64_t timestamp,
+      const PointCloud2& cloud, uint32_t expected_handle,
+      const robodog_livox_session::SampleAssociation& association) {
+    lddc.PublishPointcloud2Data(index, timestamp, cloud, expected_handle,
+                                association);
+  }
+
+  static void PublishCustomPointData(
+      Lddc& lddc, const CustomMsg& message, uint8_t index,
+      uint32_t expected_handle,
+      const robodog_livox_session::SampleAssociation& association) {
+    lddc.PublishCustomPointData(message, index, expected_handle, association);
+  }
+
+  static void PublishImuData(Lddc& lddc, LidarImuDataQueue& queue,
+                             uint8_t index) {
+    lddc.PublishImuData(queue, index);
+  }
+};
 
 class LddcRosPublishTest : public ::testing::Test {
  protected:
@@ -151,10 +196,10 @@ TEST_F(LddcRosPublishTest, PointCloud2PublishesPairAndRejectsInvalid) {
   executor.add_node(node);
   using PointCloudPublisher = Publisher<sensor_msgs::msg::PointCloud2>;
   auto data_publisher = std::dynamic_pointer_cast<PointCloudPublisher>(
-      lddc.GetCurrentPublisher(0));
+      LddcRosPublishTestAccess::GetCurrentPublisher(lddc, 0));
   using AssociationPublisher = Publisher<SampleAssociationMsg>;
   auto association_publisher = std::dynamic_pointer_cast<AssociationPublisher>(
-      lddc.GetCurrentLidarAssociationPublisher(0));
+      LddcRosPublishTestAccess::GetCurrentLidarAssociationPublisher(lddc, 0));
   ASSERT_TRUE(data_publisher);
   ASSERT_TRUE(association_publisher);
   ASSERT_TRUE(SpinUntil(executor, [&]() {
@@ -167,7 +212,7 @@ TEST_F(LddcRosPublishTest, PointCloud2PublishesPairAndRejectsInvalid) {
   cloud.header.stamp.sec = 123;
   cloud.header.stamp.nanosec = 456;
   const auto association = MakeAssociation(kHandle, kSequence);
-  lddc.PublishPointcloud2Data(0, 0, cloud, kHandle, association);
+  LddcRosPublishTestAccess::PublishPointcloud2Data(lddc, 0, 0, cloud, kHandle, association);
 
   ASSERT_TRUE(SpinUntil(executor, [&]() {
     return data_messages.size() == 1 && association_messages.size() == 1;
@@ -178,10 +223,10 @@ TEST_F(LddcRosPublishTest, PointCloud2PublishesPairAndRejectsInvalid) {
 
   auto mismatched = association;
   mismatched.handle = kHandle + 1;
-  lddc.PublishPointcloud2Data(0, 0, cloud, kHandle, mismatched);
+  LddcRosPublishTestAccess::PublishPointcloud2Data(lddc, 0, 0, cloud, kHandle, mismatched);
   auto admission_enabled = association;
   admission_enabled.sample_admission_allowed = true;
-  lddc.PublishPointcloud2Data(0, 0, cloud, kHandle, admission_enabled);
+  LddcRosPublishTestAccess::PublishPointcloud2Data(lddc, 0, 0, cloud, kHandle, admission_enabled);
   SpinFor(executor, std::chrono::milliseconds(150));
   EXPECT_EQ(data_messages.size(), 1u);
   EXPECT_EQ(association_messages.size(), 1u);
@@ -213,10 +258,10 @@ TEST_F(LddcRosPublishTest, CustomMsgPublishesPairAndRejectsInvalid) {
   executor.add_node(node);
   using CustomPublisher = Publisher<CustomMsg>;
   auto data_publisher = std::dynamic_pointer_cast<CustomPublisher>(
-      lddc.GetCurrentPublisher(0));
+      LddcRosPublishTestAccess::GetCurrentPublisher(lddc, 0));
   using AssociationPublisher = Publisher<SampleAssociationMsg>;
   auto association_publisher = std::dynamic_pointer_cast<AssociationPublisher>(
-      lddc.GetCurrentLidarAssociationPublisher(0));
+      LddcRosPublishTestAccess::GetCurrentLidarAssociationPublisher(lddc, 0));
   ASSERT_TRUE(data_publisher);
   ASSERT_TRUE(association_publisher);
   ASSERT_TRUE(SpinUntil(executor, [&]() {
@@ -229,7 +274,7 @@ TEST_F(LddcRosPublishTest, CustomMsgPublishesPairAndRejectsInvalid) {
   cloud.header.stamp.sec = 321;
   cloud.header.stamp.nanosec = 654;
   const auto association = MakeAssociation(kHandle, kSequence);
-  lddc.PublishCustomPointData(cloud, 0, kHandle, association);
+  LddcRosPublishTestAccess::PublishCustomPointData(lddc, cloud, 0, kHandle, association);
 
   ASSERT_TRUE(SpinUntil(executor, [&]() {
     return data_messages.size() == 1 && association_messages.size() == 1;
@@ -240,7 +285,7 @@ TEST_F(LddcRosPublishTest, CustomMsgPublishesPairAndRejectsInvalid) {
 
   auto invalid = association;
   invalid.sample_admission_allowed = true;
-  lddc.PublishCustomPointData(cloud, 0, kHandle, invalid);
+  LddcRosPublishTestAccess::PublishCustomPointData(lddc, cloud, 0, kHandle, invalid);
   SpinFor(executor, std::chrono::milliseconds(150));
   EXPECT_EQ(data_messages.size(), 1u);
   EXPECT_EQ(association_messages.size(), 1u);
@@ -272,10 +317,10 @@ TEST_F(LddcRosPublishTest, ImuQueuePreservesPairAndRejectsInvalid) {
   executor.add_node(node);
   using ImuPublisher = Publisher<ImuMsg>;
   auto data_publisher = std::dynamic_pointer_cast<ImuPublisher>(
-      lddc.GetCurrentImuPublisher(0));
+      LddcRosPublishTestAccess::GetCurrentImuPublisher(lddc, 0));
   using AssociationPublisher = Publisher<SampleAssociationMsg>;
   auto association_publisher = std::dynamic_pointer_cast<AssociationPublisher>(
-      lddc.GetCurrentImuAssociationPublisher(0));
+      LddcRosPublishTestAccess::GetCurrentImuAssociationPublisher(lddc, 0));
   ASSERT_TRUE(data_publisher);
   ASSERT_TRUE(association_publisher);
   ASSERT_TRUE(SpinUntil(executor, [&]() {
@@ -296,7 +341,7 @@ TEST_F(LddcRosPublishTest, ImuQueuePreservesPairAndRejectsInvalid) {
   sample.acc_z = 1.3f;
   sample.association = MakeAssociation(kHandle, kSequence);
   queue.Push(&sample);
-  lddc.PublishImuData(queue, 0);
+  LddcRosPublishTestAccess::PublishImuData(lddc, queue, 0);
 
   ASSERT_TRUE(SpinUntil(executor, [&]() {
     return data_messages.size() == 1 && association_messages.size() == 1;
@@ -307,7 +352,7 @@ TEST_F(LddcRosPublishTest, ImuQueuePreservesPairAndRejectsInvalid) {
 
   sample.association.sample_admission_allowed = true;
   queue.Push(&sample);
-  lddc.PublishImuData(queue, 0);
+  LddcRosPublishTestAccess::PublishImuData(lddc, queue, 0);
   SpinFor(executor, std::chrono::milliseconds(150));
   EXPECT_EQ(data_messages.size(), 1u);
   EXPECT_EQ(association_messages.size(), 1u);
