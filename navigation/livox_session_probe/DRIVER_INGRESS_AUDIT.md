@@ -600,3 +600,17 @@ subscriber, ARM64/Orin, or physical robot evidence exists.
 
 Safety remains: `sample_admission_allowed=false`, Point-LIO OutputGate
 Closed, no reset/re-arm, and no Nav2 motion.
+
+
+## verify9 first application attempt: preflight anchor mismatch (2026-12-29)
+
+The exact pinned checkout and first four overlays were successful. The ROS
+association overlay then stopped in its preflight before modifying ROS
+publisher files: it expected `storage_packet->association = association;`
+instead of the base overlay's actual queue push and pop assignments. Corrected
+preflight now requires both
+`queue->storage_packet[wr_idx].association = association;` and
+`storage_packet->association = queue->storage_packet[rd_idx].association;`
+(commit `adaa448`). The user's output confirms no SampleAssociation.msg was
+created and no build/test was run. This is an overlay-script precondition bug,
+not a regression in the base queue propagation implementation.
