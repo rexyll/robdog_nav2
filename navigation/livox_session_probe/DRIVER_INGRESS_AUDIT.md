@@ -633,3 +633,29 @@ This is source-only and awaits a fresh exact-pin application/build. The partiall
 ## verify11 Jazzy CMake generation failure and source correction (2026-12-29)
 
 The fresh ROS 2 Jazzy build configured dependencies and generated build-system inputs, then failed during CMake generation because LIVOX_INTERFACES_INCLUDE_DIRECTORIES was NOTFOUND. In the pinned upstream Driver CMake, Jazzy/Humble obtains and links the C++ typesupport target but does not assign this legacy variable; only the non-Jazzy branch obtains it with get_target_property(). The variable is still referenced unconditionally in target_include_directories(). The ROS association overlay now sets the legacy variable to an empty string in the Jazzy/Humble branch, relying on the linked typesupport target to propagate generated include directories. This correction has not yet been applied or built in the VM. The PCL CMP0144 message is a non-fatal developer warning. The displayed colcon exit status 0 was captured after an echo, so the actual colcon result is failure (0 packages finished, 1 failed).
+
+## verify13 ROS 2 Jazzy build and lint baseline (2026-12-29)
+
+The fresh exact-pin workspace `livox_driver2_m1_ros_assoc_verify13_20261229`
+applied all five overlays in the required order and staged the ROS2 package
+manifest/launch directory. The Release ROS 2 Jazzy build succeeded with an
+actual colcon exit status of zero when configured with `-DDISTRO_ROS=jazzy`.
+Generated SampleAssociation C/C++ headers and typesupport artifacts were
+present in build/install output.
+
+The package registered eight CTest lint targets. `cppcheck` and `pep257`
+passed. Six failed: `copyright`, `cpplint`, `flake8`, `lint_cmake`,
+`uncrustify`, and `xmllint`. The XML validator pinpointed a genuine
+package-format-3 ordering error: `member_of_group` preceded later `depend`
+elements in `package_ROS2.xml`. The copyright test also reported the seven
+newly copied `src/robodog_livox_session` C++ files as missing copyright
+notices. The overlay is being hardened to repair the manifest ordering and
+stamp those seven project-owned files with MIT SPDX headers.
+
+Remaining lint output is dominated by pinned upstream RapidJSON headers,
+pre-existing launch scripts, and upstream CMake formatting; uncrustify also
+aborts while parsing vendored RapidJSON. Do not reformat or rewrite those
+third-party files as part of this association integration. No ROS runtime
+publisher test, no-device lifecycle test, real MID-360, ARM64/Orin, or
+Point-LIO consumer validation is established by this build. Admission remains
+disabled and Point-LIO OutputGate remains Closed.

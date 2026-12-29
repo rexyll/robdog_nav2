@@ -200,3 +200,22 @@ The overlay source has been corrected accordingly, but this correction has not y
 ## Jazzy generated-interface include propagation correction (2026-12-29)
 
 The pinned upstream CMake file uses rosidl_get_typesupport_target() on Jazzy/Humble and links the resulting target, but only assigns the legacy LIVOX_INTERFACES_INCLUDE_DIRECTORIES variable in the non-Jazzy branch. The variable is nevertheless referenced unconditionally by target_include_directories(), producing a CMake NOTFOUND generation error on Jazzy. The overlay now explicitly initializes that legacy variable to an empty string in the Jazzy/Humble branch; generated interface include directories are propagated through the linked C++ typesupport target. This is a source-level build-system correction only and awaits fresh-workspace verification.
+
+## ROS 2 Jazzy CTest baseline and overlay hygiene correction (2026-12-29)
+
+A fresh pinned-driver workspace (verify13) applied all five overlays and
+successfully built and installed the ROS 2 Jazzy driver with
+`-DDISTRO_ROS=jazzy`. ROSIDL generated the SampleAssociation C/C++ and
+typesupport artifacts. The subsequent package CTest run registered eight
+ament lint tests: `cppcheck` and `pep257` passed; `copyright`, `cpplint`,
+`flake8`, `lint_cmake`, `uncrustify`, and `xmllint` failed. The XML failure
+was a genuine package-format-3 ordering defect: `member_of_group` appeared
+before later `depend` elements in the upstream ROS2 manifest. The copyright
+report also identified all seven project-owned C++ files copied into
+`src/robodog_livox_session` as lacking copyright notices. The overlay now
+relocates `member_of_group` after all dependency declarations and before
+`export`, validates the XML ordering, and adds explicit MIT SPDX/copyright
+headers to those seven files. Remaining broad lint failures are largely in
+pinned upstream RapidJSON, launch scripts, and pre-existing CMake formatting;
+the overlay does not rewrite those third-party files. This source correction
+is pending fresh-clone application and VM verification.

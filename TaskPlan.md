@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.640
+- 文档版本：v0.3.641
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6010,3 +6010,14 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 已修正 apply_driver_ros_association_overlay.py：在 Jazzy/Humble 分支的 typesupport target link 后显式设置 LIVOX_INTERFACES_INCLUDE_DIRECTORIES 为空。Jazzy 生成头文件的 include 路径由链接的 typesupport target 传递，不应再添加旧式 include path。此改动只更新 overlay 源码；verify11 当前工作树尚未应用修复，不能复用其失败 build tree 作通过证据。
 - 下一步：用户快进 nav 后，在全新 verify12 exact-pin checkout 中重新应用全部 overlays（ROS association overlay 最后），完成 ROS2 staging，再执行 py_compile、overlay preflight/idempotence 检查和 Release build。构建命令必须独立保存真实 colcon 状态（例如紧接 colcon 命令读取 $?，不能先执行 echo）。成功后检查生成的 livox_ros_driver2/msg/sample_association.hpp、typesupport 链接、CTest 注册与完整测试结果。此修复未证明 ROS1、ARM64/Orin、真实 MID-360 或 Point-LIO 集成。
 - 安全边界不变：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不启动 Nav2 motion。
+
+
+## Livox ROS2 companion overlay manifest and copyright hygiene correction（2026-12-29 / v0.3.641）
+
+- 用户上传 `log/log194.txt`：verify13 在固定 Driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 上，五个 overlay 全部应用后，ROS 2 Jazzy Release driver 构建/安装成功；真实 colcon exit status 为 0，`-DDISTRO_ROS=jazzy` 是必要配置。SampleAssociation ROSIDL 生成头文件与 typesupport 产物存在。
+- CTest 注册 8 项：`cppcheck`、`pep257` 通过；`copyright`、`cpplint`、`flake8`、`lint_cmake`、`uncrustify`、`xmllint` 失败。不能把这六项全归为本次代码问题，也不能宣称 lint 全通过。
+- `xmllint` 是明确的集成缺陷：package format 3 的 `package_ROS2.xml` 将 `member_of_group` 放在普通 `depend` 之前，导致后续 depend 标签违反 schema 顺序。修复 overlay 时将 `member_of_group` 移至全部依赖声明之后、`export` 之前，并用 XML parse + 元素顺序后置条件验证。ROS2 staging 时应在 overlay 之后再将 `package_ROS2.xml` 复制为 `package.xml`。
+- `copyright` 报告新增的七个项目自有 C++ 文件缺失版权声明：三个 cpp、四个 hpp（包括 discovery queue）。overlay 为它们写入 `Copyright 2026 RobDog Navigation Project contributors` 与 `SPDX-License-Identifier: MIT`，并验证文件集合完整。未改写 RapidJSON 或 upstream launch。
+- 剩余 lint 失败主要来自 pinned upstream RapidJSON、既有 launch 文件和 CMake 风格；uncrustify 在 RapidJSON 旧代码处直接 parser error。应保留为 upstream lint baseline，另行对项目自有新增文件做针对性检查，不得通过大范围格式化第三方源码消除报告。
+- 本次 overlay/docs/TaskPlan 修改尚待提交后的用户 VM py_compile、全新 exact-pin clone 应用与幂等性、XML schema/lint、Release build 验证。verify13 及旧 verify 目录保持不变。
+- 安全边界：`sample_admission_allowed=false`；Point-LIO OutputGate Closed；不自动 reset/re-arm；不启动 Nav2 motion；不启动真实 MID-360。

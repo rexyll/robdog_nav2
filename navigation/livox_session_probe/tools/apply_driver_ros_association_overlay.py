@@ -6,6 +6,7 @@ import argparse
 import pathlib
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 
 PIN = "13eb05e4e6dd7a765b934d0c5fd6236676a57b49"
 MARKER = "ROBO_DOG_SAMPLE_ASSOCIATION_ROS_OVERLAY"
@@ -46,6 +47,58 @@ def require(path: pathlib.Path, needles, label: str):
         raise RuntimeError(f"{label}: missing required source anchors: {missing}")
 
 
+def repair_ros2_package_manifest(root: pathlib.Path):
+    """Place package-format-3 dependency tags before member_of_group/export."""
+    manifest = root / "package_ROS2.xml"
+    member = "  <member_of_group>rosidl_interface_packages</member_of_group>\n"
+    edit(manifest, member, "", "ROS 2 package member_of_group relocation")
+    edit(manifest, "  <depend>apr</depend>\n\n  <export>",
+         "  <depend>apr</depend>\n\n"
+         "  <member_of_group>rosidl_interface_packages</member_of_group>\n\n"
+         "  <export>", "ROS 2 package format-3 dependency ordering")
+    package = ET.parse(manifest).getroot()
+    children = list(package)
+    groups = [i for i, child in enumerate(children) if child.tag == "member_of_group"]
+    exports = [i for i, child in enumerate(children) if child.tag == "export"]
+    dependency_tags = {"buildtool_depend", "build_depend", "build_export_depend",
+                       "exec_depend", "depend", "test_depend", "doc_depend",
+                       "conflict_depend", "replace_depend", "group_depend"}
+    dependencies = [i for i, child in enumerate(children) if child.tag in dependency_tags]
+    if (len(groups) != 1 or len(exports) != 1 or
+            max(dependencies, default=-1) >= groups[0] or groups[0] >= exports[0]):
+        raise RuntimeError("package_ROS2.xml dependency/member_of_group/export order is invalid")
+
+
+def ensure_mit_spdx_header(path: pathlib.Path):
+    """Add project copyright and MIT SPDX header to owned C++ files."""
+    source, newline = read_text(path)
+    marker = "SPDX-License-Identifier: MIT"
+    owner = "Copyright 2026 RobDog Navigation Project contributors"
+    if marker in source and owner in source:
+        return
+    if marker in source or owner in source:
+        raise RuntimeError(f"incomplete or conflicting copyright header in {path}")
+    header = "// Copyright 2026 RobDog Navigation Project contributors\n// SPDX-License-Identifier: MIT\n\n"
+    write_text(path, header + source, newline)
+
+
+def apply_project_owned_source_headers(root: pathlib.Path):
+    """Stamp C++ sources copied by the base/discovery association overlays."""
+    relative_paths = [
+        "src/robodog_livox_session/device_metadata_registry.cpp",
+        "src/robodog_livox_session/internal_info_parser.cpp",
+        "src/robodog_livox_session/sample_association.cpp",
+        "src/robodog_livox_session/include/robodog_livox_session/device_discovery_queue.hpp",
+        "src/robodog_livox_session/include/robodog_livox_session/device_metadata_registry.hpp",
+        "src/robodog_livox_session/include/robodog_livox_session/internal_info_parser.hpp",
+        "src/robodog_livox_session/include/robodog_livox_session/sample_association.hpp",
+    ]
+    for relative in relative_paths:
+        path = root / relative
+        if not path.is_file():
+            raise RuntimeError(f"expected project-owned source file is missing: {path}")
+        ensure_mit_spdx_header(path)
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--driver-root", required=True, type=pathlib.Path)
@@ -57,6 +110,9 @@ def main():
     ).strip()
     if head != PIN:
         raise RuntimeError(f"Refusing Driver HEAD {head}; required {PIN}")
+
+    repair_ros2_package_manifest(root)
+    apply_project_owned_source_headers(root)
 
     # This overlay is deliberately composable: it must follow the base
     # sample-association overlay, which adds immutable association records to
@@ -434,6 +490,24 @@ PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
         '"livox/imu_%s_association"',
     ], "ROS 2 association implementation")
 
+    package_root = ET.parse(root / "package_ROS2.xml").getroot()
+    if package_root.attrib.get("format") != "3":
+        raise RuntimeError("ROS 2 package manifest must use package format 3")
+    if "member_of_group" not in [child.tag for child in list(package_root)]:
+        raise RuntimeError("ROS 2 package manifest lost rosidl_interface_packages membership")
+    for relative in (
+        "src/robodog_livox_session/device_metadata_registry.cpp",
+        "src/robodog_livox_session/internal_info_parser.cpp",
+        "src/robodog_livox_session/sample_association.cpp",
+        "src/robodog_livox_session/include/robodog_livox_session/device_discovery_queue.hpp",
+        "src/robodog_livox_session/include/robodog_livox_session/device_metadata_registry.hpp",
+        "src/robodog_livox_session/include/robodog_livox_session/internal_info_parser.hpp",
+        "src/robodog_livox_session/include/robodog_livox_session/sample_association.hpp",
+    ):
+        text, _ = read_text(root / relative)
+        if ("Copyright 2026 RobDog Navigation Project contributors" not in text or
+                "SPDX-License-Identifier: MIT" not in text):
+            raise RuntimeError(f"missing project-owned source copyright/license header: {relative}")
     # Stamp the source overlay for a cheap, explicit post-apply check.
     source, newline = read_text(lddc_cpp)
     if MARKER not in source:
