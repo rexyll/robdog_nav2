@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.644
+- 文档版本：v0.3.645
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6042,3 +6042,17 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 已修正 helper：若完整规范区块 `relocated` 已存在，则保持原文不动；只有尚未规范化时才删除旧位置的唯一 member 行并插入规范区块。这样重复执行不再改变空行边界；仍保留 XML 顺序与唯一性 postcondition。修复提交：`0be95627ed93c5dec722dc9e1ecd5c95ba4ab9ad`。
 - 此次仅为脚本源码修复，**尚无 verify14 重复执行通过、manifest/XML/SPDX 检查、ROS2 build 或 CTest 结果**。verify14 保留现场，不复用；下一轮使用全新 verify15，固定 pin 后应用五个 overlays，再重复第五 overlay，确认幂等性和 manifest order，之后才 staging/build。
 - 不修改上游 RapidJSON/launch；保留 verify13 lint baseline。安全边界不变：`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion，不启动真实 MID-360。
+
+
+## verify15 ROS 2 Jazzy build pass and CTest lint findings（2026-12-29 / v0.3.645）
+
+- 用户在全新 livox_driver2_m1_ros_assoc_verify15_20261229 中固定 Driver pin 13eb05e4e6dd7a765b934d0c5fd6236676a57b49，按顺序应用全部五个 overlays；第五 overlay 二次执行返回 rc=0。ROS2 staging 后，package format-3 XML 依赖/member_of_group/export 顺序验证通过，七个项目自有 C++ 文件均已写入版权/SPDX 头，CRLF-aware diff check 通过。
+- ROS 2 Jazzy Release driver 构建和安装通过：真实 DRIVER_BUILD_RC=0，1 package finished；livox_ros_driver2_node、liblivox_ros_driver2.so、SampleAssociation 生成头文件及 C/C++/FastRTPS/introspection/Python/Rust typesupport artifacts 均生成并安装。配置必须包含 -DDISTRO_ROS=jazzy。仅有非致命 PCL FindFLANN CMP0144 developer warning。
+- 完整 CTest 注册 8 项，结果 3/8 PASS、5/8 FAIL、CTEST_RC=8：通过 cppcheck、pep257、xmllint；失败 copyright、cpplint、flake8、lint_cmake、uncrustify。因此 ROSIDL/driver build 和 manifest XML lint 已通过，但不能称完整 lint suite 通过。
+- xmllint 由 verify13 的失败转为 verify15 通过，确认 manifest 顺序修复生效。
+- copyright 不再报告七个新 C++ 文件缺失 copyright notice，但对它们仍报告 license=<unknown>；同时还报告上游缺少 CONTRIBUTING.md/LICENSE、上游 cmake/version.cmake 和 launch 文件缺失版权信息，以及 RapidJSON license unknown。现有 MIT SPDX 行未被 Jazzy ament_copyright 识别为受支持的 license 表达；下一步只处理项目自有文件的许可证识别，不改写第三方文件。
+- flake8 检查的 14 个文件全部是 ROS1/ROS2 launch 脚本副本（launch/ 与 launch_ROS2/），报告 308 个既有 import/格式/引号问题；没有指出本次新建的 Python overlay 脚本。不得为通过 lint 而无差别重写上游 launch 文件。
+- cpplint 的大量问题分布在 pinned upstream RapidJSON 和 Driver 原有源文件；本次新增的 robodog_livox_session headers 还存在 include-order 提示，ROS publisher/queue 改动所在文件也出现若干提示。下一步应将本次新增/修改代码的行级问题与原始 pin 基线分开，只修复本项目新增的 include/格式问题，不格式化整份上游文件。
+- lint_cmake 报告 CMakeLists.txt 与 cmake/version.cmake 的 10 个格式/简化表达式问题，均位于上游文件范围；uncrustify 在第三方 RapidJSON document.h 的旧语法处以 parser error 70 终止，尚未完成对 Driver 源码的格式检查。
+- verify15 目录保留，不复用或覆盖。当前已获得 x86_64 Ubuntu 24.04 / ROS 2 Jazzy build/install 证据及 CTest lint 结果；尚无 no-device runtime / SIGINT teardown、真实 MID-360、ARM64/Orin、Point-LIO consumer 或硬件证据。安全边界保持：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不启动 Nav2 motion 或真实 MID-360。
+- 下一步优先对项目自有新文件的 license/header 和新增代码 lint 做窄范围修正/验证；保留上游 lint baseline。之后再单独安排 no-device startup/clean shutdown 验证，使用新目录，不复用 verify15。
