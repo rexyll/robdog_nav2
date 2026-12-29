@@ -412,7 +412,7 @@ PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
         "PublishSampleAssociation(association, cloud.header, false, index)",
         "PublishSampleAssociation(association, livox_msg.header, false, index)",
         "PublishSampleAssociation(imu_data.association, imu_msg.header, true, index)",
-        "if (kOutputToRos == output_type_) {\\n#ifdef BUILDING_ROS2\\n    auto association_publisher",
+        "if (kOutputToRos == output_type_) {\n#ifdef BUILDING_ROS2\n    auto association_publisher",
         "association.ingress_sequence == 0",
         "association.sample_admission_allowed",
         "SampleAssociationMsg::METADATA_UNKNOWN",
