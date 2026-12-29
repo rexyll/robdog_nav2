@@ -231,10 +231,29 @@ def main():
          "generated ROS message include")
 
     lddc_h = root / "src/lddc.h"
-    edit(lddc_h,
-         "class Lddc final {\n public:",
-         "class Lddc final {\n  friend class LddcRosPublishTestAccess;\n public:",
-         "publisher test access shim friend declaration")
+    # Upgrade both a fresh upstream header and verify19's already-applied
+    # legacy fixture-friend edit. Friendship is not inherited by TEST_F classes,
+    # so the test access shim itself must be the friend.
+    lddc_header, lddc_header_eol = read_text(lddc_h)
+    legacy_friend = (
+        "class Lddc final {\n"
+        "  friend class LddcRosPublishTest;\n"
+        " public:"
+    )
+    shim_friend = (
+        "class Lddc final {\n"
+        "  friend class LddcRosPublishTestAccess;\n"
+        " public:"
+    )
+    upstream_class = "class Lddc final {\n public:"
+    if shim_friend not in lddc_header:
+        if legacy_friend in lddc_header:
+            lddc_header = lddc_header.replace(legacy_friend, shim_friend, 1)
+        elif upstream_class in lddc_header:
+            lddc_header = lddc_header.replace(upstream_class, shim_friend, 1)
+        else:
+            raise RuntimeError("cannot locate Lddc class/friend insertion anchor")
+        write_text(lddc_h, lddc_header, lddc_header_eol)
     edit(lddc_h,
          "using ImuMsg = sensor_msgs::msg::Imu;\n#endif",
          "using ImuMsg = sensor_msgs::msg::Imu;\n"
