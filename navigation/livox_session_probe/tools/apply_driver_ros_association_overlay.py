@@ -73,8 +73,9 @@ def main():
         "data.association = imu_data->association;",
     ], "base IMU queue propagation")
     require(root / "src/comm/ldq.cpp", [
-        "storage_packet->association = association;",
-    ], "base point queue propagation")
+        "queue->storage_packet[wr_idx].association = association;",
+        "storage_packet->association = queue->storage_packet[rd_idx].association;",
+    ], "base point queue push/pop propagation")
     require(root / "src/lds.cpp", [
         "CaptureSampleAssociation(imu_data->handle, association)",
         "CaptureSampleAssociation(lidar_point.handle, association)",
