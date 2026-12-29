@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.646
+- 文档版本：v0.3.647
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6067,3 +6067,12 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 已更新 `apply_driver_ros_association_overlay.py` 与两个 canonical headers；代码提交分别为 `db80bf3`、`4805d8c`、`ff4be26`。同步更新 `DRIVER_INGRESS_AUDIT.md` 和 `DRIVER_ASSOCIATION_ROS_CONTRACT.md` 记录发现与待验证修复。
 - **修复尚未验证**：不得将 source commit 等同于 copyright/cpplint/uncrustify pass。下一步使用全新验证目录，固定 Driver pin，应用全部五个 overlays 并重复第五 overlay；检查七个文件 copyright/cpplint/uncrustify，检查幂等性与 CRLF-aware diff，然后 ROS2 Jazzy Release build 和完整 8 项 CTest。保留 verify15，不覆盖。
 - 仍不处理 308 个上游 launch flake8 findings、上游 lint_cmake findings 或 RapidJSON parser/cpplint baseline；不批量格式化上游。没有 no-device runtime、真实 MID-360、ARM64/Orin、Point-LIO consumer 或硬件证据。`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion 或真实 LiDAR。
+
+
+## verify16 overlay postcondition defect and correction (2026-12-29 / v0.3.647)
+
+- 用户在全新 verify16 中固定 Driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`，五个 overlay 的前四项全部返回 0；第五 overlay 首次返回 1。首次运行时 `ament_copyright` 已成功生成完整 MIT 许可文本，`ament_uncrustify --reformat` 已实际格式化全部七个文件，但该命令在报告并修复 divergence 时返回非零，Python `check=True` 因而中断第五 overlay。
+- 用户继续单独运行工具确认：`ament_copyright` 对七个文件全部通过，`ament_cpplint` 全部通过，`ament_uncrustify` 检查模式全部通过。版权头样例含 Copyright holder、MIT permission 条款和 THE SOFTWARE warranty disclaimer，但没有 SPDX 行。因此第五 overlay 重复执行时，旧 postcondition 仅认 SPDX 行而失败。这是脚本后置条件错误，不是文件 lint 问题。
+- 已修正第五 overlay（commit `3f34386af57e3b3849c6c604e05b9275112a60a3`）：`ament_uncrustify --reformat` 使用非强制检查模式执行，随后独立调用 `ament_uncrustify` 检查模式并要求成功；版权 postcondition 改为检查 copyright holder、MIT permission 语句和 MIT warranty disclaimer，不再要求工具生成时不存在的 SPDX 行。
+- 同步更新 Driver ingress audit 与 ROS association contract，记录 verify16 结果和修复边界。**修复尚未验证**：必须新建 verify17，固定同一 Driver pin，应用全部五个 overlays，确认第五 overlay 首次及重复执行均为 0，再确认 copyright/cpplint/uncrustify、manifest、CRLF diff、ROS2 Release build 和完整 CTest。保留 verify16，不覆盖。
+- verify16 未进行有效第五 overlay 完整完成后的 build/CTest；没有 no-device runtime、真实 MID-360、ARM64/Orin、Point-LIO consumer 或硬件证据。`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion 或真实 LiDAR。
