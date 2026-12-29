@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.650
+- 文档版本：v0.3.651
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6104,3 +6104,9 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 当前仅覆盖全局 topic 路径。multi-topic 路径仍依赖 `lds_->lidars_[index].handle`，而 `Lds` 构造会对未显式初始化的 C 风格点云队列调用 DeInitQueue；本轮不为测试构造 `Lds`，multi-topic 命名留待单独重构/验证。
 - **本次只提交测试源码与 overlay 注册，尚未 py_compile、应用 overlay、编译 Driver 或运行 GTest/CTest。** 必须在全新 verify19 工作区固定 Driver pin，按顺序应用五个 overlay，执行 ROS2 staging、Release build、定向 publisher GTest 和完整 CTest。不得将源码提交描述为测试通过。
 - 安全边界不变：测试 association 的 admission 始终 false；不创建 Point-LIO consumer，不开放 OutputGate，不自动 reset/re-arm，不发设备控制命令，不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin 或真实 MID-360。
+
+
+## Publisher GTest generated-typesupport link hardening (2026-12-29 / v0.3.651)
+
+- 对 ROS 2 Jazzy/Humble 的 GTest target 显式链接 `cpp_typesupport_target`，并显式声明 `std_msgs` ament target dependency；保留对 driver shared library 的链接和对 `LIVOX_INTERFACES` 生成目标的 build dependency。这样测试源直接包含 ROSIDL 生成消息头时，不依赖 driver 库私有链接依赖是否向消费者传播。
+- 该修正仅为 CMake 源码防御性完善，尚未 py_compile/overlay/build/CTest 验证。后续 verify19 必须传 `-DDISTRO_ROS=jazzy`，确保 `cpp_typesupport_target` 按预期定义。
