@@ -1,0 +1,416 @@
+#!/usr/bin/env python3
+"""Add ROS 2 companion SampleAssociation topics to a pinned, base-overlaid Livox Driver2 checkout."""
+from __future__ import annotations
+
+import argparse
+import pathlib
+import subprocess
+import sys
+
+PIN = "13eb05e4e6dd7a765b934d0c5fd6236676a57b49"
+MARKER = "ROBO_DOG_SAMPLE_ASSOCIATION_ROS_OVERLAY"
+
+
+def read_text(path: pathlib.Path):
+    raw = path.read_bytes()
+    crlf = raw.count(b"\r\n")
+    lf = raw.count(b"\n")
+    if crlf and crlf != lf:
+        raise RuntimeError(f"mixed LF/CRLF line endings: {path}")
+    if b"\r" in raw.replace(b"\r\n", b""):
+        raise RuntimeError(f"bare CR line ending: {path}")
+    newline = "\r\n" if crlf else "\n"
+    return raw.replace(b"\r\n", b"\n").decode("utf-8"), newline
+
+
+def write_text(path: pathlib.Path, value: str, newline: str):
+    path.write_bytes(value.replace("\n", newline).encode("utf-8"))
+
+
+def edit(path: pathlib.Path, old: str, new: str, label: str, count: int = 1):
+    source, newline = read_text(path)
+    if new in source:
+        return
+    found = source.count(old)
+    if found != count:
+        raise RuntimeError(
+            f"{label}: expected {count} anchor(s), found {found} in {path}"
+        )
+    write_text(path, source.replace(old, new), newline)
+
+
+def require(path: pathlib.Path, needles, label: str):
+    source, _ = read_text(path)
+    missing = [needle for needle in needles if needle not in source]
+    if missing:
+        raise RuntimeError(f"{label}: missing required source anchors: {missing}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--driver-root", required=True, type=pathlib.Path)
+    args = parser.parse_args()
+    root = args.driver_root.resolve()
+
+    head = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    if head != PIN:
+        raise RuntimeError(f"Refusing Driver HEAD {head}; required {PIN}")
+
+    # This overlay is deliberately composable: it must follow the base
+    # sample-association overlay, which adds immutable association records to
+    # StoragePacket and ImuData and preserves them through both queues.
+    require(root / "src/comm/comm.h", [
+        "robodog_livox_session/sample_association.hpp",
+        "robodog_livox_session::SampleAssociation association;",
+    ], "base point association overlay")
+    require(root / "src/comm/lidar_imu_data_queue.h", [
+        "robodog_livox_session/sample_association.hpp",
+        "robodog_livox_session::SampleAssociation association;",
+    ], "base IMU association overlay")
+    require(root / "src/comm/lidar_imu_data_queue.cpp", [
+        "data.association = imu_data->association;",
+    ], "base IMU queue propagation")
+    require(root / "src/comm/ldq.cpp", [
+        "storage_packet->association = association;",
+    ], "base point queue propagation")
+    require(root / "src/lds.cpp", [
+        "CaptureSampleAssociation(imu_data->handle, association)",
+        "CaptureSampleAssociation(lidar_point.handle, association)",
+    ], "base ingress capture")
+
+    cmake = root / "CMakeLists.txt"
+    edit(cmake,
+         '    "msg/CustomMsg.msg"\n    DEPENDENCIES builtin_interfaces std_msgs',
+         '    "msg/CustomMsg.msg"\n    "msg/SampleAssociation.msg"\n    DEPENDENCIES builtin_interfaces std_msgs',
+         "ROS 2 interface registration")
+
+    msg = root / "msg/SampleAssociation.msg"
+    if not msg.exists():
+        msg.write_text(
+            "# Diagnostic association for one published point-cloud packet or IMU sample.\n"
+            "# Header is copied from the exact associated data message.\n"
+            "std_msgs/Header header\n"
+            "\n"
+            "# SDK-local handle; not a serial number or reboot epoch.\n"
+            "uint32 handle\n"
+            "# Correlates an asynchronous metadata query only.\n"
+            "uint64 metadata_request_generation\n"
+            "# Process-local ingress ordering key shared by point-cloud and IMU.\n"
+            "uint64 ingress_sequence\n"
+            "\n"
+            "# Stable wire values. Do not serialize the C++ enum ordinal implicitly.\n"
+            "uint8 METADATA_UNKNOWN=0\n"
+            "uint8 METADATA_QUERY_PENDING=1\n"
+            "uint8 METADATA_VALIDATED=2\n"
+            "uint8 METADATA_FAULTED=3\n"
+            "uint8 metadata_state\n"
+            "\n"
+            "# Immutable diagnostic snapshot captured at sample ingress.\n"
+            "string serial_number\n"
+            "uint32 powerup_count\n"
+            "uint8 time_sync_type\n"
+            "bool metadata_validated\n"
+            "# Reserved fail-closed invariant; always false in this component.\n"
+            "bool sample_admission_allowed\n",
+            encoding="utf-8",
+        )
+    else:
+        require(msg, [
+            "uint8 METADATA_UNKNOWN=0",
+            "uint8 METADATA_QUERY_PENDING=1",
+            "uint8 METADATA_VALIDATED=2",
+            "uint8 METADATA_FAULTED=3",
+            "uint64 ingress_sequence",
+            "bool sample_admission_allowed",
+        ], "existing SampleAssociation.msg")
+
+    ros_headers = root / "src/include/ros2_headers.h"
+    edit(ros_headers,
+         '#include "livox_ros_driver2/msg/custom_msg.hpp"',
+         '#include "livox_ros_driver2/msg/custom_msg.hpp"\n'
+         '#include "livox_ros_driver2/msg/sample_association.hpp"',
+         "generated ROS message include")
+
+    lddc_h = root / "src/lddc.h"
+    edit(lddc_h,
+         "using ImuMsg = sensor_msgs::msg::Imu;\n#endif",
+         "using ImuMsg = sensor_msgs::msg::Imu;\n"
+         "using SampleAssociationMsg = livox_ros_driver2::msg::SampleAssociation;\n#endif",
+         "ROS 2 association message alias")
+    edit(lddc_h,
+         "void PublishPointcloud2Data(const uint8_t index, uint64_t timestamp, const PointCloud2& cloud);",
+         "void PublishPointcloud2Data(const uint8_t index, uint64_t timestamp, const PointCloud2& cloud,\n"
+         "      const robodog_livox_session::SampleAssociation& association);",
+         "PointCloud2 publish signature")
+    edit(lddc_h,
+         "void PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index);",
+         "void PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index,\n"
+         "      const robodog_livox_session::SampleAssociation& association);",
+         "CustomMsg publish signature")
+    edit(lddc_h,
+         "  PublisherPtr CreatePublisher(uint8_t msg_type, std::string &topic_name, uint32_t queue_size);\n#endif",
+         "  PublisherPtr CreatePublisher(uint8_t msg_type, std::string &topic_name, uint32_t queue_size);\n"
+         "  PublisherPtr CreateAssociationPublisher(std::string &topic_name, uint32_t queue_size);\n"
+         "  PublisherPtr GetCurrentLidarAssociationPublisher(uint8_t index);\n"
+         "  PublisherPtr GetCurrentImuAssociationPublisher(uint8_t index);\n"
+         "  bool ValidateSampleAssociation(\n"
+         "      const robodog_livox_session::SampleAssociation& association,\n"
+         "      uint32_t expected_handle) const;\n"
+         "  SampleAssociationMsg MakeSampleAssociationMsg(\n"
+         "      const robodog_livox_session::SampleAssociation& association,\n"
+         "      const std_msgs::msg::Header& header) const;\n"
+         "  void PublishSampleAssociation(\n"
+         "      const robodog_livox_session::SampleAssociation& association,\n"
+         "      const std_msgs::msg::Header& header, bool imu, uint8_t index);\n#endif",
+         "ROS 2 association publisher declarations")
+    edit(lddc_h,
+         "  PublisherPtr private_imu_pub_[kMaxSourceLidar];\n  PublisherPtr global_imu_pub_;\n#endif",
+         "  PublisherPtr private_imu_pub_[kMaxSourceLidar];\n"
+         "  PublisherPtr global_imu_pub_;\n"
+         "  PublisherPtr private_lidar_association_pub_[kMaxSourceLidar];\n"
+         "  PublisherPtr global_lidar_association_pub_;\n"
+         "  PublisherPtr private_imu_association_pub_[kMaxSourceLidar];\n"
+         "  PublisherPtr global_imu_association_pub_;\n#endif",
+         "ROS 2 association publisher storage")
+
+    lddc_cpp = root / "src/lddc.cpp"
+    edit(lddc_cpp,
+         "PublishPointcloud2Data(index, timestamp, cloud);",
+         "PublishPointcloud2Data(index, timestamp, cloud, pkg.association);",
+         "PointCloud2 association propagation")
+    edit(lddc_cpp,
+         "PublishCustomPointData(livox_msg, index);",
+         "PublishCustomPointData(livox_msg, index, pkg.association);",
+         "CustomMsg association propagation")
+    edit(lddc_cpp,
+         "void Lddc::PublishPointcloud2Data(const uint8_t index, const uint64_t timestamp, const PointCloud2& cloud) {",
+         "void Lddc::PublishPointcloud2Data(const uint8_t index, const uint64_t timestamp, const PointCloud2& cloud,\n"
+         "    const robodog_livox_session::SampleAssociation& association) {",
+         "PointCloud2 publish implementation signature")
+    edit(lddc_cpp,
+         "  if (kOutputToRos == output_type_) {\n    publisher_ptr->publish(cloud);\n  } else {",
+         "  if (kOutputToRos == output_type_) {\n#ifdef BUILDING_ROS2\n"
+         "    if (!publisher_ptr || !ValidateSampleAssociation(association, association.handle)) {\n"
+         "      DRIVER_WARN(*cur_node_, \"Drop PointCloud2 sample with invalid association\");\n"
+         "      return;\n    }\n#endif\n"
+         "    publisher_ptr->publish(cloud);\n#ifdef BUILDING_ROS2\n"
+         "    PublishSampleAssociation(association, cloud.header, false, index);\n#endif\n"
+         "  } else {",
+         "PointCloud2 fail-closed companion publication")
+
+    edit(lddc_cpp,
+         "void Lddc::PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index) {",
+         "void Lddc::PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index,\n"
+         "    const robodog_livox_session::SampleAssociation& association) {",
+         "CustomMsg publish implementation signature")
+    edit(lddc_cpp,
+         "  if (kOutputToRos == output_type_) {\n    publisher_ptr->publish(livox_msg);\n  } else {",
+         "  if (kOutputToRos == output_type_) {\n#ifdef BUILDING_ROS2\n"
+         "    if (!publisher_ptr || !ValidateSampleAssociation(association, association.handle)) {\n"
+         "      DRIVER_WARN(*cur_node_, \"Drop CustomMsg sample with invalid association\");\n"
+         "      return;\n    }\n#endif\n"
+         "    publisher_ptr->publish(livox_msg);\n#ifdef BUILDING_ROS2\n"
+         "    PublishSampleAssociation(association, livox_msg.header, false, index);\n#endif\n"
+         "  } else {",
+         "CustomMsg fail-closed companion publication")
+
+    edit(lddc_cpp,
+         "  InitImuMsg(imu_data, imu_msg, timestamp);\n\n#ifdef BUILDING_ROS1",
+         "  InitImuMsg(imu_data, imu_msg, timestamp);\n\n#ifdef BUILDING_ROS2\n"
+         "  if (!ValidateSampleAssociation(imu_data.association, imu_data.handle)) {\n"
+         "    DRIVER_WARN(*cur_node_, \"Drop IMU sample with invalid association\");\n"
+         "    return;\n  }\n#endif\n\n#ifdef BUILDING_ROS1",
+         "IMU fail-closed validation")
+    edit(lddc_cpp,
+         "  if (kOutputToRos == output_type_) {\n    publisher_ptr->publish(imu_msg);\n  } else {",
+         "  if (kOutputToRos == output_type_) {\n    if (!publisher_ptr) return;\n"
+         "    publisher_ptr->publish(imu_msg);\n#ifdef BUILDING_ROS2\n"
+         "    PublishSampleAssociation(imu_data.association, imu_msg.header, true, index);\n#endif\n"
+         "  } else {",
+         "IMU companion publication")
+
+    # Add the stable wire mapping and publisher construction immediately after
+    # the existing ROS 2 data-publisher factory.
+    anchor = "#endif\n\n#ifdef BUILDING_ROS1\nPublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"
+    insert = """#endif
+
+#ifdef BUILDING_ROS2
+bool Lddc::ValidateSampleAssociation(
+    const robodog_livox_session::SampleAssociation& association,
+    uint32_t expected_handle) const {
+  using robodog_livox_session::MetadataState;
+  if (association.handle != expected_handle || association.ingress_sequence == 0 ||
+      association.sample_admission_allowed) {
+    return false;
+  }
+  switch (association.metadata_state) {
+    case MetadataState::Unknown:
+    case MetadataState::QueryPending:
+    case MetadataState::Faulted:
+      return !association.metadata_validated;
+    case MetadataState::MetadataValidated:
+      return association.metadata_validated;
+    default:
+      return false;
+  }
+}
+
+SampleAssociationMsg Lddc::MakeSampleAssociationMsg(
+    const robodog_livox_session::SampleAssociation& association,
+    const std_msgs::msg::Header& header) const {
+  SampleAssociationMsg message;
+  message.header = header;
+  message.handle = association.handle;
+  message.metadata_request_generation = association.metadata_request_generation;
+  message.ingress_sequence = association.ingress_sequence;
+  switch (association.metadata_state) {
+    case robodog_livox_session::MetadataState::Unknown:
+      message.metadata_state = SampleAssociationMsg::METADATA_UNKNOWN;
+      break;
+    case robodog_livox_session::MetadataState::QueryPending:
+      message.metadata_state = SampleAssociationMsg::METADATA_QUERY_PENDING;
+      break;
+    case robodog_livox_session::MetadataState::MetadataValidated:
+      message.metadata_state = SampleAssociationMsg::METADATA_VALIDATED;
+      break;
+    case robodog_livox_session::MetadataState::Faulted:
+      message.metadata_state = SampleAssociationMsg::METADATA_FAULTED;
+      break;
+    default:
+      message.metadata_state = SampleAssociationMsg::METADATA_FAULTED;
+      message.metadata_validated = false;
+      message.sample_admission_allowed = false;
+      return message;
+  }
+  message.serial_number = association.serial_number;
+  message.powerup_count = association.powerup_count;
+  message.time_sync_type = association.time_sync_type;
+  message.metadata_validated = association.metadata_validated;
+  message.sample_admission_allowed = false;
+  return message;
+}
+
+PublisherPtr Lddc::CreateAssociationPublisher(
+    std::string &topic_name, uint32_t queue_size) {
+  DRIVER_INFO(*cur_node_, "%s publish diagnostic SampleAssociation", topic_name.c_str());
+  return cur_node_->create_publisher<SampleAssociationMsg>(topic_name, queue_size);
+}
+
+void Lddc::PublishSampleAssociation(
+    const robodog_livox_session::SampleAssociation& association,
+    const std_msgs::msg::Header& header, bool imu, uint8_t index) {
+  if (!ValidateSampleAssociation(association, association.handle)) return;
+  PublisherPtr base = imu ? GetCurrentImuAssociationPublisher(index)
+                          : GetCurrentLidarAssociationPublisher(index);
+  auto publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(base);
+  if (!publisher) {
+    DRIVER_WARN(*cur_node_, "No SampleAssociation publisher for source index %u", index);
+    return;
+  }
+  publisher->publish(MakeSampleAssociationMsg(association, header));
+}
+
+PublisherPtr Lddc::GetCurrentLidarAssociationPublisher(uint8_t index) {
+  uint32_t queue_size = kMinEthPacketQueueSize;
+  if (use_multi_topic_) {
+    if (!private_lidar_association_pub_[index]) {
+      char name_str[64];
+      memset(name_str, 0, sizeof(name_str));
+      std::string ip_string = IpNumToString(lds_->lidars_[index].handle);
+      snprintf(name_str, sizeof(name_str), "livox/lidar_%s_association",
+          ReplacePeriodByUnderline(ip_string).c_str());
+      std::string topic_name(name_str);
+      queue_size *= 2;
+      private_lidar_association_pub_[index] =
+          CreateAssociationPublisher(topic_name, queue_size);
+    }
+    return private_lidar_association_pub_[index];
+  }
+  if (!global_lidar_association_pub_) {
+    std::string topic_name("livox/lidar_association");
+    queue_size *= 8;
+    global_lidar_association_pub_ =
+        CreateAssociationPublisher(topic_name, queue_size);
+  }
+  return global_lidar_association_pub_;
+}
+
+PublisherPtr Lddc::GetCurrentImuAssociationPublisher(uint8_t index) {
+  uint32_t queue_size = kMinEthPacketQueueSize;
+  if (use_multi_topic_) {
+    if (!private_imu_association_pub_[index]) {
+      char name_str[64];
+      memset(name_str, 0, sizeof(name_str));
+      std::string ip_string = IpNumToString(lds_->lidars_[index].handle);
+      snprintf(name_str, sizeof(name_str), "livox/imu_%s_association",
+          ReplacePeriodByUnderline(ip_string).c_str());
+      std::string topic_name(name_str);
+      queue_size *= 2;
+      private_imu_association_pub_[index] =
+          CreateAssociationPublisher(topic_name, queue_size);
+    }
+    return private_imu_association_pub_[index];
+  }
+  if (!global_imu_association_pub_) {
+    std::string topic_name("livox/imu_association");
+    queue_size *= 8;
+    global_imu_association_pub_ =
+        CreateAssociationPublisher(topic_name, queue_size);
+  }
+  return global_imu_association_pub_;
+}
+#endif
+
+#ifdef BUILDING_ROS1
+PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
+    edit(lddc_cpp, anchor, insert, "ROS 2 association publisher implementations")
+
+    # The association record is captured at ingress and copied by the IMU
+    # queue. Verify that no accidental recapture or timestamp-based join was
+    # introduced into the ROS publication path.
+    require(lddc_h, [
+        "SampleAssociationMsg",
+        "ValidateSampleAssociation",
+        "private_lidar_association_pub_",
+        "private_imu_association_pub_",
+    ], "Lddc declarations")
+    require(lddc_cpp, [
+        "PublishSampleAssociation(association, cloud.header, false, index)",
+        "PublishSampleAssociation(association, livox_msg.header, false, index)",
+        "PublishSampleAssociation(imu_data.association, imu_msg.header, true, index)",
+        "association.ingress_sequence == 0",
+        "association.sample_admission_allowed",
+        "SampleAssociationMsg::METADATA_UNKNOWN",
+        "SampleAssociationMsg::METADATA_QUERY_PENDING",
+        "SampleAssociationMsg::METADATA_VALIDATED",
+        "SampleAssociationMsg::METADATA_FAULTED",
+        '"livox/lidar_association"',
+        '"livox/imu_association"',
+        '"livox/lidar_%s_association"',
+        '"livox/imu_%s_association"',
+    ], "ROS 2 association implementation")
+
+    # Stamp the source overlay for a cheap, explicit post-apply check.
+    source, newline = read_text(lddc_cpp)
+    if MARKER not in source:
+        source = source.replace(
+            "#include \"lddc.h\"",
+            "#include \"lddc.h\"\n// " + MARKER,
+            1,
+        )
+        write_text(lddc_cpp, source, newline)
+
+    subprocess.check_call([
+        "git", "-C", str(root),
+        "-c", "core.whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol",
+        "diff", "--check",
+    ])
+    print("Applied ROS 2 SampleAssociation companion interface/publishers.")
+    print("ROS 1 code paths and existing data topics/messages remain unchanged.")
+    print("Admission remains permanently closed; this is diagnostic transport only.")
+
+
+if __name__ == "__main__":
+    main()
