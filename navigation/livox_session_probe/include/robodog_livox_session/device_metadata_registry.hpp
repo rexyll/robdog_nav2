@@ -1,13 +1,13 @@
 #pragma once
 
-#include "robodog_livox_session/internal_info_parser.hpp"
-
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <mutex>
 #include <string>
 #include <vector>
+
+#include "robodog_livox_session/internal_info_parser.hpp"
 
 namespace robodog_livox_session {
 
