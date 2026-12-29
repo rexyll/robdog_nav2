@@ -183,3 +183,8 @@ The corrected preflight checks the actual base overlay's queue push and pop
 copies (commit `adaa448`). The failed attempt did not create the message
 definition or alter publisher sources. Build and test commands issued after
 that failure had no build/install tree and therefore did not execute.
+
+
+## verify9 partial application and scoped anchor correction (2026-12-29)
+
+The second fifth-overlay attempt passed preflight and wrote the message definition, ROSIDL registration, generated-header include, Lddc declarations/storage, and point-cloud call/signature edits before stopping at a duplicate generic publish-block anchor. The PointCloud2 and CustomMsg methods have identical generic `if (kOutputToRos)` structures, so the overlay now scopes each edit with its typed publisher declaration and preserves the corresponding exact Header (`cloud.header` versus `livox_msg.header`). Source commits: `87c9da8`, `c4f7481`. The current verify9 tree is partially modified; the correction has not yet been applied by the user or compiled. After pulling latest nav, run Python syntax validation and only the fifth overlay in the existing checkout. No generated interface build, CTest, runtime, or hardware behavior is yet verified.
