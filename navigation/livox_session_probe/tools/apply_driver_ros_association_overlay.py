@@ -107,10 +107,18 @@ def apply_project_owned_source_hygiene(root: pathlib.Path):
          *[str(path) for path in paths]],
         check=True,
     )
+    # ament_uncrustify --reformat returns non-zero when it reports that
+    # files needed formatting, even though it has rewritten them. Treat that
+    # status as diagnostic and make the subsequent check-mode run authoritative.
     subprocess.run(
         ["ament_uncrustify", "--reformat", *[str(path) for path in paths]],
+        check=False,
+    )
+    subprocess.run(
+        ["ament_uncrustify", *[str(path) for path in paths]],
         check=True,
     )
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -519,8 +527,9 @@ PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
     ):
         text, _ = read_text(root / relative)
         if ("Copyright 2026 RobDog Navigation Project contributors" not in text or
-                "SPDX-License-Identifier: MIT" not in text):
-            raise RuntimeError(f"missing project-owned source copyright/license header: {relative}")
+                "Permission is hereby granted, free of charge" not in text or
+                "THE SOFTWARE IS PROVIDED \\"AS IS\\"" not in text):
+            raise RuntimeError(f"missing project-owned MIT copyright/license text: {relative}")
     # Stamp the source overlay for a cheap, explicit post-apply check.
     source, newline = read_text(lddc_cpp)
     if MARKER not in source:
