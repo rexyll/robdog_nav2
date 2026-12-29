@@ -986,3 +986,10 @@ The pinned Livox ROS Driver2 source with the four local overlays now builds in a
 The verify8 no-device runtime used a copy of MID360_config.json with the VM-assigned host IP, and explicitly loaded the SDK shared library from the verify2 install via `LD_LIBRARY_PATH`. Driver/SDK Init succeeded. Under GDB, SIGINT was passed to ROS; the metadata worker and point-cloud/IMU pollers stopped, SDK Deinit completed, Lddc/Lds destructors ran, all observed threads exited, and the inferior exited normally with no remaining GDB threads. A second metadata-worker stop diagnostic reported `joined=false` after the first stop had already reported `joined=true`; this is the repeated idempotent stop path, not a failed first join.
 
 This result is limited to Ubuntu 24.04 x86-64 VM no-device lifecycle behavior. It does not establish real MID-360 discovery, metadata response, point-cloud/IMU data, ARM64/Jetson Orin behavior, or physical robot integration. SDK discovery may emit UDP broadcast traffic on port 56000. Keep `sample_admission_allowed=false`, Point-LIO OutputGate Closed, no automatic reset/re-arm, and no Nav2 motion.
+
+
+### Metadata registry sharing and sample observation
+
+The pinned source has a single registry ownership path for this adapter: `LdsLidar` derives from `Lds`, and the discovery/query wrappers as well as point/IMU association capture use the base-class registry. The sample-association overlay's `observe_device(handle)` creates or touches an entry without clearing its current metadata state. A new pinned-driver queue regression test now protects that behavior across QueryPending and Faulted states, including generation propagation and the permanently closed sample-admission flag. This new test has been added to source but still requires VM compilation and execution.
+
+Association currently survives the Driver's internal point and IMU queues only. There is no companion ROS message/topic yet; do not describe this as a public downstream Point-LIO association interface. Keep `sample_admission_allowed=false` and Point-LIO OutputGate Closed.
