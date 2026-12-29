@@ -268,6 +268,52 @@ bool TestSharedTrackerAcrossPointAndImuQueues() {
   return failures == 0;
 }
 
+bool TestObserveDevicePreservesQueryStateAcrossSampleIngress() {
+  robodog_livox_session::DeviceMetadataRegistry registry;
+  constexpr std::uint32_t kHandle = 73;
+  constexpr std::uint8_t kDeviceType = 9;
+  const std::string kSerial = "3JEDH760010001";
+
+  // A first sample may create the diagnostic entry before discovery metadata
+  // has been queried. Starting a query must then survive later sample-side
+  // observe_device() calls without resetting its pending generation.
+  registry.observe_device(kHandle);
+  const auto begin = registry.begin_mid360_query(kHandle, kSerial, kDeviceType);
+  CHECK(begin.accepted);
+  registry.observe_device(kHandle);
+
+  robodog_livox_session::MetadataSnapshot snapshot{};
+  CHECK(registry.snapshot(kHandle, snapshot));
+  CHECK(snapshot.state == MetadataState::QueryPending);
+  CHECK(snapshot.request_generation == begin.request_generation);
+  CHECK(snapshot.expected_serial_number == kSerial);
+
+  robodog_livox_session::SampleAssociationTracker tracker(registry);
+  SampleAssociation pending{};
+  CHECK(tracker.capture(kHandle, pending).accepted);
+  CHECK(pending.metadata_state == MetadataState::QueryPending);
+  CHECK(pending.metadata_request_generation == begin.request_generation);
+  CHECK(!pending.metadata_validated && !pending.sample_admission_allowed);
+
+  // A failed query is also sticky across subsequent sample observations.
+  const auto failed = registry.fail_query(
+      kHandle, begin.request_generation,
+      robodog_livox_session::RegistryError::InvalidResponse,
+      "synthetic query timeout");
+  CHECK(failed.accepted);
+  registry.observe_device(kHandle);
+  CHECK(registry.snapshot(kHandle, snapshot));
+  CHECK(snapshot.state == MetadataState::Faulted);
+  CHECK(snapshot.detail == "synthetic query timeout");
+
+  SampleAssociation faulted{};
+  CHECK(tracker.capture(kHandle, faulted).accepted);
+  CHECK(faulted.metadata_state == MetadataState::Faulted);
+  CHECK(!faulted.metadata_validated && !faulted.sample_admission_allowed);
+  CHECK(faulted.ingress_sequence == pending.ingress_sequence + 1);
+  return failures == 0;
+}
+
 bool TestConcurrentQueueRetention() {
   constexpr std::uint32_t kProducers = 4;
   constexpr std::uint32_t kPerProducer = 1500;
@@ -388,6 +434,7 @@ int main() {
   TestPointQueueCapacityAndInputGuards();
   TestImuQueueRoundTripAndFifo();
   TestSharedTrackerAcrossPointAndImuQueues();
+  TestObserveDevicePreservesQueryStateAcrossSampleIngress();
   TestConcurrentQueueRetention();
   if (failures != 0) {
     std::cerr << failures << " driver queue association checks failed\n";
