@@ -443,3 +443,33 @@ No Driver shared library, node executable, installed config, or runtime GDB
 log was produced by verify7. No successful-Init/Uninit or hardware evidence
 is established. Continue in a new verify8 workspace, leaving verify7
 unchanged.
+
+
+## Driver verify8 successful no-device Init/Uninit runtime evidence (2026-12-29)
+
+### Build and provenance
+
+- Workspace: `~/workspace/livox_driver2_m1_success_runtime_verify8_20261228` (kept separate from the failed verify7 attempt).
+- Livox ROS Driver2 source pin: `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`.
+- Four overlays applied in required order: sample association, SDK discovery/query, shutdown, lifecycle diagnostics. ROS 2 staging was completed manually by copying `package_ROS2.xml` to `package.xml` and `launch_ROS2/` to `launch/`; CRLF-aware diff check passed.
+- `colcon build` completed for `livox_ros_driver2` against the separately installed SDK prefix `~/workspace/livox_sdk2_init_rollback_verify2_20261228/install`. Installed Driver library, node and MID360 config were present. CMakeCache selected that SDK include/library prefix and ROS2/Jazzy. Only a non-fatal PCL CMP0144 developer warning was reported.
+
+### No-device configuration and dynamic loader
+
+- Runtime config copy: `verify8/runtime_no_device/MID360_config.json`. The four non-empty `MID360.host_net_info` IP fields were set to the VM's assigned source IP `192.168.255.128`; configured LiDAR IP `192.168.1.12`, ports, data types and extrinsics were retained. The installed source config was not modified.
+- The node was run directly with explicit `user_config_path`, ROS_DOMAIN_ID=96, and `LD_LIBRARY_PATH` placing the verify2 SDK install and verify8 Driver library directories first. `ldd` resolved `liblivox_lidar_sdk_shared.so` to the intended verify2 install; `libspdlog.so.1.12` and `libfmt.so.9` resolved to system libraries. No RPATH/RUNPATH was embedded, so the explicit loader path is material to this result.
+- This config validates local socket binding in the VM; it is not a recommended physical robot/LiDAR network configuration.
+
+### Successful Init and graceful shutdown
+
+- Normal runtime output showed Driver version 1.2.6, raw-LiDAR data source, the explicit runtime config path, successful config parse, discovery callback registration, SDK Init success, metadata query worker start, and `Init lds lidar success!`.
+- Ctrl+C was handled by ROS after GDB was configured to pass SIGINT to the inferior. Shutdown showed point-cloud exit request, metadata worker stopped, first stop/join diagnostic `joined=true`, second idempotent stop diagnostic `joined=false`, SDK `Deinit completely!`, and Lddc/Lds destruction.
+- GDB observed 23 threads during execution. After SIGINT pass-through, all ROS executor/signal, FastDDS UDP/SHM, SDK IO/detection, Driver point-cloud/IMU poller, metadata worker and support threads exited. The inferior exited normally; `info threads` returned `No threads.` This is direct successful-Init/normal-Uninit runtime evidence for the VM no-device path, not merely the earlier SDK failed-Init rollback path.
+- The `joined=false` line occurs on the second stop call after the worker has already been joined; paired with the first `joined=true` and complete thread exit, it is consistent with idempotent repeated stop and is not evidence of a failed join.
+- GDB's debuginfod source-download warning occurred while fetching external debug source and did not correspond to an inferior fault. No signal crash or non-normal inferior exit was observed.
+
+### Scope and safety limits
+
+- Verified: x86-64 Ubuntu 24.04 VM Driver build; intended SDK shared library loaded; successful SDK Init; metadata worker startup; graceful SIGINT shutdown; Driver poller/worker joins; SDK Deinit; object destruction; normal process exit; no remaining GDB threads.
+- Not verified: actual MID-360 discovery, device-directed metadata query, point-cloud/IMU packet flow, physical network behavior, ARM64/Jetson Orin build or runtime, physical robot integration, or Nav2 motion. The SDK discovery loop can send UDP broadcast discovery traffic on port 56000. An empty metadata queue and successful worker startup do not prove a physical device was discovered.
+- Preserve `sample_admission_allowed=false`, Point-LIO OutputGate Closed, no automatic reset/re-arm, and no Nav2 motion. Do not treat this VM result as target-hardware safety or performance evidence.
