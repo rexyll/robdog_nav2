@@ -246,22 +246,19 @@ def main():
          "CustomMsg fail-closed companion publication")
 
     edit(lddc_cpp,
-         "  InitImuMsg(imu_data, imu_msg, timestamp);\n\n#ifdef BUILDING_ROS1",
-         "  InitImuMsg(imu_data, imu_msg, timestamp);\n\n#ifdef BUILDING_ROS2\n"
-         "  auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(\n"
-         "      GetCurrentImuAssociationPublisher(index));\n"
-         "  if (!association_publisher ||\n"
-         "      !ValidateSampleAssociation(imu_data.association, imu_data.handle)) {\n"
-         "    DRIVER_WARN(*cur_node_, \"Drop IMU sample with invalid association\");\n"
-         "    return;\n  }\n#endif\n\n#ifdef BUILDING_ROS1",
-         "IMU fail-closed validation")
-    edit(lddc_cpp,
          "  if (kOutputToRos == output_type_) {\n    publisher_ptr->publish(imu_msg);\n  } else {",
-         "  if (kOutputToRos == output_type_) {\n    if (!publisher_ptr) return;\n"
+         "  if (kOutputToRos == output_type_) {\n#ifdef BUILDING_ROS2\n"
+         "    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(\n"
+         "        GetCurrentImuAssociationPublisher(index));\n"
+         "    if (!publisher_ptr || !association_publisher ||\n"
+         "        !ValidateSampleAssociation(imu_data.association, imu_data.handle)) {\n"
+         "      DRIVER_WARN(*cur_node_, \"Drop IMU sample with invalid association\");\n"
+         "      return;\n    }\n#else\n"
+         "    if (!publisher_ptr) return;\n#endif\n"
          "    publisher_ptr->publish(imu_msg);\n#ifdef BUILDING_ROS2\n"
          "    PublishSampleAssociation(imu_data.association, imu_msg.header, true, index);\n#endif\n"
          "  } else {",
-         "IMU companion publication")
+         "IMU ROS-only fail-closed companion publication")
 
     # Add the stable wire mapping and publisher construction immediately after
     # the existing ROS 2 data-publisher factory.
@@ -415,6 +412,7 @@ PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
         "PublishSampleAssociation(association, cloud.header, false, index)",
         "PublishSampleAssociation(association, livox_msg.header, false, index)",
         "PublishSampleAssociation(imu_data.association, imu_msg.header, true, index)",
+        "if (kOutputToRos == output_type_) {\\n#ifdef BUILDING_ROS2\\n    auto association_publisher",
         "association.ingress_sequence == 0",
         "association.sample_admission_allowed",
         "SampleAssociationMsg::METADATA_UNKNOWN",

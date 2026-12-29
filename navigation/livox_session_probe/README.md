@@ -1088,3 +1088,12 @@ or install tree existed. No build failure or test failure is inferred.
 ### verify9 second attempt and scoped publisher-anchor correction (2026-12-29)
 
 The next run passed preflight and partially applied the ROS association overlay: it created SampleAssociation.msg, registered the interface, added the generated-header include and Lddc declarations/storage, and changed point-cloud call/signature sites. It then stopped because the PointCloud2 and CustomMsg functions share the same generic publish-block text (two matches). The script now anchors each block using its typed ROS publisher declaration, preserving the distinct `cloud.header` and `livox_msg.header` copies (commits `87c9da8`, `c4f7481`). This correction is source-only and has not yet been run by the user. Preserve verify9 and rerun only the fifth overlay after pulling latest nav; do not repeat the first four overlays. Run `python3 -m py_compile` first and inspect the resulting diff. No ROS 2 build, CTest, no-device runtime, or hardware result exists yet.
+
+
+### IMU companion publisher isolation from rosbag output (2026-12-29)
+
+Source review confirmed that the ROSIDL namespace is consistent: the package/project is `livox_ros_driver2`, and the generated C++ message is `livox_ros_driver2::msg::SampleAssociation`. The `livox_interfaces2` identifier is the rosidl CMake target, not the generated message namespace.
+
+The review also found that the initial ROS association overlay checked/created the IMU companion publisher before branching on `output_type_`. That incorrectly made ROS 2 rosbag output depend on the diagnostic ROS companion publisher and sample-association validation. The overlay source is corrected so association validation and the companion publisher requirement exist only in the `kOutputToRos` branch. The rosbag branch retains the existing bag-write behavior and does not depend on companion transport. ROS 1 behavior remains unchanged apart from a null-publisher guard.
+
+This is an overlay-source correction only. It has not yet been pulled, applied to a fresh Driver checkout, built, or runtime-tested. Preserve verify9 as evidence of the earlier applied overlay and use a new verify10 directory for the next full validation. The data and companion DDS publications remain non-atomic; consumers must pair by `(handle, ingress_sequence)` and fail closed on missing, duplicate, or expired pairs. Safety invariants remain unchanged.

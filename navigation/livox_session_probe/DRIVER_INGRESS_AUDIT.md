@@ -619,3 +619,12 @@ not a regression in the base queue propagation implementation.
 ## verify9 second attempt: duplicate publish-block anchors (2026-12-29)
 
 A later fifth-overlay run passed preflight and partially modified verify9 before stopping at the PointCloud2 fail-closed publication edit. The same generic publish-block anchor occurs once in the PointCloud2 function and once in the CustomMsg function. The overlay now uses typed publisher declarations as function-local context, so the two paths receive their respective exact data headers (`cloud.header` and `livox_msg.header`) rather than broadening the expected match count. Source commits: `87c9da8`, `c4f7481`. This script correction is not yet user-executed or build-verified. Preserve the partially modified verify9 checkout, pull latest nav, run `python3 -m py_compile`, then rerun only the ROS association overlay. No ROSIDL/build/CTest/runtime or real-device evidence is claimed.
+
+
+## IMU ROS association publisher isolation correction (2026-12-29)
+
+Source review confirmed the generated interface namespace: package/project `livox_ros_driver2` produces `livox_ros_driver2::msg::SampleAssociation`; `livox_interfaces2` is only the rosidl CMake target name.
+
+The first ROS association overlay placed IMU association-publisher creation and validation before the output destination branch. This caused the ROS 2 rosbag path to depend on a companion ROS publisher and diagnostic association even though rosbag output does not publish the companion topic. The overlay source now scopes the companion publisher lookup and association validation inside `kOutputToRos`; the ROS 2 rosbag branch does not require either. The normal ROS path checks both publishers and validates the sample before publishing data, then publishes the matching companion. ROS 1 behavior is preserved, with a null-publisher guard.
+
+This is source-only and awaits a fresh exact-pin application/build. The partially applied verify9 workspace is preserved and must not be used to claim the corrected behavior. Verify the corrected overlay in a new workspace, including ROSIDL generation, build, bag-path static checks, and deterministic publisher-path tests. DDS pair delivery remains non-atomic; Point-LIO admission remains disabled.

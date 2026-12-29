@@ -5994,3 +5994,11 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 修正脚本为使用各自类型化的 publisher 声明作为上下文，分别精确定位 PointCloud2 与 CustomMsg 函数体；PointCloud2 companion 复制 cloud.header，CustomMsg companion 复制 livox_msg.header。修正同时保持 edit() 的幂等行为，允许在本次已部分修改的 verify9 checkout 上续跑。源码提交：87c9da81ba6238a6b0f180190f21cbc7e475d54b；随后修正 Python 字符串中的换行转义，最终提交：c4f748177e69d1f2109529cac94b9170291e641e。
 - 以上仅是脚本源码静态修正，尚未由用户拉取、py_compile、续跑 overlay 或编译验证。verify9 保留当前部分应用状态；不要重建目录，也不要重跑前四个 overlays。用户拉取最新 nav 后，只需对原 DRIVER 执行第五 overlay；建议先运行 python3 -m py_compile 检查脚本，再执行 overlay，随后审查完整 diff 和 ROS publisher 实现。
 - 尚未获得 ROSIDL build、Driver build、CTest、no-device runtime 或真实 MID-360 证据。后续构建命令必须使用 colcon --log-base "$VERIFY9/log" build ...（顶层选项置于子命令前）。安全不变量不变：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不启动 Nav2 motion。
+
+
+## ROS association IMU rosbag-path isolation correction (2026-12-29 / v0.3.639)
+
+- 源码审查确认 ROSIDL 消息命名空间与包名一致：package/project 为 `livox_ros_driver2`，生成 C++ 类型使用 `livox_ros_driver2::msg::SampleAssociation`；`livox_interfaces2` 是 rosidl CMake target 名称，不是消息命名空间。无需改动消息别名。
+- 同时发现第五 overlay 将 IMU association publisher 的创建和验证放在 `output_type_` 分支判断之前，导致 ROS 2 rosbag 输出也依赖 companion ROS publisher/association，偏离原始 rosbag 路径。已修正 overlay 源：仅在 `kOutputToRos` 分支检查数据 publisher、association publisher 和样本 association；ROS 2 rosbag 分支不再依赖 companion publisher 或 association 验证。ROS 1 分支保持原有发布/rosbag行为，并保留空 publisher 防护。
+- 修正仅改变 overlay 源码，尚未由用户拉取、应用或编译。verify9 当前已应用的旧版本源文件保持不动；不要在 verify9 上手工修补或重跑 overlay。下一轮在新建 verify10 exact-pin 工作区验证完整五 overlay 顺序，并覆盖 ROSIDL 生成、ROS build、rosbag 分支静态审查和 publisher-path deterministic tests。
+- 数据与 companion 仍是独立 DDS publish，不具备原子性；消费者按 `(handle, ingress_sequence)` 配对并对缺失/重复/超时 fail-closed。安全约束不变：`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不 reset/re-arm，不启动 Nav2 motion。

@@ -188,3 +188,10 @@ that failure had no build/install tree and therefore did not execute.
 ## verify9 partial application and scoped anchor correction (2026-12-29)
 
 The second fifth-overlay attempt passed preflight and wrote the message definition, ROSIDL registration, generated-header include, Lddc declarations/storage, and point-cloud call/signature edits before stopping at a duplicate generic publish-block anchor. The PointCloud2 and CustomMsg methods have identical generic `if (kOutputToRos)` structures, so the overlay now scopes each edit with its typed publisher declaration and preserves the corresponding exact Header (`cloud.header` versus `livox_msg.header`). Source commits: `87c9da8`, `c4f7481`. The current verify9 tree is partially modified; the correction has not yet been applied by the user or compiled. After pulling latest nav, run Python syntax validation and only the fifth overlay in the existing checkout. No generated interface build, CTest, runtime, or hardware behavior is yet verified.
+
+
+## IMU ROS-versus-rosbag branch correction (2026-12-29)
+
+The companion publisher requirement applies only when the Driver is publishing ROS messages. In ROS 2 `kOutputToRos`, the data publisher and association publisher must both exist and the association must validate before data publication; the companion follows immediately. In `kOutputToRosBagFile`, the driver writes the existing IMU message to the bag without creating or requiring a ROS association publisher and without applying ROS association validation. This preserves the distinction between ROS diagnostic transport and rosbag recording. ROS 1 behavior remains unchanged.
+
+The overlay source has been corrected accordingly, but this correction has not yet been applied or compiled in a fresh checkout. Separate data/companion DDS publications remain non-atomic, and consumers still must pair by `(handle, ingress_sequence)` and fail closed. No admission authority is added.
