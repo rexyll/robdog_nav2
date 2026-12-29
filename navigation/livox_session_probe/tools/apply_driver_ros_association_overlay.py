@@ -528,7 +528,7 @@ PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
         text, _ = read_text(root / relative)
         if ("Copyright 2026 RobDog Navigation Project contributors" not in text or
                 "Permission is hereby granted, free of charge" not in text or
-                "THE SOFTWARE IS PROVIDED \\"AS IS\\"" not in text):
+                "THE SOFTWARE IS PROVIDED \"AS IS\"" not in text):
             raise RuntimeError(f"missing project-owned MIT copyright/license text: {relative}")
     # Stamp the source overlay for a cheap, explicit post-apply check.
     source, newline = read_text(lddc_cpp)
