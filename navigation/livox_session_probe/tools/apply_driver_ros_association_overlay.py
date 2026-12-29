@@ -262,7 +262,8 @@ bool Lddc::ValidateSampleAssociation(
       return !association.metadata_validated &&
              association.metadata_request_generation != 0;
     case MetadataState::MetadataValidated:
-      return association.metadata_validated;
+      return association.metadata_validated &&
+             association.metadata_request_generation != 0;
     default:
       return false;
   }
