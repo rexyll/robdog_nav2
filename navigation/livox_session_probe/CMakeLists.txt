@@ -129,20 +129,46 @@ if(ROBODOG_BUILD_TESTS AND ROBODOG_DRIVER_ROOT)
   endif()
   add_test(NAME livox_pinned_driver_queue_association_tests
     COMMAND test_driver_queue_association)
-  add_executable(test_driver_shutdown_semaphore
-    tests/test_driver_shutdown_semaphore.cpp
-    "${ROBODOG_DRIVER_ROOT}/src/comm/semaphore.cpp")
-  target_include_directories(test_driver_shutdown_semaphore PRIVATE
-    "${ROBODOG_DRIVER_ROOT}/src/comm")
-  target_link_libraries(test_driver_shutdown_semaphore PRIVATE Threads::Threads)
-  target_compile_features(test_driver_shutdown_semaphore PRIVATE cxx_std_11)
-  target_compile_options(test_driver_shutdown_semaphore PRIVATE
-    -Wall -Wextra -Wpedantic)
-  if(ROBODOG_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(test_driver_shutdown_semaphore PRIVATE
-      -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(test_driver_shutdown_semaphore PRIVATE -fsanitize=address,undefined)
+  # The driver shutdown test exercises the terminal-close API introduced by
+  # apply_driver_shutdown_overlay.py. A base sample-association-only checkout
+  # intentionally retains upstream Semaphore::Wait() -> void and has no
+  # Close(); do not try to compile the shutdown-overlay test against it.
+  file(READ "${ROBODOG_DRIVER_ROOT}/src/comm/semaphore.h"
+    driver_semaphore_header)
+  file(READ "${ROBODOG_DRIVER_ROOT}/src/comm/semaphore.cpp"
+    driver_semaphore_source)
+  set(driver_shutdown_api_complete FALSE)
+  if(driver_semaphore_header MATCHES "bool[ \\t]+Wait\\(\\)" AND
+     driver_semaphore_header MATCHES "void[ \\t]+Close\\(\\)" AND
+     driver_semaphore_source MATCHES "bool[ \\t]+Semaphore::Wait\\(\\)" AND
+     driver_semaphore_source MATCHES "void[ \\t]+Semaphore::Close\\(\\)")
+    set(driver_shutdown_api_complete TRUE)
   endif()
-  add_test(NAME livox_pinned_driver_shutdown_semaphore_tests
-    COMMAND test_driver_shutdown_semaphore)
+  if(driver_shutdown_api_complete)
+    add_executable(test_driver_shutdown_semaphore
+      tests/test_driver_shutdown_semaphore.cpp
+      "${ROBODOG_DRIVER_ROOT}/src/comm/semaphore.cpp")
+    target_include_directories(test_driver_shutdown_semaphore PRIVATE
+      "${ROBODOG_DRIVER_ROOT}/src/comm")
+    target_link_libraries(test_driver_shutdown_semaphore PRIVATE Threads::Threads)
+    target_compile_features(test_driver_shutdown_semaphore PRIVATE cxx_std_11)
+    target_compile_options(test_driver_shutdown_semaphore PRIVATE
+      -Wall -Wextra -Wpedantic)
+    if(ROBODOG_ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+      target_compile_options(test_driver_shutdown_semaphore PRIVATE
+        -fsanitize=address,undefined -fno-omit-frame-pointer)
+      target_link_options(test_driver_shutdown_semaphore PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME livox_pinned_driver_shutdown_semaphore_tests
+      COMMAND test_driver_shutdown_semaphore)
+  else()
+    if(driver_semaphore_header MATCHES "bool[ \\t]+Wait\\(\\)" OR
+       driver_semaphore_header MATCHES "void[ \\t]+Close\\(\\)" OR
+       driver_semaphore_source MATCHES "Semaphore::Close")
+      message(FATAL_ERROR
+        "Driver Semaphore shutdown overlay is partially applied; use a fresh pinned checkout and apply the complete shutdown overlay")
+    endif()
+    message(STATUS
+      "Skipping livox_pinned_driver_shutdown_semaphore_tests: apply_driver_shutdown_overlay.py has not been applied to ROBODOG_DRIVER_ROOT")
+  endif()
 endif()
