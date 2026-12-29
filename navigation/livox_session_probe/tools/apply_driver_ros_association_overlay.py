@@ -190,18 +190,30 @@ def main():
          "void Lddc::PublishPointcloud2Data(const uint8_t index, const uint64_t timestamp, const PointCloud2& cloud, uint32_t expected_handle,\n"
          "    const robodog_livox_session::SampleAssociation& association) {",
          "PointCloud2 publish implementation signature")
-    edit(lddc_cpp,
-         "  if (kOutputToRos == output_type_) {\n    publisher_ptr->publish(cloud);\n  } else {",
-         "  if (kOutputToRos == output_type_) {\n#ifdef BUILDING_ROS2\n"
-         "    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(\n"
-         "        GetCurrentLidarAssociationPublisher(index));\n"
-         "    if (!publisher_ptr || !association_publisher ||\n"
-         "        !ValidateSampleAssociation(association, expected_handle)) {\n"
-         "      DRIVER_WARN(*cur_node_, \"Drop PointCloud2 sample with invalid association\");\n"
-         "      return;\n    }\n#endif\n"
-         "    publisher_ptr->publish(cloud);\n#ifdef BUILDING_ROS2\n"
-         "    PublishSampleAssociation(association, cloud.header, false, index);\n#endif\n"
-         "  } else {",
+    pointcloud2_old = (
+        "Publisher<PointCloud2>::SharedPtr publisher_ptr =\\n"
+        "    std::dynamic_pointer_cast<Publisher<PointCloud2>>(GetCurrentPublisher(index));\\n"
+        "#endif\\n\\n"
+        "  if (kOutputToRos == output_type_) {\\n"
+        "    publisher_ptr->publish(cloud);\\n"
+        "  } else {"
+    )
+    pointcloud2_new = (
+        "Publisher<PointCloud2>::SharedPtr publisher_ptr =\\n"
+        "    std::dynamic_pointer_cast<Publisher<PointCloud2>>(GetCurrentPublisher(index));\\n"
+        "#endif\\n\\n"
+        "  if (kOutputToRos == output_type_) {\\n#ifdef BUILDING_ROS2\\n"
+        "    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(\\n"
+        "        GetCurrentLidarAssociationPublisher(index));\\n"
+        "    if (!publisher_ptr || !association_publisher ||\\n"
+        "        !ValidateSampleAssociation(association, expected_handle)) {\\n"
+        "      DRIVER_WARN(*cur_node_, \\"Drop PointCloud2 sample with invalid association\\");\\n"
+        "      return;\\n    }\\n#endif\\n"
+        "    publisher_ptr->publish(cloud);\\n#ifdef BUILDING_ROS2\\n"
+        "    PublishSampleAssociation(association, cloud.header, false, index);\\n#endif\\n"
+        "  } else {"
+    )
+    edit(lddc_cpp, pointcloud2_old, pointcloud2_new,
          "PointCloud2 fail-closed companion publication")
 
     edit(lddc_cpp,
@@ -209,18 +221,28 @@ def main():
          "void Lddc::PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index, uint32_t expected_handle,\n"
          "    const robodog_livox_session::SampleAssociation& association) {",
          "CustomMsg publish implementation signature")
-    edit(lddc_cpp,
-         "  if (kOutputToRos == output_type_) {\n    publisher_ptr->publish(livox_msg);\n  } else {",
-         "  if (kOutputToRos == output_type_) {\n#ifdef BUILDING_ROS2\n"
-         "    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(\n"
-         "        GetCurrentLidarAssociationPublisher(index));\n"
-         "    if (!publisher_ptr || !association_publisher ||\n"
-         "        !ValidateSampleAssociation(association, expected_handle)) {\n"
-         "      DRIVER_WARN(*cur_node_, \"Drop CustomMsg sample with invalid association\");\n"
-         "      return;\n    }\n#endif\n"
-         "    publisher_ptr->publish(livox_msg);\n#ifdef BUILDING_ROS2\n"
-         "    PublishSampleAssociation(association, livox_msg.header, false, index);\n#endif\n"
-         "  } else {",
+    custom_old = (
+        "Publisher<CustomMsg>::SharedPtr publisher_ptr = std::dynamic_pointer_cast<Publisher<CustomMsg>>(GetCurrentPublisher(index));\\n"
+        "#endif\\n\\n"
+        "  if (kOutputToRos == output_type_) {\\n"
+        "    publisher_ptr->publish(livox_msg);\\n"
+        "  } else {"
+    )
+    custom_new = (
+        "Publisher<CustomMsg>::SharedPtr publisher_ptr = std::dynamic_pointer_cast<Publisher<CustomMsg>>(GetCurrentPublisher(index));\\n"
+        "#endif\\n\\n"
+        "  if (kOutputToRos == output_type_) {\\n#ifdef BUILDING_ROS2\\n"
+        "    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(\\n"
+        "        GetCurrentLidarAssociationPublisher(index));\\n"
+        "    if (!publisher_ptr || !association_publisher ||\\n"
+        "        !ValidateSampleAssociation(association, expected_handle)) {\\n"
+        "      DRIVER_WARN(*cur_node_, \\"Drop CustomMsg sample with invalid association\\");\\n"
+        "      return;\\n    }\\n#endif\\n"
+        "    publisher_ptr->publish(livox_msg);\\n#ifdef BUILDING_ROS2\\n"
+        "    PublishSampleAssociation(association, livox_msg.header, false, index);\\n#endif\\n"
+        "  } else {"
+    )
+    edit(lddc_cpp, custom_old, custom_new,
          "CustomMsg fail-closed companion publication")
 
     edit(lddc_cpp,
