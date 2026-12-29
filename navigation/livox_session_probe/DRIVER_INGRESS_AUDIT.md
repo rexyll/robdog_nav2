@@ -659,3 +659,14 @@ third-party files as part of this association integration. No ROS runtime
 publisher test, no-device lifecycle test, real MID-360, ARM64/Orin, or
 Point-LIO consumer validation is established by this build. Admission remains
 disabled and Point-LIO OutputGate remains Closed.
+
+
+## verify15 ROS 2 Jazzy build and CTest results (2026-12-29)
+
+The fresh exact-pin verify15 workspace applied all five overlays successfully; the ROS association overlay was re-applied a second time with exit status zero. ROS 2 staging completed, package-format-3 manifest ordering passed the explicit XML check, the seven project-owned C++ files received copyright/SPDX headers, and the CRLF-aware diff check passed.
+
+The Release ROS 2 Jazzy driver build and install succeeded (DRIVER_BUILD_RC=0, one package finished) with -DDISTRO_ROS=jazzy. The driver node, shared library, generated SampleAssociation header, and generated ROSIDL C/C++ and typesupport artifacts were present. The only build warning was the non-fatal PCL FindFLANN CMP0144 developer warning.
+
+CTest registered eight lint targets: cppcheck, pep257, and xmllint passed; copyright, cpplint, flake8, lint_cmake, and uncrustify failed (3/8 pass, 5/8 fail, CTest exit 8). The earlier manifest ordering defect is therefore resolved. Copyright now recognizes the seven project-owned files' copyright notices but still reports their SPDX-only license as unknown; the upstream checkout also lacks CONTRIBUTING.md and LICENSE and has unrelated upstream copyright findings. Flake8 examined only the 14 copied ROS launch scripts and reported 308 pre-existing style/import findings. Cpplint reports extensive pre-existing Driver/RapidJSON findings and also identifies include-order issues in the new project-owned headers plus style warnings in touched integration files; these need a narrow changed-code audit. lint_cmake reports ten existing CMake formatting/readability findings. Uncrustify aborts while parsing vendored RapidJSON before completing the broader source scan.
+
+Do not bulk-format or rewrite upstream RapidJSON, launch scripts, or CMake solely to make the aggregate lint suite green. No no-device runtime, SIGINT teardown, real MID-360, ARM64/Orin, or Point-LIO consumer evidence is established. Admission remains disabled and Point-LIO OutputGate remains Closed.
