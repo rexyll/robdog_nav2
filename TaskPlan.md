@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.651
+- 文档版本：v0.3.652
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6110,3 +6110,13 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 
 - 对 ROS 2 Jazzy/Humble 的 GTest target 显式链接 `cpp_typesupport_target`，并显式声明 `std_msgs` ament target dependency；保留对 driver shared library 的链接和对 `LIVOX_INTERFACES` 生成目标的 build dependency。这样测试源直接包含 ROSIDL 生成消息头时，不依赖 driver 库私有链接依赖是否向消费者传播。
 - 该修正仅为 CMake 源码防御性完善，尚未 py_compile/overlay/build/CTest 验证。后续 verify19 必须传 `-DDISTRO_ROS=jazzy`，确保 `cpp_typesupport_target` 按预期定义。
+
+
+## verify19 首次执行的 overlay 脚本缺陷与重试约束 (2026-12-29 / v0.3.652)
+
+- 用户在 verify19 的首次第五 overlay 执行中发现脚本调用 `shutil.copy2` 前未导入 `shutil`，触发 `NameError`。第五 overlay 在 pin 检查后、manifest 修复/源码 hygiene/ROS publisher 修改之前中断；重复执行同样中断。因此该次 verify19 并未实际安装 GTest 源码，也没有应用第五 overlay 的后续 ROS2 发布路径改动。
+- 已在本次提交为 overlay 补充标准库 `import shutil`。下一次验证必须先拉取本提交，然后在同一 verify19 Driver checkout 中重跑第五 overlay；其前置四个 overlay 已经成功执行，不应重复应用到已修改的 checkout，除非 overlay 明确幂等且已核实。第五 overlay 成功后再执行 ROS2 staging、定向 hygiene、CRLF-aware diff check 和构建。
+- 用户此次手动运行的版权/格式检查发生在第五 overlay 失败之后，检查的项目文件尚未经过第五 overlay 的 `ament_copyright --add-missing` 和 `ament_uncrustify --reformat`，故这些检查失败不构成已格式化项目源码的回归结论。
+- 用户的普通 `git diff --check` 将 CRLF 的 `^M` 误判为新增行尾空白；此前约定的 CRLF-aware 检查应使用 `git -c core.whitespace=cr-at-eol diff --check`。仍须执行该检查并记录结果。
+- colcon 的 `--log-base` 是全局选项，应放在子命令前：`colcon --log-base "$LOG" build ...`。此次 `DRIVER_BUILD_RC=2` 是参数解析错误，不是 C++ build 失败；GTest 和 CTest 尚未运行。
+- 本次修复只补充 overlay import 与验证记录；没有宣称 GTest 或 build 已通过。安全边界不变：不连接真实设备、不发送控制命令、sample admission 保持 false。
