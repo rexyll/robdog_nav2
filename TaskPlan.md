@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.656
+- 文档版本：v0.3.657
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6157,3 +6157,13 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 测试源码移除 inline friend shim，改调用 Driver DSO 导出的 bridge；系统头文件先于项目头文件，lddc.h 使用相对 src 路径以适配 test/ 下 cpplint 的 include_subdir 检查。仍需 VM 验证该相对 include 可编译及定向 cpplint 通过。
 - 仍待验证：第五 overlay 首次/重复均返回 0；项目自有源与测试文件 lint；Release build；定向 GTest 实际运行；完整 CTest。之前 livox_ros_association_publishers_test 的 undefined symbol 结果不得记作测试逻辑失败或通过。上游 RapidJSON、launch flake8 和 Driver-wide lint baseline 不处理、不批量格式化。
 - 安全边界保持：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin/真实硬件验证。
+
+
+## verify19 test-only bridge integration hardening (2026-12-29 / v0.3.657)
+
+- 根据完整 verify19 输出，publisher GTest 在进程启动阶段报告 undefined symbol Lddc::GetCurrentLidarAssociationPublisher(uint8_t)，随后一次重新构建还出现测试体直接调用 Lddc 私有 getter/publish 方法的编译错误。两类错误分别涉及 DSO 符号导出和旧测试源未被迁移，不能当作测试断言失败。
+- 最新修正将 friend shim 的方法定义移入 Driver DSO 的 lddc.cpp，声明放在 lddc.h，并对 bridge 方法显式设置 visibility(default)。桥接类仅在 BUILDING_LIVOX_ASSOCIATION_TEST_BRIDGE 宏下可见；CMake 在 BUILD_TESTING 注册 GTest 后向 Driver target 添加 PUBLIC 编译定义，传递给测试 target。这样测试目标调用导出 bridge，bridge 在同一 DSO 内调用真实私有方法。
+- 修复了 overlay 顺序：测试 bridge 的 CMake 编译定义 edit 必须放在 GTest block 插入之后，才能同时支持 fresh checkout 和 verify19 已经部分应用的 CMake。overlay 复制测试源仍是每次执行，确保旧测试文件被新 bridge 版本覆盖。
+- 测试源已移除 inline shim；系统头文件排在项目头文件之前，并将 lddc.h 改为相对 src 路径，以匹配 test/ 下 cpplint include_subdir 规则。项目头文件仍通过 Driver target 已有的 src include path 与相对路径解析；需由 VM 编译和 cpplint 实证。
+- 本轮修改仅已提交到 nav，尚未由 VM py_compile、overlay 首次/重复、cpplint、Release build 或 GTest 验证。下一步用户拉取最新 nav 后，在现有 verify19 仅运行第五 overlay 首次及重复执行；不要重跑前四个 overlay。确认 overlay 成功后执行 targeted lint、CRLF-aware diff、build、GTest 和完整 CTest。
+- 安全边界不变：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin/真实硬件验证。
