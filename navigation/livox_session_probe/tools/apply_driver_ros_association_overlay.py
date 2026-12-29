@@ -59,10 +59,12 @@ def repair_ros2_package_manifest(root: pathlib.Path):
     source, newline = read_text(manifest)
     if source.count(member) > 1:
         raise RuntimeError("package_ROS2.xml has duplicate member_of_group elements")
-    if member in source:
-        source = source.replace(member, "", 1)
-    anchor = "  <depend>apr</depend>\n\n  <export>"
+    # Preserve the already-canonical block on repeat runs. Removing only the
+    # member line would leave extra blank lines and destroy the insertion anchor.
     if relocated not in source:
+        if member in source:
+            source = source.replace(member, "", 1)
+        anchor = "  <depend>apr</depend>\n\n  <export>"
         if source.count(anchor) != 1:
             raise RuntimeError("cannot locate package_ROS2.xml dependency/export boundary")
         source = source.replace(anchor, relocated, 1)
