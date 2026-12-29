@@ -1034,3 +1034,37 @@ directory was modified.
 
 Safety limits remain unchanged: `sample_admission_allowed=false`,
 Point-LIO OutputGate Closed, no reset/re-arm, and no Nav2 motion.
+
+
+### ROS 2 SampleAssociation companion overlay source (2026-12-29)
+
+Added `tools/apply_driver_ros_association_overlay.py` for the pinned
+Livox ROS Driver2 commit. Apply it after the base sample-association overlay;
+for the full Driver verification, apply the SDK-discovery, shutdown, and
+lifecycle-diagnostics overlays first, then this ROS association overlay last.
+
+The overlay adds the generated `SampleAssociation.msg` interface and
+ROS 2-only companion publishers for the point-cloud and IMU data paths.
+Global topics are `livox/lidar_association` and `livox/imu_association`;
+multi-topic names append `_association` to the matching data topic. The
+companion header is copied from the exact data message header, and the
+association is copied from the same dequeued sample object. Existing data
+topics and message types are not changed.
+
+Before data publication, the ROS 2 path rejects handle mismatch, zero
+ingress sequence, inconsistent metadata state/validation, missing companion
+publisher, or any true `sample_admission_allowed`. QueryPending and
+MetadataValidated require a nonzero query generation. The companion is
+published immediately after the data message; DDS delivery is still not
+atomic and consumers must pair by `(handle, ingress_sequence)`, never by
+timestamp alone.
+
+**Verification status:** source overlay added to `nav`, but not yet applied
+to a Driver checkout, built, linted, or runtime-tested. The existing verify8
+four-overlay build/runtime result does not include this new ROS companion
+overlay. Next verification must use a fresh Driver workspace and preserve all
+previous verify directories. This is not a real MID-360 or Point-LIO
+integration result.
+
+Safety invariants remain unchanged: `sample_admission_allowed=false`,
+Point-LIO OutputGate Closed, no reset/re-arm, and no Nav2 motion.
