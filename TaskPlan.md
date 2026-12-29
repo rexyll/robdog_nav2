@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.639
+- 文档版本：v0.3.640
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6002,3 +6002,11 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 同时发现第五 overlay 将 IMU association publisher 的创建和验证放在 `output_type_` 分支判断之前，导致 ROS 2 rosbag 输出也依赖 companion ROS publisher/association，偏离原始 rosbag 路径。已修正 overlay 源：仅在 `kOutputToRos` 分支检查数据 publisher、association publisher 和样本 association；ROS 2 rosbag 分支不再依赖 companion publisher 或 association 验证。ROS 1 分支保持原有发布/rosbag行为，并保留空 publisher 防护。
 - 修正仅改变 overlay 源码，尚未由用户拉取、应用或编译。verify9 当前已应用的旧版本源文件保持不动；不要在 verify9 上手工修补或重跑 overlay。下一轮在新建 verify10 exact-pin 工作区验证完整五 overlay 顺序，并覆盖 ROSIDL 生成、ROS build、rosbag 分支静态审查和 publisher-path deterministic tests。
 - 数据与 companion 仍是独立 DDS publish，不具备原子性；消费者按 `(handle, ingress_sequence)` 配对并对缺失/重复/超时 fail-closed。安全约束不变：`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不 reset/re-arm，不启动 Nav2 motion。
+
+## Livox ROS 2 Jazzy generated-interface include variable correction (2026-12-29 / v0.3.640)
+
+- verify11 的 ROS 2 Jazzy CMake configure 已到达 Generate 阶段，但因 LIVOX_INTERFACES_INCLUDE_DIRECTORIES 为 NOTFOUND 而失败；这不是 SDK、PCL 或 C++ 编译错误。用户日志末尾的 colcon exit status 0 来自随后执行的 echo，不能覆盖 colcon 已报告的 package failure。
+- 固定 Driver pin 13eb05e4e6dd7a765b934d0c5fd6236676a57b49 的上游 CMakeLists.txt 在 Jazzy/Humble 分支调用 rosidl_get_typesupport_target() 并链接 cpp_typesupport_target，但没有设置 legacy LIVOX_INTERFACES_INCLUDE_DIRECTORIES；非 Jazzy 分支才通过 get_target_property() 设置该变量。之后 target_include_directories() 却无条件引用它，因此 Jazzy 下得到 NOTFOUND。
+- 已修正 apply_driver_ros_association_overlay.py：在 Jazzy/Humble 分支的 typesupport target link 后显式设置 LIVOX_INTERFACES_INCLUDE_DIRECTORIES 为空。Jazzy 生成头文件的 include 路径由链接的 typesupport target 传递，不应再添加旧式 include path。此改动只更新 overlay 源码；verify11 当前工作树尚未应用修复，不能复用其失败 build tree 作通过证据。
+- 下一步：用户快进 nav 后，在全新 verify12 exact-pin checkout 中重新应用全部 overlays（ROS association overlay 最后），完成 ROS2 staging，再执行 py_compile、overlay preflight/idempotence 检查和 Release build。构建命令必须独立保存真实 colcon 状态（例如紧接 colcon 命令读取 $?，不能先执行 echo）。成功后检查生成的 livox_ros_driver2/msg/sample_association.hpp、typesupport 链接、CTest 注册与完整测试结果。此修复未证明 ROS1、ARM64/Orin、真实 MID-360 或 Point-LIO 集成。
+- 安全边界不变：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不启动 Nav2 motion。
