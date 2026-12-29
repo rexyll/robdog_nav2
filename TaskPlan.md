@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.653
+- 文档版本：v0.3.654
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6130,3 +6130,12 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 测试文件 comm/lidar_imu_data_queue.h include 移至 C/C++ include 分组前，修正 cpplint 的 include-order 报告。用户对 8 个文件一次性运行 ament_cpplint 时，测试文件被工具以 test/ 作为 root，导致额外 build/include_subdir 报告；该路径诊断需用 Driver package root 单独复核，不能为了迎合错误 root 而改成不自然的相对 include。
 - 上述修正已写入本次 nav 源码变更；仍需用户拉取后在现有 verify19 中只重跑第五 overlay（不重跑前四个），确认首次和重复应用均为 0。随后对七个 owned source 文件运行 ament_cpplint，并以 cpplint --root="$DRIVER" 单独检查测试文件；再运行 CRLF-aware diff、Release build、定向 GTest 和完整 CTest。不得将本次 C++ 编译失败视为测试逻辑失败，也不得称测试通过。
 - 安全边界保持：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发设备控制命令、不启动 Nav2 motion。x86_64 VM 编译/GTest 结果不替代 ARM64/Orin 或真实硬件验证。
+
+
+## verify19 overlay failure stage and friend-access log correction (2026-12-29 / v0.3.654)
+
+- 复核用户上传的完整输出后，修正 v0.3.653 中一处时间顺序描述：第五 overlay 并非在源码编辑前中断。它已完成测试源码复制、copyright/uncrustify hygiene、ROS2 manifest 修复、Lddc header 与实现编辑以及 GTest CMake 注册；失败发生在末尾 postcondition 检查阶段。因此 verify19 的 lddc.h 已含原先的 friend class LddcRosPublishTest 声明，且 ROS publisher 源码编辑已应用。
+- 编译失败的真实根因是 C++ friend 不继承：TEST_F 生成的测试类派生自 LddcRosPublishTest fixture，但 fixture 的 friend 权限不传递给这些派生类。测试体直接调用私有 getter/publish 方法，因此仍被编译器拒绝。v0.3.653 新增的 LddcRosPublishTestAccess 独立 friend shim 正是针对该根因。
+- overlay postcondition 的另一个独立错误是把 friend 与 cur_node_ 成员检查放在 lddc.cpp；现已改为检查 lddc.h。旧 verify19 工作区当前处于第五 overlay 已部分完整应用的状态；拉取修正后再次执行第五 overlay应由 edit() 的幂等判断保留已有修改，并更新 friend shim 与检查逻辑。前四 overlays 不得重跑。
+- 用户的 cpplint 输出中 include-order 为测试文件真实问题，已调整 include 分组；include_subdir 报告与 ament_cpplint 对单独 test/ 路径选择的 root 有关，需以 Driver package root 对该测试文件单独运行 cpplint 复核，不应据此改写有效编译 include 路径。
+- v0.3.653 的验证计划仍有效：第五 overlay 首次及重复执行、owned-source lint、CRLF-aware diff、Release build、定向 GTest、完整 CTest均待用户执行。没有测试通过结论；安全不变量保持不变。
