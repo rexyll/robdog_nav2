@@ -993,3 +993,10 @@ This result is limited to Ubuntu 24.04 x86-64 VM no-device lifecycle behavior. I
 The pinned source has a single registry ownership path for this adapter: `LdsLidar` derives from `Lds`, and the discovery/query wrappers as well as point/IMU association capture use the base-class registry. The sample-association overlay's `observe_device(handle)` creates or touches an entry without clearing its current metadata state. A new pinned-driver queue regression test now protects that behavior across QueryPending and Faulted states, including generation propagation and the permanently closed sample-admission flag. This new test has been added to source but still requires VM compilation and execution.
 
 Association currently survives the Driver's internal point and IMU queues only. There is no companion ROS message/topic yet; do not describe this as a public downstream Point-LIO association interface. Keep `sample_admission_allowed=false` and Point-LIO OutputGate Closed.
+
+
+### Sample-observation regression verification
+
+The pinned Driver queue-association CTest now has VM evidence in a fresh exact-pin checkout with the base sample-association overlay: the target built, passed once, and passed 20 consecutive repeated executions with sanitizers enabled. The regression protects QueryPending generation/serial and Faulted state/detail from being erased by later `observe_device()` calls, while keeping sample admission disabled.
+
+The all-target standalone build remains incomplete because a separate shutdown-semaphore test expects a bool-returning `Semaphore::Wait()` and `Semaphore::Close()`, which are not part of the pinned upstream semaphore API in this base-overlay-only verification. This does not invalidate the independently built/passed queue-association target, but it is not a full-suite pass. Internal point/IMU queue association still has no companion ROS message/topic for Point-LIO. Keep `sample_admission_allowed=false`, Point-LIO OutputGate Closed, and no Nav2 motion.
