@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.636
+- 文档版本：v0.3.637
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5975,3 +5975,13 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - **验证状态：仅有 overlay 源码，尚未应用到新的 pinned Driver checkout，尚未编译、lint 或运行。** verify8 四-overlay build/no-device GDB lifecycle 结果不包含本次 ROS association overlay；之前 standalone 7 个测试重复 20 次也不覆盖 ROSIDL 或 publisher path。不得声称 ROS companion interface 已构建或发布成功。
 - 下一步：创建全新 verify9 exact-pin Driver checkout；按顺序应用 base sample-association、SDK discovery/query、shutdown、lifecycle diagnostics、ROS association overlays；执行 CRLF-aware diff check；按 ROS 2 Jazzy 手动准备 package.xml/launch 并链接已验证 SDK install prefix；构建 Driver、检查生成的 SampleAssociation interface、运行完整 CTest/lint 与 no-device Init/Uninit。之后仍需确定性 publisher-path 测试覆盖 header/字段/state mapping、每条已发布数据恰好一条 companion、invalid/empty/drop path 和 multi-topic 命名。不得修改 verify1/2/7/8 既有现场。
 - 证据范围：当前没有真实 MID-360 discovery/数据、Point-LIO 消费、ARM64/Orin 或真机证据。sample_admission_allowed 继续 false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不启动 Nav2 motion。
+
+
+## verify9 首次 ROS association overlay 前置检查失败及脚本修正（2026-12-29 / v0.3.637）
+
+- 用户在全新 `livox_driver2_m1_ros_assoc_verify9_20261229` 成功 clone 并 checkout pinned Driver commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`。前四个 overlays（base sample association、SDK discovery/query、shutdown、lifecycle diagnostics）均成功应用。
+- 第五个 `apply_driver_ros_association_overlay.py` 在任何 ROS overlay 修改前的 preflight 阶段停止：脚本错误要求 `storage_packet->association = association;`。实际 base overlay 在 push 侧写入 `queue->storage_packet[wr_idx].association = association;`，pop 侧读取 `storage_packet->association = queue->storage_packet[rd_idx].association;`。这是脚本 anchor 错误，不是 base overlay 丢失 association。
+- 用户检查确认 `msg/SampleAssociation.msg` 不存在，且第五 overlay 未应用；ROSIDL/build/test 均未运行。后续因无 build 目录而出现的接口和测试错误是前置失败的连锁结果，不构成构建失败或测试失败。
+- 修正提交：`adaa448`（`Fix ROS association overlay queue propagation preflight`），将 preflight 改为同时要求真实的 push/pop 两个精确 anchor。用户应只重跑第五 overlay，不得重跑前四个。
+- 用户执行的 `colcon build/test --log-base ...` 参数顺序不符合当前 colcon CLI：`--log-base` 是顶层选项，应放在 `colcon` 后、子命令前（例如 `colcon --log-base "$VERIFY9/log" build ...`）。verify9 尚无 build/install 结果。
+- 当前状态：verify9 前四个 overlays 已应用；第五 overlay尚未成功应用；无 ROS 2 companion build、CTest、no-device runtime 或真实设备证据。旧 verify 目录保持不变。
