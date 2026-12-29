@@ -1,0 +1,1608 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ VERIFY11="$HOME/workspace/livox_driver2_m1_ros_assoc_verify11_20261229"
+DRIVER="$VERIFY11/src/livox_ros_driver2"
+
+cd "$DRIVER"
+
+echo "===== 1. NEW FILE INVENTORY ====="
+find msg src/robodog_livox_session -type f -maxdepth 5 -print | sort
+
+echo
+echo "===== 2. ROS ASSOCIATION MESSAGE ====="
+cat msg/SampleAssociation.msg
+
+echo
+echo "===== 3. ASSOCIATION PUBLISHER / TOPIC / VALIDATION LOCATIONS ====="
+rg -n -C 5 \
+  "SampleAssociation|AssociationPublisher|association_publisher|GetCurrent.*Association|_association|sample_admission_allowed|metadata_validated" \
+  src/lddc.cpp src/lddc.h src/include/ros2_headers.h
+
+echo
+echo "===== 4. IMU ROS / ROSBAG BRANCHES ====="
+git ls-files --others --exclude-standardNCLUDING UNTRACKED FILES ====="me|topic.*append|_association" \s|robodog_livox_session" \
+===== 1. NEW FILE INVENTORY =====
+find: warning: you have specified the global option -maxdepth after the argument -type, but global options are not positional, i.e., -maxdepth affects tests specified before it as well as those specified after it.  Please specify global options before other arguments.
+msg/CustomMsg.msg
+msg/CustomPoint.msg
+msg/SampleAssociation.msg
+src/robodog_livox_session/device_metadata_registry.cpp
+src/robodog_livox_session/include/robodog_livox_session/device_discovery_queue.hpp
+src/robodog_livox_session/include/robodog_livox_session/device_metadata_registry.hpp
+src/robodog_livox_session/include/robodog_livox_session/internal_info_parser.hpp
+src/robodog_livox_session/include/robodog_livox_session/sample_association.hpp
+src/robodog_livox_session/internal_info_parser.cpp
+src/robodog_livox_session/sample_association.cpp
+
+===== 2. ROS ASSOCIATION MESSAGE =====
+# Diagnostic association for one published point-cloud packet or IMU sample.
+# Header is copied from the exact associated data message.
+std_msgs/Header header
+
+# SDK-local handle; not a serial number or reboot epoch.
+uint32 handle
+# Correlates an asynchronous metadata query only.
+uint64 metadata_request_generation
+# Process-local ingress ordering key shared by point-cloud and IMU.
+uint64 ingress_sequence
+
+# Stable wire values. Do not serialize the C++ enum ordinal implicitly.
+uint8 METADATA_UNKNOWN=0
+uint8 METADATA_QUERY_PENDING=1
+uint8 METADATA_VALIDATED=2
+uint8 METADATA_FAULTED=3
+uint8 metadata_state
+
+# Immutable diagnostic snapshot captured at sample ingress.
+string serial_number
+uint32 powerup_count
+uint8 time_sync_type
+bool metadata_validated
+# Reserved fail-closed invariant; always false in this component.
+bool sample_admission_allowed
+
+===== 3. ASSOCIATION PUBLISHER / TOPIC / VALIDATION LOCATIONS =====
+src/lddc.h
+61-using PointCloud2 = sensor_msgs::msg::PointCloud2;
+62-using PointField = sensor_msgs::msg::PointField;
+63-using CustomMsg = livox_ros_driver2::msg::CustomMsg;
+64-using CustomPoint = livox_ros_driver2::msg::CustomPoint;
+65-using ImuMsg = sensor_msgs::msg::Imu;
+66:using SampleAssociationMsg = livox_ros_driver2::msg::SampleAssociation;
+67-#endif
+68-
+69-using PointCloud = pcl::PointCloud<pcl::PointXYZI>;
+70-
+71-class DriverNode;
+--
+108-  void PublishImuData(LidarImuDataQueue& imu_data_queue, const uint8_t index);
+109-
+110-  void InitPointcloud2MsgHeader(PointCloud2& cloud);
+111-  void InitPointcloud2Msg(const StoragePacket& pkg, PointCloud2& cloud, uint64_t& timestamp);
+112-  void PublishPointcloud2Data(const uint8_t index, uint64_t timestamp, const PointCloud2& cloud, uint32_t expected_handle,
+113:      const robodog_livox_session::SampleAssociation& association);
+114-
+115-  void InitCustomMsg(CustomMsg& livox_msg, const StoragePacket& pkg, uint8_t index);
+116-  void FillPointsToCustomMsg(CustomMsg& livox_msg, const StoragePacket& pkg);
+117-  void PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index, uint32_t expected_handle,
+118:      const robodog_livox_session::SampleAssociation& association);
+119-
+120-  void InitPclMsg(const StoragePacket& pkg, PointCloud& cloud, uint64_t& timestamp);
+121-  void FillPointsToPclMsg(const StoragePacket& pkg, PointCloud& pcl_msg);
+122-  void PublishPclData(const uint8_t index, const uint64_t timestamp, const PointCloud& cloud);
+123-
+--
+127-  void FillPointsToCustomMsg(CustomMsg& livox_msg, LivoxPointXyzrtlt* src_point, uint32_t num,
+128-      uint32_t offset_time, uint32_t point_interval, uint32_t echo_num);
+129-
+130-#ifdef BUILDING_ROS2
+131-  PublisherPtr CreatePublisher(uint8_t msg_type, std::string &topic_name, uint32_t queue_size);
+132:  PublisherPtr CreateAssociationPublisher(std::string &topic_name, uint32_t queue_size);
+133:  PublisherPtr GetCurrentLidarAssociationPublisher(uint8_t index);
+134:  PublisherPtr GetCurrentImuAssociationPublisher(uint8_t index);
+135:  bool ValidateSampleAssociation(
+136:      const robodog_livox_session::SampleAssociation& association,
+137-      uint32_t expected_handle) const;
+138:  SampleAssociationMsg MakeSampleAssociationMsg(
+139:      const robodog_livox_session::SampleAssociation& association,
+140-      const std_msgs::msg::Header& header) const;
+141:  void PublishSampleAssociation(
+142:      const robodog_livox_session::SampleAssociation& association,
+143-      const std_msgs::msg::Header& header, bool imu, uint8_t index);
+144-#endif
+145-
+146-  PublisherPtr GetCurrentPublisher(uint8_t index);
+147-  PublisherPtr GetCurrentImuPublisher(uint8_t index);
+--
+166-#elif defined BUILDING_ROS2
+167-  PublisherPtr private_pub_[kMaxSourceLidar];
+168-  PublisherPtr global_pub_;
+169-  PublisherPtr private_imu_pub_[kMaxSourceLidar];
+170-  PublisherPtr global_imu_pub_;
+171:  PublisherPtr private_lidar_association_pub_[kMaxSourceLidar];
+172:  PublisherPtr global_lidar_association_pub_;
+173:  PublisherPtr private_imu_association_pub_[kMaxSourceLidar];
+174:  PublisherPtr global_imu_association_pub_;
+175-#endif
+176-
+177-  livox_ros::DriverNode *cur_node_;
+178-};
+179-
+
+src/lddc.cpp
+332-  cloud.data.resize(pkg.points_num * sizeof(LivoxPointXyzrtlt));
+333-  memcpy(cloud.data.data(), points.data(), pkg.points_num * sizeof(LivoxPointXyzrtlt));
+334-}
+335-
+336-void Lddc::PublishPointcloud2Data(const uint8_t index, const uint64_t timestamp, const PointCloud2& cloud, uint32_t expected_handle,
+337:    const robodog_livox_session::SampleAssociation& association) {
+338-#ifdef BUILDING_ROS1
+339-  PublisherPtr publisher_ptr = Lddc::GetCurrentPublisher(index);
+340-#elif defined BUILDING_ROS2
+341-  Publisher<PointCloud2>::SharedPtr publisher_ptr =
+342-    std::dynamic_pointer_cast<Publisher<PointCloud2>>(GetCurrentPublisher(index));
+343-#endif
+344-
+345-  if (kOutputToRos == output_type_) {
+346-#ifdef BUILDING_ROS2
+347:    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(
+348:        GetCurrentLidarAssociationPublisher(index));
+349:    if (!publisher_ptr || !association_publisher ||
+350:        !ValidateSampleAssociation(association, expected_handle)) {
+351-      DRIVER_WARN(*cur_node_, "Drop PointCloud2 sample with invalid association");
+352-      return;
+353-    }
+354-#endif
+355-    publisher_ptr->publish(cloud);
+356-#ifdef BUILDING_ROS2
+357:    PublishSampleAssociation(association, cloud.header, false, index);
+358-#endif
+359-  } else {
+360-#ifdef BUILDING_ROS1
+361-    if (bag_ && enable_lidar_bag_) {
+362-      bag_->write(publisher_ptr->getTopic(), ros::Time(timestamp / 1000000000.0), cloud);
+--
+411-    livox_msg.points.push_back(std::move(point));
+412-  }
+413-}
+414-
+415-void Lddc::PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index, uint32_t expected_handle,
+416:    const robodog_livox_session::SampleAssociation& association) {
+417-#ifdef BUILDING_ROS1
+418-  PublisherPtr publisher_ptr = Lddc::GetCurrentPublisher(index);
+419-#elif defined BUILDING_ROS2
+420-  Publisher<CustomMsg>::SharedPtr publisher_ptr = std::dynamic_pointer_cast<Publisher<CustomMsg>>(GetCurrentPublisher(index));
+421-#endif
+422-
+423-  if (kOutputToRos == output_type_) {
+424-#ifdef BUILDING_ROS2
+425:    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(
+426:        GetCurrentLidarAssociationPublisher(index));
+427:    if (!publisher_ptr || !association_publisher ||
+428:        !ValidateSampleAssociation(association, expected_handle)) {
+429-      DRIVER_WARN(*cur_node_, "Drop CustomMsg sample with invalid association");
+430-      return;
+431-    }
+432-#endif
+433-    publisher_ptr->publish(livox_msg);
+434-#ifdef BUILDING_ROS2
+435:    PublishSampleAssociation(association, livox_msg.header, false, index);
+436-#endif
+437-  } else {
+438-#ifdef BUILDING_ROS1
+439-    if (bag_ && enable_lidar_bag_) {
+440-      bag_->write(publisher_ptr->getTopic(), ros::Time(livox_msg.timebase / 1000000000.0), livox_msg);
+--
+539-  Publisher<ImuMsg>::SharedPtr publisher_ptr = std::dynamic_pointer_cast<Publisher<ImuMsg>>(GetCurrentImuPublisher(index));
+540-#endif
+541-
+542-  if (kOutputToRos == output_type_) {
+543-#ifdef BUILDING_ROS2
+544:    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(
+545:        GetCurrentImuAssociationPublisher(index));
+546:    if (!publisher_ptr || !association_publisher ||
+547:        !ValidateSampleAssociation(imu_data.association, imu_data.handle)) {
+548-      DRIVER_WARN(*cur_node_, "Drop IMU sample with invalid association");
+549-      return;
+550-    }
+551-#else
+552-    if (!publisher_ptr) return;
+553-#endif
+554-    publisher_ptr->publish(imu_msg);
+555-#ifdef BUILDING_ROS2
+556:    PublishSampleAssociation(imu_data.association, imu_msg.header, true, index);
+557-#endif
+558-  } else {
+559-#ifdef BUILDING_ROS1
+560-    if (bag_ && enable_imu_bag_) {
+561-      bag_->write(publisher_ptr->getTopic(), ros::Time(timestamp / 1000000000.0), imu_msg);
+--
+594-    }
+595-}
+596-#endif
+597-
+598-#ifdef BUILDING_ROS2
+599:bool Lddc::ValidateSampleAssociation(
+600:    const robodog_livox_session::SampleAssociation& association,
+601-    uint32_t expected_handle) const {
+602-  using robodog_livox_session::MetadataState;
+603-  if (association.handle != expected_handle || association.ingress_sequence == 0 ||
+604:      association.sample_admission_allowed) {
+605-    return false;
+606-  }
+607-  switch (association.metadata_state) {
+608-    case MetadataState::Unknown:
+609-    case MetadataState::Faulted:
+610:      return !association.metadata_validated;
+611-    case MetadataState::QueryPending:
+612:      return !association.metadata_validated &&
+613-             association.metadata_request_generation != 0;
+614-    case MetadataState::MetadataValidated:
+615:      return association.metadata_validated &&
+616-             association.metadata_request_generation != 0;
+617-    default:
+618-      return false;
+619-  }
+620-}
+621-
+622:SampleAssociationMsg Lddc::MakeSampleAssociationMsg(
+623:    const robodog_livox_session::SampleAssociation& association,
+624-    const std_msgs::msg::Header& header) const {
+625:  SampleAssociationMsg message;
+626-  message.header = header;
+627-  message.handle = association.handle;
+628-  message.metadata_request_generation = association.metadata_request_generation;
+629-  message.ingress_sequence = association.ingress_sequence;
+630-  switch (association.metadata_state) {
+631-    case robodog_livox_session::MetadataState::Unknown:
+632:      message.metadata_state = SampleAssociationMsg::METADATA_UNKNOWN;
+633-      break;
+634-    case robodog_livox_session::MetadataState::QueryPending:
+635:      message.metadata_state = SampleAssociationMsg::METADATA_QUERY_PENDING;
+636-      break;
+637-    case robodog_livox_session::MetadataState::MetadataValidated:
+638:      message.metadata_state = SampleAssociationMsg::METADATA_VALIDATED;
+639-      break;
+640-    case robodog_livox_session::MetadataState::Faulted:
+641:      message.metadata_state = SampleAssociationMsg::METADATA_FAULTED;
+642-      break;
+643-    default:
+644:      message.metadata_state = SampleAssociationMsg::METADATA_FAULTED;
+645:      message.metadata_validated = false;
+646:      message.sample_admission_allowed = false;
+647-      return message;
+648-  }
+649-  message.serial_number = association.serial_number;
+650-  message.powerup_count = association.powerup_count;
+651-  message.time_sync_type = association.time_sync_type;
+652:  message.metadata_validated = association.metadata_validated;
+653:  message.sample_admission_allowed = false;
+654-  return message;
+655-}
+656-
+657:PublisherPtr Lddc::CreateAssociationPublisher(
+658-    std::string &topic_name, uint32_t queue_size) {
+659:  DRIVER_INFO(*cur_node_, "%s publish diagnostic SampleAssociation", topic_name.c_str());
+660:  return cur_node_->create_publisher<SampleAssociationMsg>(topic_name, queue_size);
+661-}
+662-
+663:void Lddc::PublishSampleAssociation(
+664:    const robodog_livox_session::SampleAssociation& association,
+665-    const std_msgs::msg::Header& header, bool imu, uint8_t index) {
+666:  if (!ValidateSampleAssociation(association, association.handle)) return;
+667:  PublisherPtr base = imu ? GetCurrentImuAssociationPublisher(index)
+668:                          : GetCurrentLidarAssociationPublisher(index);
+669:  auto publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(base);
+670-  if (!publisher) {
+671:    DRIVER_WARN(*cur_node_, "No SampleAssociation publisher for source index %u", index);
+672-    return;
+673-  }
+674:  publisher->publish(MakeSampleAssociationMsg(association, header));
+675-}
+676-
+677:PublisherPtr Lddc::GetCurrentLidarAssociationPublisher(uint8_t index) {
+678-  uint32_t queue_size = kMinEthPacketQueueSize;
+679-  if (use_multi_topic_) {
+680:    if (!private_lidar_association_pub_[index]) {
+681-      char name_str[64];
+682-      memset(name_str, 0, sizeof(name_str));
+683-      std::string ip_string = IpNumToString(lds_->lidars_[index].handle);
+684:      snprintf(name_str, sizeof(name_str), "livox/lidar_%s_association",
+685-          ReplacePeriodByUnderline(ip_string).c_str());
+686-      std::string topic_name(name_str);
+687-      queue_size *= 2;
+688:      private_lidar_association_pub_[index] =
+689:          CreateAssociationPublisher(topic_name, queue_size);
+690-    }
+691:    return private_lidar_association_pub_[index];
+692-  }
+693:  if (!global_lidar_association_pub_) {
+694:    std::string topic_name("livox/lidar_association");
+695-    queue_size *= 8;
+696:    global_lidar_association_pub_ =
+697:        CreateAssociationPublisher(topic_name, queue_size);
+698-  }
+699:  return global_lidar_association_pub_;
+700-}
+701-
+702:PublisherPtr Lddc::GetCurrentImuAssociationPublisher(uint8_t index) {
+703-  uint32_t queue_size = kMinEthPacketQueueSize;
+704-  if (use_multi_topic_) {
+705:    if (!private_imu_association_pub_[index]) {
+706-      char name_str[64];
+707-      memset(name_str, 0, sizeof(name_str));
+708-      std::string ip_string = IpNumToString(lds_->lidars_[index].handle);
+709:      snprintf(name_str, sizeof(name_str), "livox/imu_%s_association",
+710-          ReplacePeriodByUnderline(ip_string).c_str());
+711-      std::string topic_name(name_str);
+712-      queue_size *= 2;
+713:      private_imu_association_pub_[index] =
+714:          CreateAssociationPublisher(topic_name, queue_size);
+715-    }
+716:    return private_imu_association_pub_[index];
+717-  }
+718:  if (!global_imu_association_pub_) {
+719:    std::string topic_name("livox/imu_association");
+720-    queue_size *= 8;
+721:    global_imu_association_pub_ =
+722:        CreateAssociationPublisher(topic_name, queue_size);
+723-  }
+724:  return global_imu_association_pub_;
+725-}
+726-#endif
+727-
+728-#ifdef BUILDING_ROS1
+729-PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {
+
+src/include/ros2_headers.h
+34-#include <pcl_conversions/pcl_conversions.h>
+35-#include <sensor_msgs/msg/point_cloud2.hpp>
+36-#include <sensor_msgs/msg/imu.hpp>
+37-#include "livox_ros_driver2/msg/custom_point.hpp"
+38-#include "livox_ros_driver2/msg/custom_msg.hpp"
+39:#include "livox_ros_driver2/msg/sample_association.hpp"
+40-
+41-#define DRIVER_DEBUG(node, ...) RCLCPP_DEBUG((node).get_logger(), __VA_ARGS__)
+42-#define DRIVER_INFO(node, ...) RCLCPP_INFO((node).get_logger(), __VA_ARGS__)
+43-#define DRIVER_WARN(node, ...) RCLCPP_WARN((node).get_logger(), __VA_ARGS__)
+44-#define DRIVER_ERROR(node, ...) RCLCPP_ERROR((node).get_logger(), __VA_ARGS__)
+
+===== 4. IMU ROS / ROSBAG BRANCHES =====
+171-      PublishPointcloud2(p_queue, index);
+172-    } else if (kLivoxCustomMsg == transfer_format_) {
+173-      PublishCustomPointcloud(p_queue, index);
+174-    } else if (kPclPxyziMsg == transfer_format_) {
+175-      PublishPclMsg(p_queue, index);
+176-    }
+177-  }
+178-}
+179-
+180-void Lddc::PollingLidarImuData(uint8_t index, LidarDevice *lidar) {
+181-  LidarImuDataQueue& p_queue = lidar->imu_data;
+182-  while (!lds_->IsRequestExit() && !p_queue.Empty()) {
+183:    PublishImuData(p_queue, index);
+184-  }
+185-}
+186-
+187-void Lddc::PrepareExit(void) {
+188-#ifdef BUILDING_ROS1
+189-  if (bag_) {
+190-    DRIVER_INFO(*cur_node_, "Waiting to save the bag file!");
+191-    bag_->close();
+192-    DRIVER_INFO(*cur_node_, "Save the bag file successfully!");
+193-    bag_ = nullptr;
+194-  }
+195-#endif
+--
+202-void Lddc::PublishPointcloud2(LidarDataQueue *queue, uint8_t index) {
+203-  while(!QueueIsEmpty(queue)) {
+204-    StoragePacket pkg;
+205-    QueuePop(queue, &pkg);
+206-    if (pkg.points.empty()) {
+207-      printf("Publish point cloud2 failed, the pkg points is empty.\n");
+208-      continue;
+209-    }
+210-
+211-    PointCloud2 cloud;
+212-    uint64_t timestamp = 0;
+213-    InitPointcloud2Msg(pkg, cloud, timestamp);
+214:    PublishPointcloud2Data(index, timestamp, cloud, pkg.handle, pkg.association);
+215-  }
+216-}
+217-
+218-void Lddc::PublishCustomPointcloud(LidarDataQueue *queue, uint8_t index) {
+219-  while(!QueueIsEmpty(queue)) {
+220-    StoragePacket pkg;
+221-    QueuePop(queue, &pkg);
+222-    if (pkg.points.empty()) {
+223-      printf("Publish custom point cloud failed, the pkg points is empty.\n");
+224-      continue;
+225-    }
+226-
+227-    CustomMsg livox_msg;
+228-    InitCustomMsg(livox_msg, pkg, index);
+229-    FillPointsToCustomMsg(livox_msg, pkg);
+230:    PublishCustomPointData(livox_msg, index, pkg.handle, pkg.association);
+231-  }
+232-}
+233-
+234-/* for pcl::pxyzi */
+235-void Lddc::PublishPclMsg(LidarDataQueue *queue, uint8_t index) {
+236-#ifdef BUILDING_ROS2
+237-  static bool first_log = true;
+238-  if (first_log) {
+239-    std::cout << "error: message type 'pcl::PointCloud' is NOT supported in ROS2, "
+240-              << "please modify the 'xfer_format' field in the launch file"
+241-              << std::endl;
+242-  }
+--
+325-    point.z = pkg.points[i].z;
+326-    point.reflectivity = pkg.points[i].intensity;
+327-    point.tag = pkg.points[i].tag;
+328-    point.line = pkg.points[i].line;
+329-    point.timestamp = static_cast<double>(pkg.points[i].offset_time);
+330-    points.push_back(std::move(point));
+331-  }
+332-  cloud.data.resize(pkg.points_num * sizeof(LivoxPointXyzrtlt));
+333-  memcpy(cloud.data.data(), points.data(), pkg.points_num * sizeof(LivoxPointXyzrtlt));
+334-}
+335-
+336-void Lddc::PublishPointcloud2Data(const uint8_t index, const uint64_t timestamp, const PointCloud2& cloud, uint32_t expected_handle,
+337:    const robodog_livox_session::SampleAssociation& association) {
+338-#ifdef BUILDING_ROS1
+339-  PublisherPtr publisher_ptr = Lddc::GetCurrentPublisher(index);
+340-#elif defined BUILDING_ROS2
+341-  Publisher<PointCloud2>::SharedPtr publisher_ptr =
+342-    std::dynamic_pointer_cast<Publisher<PointCloud2>>(GetCurrentPublisher(index));
+343-#endif
+344-
+345:  if (kOutputToRos == output_type_) {
+346-#ifdef BUILDING_ROS2
+347:    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(
+348-        GetCurrentLidarAssociationPublisher(index));
+349:    if (!publisher_ptr || !association_publisher ||
+350:        !ValidateSampleAssociation(association, expected_handle)) {
+351:      DRIVER_WARN(*cur_node_, "Drop PointCloud2 sample with invalid association");
+352-      return;
+353-    }
+354-#endif
+355-    publisher_ptr->publish(cloud);
+356-#ifdef BUILDING_ROS2
+357:    PublishSampleAssociation(association, cloud.header, false, index);
+358-#endif
+359-  } else {
+360-#ifdef BUILDING_ROS1
+361-    if (bag_ && enable_lidar_bag_) {
+362-      bag_->write(publisher_ptr->getTopic(), ros::Time(timestamp / 1000000000.0), cloud);
+363-    }
+364-#endif
+365-  }
+366-}
+367-
+368-void Lddc::InitCustomMsg(CustomMsg& livox_msg, const StoragePacket& pkg, uint8_t index) {
+369-  livox_msg.header.frame_id.assign(frame_id_);
+--
+404-    point.y = points[i].y;
+405-    point.z = points[i].z;
+406-    point.reflectivity = points[i].intensity;
+407-    point.tag = points[i].tag;
+408-    point.line = points[i].line;
+409-    point.offset_time = static_cast<uint32_t>(points[i].offset_time - pkg.base_time);
+410-
+411-    livox_msg.points.push_back(std::move(point));
+412-  }
+413-}
+414-
+415-void Lddc::PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index, uint32_t expected_handle,
+416:    const robodog_livox_session::SampleAssociation& association) {
+417-#ifdef BUILDING_ROS1
+418-  PublisherPtr publisher_ptr = Lddc::GetCurrentPublisher(index);
+419-#elif defined BUILDING_ROS2
+420-  Publisher<CustomMsg>::SharedPtr publisher_ptr = std::dynamic_pointer_cast<Publisher<CustomMsg>>(GetCurrentPublisher(index));
+421-#endif
+422-
+423:  if (kOutputToRos == output_type_) {
+424-#ifdef BUILDING_ROS2
+425:    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(
+426-        GetCurrentLidarAssociationPublisher(index));
+427:    if (!publisher_ptr || !association_publisher ||
+428:        !ValidateSampleAssociation(association, expected_handle)) {
+429:      DRIVER_WARN(*cur_node_, "Drop CustomMsg sample with invalid association");
+430-      return;
+431-    }
+432-#endif
+433-    publisher_ptr->publish(livox_msg);
+434-#ifdef BUILDING_ROS2
+435:    PublishSampleAssociation(association, livox_msg.header, false, index);
+436-#endif
+437-  } else {
+438-#ifdef BUILDING_ROS1
+439-    if (bag_ && enable_lidar_bag_) {
+440-      bag_->write(publisher_ptr->getTopic(), ros::Time(livox_msg.timebase / 1000000000.0), livox_msg);
+441-    }
+442-#endif
+443-  }
+444-}
+445-
+446-void Lddc::InitPclMsg(const StoragePacket& pkg, PointCloud& cloud, uint64_t& timestamp) {
+447-#ifdef BUILDING_ROS1
+--
+480-  }
+481-#elif defined BUILDING_ROS2
+482-  std::cout << "warning: pcl::PointCloud is not supported in ROS2, "
+483-            << "please check code logic" 
+484-            << std::endl;
+485-#endif
+486-  return;
+487-}
+488-
+489-void Lddc::PublishPclData(const uint8_t index, const uint64_t timestamp, const PointCloud& cloud) {
+490-#ifdef BUILDING_ROS1
+491-  PublisherPtr publisher_ptr = Lddc::GetCurrentPublisher(index);
+492:  if (kOutputToRos == output_type_) {
+493-    publisher_ptr->publish(cloud);
+494-  } else {
+495-    if (bag_ && enable_lidar_bag_) {
+496-      bag_->write(publisher_ptr->getTopic(), ros::Time(timestamp / 1000000000.0), cloud);
+497-    }
+498-  }
+499-#elif defined BUILDING_ROS2
+500-  std::cout << "warning: pcl::PointCloud is not supported in ROS2, "
+501-            << "please check code logic" 
+502-            << std::endl;
+503-#endif
+504-  return;
+--
+513-#elif defined BUILDING_ROS2
+514-  imu_msg.header.stamp = rclcpp::Time(timestamp);  // to ros time stamp
+515-#endif
+516-
+517-  imu_msg.angular_velocity.x = imu_data.gyro_x;
+518-  imu_msg.angular_velocity.y = imu_data.gyro_y;
+519-  imu_msg.angular_velocity.z = imu_data.gyro_z;
+520-  imu_msg.linear_acceleration.x = imu_data.acc_x;
+521-  imu_msg.linear_acceleration.y = imu_data.acc_y;
+522-  imu_msg.linear_acceleration.z = imu_data.acc_z;
+523-}
+524-
+525:void Lddc::PublishImuData(LidarImuDataQueue& imu_data_queue, const uint8_t index) {
+526-  ImuData imu_data;
+527-  if (!imu_data_queue.Pop(imu_data)) {
+528-    //printf("Publish imu data failed, imu data queue pop failed.\n");
+529-    return;
+530-  }
+531-
+532-  ImuMsg imu_msg;
+533-  uint64_t timestamp;
+534-  InitImuMsg(imu_data, imu_msg, timestamp);
+535-
+536-#ifdef BUILDING_ROS1
+537:  PublisherPtr publisher_ptr = GetCurrentImuPublisher(index);
+538-#elif defined BUILDING_ROS2
+539:  Publisher<ImuMsg>::SharedPtr publisher_ptr = std::dynamic_pointer_cast<Publisher<ImuMsg>>(GetCurrentImuPublisher(index));
+540-#endif
+541-
+542:  if (kOutputToRos == output_type_) {
+543-#ifdef BUILDING_ROS2
+544:    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(
+545-        GetCurrentImuAssociationPublisher(index));
+546:    if (!publisher_ptr || !association_publisher ||
+547:        !ValidateSampleAssociation(imu_data.association, imu_data.handle)) {
+548:      DRIVER_WARN(*cur_node_, "Drop IMU sample with invalid association");
+549-      return;
+550-    }
+551-#else
+552-    if (!publisher_ptr) return;
+553-#endif
+554-    publisher_ptr->publish(imu_msg);
+555-#ifdef BUILDING_ROS2
+556:    PublishSampleAssociation(imu_data.association, imu_msg.header, true, index);
+557-#endif
+558-  } else {
+559-#ifdef BUILDING_ROS1
+560-    if (bag_ && enable_imu_bag_) {
+561-      bag_->write(publisher_ptr->getTopic(), ros::Time(timestamp / 1000000000.0), imu_msg);
+562-    }
+563-#endif
+564-  }
+565-}
+566-
+567-#ifdef BUILDING_ROS2
+568-std::shared_ptr<rclcpp::PublisherBase> Lddc::CreatePublisher(uint8_t msg_type,
+--
+588-          "%s publish use imu format", topic_name.c_str());
+589-      return cur_node_->create_publisher<ImuMsg>(topic_name,
+590-          queue_size);
+591-    } else {
+592-      PublisherPtr null_publisher(nullptr);
+593-      return null_publisher;
+594-    }
+595-}
+596-#endif
+597-
+598-#ifdef BUILDING_ROS2
+599-bool Lddc::ValidateSampleAssociation(
+600:    const robodog_livox_session::SampleAssociation& association,
+601-    uint32_t expected_handle) const {
+602-  using robodog_livox_session::MetadataState;
+603:  if (association.handle != expected_handle || association.ingress_sequence == 0 ||
+604:      association.sample_admission_allowed) {
+605-    return false;
+606-  }
+607:  switch (association.metadata_state) {
+608-    case MetadataState::Unknown:
+609-    case MetadataState::Faulted:
+610:      return !association.metadata_validated;
+611-    case MetadataState::QueryPending:
+612:      return !association.metadata_validated &&
+613:             association.metadata_request_generation != 0;
+614-    case MetadataState::MetadataValidated:
+615:      return association.metadata_validated &&
+616:             association.metadata_request_generation != 0;
+617-    default:
+618-      return false;
+619-  }
+620-}
+621-
+622-SampleAssociationMsg Lddc::MakeSampleAssociationMsg(
+623:    const robodog_livox_session::SampleAssociation& association,
+624-    const std_msgs::msg::Header& header) const {
+625-  SampleAssociationMsg message;
+626-  message.header = header;
+627:  message.handle = association.handle;
+628:  message.metadata_request_generation = association.metadata_request_generation;
+629:  message.ingress_sequence = association.ingress_sequence;
+630:  switch (association.metadata_state) {
+631-    case robodog_livox_session::MetadataState::Unknown:
+632-      message.metadata_state = SampleAssociationMsg::METADATA_UNKNOWN;
+633-      break;
+634-    case robodog_livox_session::MetadataState::QueryPending:
+635-      message.metadata_state = SampleAssociationMsg::METADATA_QUERY_PENDING;
+636-      break;
+637-    case robodog_livox_session::MetadataState::MetadataValidated:
+638-      message.metadata_state = SampleAssociationMsg::METADATA_VALIDATED;
+639-      break;
+640-    case robodog_livox_session::MetadataState::Faulted:
+641-      message.metadata_state = SampleAssociationMsg::METADATA_FAULTED;
+642-      break;
+643-    default:
+644-      message.metadata_state = SampleAssociationMsg::METADATA_FAULTED;
+645-      message.metadata_validated = false;
+646-      message.sample_admission_allowed = false;
+647-      return message;
+648-  }
+649:  message.serial_number = association.serial_number;
+650:  message.powerup_count = association.powerup_count;
+651:  message.time_sync_type = association.time_sync_type;
+652:  message.metadata_validated = association.metadata_validated;
+653-  message.sample_admission_allowed = false;
+654-  return message;
+655-}
+656-
+657-PublisherPtr Lddc::CreateAssociationPublisher(
+658-    std::string &topic_name, uint32_t queue_size) {
+659-  DRIVER_INFO(*cur_node_, "%s publish diagnostic SampleAssociation", topic_name.c_str());
+660-  return cur_node_->create_publisher<SampleAssociationMsg>(topic_name, queue_size);
+661-}
+662-
+663-void Lddc::PublishSampleAssociation(
+664:    const robodog_livox_session::SampleAssociation& association,
+665-    const std_msgs::msg::Header& header, bool imu, uint8_t index) {
+666:  if (!ValidateSampleAssociation(association, association.handle)) return;
+667:  PublisherPtr base = imu ? GetCurrentImuAssociationPublisher(index)
+668-                          : GetCurrentLidarAssociationPublisher(index);
+669-  auto publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(base);
+670-  if (!publisher) {
+671-    DRIVER_WARN(*cur_node_, "No SampleAssociation publisher for source index %u", index);
+672-    return;
+673-  }
+674:  publisher->publish(MakeSampleAssociationMsg(association, header));
+675-}
+676-
+677-PublisherPtr Lddc::GetCurrentLidarAssociationPublisher(uint8_t index) {
+678-  uint32_t queue_size = kMinEthPacketQueueSize;
+679-  if (use_multi_topic_) {
+680:    if (!private_lidar_association_pub_[index]) {
+681-      char name_str[64];
+682-      memset(name_str, 0, sizeof(name_str));
+683-      std::string ip_string = IpNumToString(lds_->lidars_[index].handle);
+684:      snprintf(name_str, sizeof(name_str), "livox/lidar_%s_association",
+685-          ReplacePeriodByUnderline(ip_string).c_str());
+686-      std::string topic_name(name_str);
+687-      queue_size *= 2;
+688:      private_lidar_association_pub_[index] =
+689-          CreateAssociationPublisher(topic_name, queue_size);
+690-    }
+691:    return private_lidar_association_pub_[index];
+692-  }
+693:  if (!global_lidar_association_pub_) {
+694:    std::string topic_name("livox/lidar_association");
+695-    queue_size *= 8;
+696:    global_lidar_association_pub_ =
+697-        CreateAssociationPublisher(topic_name, queue_size);
+698-  }
+699:  return global_lidar_association_pub_;
+700-}
+701-
+702:PublisherPtr Lddc::GetCurrentImuAssociationPublisher(uint8_t index) {
+703-  uint32_t queue_size = kMinEthPacketQueueSize;
+704-  if (use_multi_topic_) {
+705:    if (!private_imu_association_pub_[index]) {
+706-      char name_str[64];
+707-      memset(name_str, 0, sizeof(name_str));
+708-      std::string ip_string = IpNumToString(lds_->lidars_[index].handle);
+709:      snprintf(name_str, sizeof(name_str), "livox/imu_%s_association",
+710-          ReplacePeriodByUnderline(ip_string).c_str());
+711-      std::string topic_name(name_str);
+712-      queue_size *= 2;
+713:      private_imu_association_pub_[index] =
+714-          CreateAssociationPublisher(topic_name, queue_size);
+715-    }
+716:    return private_imu_association_pub_[index];
+717-  }
+718:  if (!global_imu_association_pub_) {
+719:    std::string topic_name("livox/imu_association");
+720-    queue_size *= 8;
+721:    global_imu_association_pub_ =
+722-        CreateAssociationPublisher(topic_name, queue_size);
+723-  }
+724:  return global_imu_association_pub_;
+725-}
+726-#endif
+727-
+728-#ifdef BUILDING_ROS1
+729-PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {
+730-  ros::Publisher **pub = nullptr;
+731-  uint32_t queue_size = kMinEthPacketQueueSize;
+732-
+733-  if (use_multi_topic_) {
+734-    pub = &private_pub_[index];
+735-    queue_size = queue_size / 8; // queue size is 4 for only one lidar
+736-  } else {
+--
+767-    } else if (kPclPxyziMsg == transfer_format_) {
+768-      **pub = cur_node_->GetNode().advertise<PointCloud>(name_str, queue_size);
+769-      DRIVER_INFO(*cur_node_,
+770-          "%s publish use pcl PointXYZI format, set ROS publisher queue "
+771-          "size %d",
+772-          name_str, queue_size);
+773-    }
+774-  }
+775-
+776-  return *pub;
+777-}
+778-
+779:PublisherPtr Lddc::GetCurrentImuPublisher(uint8_t handle) {
+780-  ros::Publisher **pub = nullptr;
+781-  uint32_t queue_size = kMinEthPacketQueueSize;
+782-
+783-  if (use_multi_topic_) {
+784-    pub = &private_imu_pub_[handle];
+785-    queue_size = queue_size * 2; // queue size is 64 for only one lidar
+786-  } else {
+787-    pub = &global_imu_pub_;
+788-    queue_size = queue_size * 8; // shared queue size is 256, for all lidars
+789-  }
+790-
+791-  if (*pub == nullptr) {
+--
+826-    }
+827-    return private_pub_[handle];
+828-  } else {
+829-    if (!global_pub_) {
+830-      std::string topic_name("livox/lidar");
+831-      queue_size = queue_size * 8; // shared queue size is 256, for all lidars
+832-      global_pub_ = CreatePublisher(transfer_format_, topic_name, queue_size);
+833-    }
+834-    return global_pub_;
+835-  }
+836-}
+837-
+838:std::shared_ptr<rclcpp::PublisherBase> Lddc::GetCurrentImuPublisher(uint8_t handle) {
+839-  uint32_t queue_size = kMinEthPacketQueueSize;
+840-  if (use_multi_topic_) {
+841-    if (!private_imu_pub_[handle]) {
+842-      char name_str[48];
+843-      memset(name_str, 0, sizeof(name_str));
+844-      std::string ip_string = IpNumToString(lds_->lidars_[handle].handle);
+845-      snprintf(name_str, sizeof(name_str), "livox/imu_%s",
+846-          ReplacePeriodByUnderline(ip_string).c_str());
+847-      std::string topic_name(name_str);
+848-      queue_size = queue_size * 2; // queue size is 64 for only one lidar
+849:      private_imu_pub_[handle] = CreatePublisher(kLivoxImuMsg, topic_name,
+850-          queue_size);
+851-    }
+852-    return private_imu_pub_[handle];
+853-  } else {
+854-    if (!global_imu_pub_) {
+855-      std::string topic_name("livox/imu");
+856-      queue_size = queue_size * 8; // shared queue size is 256, for all lidars
+857:      global_imu_pub_ = CreatePublisher(kLivoxImuMsg, topic_name, queue_size);
+858-    }
+859-    return global_imu_pub_;
+860-  }
+861-}
+862-#endif
+863-
+864-void Lddc::CreateBagFile(const std::string &file_name) {
+865-#ifdef BUILDING_ROS1
+866-  if (!bag_) {
+867:    bag_ = new rosbag::Bag;
+868:    bag_->open(file_name, rosbag::bagmode::Write);
+869-    DRIVER_INFO(*cur_node_, "Create bag file :%s!", file_name.c_str());
+870-  }
+871-#endif
+872-}
+873-
+874-}  // namespace livox_ros
+
+===== 5. POINTCLOUD2 / CUSTOMMSG PUBLISH PATHS =====
+160-  }
+161-}
+162-
+163-void Lddc::PollingLidarPointCloudData(uint8_t index, LidarDevice *lidar) {
+164-  LidarDataQueue *p_queue = &lidar->data;
+165-  if (p_queue == nullptr || p_queue->storage_packet == nullptr) {
+166-    return;
+167-  }
+168-
+169-  while (!lds_->IsRequestExit() && !QueueIsEmpty(p_queue)) {
+170:    if (kPointCloud2Msg == transfer_format_) {
+171:      PublishPointcloud2(p_queue, index);
+172:    } else if (kLivoxCustomMsg == transfer_format_) {
+173:      PublishCustomPointcloud(p_queue, index);
+174-    } else if (kPclPxyziMsg == transfer_format_) {
+175-      PublishPclMsg(p_queue, index);
+176-    }
+177-  }
+178-}
+179-
+180-void Lddc::PollingLidarImuData(uint8_t index, LidarDevice *lidar) {
+181-  LidarImuDataQueue& p_queue = lidar->imu_data;
+182-  while (!lds_->IsRequestExit() && !p_queue.Empty()) {
+183-    PublishImuData(p_queue, index);
+--
+192-    DRIVER_INFO(*cur_node_, "Save the bag file successfully!");
+193-    bag_ = nullptr;
+194-  }
+195-#endif
+196-  if (lds_) {
+197-    lds_->PrepareExit();
+198-    lds_ = nullptr;
+199-  }
+200-}
+201-
+202:void Lddc::PublishPointcloud2(LidarDataQueue *queue, uint8_t index) {
+203-  while(!QueueIsEmpty(queue)) {
+204-    StoragePacket pkg;
+205-    QueuePop(queue, &pkg);
+206-    if (pkg.points.empty()) {
+207-      printf("Publish point cloud2 failed, the pkg points is empty.\n");
+208-      continue;
+209-    }
+210-
+211:    PointCloud2 cloud;
+212-    uint64_t timestamp = 0;
+213-    InitPointcloud2Msg(pkg, cloud, timestamp);
+214:    PublishPointcloud2Data(index, timestamp, cloud, pkg.handle, pkg.association);
+215-  }
+216-}
+217-
+218:void Lddc::PublishCustomPointcloud(LidarDataQueue *queue, uint8_t index) {
+219-  while(!QueueIsEmpty(queue)) {
+220-    StoragePacket pkg;
+221-    QueuePop(queue, &pkg);
+222-    if (pkg.points.empty()) {
+223-      printf("Publish custom point cloud failed, the pkg points is empty.\n");
+224-      continue;
+225-    }
+226-
+227:    CustomMsg livox_msg;
+228:    InitCustomMsg(livox_msg, pkg, index);
+229:    FillPointsToCustomMsg(livox_msg, pkg);
+230:    PublishCustomPointData(livox_msg, index, pkg.handle, pkg.association);
+231-  }
+232-}
+233-
+234-/* for pcl::pxyzi */
+235-void Lddc::PublishPclMsg(LidarDataQueue *queue, uint8_t index) {
+236-#ifdef BUILDING_ROS2
+237-  static bool first_log = true;
+238-  if (first_log) {
+239-    std::cout << "error: message type 'pcl::PointCloud' is NOT supported in ROS2, "
+240-              << "please modify the 'xfer_format' field in the launch file"
+--
+253-
+254-    PointCloud cloud;
+255-    uint64_t timestamp = 0;
+256-    InitPclMsg(pkg, cloud, timestamp);
+257-    FillPointsToPclMsg(pkg, cloud);
+258-    PublishPclData(index, timestamp, cloud);
+259-  }
+260-  return;
+261-}
+262-
+263:void Lddc::InitPointcloud2MsgHeader(PointCloud2& cloud) {
+264-  cloud.header.frame_id.assign(frame_id_);
+265-  cloud.height = 1;
+266-  cloud.width = 0;
+267-  cloud.fields.resize(7);
+268-  cloud.fields[0].offset = 0;
+269-  cloud.fields[0].name = "x";
+270-  cloud.fields[0].count = 1;
+271-  cloud.fields[0].datatype = PointField::FLOAT32;
+272-  cloud.fields[1].offset = 4;
+273-  cloud.fields[1].name = "y";
+--
+289-  cloud.fields[5].name = "line";
+290-  cloud.fields[5].count = 1;
+291-  cloud.fields[5].datatype = PointField::UINT8;
+292-  cloud.fields[6].offset = 18;
+293-  cloud.fields[6].name = "timestamp";
+294-  cloud.fields[6].count = 1;
+295-  cloud.fields[6].datatype = PointField::FLOAT64;
+296-  cloud.point_step = sizeof(LivoxPointXyzrtlt);
+297-}
+298-
+299:void Lddc::InitPointcloud2Msg(const StoragePacket& pkg, PointCloud2& cloud, uint64_t& timestamp) {
+300-  InitPointcloud2MsgHeader(cloud);
+301-
+302-  cloud.point_step = sizeof(LivoxPointXyzrtlt);
+303-
+304-  cloud.width = pkg.points_num;
+305-  cloud.row_step = cloud.width * cloud.point_step;
+306-
+307-  cloud.is_bigendian = false;
+308-  cloud.is_dense     = true;
+309-
+--
+326-    point.reflectivity = pkg.points[i].intensity;
+327-    point.tag = pkg.points[i].tag;
+328-    point.line = pkg.points[i].line;
+329-    point.timestamp = static_cast<double>(pkg.points[i].offset_time);
+330-    points.push_back(std::move(point));
+331-  }
+332-  cloud.data.resize(pkg.points_num * sizeof(LivoxPointXyzrtlt));
+333-  memcpy(cloud.data.data(), points.data(), pkg.points_num * sizeof(LivoxPointXyzrtlt));
+334-}
+335-
+336:void Lddc::PublishPointcloud2Data(const uint8_t index, const uint64_t timestamp, const PointCloud2& cloud, uint32_t expected_handle,
+337-    const robodog_livox_session::SampleAssociation& association) {
+338-#ifdef BUILDING_ROS1
+339-  PublisherPtr publisher_ptr = Lddc::GetCurrentPublisher(index);
+340-#elif defined BUILDING_ROS2
+341:  Publisher<PointCloud2>::SharedPtr publisher_ptr =
+342:    std::dynamic_pointer_cast<Publisher<PointCloud2>>(GetCurrentPublisher(index));
+343-#endif
+344-
+345-  if (kOutputToRos == output_type_) {
+346-#ifdef BUILDING_ROS2
+347:    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(
+348-        GetCurrentLidarAssociationPublisher(index));
+349:    if (!publisher_ptr || !association_publisher ||
+350-        !ValidateSampleAssociation(association, expected_handle)) {
+351:      DRIVER_WARN(*cur_node_, "Drop PointCloud2 sample with invalid association");
+352-      return;
+353-    }
+354-#endif
+355-    publisher_ptr->publish(cloud);
+356-#ifdef BUILDING_ROS2
+357-    PublishSampleAssociation(association, cloud.header, false, index);
+358-#endif
+359-  } else {
+360-#ifdef BUILDING_ROS1
+361-    if (bag_ && enable_lidar_bag_) {
+362-      bag_->write(publisher_ptr->getTopic(), ros::Time(timestamp / 1000000000.0), cloud);
+363-    }
+364-#endif
+365-  }
+366-}
+367-
+368:void Lddc::InitCustomMsg(CustomMsg& livox_msg, const StoragePacket& pkg, uint8_t index) {
+369-  livox_msg.header.frame_id.assign(frame_id_);
+370-
+371-#ifdef BUILDING_ROS1
+372-  static uint32_t msg_seq = 0;
+373-  livox_msg.header.seq = msg_seq;
+374-  ++msg_seq;
+375-#endif
+376-
+377-  uint64_t timestamp = 0;
+378-  if (!pkg.points.empty()) {
+--
+388-
+389-  livox_msg.point_num = pkg.points_num;
+390-  if (lds_->lidars_[index].lidar_type == kLivoxLidarType) {
+391-    livox_msg.lidar_id = lds_->lidars_[index].handle;
+392-  } else {
+393-    printf("Init custom msg lidar id failed, the index:%u.\n", index);
+394-    livox_msg.lidar_id = 0;
+395-  }
+396-}
+397-
+398:void Lddc::FillPointsToCustomMsg(CustomMsg& livox_msg, const StoragePacket& pkg) {
+399-  uint32_t points_num = pkg.points_num;
+400-  const std::vector<PointXyzlt>& points = pkg.points;
+401-  for (uint32_t i = 0; i < points_num; ++i) {
+402-    CustomPoint point;
+403-    point.x = points[i].x;
+404-    point.y = points[i].y;
+405-    point.z = points[i].z;
+406-    point.reflectivity = points[i].intensity;
+407-    point.tag = points[i].tag;
+408-    point.line = points[i].line;
+409-    point.offset_time = static_cast<uint32_t>(points[i].offset_time - pkg.base_time);
+410-
+411-    livox_msg.points.push_back(std::move(point));
+412-  }
+413-}
+414-
+415:void Lddc::PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index, uint32_t expected_handle,
+416-    const robodog_livox_session::SampleAssociation& association) {
+417-#ifdef BUILDING_ROS1
+418-  PublisherPtr publisher_ptr = Lddc::GetCurrentPublisher(index);
+419-#elif defined BUILDING_ROS2
+420:  Publisher<CustomMsg>::SharedPtr publisher_ptr = std::dynamic_pointer_cast<Publisher<CustomMsg>>(GetCurrentPublisher(index));
+421-#endif
+422-
+423-  if (kOutputToRos == output_type_) {
+424-#ifdef BUILDING_ROS2
+425:    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(
+426-        GetCurrentLidarAssociationPublisher(index));
+427:    if (!publisher_ptr || !association_publisher ||
+428-        !ValidateSampleAssociation(association, expected_handle)) {
+429:      DRIVER_WARN(*cur_node_, "Drop CustomMsg sample with invalid association");
+430-      return;
+431-    }
+432-#endif
+433-    publisher_ptr->publish(livox_msg);
+434-#ifdef BUILDING_ROS2
+435-    PublishSampleAssociation(association, livox_msg.header, false, index);
+436-#endif
+437-  } else {
+438-#ifdef BUILDING_ROS1
+439-    if (bag_ && enable_lidar_bag_) {
+--
+479-    pcl_msg.points.push_back(std::move(point));
+480-  }
+481-#elif defined BUILDING_ROS2
+482-  std::cout << "warning: pcl::PointCloud is not supported in ROS2, "
+483-            << "please check code logic" 
+484-            << std::endl;
+485-#endif
+486-  return;
+487-}
+488-
+489:void Lddc::PublishPclData(const uint8_t index, const uint64_t timestamp, const PointCloud& cloud) {
+490-#ifdef BUILDING_ROS1
+491-  PublisherPtr publisher_ptr = Lddc::GetCurrentPublisher(index);
+492-  if (kOutputToRos == output_type_) {
+493-    publisher_ptr->publish(cloud);
+494-  } else {
+495-    if (bag_ && enable_lidar_bag_) {
+496-      bag_->write(publisher_ptr->getTopic(), ros::Time(timestamp / 1000000000.0), cloud);
+497-    }
+498-  }
+499-#elif defined BUILDING_ROS2
+--
+534-  InitImuMsg(imu_data, imu_msg, timestamp);
+535-
+536-#ifdef BUILDING_ROS1
+537-  PublisherPtr publisher_ptr = GetCurrentImuPublisher(index);
+538-#elif defined BUILDING_ROS2
+539-  Publisher<ImuMsg>::SharedPtr publisher_ptr = std::dynamic_pointer_cast<Publisher<ImuMsg>>(GetCurrentImuPublisher(index));
+540-#endif
+541-
+542-  if (kOutputToRos == output_type_) {
+543-#ifdef BUILDING_ROS2
+544:    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(
+545-        GetCurrentImuAssociationPublisher(index));
+546:    if (!publisher_ptr || !association_publisher ||
+547-        !ValidateSampleAssociation(imu_data.association, imu_data.handle)) {
+548-      DRIVER_WARN(*cur_node_, "Drop IMU sample with invalid association");
+549-      return;
+550-    }
+551-#else
+552-    if (!publisher_ptr) return;
+553-#endif
+554-    publisher_ptr->publish(imu_msg);
+555-#ifdef BUILDING_ROS2
+556-    PublishSampleAssociation(imu_data.association, imu_msg.header, true, index);
+--
+560-    if (bag_ && enable_imu_bag_) {
+561-      bag_->write(publisher_ptr->getTopic(), ros::Time(timestamp / 1000000000.0), imu_msg);
+562-    }
+563-#endif
+564-  }
+565-}
+566-
+567-#ifdef BUILDING_ROS2
+568-std::shared_ptr<rclcpp::PublisherBase> Lddc::CreatePublisher(uint8_t msg_type,
+569-    std::string &topic_name, uint32_t queue_size) {
+570:    if (kPointCloud2Msg == msg_type) {
+571-      DRIVER_INFO(*cur_node_,
+572:          "%s publish use PointCloud2 format", topic_name.c_str());
+573:      return cur_node_->create_publisher<PointCloud2>(topic_name, queue_size);
+574:    } else if (kLivoxCustomMsg == msg_type) {
+575-      DRIVER_INFO(*cur_node_,
+576-          "%s publish use livox custom format", topic_name.c_str());
+577:      return cur_node_->create_publisher<CustomMsg>(topic_name, queue_size);
+578-    }
+579-#if 0
+580-    else if (kPclPxyziMsg == msg_type)  {
+581-      DRIVER_INFO(*cur_node_,
+582-          "%s publish use pcl PointXYZI format", topic_name.c_str());
+583-      return cur_node_->create_publisher<PointCloud>(topic_name, queue_size);
+584-    }
+585-#endif
+586-    else if (kLivoxImuMsg == msg_type)  {
+587-      DRIVER_INFO(*cur_node_,
+--
+664-    const robodog_livox_session::SampleAssociation& association,
+665-    const std_msgs::msg::Header& header, bool imu, uint8_t index) {
+666-  if (!ValidateSampleAssociation(association, association.handle)) return;
+667-  PublisherPtr base = imu ? GetCurrentImuAssociationPublisher(index)
+668-                          : GetCurrentLidarAssociationPublisher(index);
+669-  auto publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(base);
+670-  if (!publisher) {
+671-    DRIVER_WARN(*cur_node_, "No SampleAssociation publisher for source index %u", index);
+672-    return;
+673-  }
+674:  publisher->publish(MakeSampleAssociationMsg(association, header));
+675-}
+676-
+677-PublisherPtr Lddc::GetCurrentLidarAssociationPublisher(uint8_t index) {
+678-  uint32_t queue_size = kMinEthPacketQueueSize;
+679-  if (use_multi_topic_) {
+680-    if (!private_lidar_association_pub_[index]) {
+681-      char name_str[64];
+682-      memset(name_str, 0, sizeof(name_str));
+683-      std::string ip_string = IpNumToString(lds_->lidars_[index].handle);
+684-      snprintf(name_str, sizeof(name_str), "livox/lidar_%s_association",
+--
+745-      std::string ip_string = IpNumToString(lds_->lidars_[index].handle);
+746-      snprintf(name_str, sizeof(name_str), "livox/lidar_%s",
+747-               ReplacePeriodByUnderline(ip_string).c_str());
+748-      DRIVER_INFO(*cur_node_, "Support multi topics.");
+749-    } else {
+750-      DRIVER_INFO(*cur_node_, "Support only one topic.");
+751-      snprintf(name_str, sizeof(name_str), "livox/lidar");
+752-    }
+753-
+754-    *pub = new ros::Publisher;
+755:    if (kPointCloud2Msg == transfer_format_) {
+756-      **pub =
+757:          cur_node_->GetNode().advertise<sensor_msgs::PointCloud2>(name_str, queue_size);
+758-      DRIVER_INFO(*cur_node_,
+759:          "%s publish use PointCloud2 format, set ROS publisher queue size %d",
+760-          name_str, queue_size);
+761:    } else if (kLivoxCustomMsg == transfer_format_) {
+762:      **pub = cur_node_->GetNode().advertise<livox_ros_driver2::CustomMsg>(name_str,
+763-                                                                queue_size);
+764-      DRIVER_INFO(*cur_node_,
+765-          "%s publish use livox custom format, set ROS publisher queue size %d",
+766-          name_str, queue_size);
+767-    } else if (kPclPxyziMsg == transfer_format_) {
+768-      **pub = cur_node_->GetNode().advertise<PointCloud>(name_str, queue_size);
+769-      DRIVER_INFO(*cur_node_,
+770-          "%s publish use pcl PointXYZI format, set ROS publisher queue "
+771-          "size %d",
+772-          name_str, queue_size);
+
+===== 6. ROSIDL / CMAKE REGISTRATION =====
+99-
+100-  #---------------------------------------------------------------------------------------
+101-  # generate excutable and add libraries
+102-  #---------------------------------------------------------------------------------------
+103:  add_executable(${PROJECT_NAME}_node
+104-    ""
+105-  )
+106-
+107-  #---------------------------------------------------------------------------------------
+--
+236-    message(${APR_LIBRARIES})
+237-  endif (APR_FOUND)
+238-
+239-  # generate custom msg headers
+240:  set(LIVOX_INTERFACES livox_interfaces2)
+241:  rosidl_generate_interfaces(${LIVOX_INTERFACES}
+242-    "msg/CustomPoint.msg"
+243-    "msg/CustomMsg.msg"
+244:    "msg/SampleAssociation.msg"
+245-    DEPENDENCIES builtin_interfaces std_msgs
+246-    LIBRARY_NAME ${PROJECT_NAME}
+247-  )
+248-
+--
+260-
+261-  # livox ros2 driver target
+262-  ament_auto_add_library(${PROJECT_NAME} SHARED
+263-    src/livox_ros_driver2.cpp
+264:    src/robodog_livox_session/internal_info_parser.cpp
+265:    src/robodog_livox_session/device_metadata_registry.cpp
+266:    src/robodog_livox_session/sample_association.cpp
+267-    src/lddc.cpp
+268-    src/driver_node.cpp
+269-    src/lds.cpp
+270-    src/lds_lidar.cpp
+--
+282-    src/call_back/lidar_common_callback.cpp
+283-    src/call_back/livox_lidar_callback.cpp
+284-  )
+285-
+286:  target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_17)
+287-  target_include_directories(${PROJECT_NAME} PRIVATE ${livox_sdk_INCLUDE_DIRS})
+288-
+289-  # get include directories of custom msg headers
+290-  if(DISTRO_ROS STREQUAL "humble" OR DISTRO_ROS STREQUAL "jazzy")
+--
+302-    ${PCL_INCLUDE_DIRS}
+303-    ${APR_INCLUDE_DIRS}
+304-    ${LIVOX_LIDAR_SDK_INCLUDE_DIR}
+305-    ${LIVOX_INTERFACES_INCLUDE_DIRECTORIES}   # for custom msgs
+306:    src/robodog_livox_session/include
+307-    3rdparty
+308-    src
+309-  )
+310-
+
+===== 7. MULTI-TOPIC NAMING =====
+src/lddc.h
+126-  void FillPointsToPclMsg(PointCloud& pcl_msg, LivoxPointXyzrtlt* src_point, uint32_t num);
+127-  void FillPointsToCustomMsg(CustomMsg& livox_msg, LivoxPointXyzrtlt* src_point, uint32_t num,
+128-      uint32_t offset_time, uint32_t point_interval, uint32_t echo_num);
+129-
+130-#ifdef BUILDING_ROS2
+131:  PublisherPtr CreatePublisher(uint8_t msg_type, std::string &topic_name, uint32_t queue_size);
+132:  PublisherPtr CreateAssociationPublisher(std::string &topic_name, uint32_t queue_size);
+133:  PublisherPtr GetCurrentLidarAssociationPublisher(uint8_t index);
+134:  PublisherPtr GetCurrentImuAssociationPublisher(uint8_t index);
+135-  bool ValidateSampleAssociation(
+136-      const robodog_livox_session::SampleAssociation& association,
+137-      uint32_t expected_handle) const;
+138-  SampleAssociationMsg MakeSampleAssociationMsg(
+139-      const robodog_livox_session::SampleAssociation& association,
+--
+141-  void PublishSampleAssociation(
+142-      const robodog_livox_session::SampleAssociation& association,
+143-      const std_msgs::msg::Header& header, bool imu, uint8_t index);
+144-#endif
+145-
+146:  PublisherPtr GetCurrentPublisher(uint8_t index);
+147:  PublisherPtr GetCurrentImuPublisher(uint8_t index);
+148-
+149- private:
+150-  uint8_t transfer_format_;
+151-  uint8_t use_multi_topic_;
+152-  uint8_t data_src_;
+--
+166-#elif defined BUILDING_ROS2
+167-  PublisherPtr private_pub_[kMaxSourceLidar];
+168-  PublisherPtr global_pub_;
+169-  PublisherPtr private_imu_pub_[kMaxSourceLidar];
+170-  PublisherPtr global_imu_pub_;
+171:  PublisherPtr private_lidar_association_pub_[kMaxSourceLidar];
+172:  PublisherPtr global_lidar_association_pub_;
+173:  PublisherPtr private_imu_association_pub_[kMaxSourceLidar];
+174:  PublisherPtr global_imu_association_pub_;
+175-#endif
+176-
+177-  livox_ros::DriverNode *cur_node_;
+178-};
+179-
+
+src/lddc.cpp
+334-}
+335-
+336-void Lddc::PublishPointcloud2Data(const uint8_t index, const uint64_t timestamp, const PointCloud2& cloud, uint32_t expected_handle,
+337-    const robodog_livox_session::SampleAssociation& association) {
+338-#ifdef BUILDING_ROS1
+339:  PublisherPtr publisher_ptr = Lddc::GetCurrentPublisher(index);
+340-#elif defined BUILDING_ROS2
+341-  Publisher<PointCloud2>::SharedPtr publisher_ptr =
+342:    std::dynamic_pointer_cast<Publisher<PointCloud2>>(GetCurrentPublisher(index));
+343-#endif
+344-
+345-  if (kOutputToRos == output_type_) {
+346-#ifdef BUILDING_ROS2
+347-    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(
+348:        GetCurrentLidarAssociationPublisher(index));
+349-    if (!publisher_ptr || !association_publisher ||
+350-        !ValidateSampleAssociation(association, expected_handle)) {
+351-      DRIVER_WARN(*cur_node_, "Drop PointCloud2 sample with invalid association");
+352-      return;
+353-    }
+--
+413-}
+414-
+415-void Lddc::PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index, uint32_t expected_handle,
+416-    const robodog_livox_session::SampleAssociation& association) {
+417-#ifdef BUILDING_ROS1
+418:  PublisherPtr publisher_ptr = Lddc::GetCurrentPublisher(index);
+419-#elif defined BUILDING_ROS2
+420:  Publisher<CustomMsg>::SharedPtr publisher_ptr = std::dynamic_pointer_cast<Publisher<CustomMsg>>(GetCurrentPublisher(index));
+421-#endif
+422-
+423-  if (kOutputToRos == output_type_) {
+424-#ifdef BUILDING_ROS2
+425-    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(
+426:        GetCurrentLidarAssociationPublisher(index));
+427-    if (!publisher_ptr || !association_publisher ||
+428-        !ValidateSampleAssociation(association, expected_handle)) {
+429-      DRIVER_WARN(*cur_node_, "Drop CustomMsg sample with invalid association");
+430-      return;
+431-    }
+--
+486-  return;
+487-}
+488-
+489-void Lddc::PublishPclData(const uint8_t index, const uint64_t timestamp, const PointCloud& cloud) {
+490-#ifdef BUILDING_ROS1
+491:  PublisherPtr publisher_ptr = Lddc::GetCurrentPublisher(index);
+492-  if (kOutputToRos == output_type_) {
+493-    publisher_ptr->publish(cloud);
+494-  } else {
+495-    if (bag_ && enable_lidar_bag_) {
+496-      bag_->write(publisher_ptr->getTopic(), ros::Time(timestamp / 1000000000.0), cloud);
+--
+532-  ImuMsg imu_msg;
+533-  uint64_t timestamp;
+534-  InitImuMsg(imu_data, imu_msg, timestamp);
+535-
+536-#ifdef BUILDING_ROS1
+537:  PublisherPtr publisher_ptr = GetCurrentImuPublisher(index);
+538-#elif defined BUILDING_ROS2
+539:  Publisher<ImuMsg>::SharedPtr publisher_ptr = std::dynamic_pointer_cast<Publisher<ImuMsg>>(GetCurrentImuPublisher(index));
+540-#endif
+541-
+542-  if (kOutputToRos == output_type_) {
+543-#ifdef BUILDING_ROS2
+544-    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(
+545:        GetCurrentImuAssociationPublisher(index));
+546-    if (!publisher_ptr || !association_publisher ||
+547:        !ValidateSampleAssociation(imu_data.association, imu_data.handle)) {
+548-      DRIVER_WARN(*cur_node_, "Drop IMU sample with invalid association");
+549-      return;
+550-    }
+551-#else
+552-    if (!publisher_ptr) return;
+553-#endif
+554-    publisher_ptr->publish(imu_msg);
+555-#ifdef BUILDING_ROS2
+556:    PublishSampleAssociation(imu_data.association, imu_msg.header, true, index);
+557-#endif
+558-  } else {
+559-#ifdef BUILDING_ROS1
+560-    if (bag_ && enable_imu_bag_) {
+561-      bag_->write(publisher_ptr->getTopic(), ros::Time(timestamp / 1000000000.0), imu_msg);
+--
+564-  }
+565-}
+566-
+567-#ifdef BUILDING_ROS2
+568-std::shared_ptr<rclcpp::PublisherBase> Lddc::CreatePublisher(uint8_t msg_type,
+569:    std::string &topic_name, uint32_t queue_size) {
+570-    if (kPointCloud2Msg == msg_type) {
+571-      DRIVER_INFO(*cur_node_,
+572:          "%s publish use PointCloud2 format", topic_name.c_str());
+573:      return cur_node_->create_publisher<PointCloud2>(topic_name, queue_size);
+574-    } else if (kLivoxCustomMsg == msg_type) {
+575-      DRIVER_INFO(*cur_node_,
+576:          "%s publish use livox custom format", topic_name.c_str());
+577:      return cur_node_->create_publisher<CustomMsg>(topic_name, queue_size);
+578-    }
+579-#if 0
+580-    else if (kPclPxyziMsg == msg_type)  {
+581-      DRIVER_INFO(*cur_node_,
+582:          "%s publish use pcl PointXYZI format", topic_name.c_str());
+583:      return cur_node_->create_publisher<PointCloud>(topic_name, queue_size);
+584-    }
+585-#endif
+586-    else if (kLivoxImuMsg == msg_type)  {
+587-      DRIVER_INFO(*cur_node_,
+588:          "%s publish use imu format", topic_name.c_str());
+589:      return cur_node_->create_publisher<ImuMsg>(topic_name,
+590-          queue_size);
+591-    } else {
+592-      PublisherPtr null_publisher(nullptr);
+593-      return null_publisher;
+594-    }
+--
+653-  message.sample_admission_allowed = false;
+654-  return message;
+655-}
+656-
+657-PublisherPtr Lddc::CreateAssociationPublisher(
+658:    std::string &topic_name, uint32_t queue_size) {
+659:  DRIVER_INFO(*cur_node_, "%s publish diagnostic SampleAssociation", topic_name.c_str());
+660:  return cur_node_->create_publisher<SampleAssociationMsg>(topic_name, queue_size);
+661-}
+662-
+663-void Lddc::PublishSampleAssociation(
+664-    const robodog_livox_session::SampleAssociation& association,
+665-    const std_msgs::msg::Header& header, bool imu, uint8_t index) {
+666-  if (!ValidateSampleAssociation(association, association.handle)) return;
+667:  PublisherPtr base = imu ? GetCurrentImuAssociationPublisher(index)
+668:                          : GetCurrentLidarAssociationPublisher(index);
+669-  auto publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(base);
+670-  if (!publisher) {
+671-    DRIVER_WARN(*cur_node_, "No SampleAssociation publisher for source index %u", index);
+672-    return;
+673-  }
+674-  publisher->publish(MakeSampleAssociationMsg(association, header));
+675-}
+676-
+677:PublisherPtr Lddc::GetCurrentLidarAssociationPublisher(uint8_t index) {
+678-  uint32_t queue_size = kMinEthPacketQueueSize;
+679-  if (use_multi_topic_) {
+680:    if (!private_lidar_association_pub_[index]) {
+681-      char name_str[64];
+682-      memset(name_str, 0, sizeof(name_str));
+683-      std::string ip_string = IpNumToString(lds_->lidars_[index].handle);
+684:      snprintf(name_str, sizeof(name_str), "livox/lidar_%s_association",
+685-          ReplacePeriodByUnderline(ip_string).c_str());
+686:      std::string topic_name(name_str);
+687-      queue_size *= 2;
+688:      private_lidar_association_pub_[index] =
+689:          CreateAssociationPublisher(topic_name, queue_size);
+690-    }
+691:    return private_lidar_association_pub_[index];
+692-  }
+693:  if (!global_lidar_association_pub_) {
+694:    std::string topic_name("livox/lidar_association");
+695-    queue_size *= 8;
+696:    global_lidar_association_pub_ =
+697:        CreateAssociationPublisher(topic_name, queue_size);
+698-  }
+699:  return global_lidar_association_pub_;
+700-}
+701-
+702:PublisherPtr Lddc::GetCurrentImuAssociationPublisher(uint8_t index) {
+703-  uint32_t queue_size = kMinEthPacketQueueSize;
+704-  if (use_multi_topic_) {
+705:    if (!private_imu_association_pub_[index]) {
+706-      char name_str[64];
+707-      memset(name_str, 0, sizeof(name_str));
+708-      std::string ip_string = IpNumToString(lds_->lidars_[index].handle);
+709:      snprintf(name_str, sizeof(name_str), "livox/imu_%s_association",
+710-          ReplacePeriodByUnderline(ip_string).c_str());
+711:      std::string topic_name(name_str);
+712-      queue_size *= 2;
+713:      private_imu_association_pub_[index] =
+714:          CreateAssociationPublisher(topic_name, queue_size);
+715-    }
+716:    return private_imu_association_pub_[index];
+717-  }
+718:  if (!global_imu_association_pub_) {
+719:    std::string topic_name("livox/imu_association");
+720-    queue_size *= 8;
+721:    global_imu_association_pub_ =
+722:        CreateAssociationPublisher(topic_name, queue_size);
+723-  }
+724:  return global_imu_association_pub_;
+725-}
+726-#endif
+727-
+728-#ifdef BUILDING_ROS1
+729:PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {
+730-  ros::Publisher **pub = nullptr;
+731-  uint32_t queue_size = kMinEthPacketQueueSize;
+732-
+733-  if (use_multi_topic_) {
+734-    pub = &private_pub_[index];
+--
+774-  }
+775-
+776-  return *pub;
+777-}
+778-
+779:PublisherPtr Lddc::GetCurrentImuPublisher(uint8_t handle) {
+780-  ros::Publisher **pub = nullptr;
+781-  uint32_t queue_size = kMinEthPacketQueueSize;
+782-
+783-  if (use_multi_topic_) {
+784-    pub = &private_imu_pub_[handle];
+--
+808-  }
+809-
+810-  return *pub;
+811-}
+812-#elif defined BUILDING_ROS2
+813:std::shared_ptr<rclcpp::PublisherBase> Lddc::GetCurrentPublisher(uint8_t handle) {
+814-  uint32_t queue_size = kMinEthPacketQueueSize;
+815-  if (use_multi_topic_) {
+816-    if (!private_pub_[handle]) {
+817-      char name_str[48];
+818-      memset(name_str, 0, sizeof(name_str));
+819-
+820-      std::string ip_string = IpNumToString(lds_->lidars_[handle].handle);
+821-      snprintf(name_str, sizeof(name_str), "livox/lidar_%s",
+822-          ReplacePeriodByUnderline(ip_string).c_str());
+823:      std::string topic_name(name_str);
+824-      queue_size = queue_size * 2; // queue size is 64 for only one lidar
+825:      private_pub_[handle] = CreatePublisher(transfer_format_, topic_name, queue_size);
+826-    }
+827-    return private_pub_[handle];
+828-  } else {
+829-    if (!global_pub_) {
+830:      std::string topic_name("livox/lidar");
+831-      queue_size = queue_size * 8; // shared queue size is 256, for all lidars
+832:      global_pub_ = CreatePublisher(transfer_format_, topic_name, queue_size);
+833-    }
+834-    return global_pub_;
+835-  }
+836-}
+837-
+838:std::shared_ptr<rclcpp::PublisherBase> Lddc::GetCurrentImuPublisher(uint8_t handle) {
+839-  uint32_t queue_size = kMinEthPacketQueueSize;
+840-  if (use_multi_topic_) {
+841-    if (!private_imu_pub_[handle]) {
+842-      char name_str[48];
+843-      memset(name_str, 0, sizeof(name_str));
+844-      std::string ip_string = IpNumToString(lds_->lidars_[handle].handle);
+845-      snprintf(name_str, sizeof(name_str), "livox/imu_%s",
+846-          ReplacePeriodByUnderline(ip_string).c_str());
+847:      std::string topic_name(name_str);
+848-      queue_size = queue_size * 2; // queue size is 64 for only one lidar
+849:      private_imu_pub_[handle] = CreatePublisher(kLivoxImuMsg, topic_name,
+850-          queue_size);
+851-    }
+852-    return private_imu_pub_[handle];
+853-  } else {
+854-    if (!global_imu_pub_) {
+855:      std::string topic_name("livox/imu");
+856-      queue_size = queue_size * 8; // shared queue size is 256, for all lidars
+857:      global_imu_pub_ = CreatePublisher(kLivoxImuMsg, topic_name, queue_size);
+858-    }
+859-    return global_imu_pub_;
+860-  }
+861-}
+862-#endif
+
+===== 8. COMPLETE CHANGE SUMMARY INCLUDING UNTRACKED FILES =====
+ M CMakeLists.txt
+ M src/comm/comm.h
+ M src/comm/ldq.cpp
+ M src/comm/ldq.h
+ M src/comm/lidar_imu_data_queue.cpp
+ M src/comm/lidar_imu_data_queue.h
+ M src/comm/semaphore.cpp
+ M src/comm/semaphore.h
+ M src/include/ros2_headers.h
+ M src/lddc.cpp
+ M src/lddc.h
+ M src/lds.cpp
+ M src/lds.h
+ M src/lds_lidar.cpp
+ M src/lds_lidar.h
+?? launch/
+?? msg/SampleAssociation.msg
+?? src/robodog_livox_session/
+6       0       CMakeLists.txt
+2       0       src/comm/comm.h
+16      2       src/comm/ldq.cpp
+2       1       src/comm/ldq.h
+2       0       src/comm/lidar_imu_data_queue.cpp
+2       0       src/comm/lidar_imu_data_queue.h
+16      2       src/comm/semaphore.cpp
+5       5       src/comm/semaphore.h
+1       0       src/include/ros2_headers.h
+177     6       src/lddc.cpp
+21      2       src/lddc.h
+51      5       src/lds.cpp
+21      4       src/lds.h
+208     5       src/lds_lidar.cpp
+26      0       src/lds_lidar.h
+launch/msg_HAP_launch.py
+launch/msg_MID360_launch.py
+launch/msg_MID360s_launch.py
+launch/rviz_HAP_launch.py
+launch/rviz_MID360_launch.py
+launch/rviz_MID360s_launch.py
+launch/rviz_mixed.py
+msg/SampleAssociation.msg
+src/robodog_livox_session/device_metadata_registry.cpp
+src/robodog_livox_session/include/robodog_livox_session/device_discovery_queue.hpp
+src/robodog_livox_session/include/robodog_livox_session/device_metadata_registry.hpp
+src/robodog_livox_session/include/robodog_livox_session/internal_info_parser.hpp
+src/robodog_livox_session/include/robodog_livox_session/sample_association.hpp
+src/robodog_livox_session/internal_info_parser.cpp
+src/robodog_livox_session/sample_association.cpp
