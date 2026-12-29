@@ -3,11 +3,12 @@
 ## Status and scope
 
 This document defines the ROS 2 companion-message contract for the diagnostic
-per-sample association already captured by the pinned Driver overlay. The
-contract is now represented by an apply-time ROS 2 overlay script, but that
-script has not yet been applied to a fresh Driver checkout or compiled. This
-is source implementation only, not a build, runtime, or hardware-validation
-claim.
+per-sample association carried through the pinned Driver queues and published
+on companion topics. The five-overlay integration has been applied to a fresh
+pinned checkout and the ROS 2 Jazzy Release driver plus SampleAssociation
+interface have built and installed successfully. This is build/install evidence
+only: publisher-path runtime behavior, no-device lifecycle, real hardware, and
+Point-LIO consumer behavior remain unverified.
 
 Target upstream Driver:
 - Repository: `Livox-SDK/livox_ros_driver2`
@@ -219,3 +220,12 @@ headers to those seven files. Remaining broad lint failures are largely in
 pinned upstream RapidJSON, launch scripts, and pre-existing CMake formatting;
 the overlay does not rewrite those third-party files. This source correction
 is pending fresh-clone application and VM verification.
+
+
+## verify15 ROS 2 Jazzy build and CTest result (2026-12-29)
+
+A fresh exact-pin verify15 checkout applied all five overlays; repeating the ROS association overlay succeeded with exit status zero. The ROS2 package manifest ordering check and CRLF-aware diff check passed. A Release ROS 2 Jazzy build/install completed successfully with -DDISTRO_ROS=jazzy; the SampleAssociation ROSIDL header and generated C/C++/FastRTPS/introspection/Python/Rust typesupport artifacts were generated and installed.
+
+The package's eight CTest lint targets produced 3/8 passes (cppcheck, pep257, xmllint) and 5/8 failures (copyright, cpplint, flake8, lint_cmake, uncrustify). The package-format-3 XML issue is fixed. Copyright now recognizes project-owned copyright notices but reports the SPDX-only MIT license as unknown; upstream files also have missing-license/copyright findings. Flake8 reports 308 style/import findings across the 14 copied upstream launch scripts. Cpplint contains broad upstream baseline findings and some new-header include-order/touched-code findings; those require a focused changed-code review. lint_cmake reports ten existing CMake style/readability findings. Uncrustify stops at a parser error in vendored RapidJSON. These failures must not be hidden or represented as a fully passing lint suite, and upstream third-party/launch files should not be mass-reformatted as a workaround.
+
+The successful build does not establish runtime companion publication, exact pair delivery, no-device Init/Uninit teardown, physical MID-360 operation, ARM64/Orin compatibility, or Point-LIO consumer correctness. sample_admission_allowed remains false and Point-LIO OutputGate remains Closed.
