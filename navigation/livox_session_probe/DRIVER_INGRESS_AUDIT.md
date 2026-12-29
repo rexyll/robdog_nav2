@@ -492,3 +492,10 @@ unchanged.
 - The new `TestObserveDevicePreservesQueryStateAcrossSampleIngress` therefore has direct VM execution evidence: QueryPending generation and expected serial survive repeated sample-side observation; the tracker captures QueryPending; Faulted state and error detail survive later observation; ingress sequence advances; admission remains false.
 - The all-target build stopped at the separate `test_driver_shutdown_semaphore.cpp` target because it assumes bool-returning `Semaphore::Wait()` and `Semaphore::Close()`, while this verification applies only the base sample-association overlay to the pinned upstream source, whose semaphore API has void-returning `Wait()` and no `Close()`. The queue-association target itself built and passed. CTest's other missing executables are consequences of the interrupted all-target build; no full-suite pass is claimed.
 - Scope remains internal Driver point/IMU queue propagation only. No companion ROS association message/topic exists yet. No physical MID-360, ARM64/Orin, Point-LIO downstream consumption, or motion validation. Keep `sample_admission_allowed=false`, Point-LIO OutputGate Closed, no reset/re-arm, and no Nav2 motion.
+
+
+## Standalone CMake shutdown-test overlay dependency correction (2026-12-29)
+
+The standalone project previously added the pinned-driver shutdown-semaphore test whenever `ROBODOG_DRIVER_ROOT` was set, even when that checkout had only the base sample-association overlay. The shutdown test is specifically written against the terminal-close Semaphore API added by `apply_driver_shutdown_overlay.py`; compiling it against the unmodified upstream Semaphore API caused the unrelated all-target build failure seen in verify1.
+
+CMake now inspects the pinned Driver semaphore header/source. It registers the shutdown test only when bool-returning `Semaphore::Wait()` and `Semaphore::Close()` declarations and definitions are all present. A base-only overlay emits an explicit skip status; a partial shutdown API fails at configure time. This change is source-only and still requires VM verification. Commit: `bbef2d326cfe9717a6054e153be5999692ffa78f`.
