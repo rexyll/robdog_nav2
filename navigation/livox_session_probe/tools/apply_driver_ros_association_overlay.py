@@ -567,12 +567,6 @@ PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
 
 
     test_cmake_anchor = "  if(BUILD_TESTING)\n    find_package(ament_lint_auto REQUIRED)"
-    edit(cmake,
-         "    find_package(ament_cmake_gtest REQUIRED)\n    ament_add_gtest(livox_ros_association_publishers_test",
-         "    find_package(ament_cmake_gtest REQUIRED)\n"
-         "    target_compile_definitions(${PROJECT_NAME} PUBLIC BUILDING_LIVOX_ASSOCIATION_TEST_BRIDGE=1)\n"
-         "    ament_add_gtest(livox_ros_association_publishers_test",
-         "ROS association test bridge compile definition")
 
     test_cmake_block = (
         "  if(BUILD_TESTING)\n"
@@ -591,6 +585,13 @@ PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
         if cmake_source.count(test_cmake_anchor) != 1:
             raise RuntimeError("BUILD_TESTING gtest insertion anchor is not unique")
         write_text(cmake, cmake_source.replace(test_cmake_anchor, test_cmake_block, 1), cmake_eol)
+
+    edit(cmake,
+         "    find_package(ament_cmake_gtest REQUIRED)\n    ament_add_gtest(livox_ros_association_publishers_test",
+         "    find_package(ament_cmake_gtest REQUIRED)\n"
+         "    target_compile_definitions(${PROJECT_NAME} PUBLIC BUILDING_LIVOX_ASSOCIATION_TEST_BRIDGE=1)\n"
+         "    ament_add_gtest(livox_ros_association_publishers_test",
+         "ROS association test bridge compile definition")
 
     # The association record is captured at ingress and copied by the IMU
     # queue. Verify that no accidental recapture or timestamp-based join was
