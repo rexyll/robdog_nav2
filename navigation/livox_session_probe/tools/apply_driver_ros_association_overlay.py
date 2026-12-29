@@ -82,21 +82,8 @@ def repair_ros2_package_manifest(root: pathlib.Path):
         raise RuntimeError("package_ROS2.xml dependency/member_of_group/export order is invalid")
 
 
-def ensure_mit_spdx_header(path: pathlib.Path):
-    """Add project copyright and MIT SPDX header to owned C++ files."""
-    source, newline = read_text(path)
-    marker = "SPDX-License-Identifier: MIT"
-    owner = "Copyright 2026 RobDog Navigation Project contributors"
-    if marker in source and owner in source:
-        return
-    if marker in source or owner in source:
-        raise RuntimeError(f"incomplete or conflicting copyright header in {path}")
-    header = "// Copyright 2026 RobDog Navigation Project contributors\n// SPDX-License-Identifier: MIT\n\n"
-    write_text(path, header + source, newline)
-
-
-def apply_project_owned_source_headers(root: pathlib.Path):
-    """Stamp C++ sources copied by the base/discovery association overlays."""
+def apply_project_owned_source_hygiene(root: pathlib.Path):
+    """Apply the ROS Jazzy copyright template and formatter to owned C++ files."""
     relative_paths = [
         "src/robodog_livox_session/device_metadata_registry.cpp",
         "src/robodog_livox_session/internal_info_parser.cpp",
@@ -106,11 +93,24 @@ def apply_project_owned_source_headers(root: pathlib.Path):
         "src/robodog_livox_session/include/robodog_livox_session/internal_info_parser.hpp",
         "src/robodog_livox_session/include/robodog_livox_session/sample_association.hpp",
     ]
-    for relative in relative_paths:
-        path = root / relative
+    paths = [root / relative for relative in relative_paths]
+    for path in paths:
         if not path.is_file():
             raise RuntimeError(f"expected project-owned source file is missing: {path}")
-        ensure_mit_spdx_header(path)
+
+    # Jazzy's ament_copyright predates SPDX-only license recognition. Use its
+    # canonical MIT template instead of emitting an SPDX-only marker it reports
+    # as license=<unknown>. The project-owned source declares MIT explicitly.
+    subprocess.run(
+        ["ament_copyright", "--add-missing",
+         "RobDog Navigation Project contributors", "mit",
+         *[str(path) for path in paths]],
+        check=True,
+    )
+    subprocess.run(
+        ["ament_uncrustify", "--reformat", *[str(path) for path in paths]],
+        check=True,
+    )
 
 def main():
     parser = argparse.ArgumentParser()
@@ -125,7 +125,7 @@ def main():
         raise RuntimeError(f"Refusing Driver HEAD {head}; required {PIN}")
 
     repair_ros2_package_manifest(root)
-    apply_project_owned_source_headers(root)
+    apply_project_owned_source_hygiene(root)
 
     # This overlay is deliberately composable: it must follow the base
     # sample-association overlay, which adds immutable association records to
