@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.654
+- 文档版本：v0.3.655
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6139,3 +6139,11 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - overlay postcondition 的另一个独立错误是把 friend 与 cur_node_ 成员检查放在 lddc.cpp；现已改为检查 lddc.h。旧 verify19 工作区当前处于第五 overlay 已部分完整应用的状态；拉取修正后再次执行第五 overlay应由 edit() 的幂等判断保留已有修改，并更新 friend shim 与检查逻辑。前四 overlays 不得重跑。
 - 用户的 cpplint 输出中 include-order 为测试文件真实问题，已调整 include 分组；include_subdir 报告与 ament_cpplint 对单独 test/ 路径选择的 root 有关，需以 Driver package root 对该测试文件单独运行 cpplint 复核，不应据此改写有效编译 include 路径。
 - v0.3.653 的验证计划仍有效：第五 overlay 首次及重复执行、owned-source lint、CRLF-aware diff、Release build、定向 GTest、完整 CTest均待用户执行。没有测试通过结论；安全不变量保持不变。
+
+
+## verify19 partially-applied friend declaration migration hardening (2026-12-29 / v0.3.655)
+
+- 对照用户 verify19 的第五 overlay traceback 和当前 Driver 工作区状态复核后，发现重试还存在一个幂等性缺口：overlay 失败发生在最后 postcondition 阶段，但此前已把 lddc.h 的原始类声明改成 friend class LddcRosPublishTest。若直接重跑新版 overlay，单纯以原始 class/public anchor 插入 LddcRosPublishTestAccess 会找不到 anchor。
+- 已将该步骤改为显式迁移逻辑：识别并替换 verify19 已有的旧 fixture friend 声明；对 fresh upstream header 则从原始 class/public anchor 插入；若新 shim 已存在则保持不变。该逻辑使同一个第五 overlay 可在 verify19 的部分完成状态继续执行，也可用于全新 clone。
+- 这是脚本级修正，尚未由用户 py_compile 或实际重试验证。下一步拉取最新 nav 后，在原 verify19 checkout 只运行第五 overlay 首次及重复两次；不重跑前四个 overlays。若 overlay 通过，再进行 lint、CRLF diff、build、定向 GTest 和完整 CTest。
+- 安全边界不变：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发设备控制命令、不启动 Nav2 motion。
