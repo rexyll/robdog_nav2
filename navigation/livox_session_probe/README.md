@@ -1068,3 +1068,18 @@ integration result.
 
 Safety invariants remain unchanged: `sample_admission_allowed=false`,
 Point-LIO OutputGate Closed, no reset/re-arm, and no Nav2 motion.
+
+
+### verify9 preflight correction (2026-12-29)
+
+The first verify9 attempt applied the first four Driver overlays successfully.
+The fifth overlay stopped before changing ROS publisher sources because its
+preflight expected the wrong point-queue assignment spelling. The base overlay
+actually writes `queue->storage_packet[wr_idx].association = association;`
+and copies it out through
+`storage_packet->association = queue->storage_packet[rd_idx].association;`.
+The preflight now checks both exact push/pop anchors (commit `adaa448`).
+No ROS association message or publisher source was created in verify9 by the
+failed attempt; rerun only the fifth overlay after pulling the correction.
+The subsequent build/interface/test commands did not execute because no build
+or install tree existed. No build failure or test failure is inferred.
