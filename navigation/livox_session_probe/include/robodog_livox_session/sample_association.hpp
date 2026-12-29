@@ -1,11 +1,11 @@
 #pragma once
 
-#include "robodog_livox_session/device_metadata_registry.hpp"
-
 #include <cstdint>
 #include <map>
 #include <mutex>
 #include <string>
+
+#include "robodog_livox_session/device_metadata_registry.hpp"
 
 namespace robodog_livox_session {
 
