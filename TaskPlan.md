@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.645
+- 文档版本：v0.3.646
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6056,3 +6056,14 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - lint_cmake 报告 CMakeLists.txt 与 cmake/version.cmake 的 10 个格式/简化表达式问题，均位于上游文件范围；uncrustify 在第三方 RapidJSON document.h 的旧语法处以 parser error 70 终止，尚未完成对 Driver 源码的格式检查。
 - verify15 目录保留，不复用或覆盖。当前已获得 x86_64 Ubuntu 24.04 / ROS 2 Jazzy build/install 证据及 CTest lint 结果；尚无 no-device runtime / SIGINT teardown、真实 MID-360、ARM64/Orin、Point-LIO consumer 或硬件证据。安全边界保持：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不启动 Nav2 motion 或真实 MID-360。
 - 下一步优先对项目自有新文件的 license/header 和新增代码 lint 做窄范围修正/验证；保留上游 lint baseline。之后再单独安排 no-device startup/clean shutdown 验证，使用新目录，不复用 verify15。
+
+
+## verify15 targeted owned-source lint diagnosis and correction (2026-12-29 / v0.3.646)
+
+- 用户上传的定向检查输出确认：`ament_copyright --list-licenses` 列出 `mit`；对七个 `src/robodog_livox_session` 文件检查时，copyright holder 已识别，但 `SPDX-License-Identifier: MIT` 在当前 Jazzy ament_copyright 中仍被报告为 `license=<unknown>`。已将第五 overlay 的头文件处理改为调用 `ament_copyright --add-missing "RobDog Navigation Project contributors" mit`，让当前 ROS 发行版的工具生成其自身可识别的 MIT 头模板；该许可证意图与现有 MIT SPDX 声明一致。需要通过 fresh verify 确认工具实际改写结果和幂等性。
+- 定向 cpplint 精确定位 10 个 include-order errors：`device_metadata_registry.hpp` 与 `sample_association.hpp` 将项目头放在标准 C++ include 之前。已在规范源文件中将项目 include 移到标准 include 之后；overlay 复制这些修正后的源文件。
+- 定向 uncrustify 显示 7 个项目自有 C++ 文件全部与 ROS Jazzy 默认格式配置有差异。第五 overlay 现在在复制完成后仅对这 7 个文件执行 `ament_uncrustify --reformat`，不触碰上游 Driver 源码、RapidJSON 或 launch。格式化行为依赖已 source 的 ROS Jazzy ament 工具链；fresh clone 应在 ROS 环境中运行 overlay。
+- 五个 overlay 脚本 `python3 -m py_compile` 全部通过。用户此次命令输出有 shell 粘贴/tee 片段损坏，部分结果文件未显示完整创建状态；但 copyright、cpplint、uncrustify 的逐项诊断和返回码均清楚。
+- 已更新 `apply_driver_ros_association_overlay.py` 与两个 canonical headers；代码提交分别为 `db80bf3`、`4805d8c`、`ff4be26`。同步更新 `DRIVER_INGRESS_AUDIT.md` 和 `DRIVER_ASSOCIATION_ROS_CONTRACT.md` 记录发现与待验证修复。
+- **修复尚未验证**：不得将 source commit 等同于 copyright/cpplint/uncrustify pass。下一步使用全新验证目录，固定 Driver pin，应用全部五个 overlays 并重复第五 overlay；检查七个文件 copyright/cpplint/uncrustify，检查幂等性与 CRLF-aware diff，然后 ROS2 Jazzy Release build 和完整 8 项 CTest。保留 verify15，不覆盖。
+- 仍不处理 308 个上游 launch flake8 findings、上游 lint_cmake findings 或 RapidJSON parser/cpplint baseline；不批量格式化上游。没有 no-device runtime、真实 MID-360、ARM64/Orin、Point-LIO consumer 或硬件证据。`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion 或真实 LiDAR。
