@@ -1005,3 +1005,32 @@ The all-target standalone build remains incomplete because a separate shutdown-s
 ### Standalone integration-test overlay requirements
 
 The pinned-driver queue-association test requires the base sample-association overlay. The pinned-driver shutdown-semaphore test additionally requires the terminal-close Semaphore API from `apply_driver_shutdown_overlay.py`. CMake now detects that API and only registers the shutdown test when the complete declaration/implementation is present; a partial overlay is a configure-time error. A base-only checkout explicitly skips that shutdown integration target rather than failing an unrelated all-target build. This CMake correction still needs VM validation.
+
+## Driver per-sample ROS association contract
+
+The pinned-driver queue association regression now passes in a fresh VM
+verification workspace: Debug + ASan build of all seven registered standalone
+targets succeeded, and all seven CTest targets passed 20 consecutive runs
+(140 successful test executions total). The new regression specifically proves
+that repeated sample-side `observe_device()` calls preserve QueryPending and
+Faulted metadata state, request generation, expected serial, and diagnostic
+detail. This is Ubuntu 24.04 x86-64 VM synthetic evidence only.
+
+The proposed ROS 2 companion interface and pairing rules are specified in
+`DRIVER_ASSOCIATION_ROS_CONTRACT.md`. This is a design contract only; no ROS
+message, publisher, or Point-LIO consumer has been implemented yet. Existing
+`livox/lidar` and `livox/imu` topics remain the compatibility baseline. The
+companion record is joined by `(handle, ingress_sequence)`, mirrors the exact
+data header, and carries the immutable metadata snapshot. Timestamp alone is
+not a join key, and separate DDS publications are not atomic.
+
+The first verification workspace exposed an unrelated all-target build issue:
+the driver shutdown semaphore test was being registered although its shutdown
+overlay had not been applied. The CMake registration was corrected to skip
+that optional target for a base-only driver overlay and to reject partial
+shutdown overlays. A second fresh workspace then built all registered targets
+and passed the complete 7-test suite 20 times. No existing verification
+directory was modified.
+
+Safety limits remain unchanged: `sample_admission_allowed=false`,
+Point-LIO OutputGate Closed, no reset/re-arm, and no Nav2 motion.
