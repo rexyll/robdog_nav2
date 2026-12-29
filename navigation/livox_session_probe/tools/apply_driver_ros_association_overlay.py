@@ -233,8 +233,8 @@ def main():
     lddc_h = root / "src/lddc.h"
     edit(lddc_h,
          "class Lddc final {\n public:",
-         "class Lddc final {\n  friend class LddcRosPublishTest;\n public:",
-         "publisher test friend declaration")
+         "class Lddc final {\n  friend class LddcRosPublishTestAccess;\n public:",
+         "publisher test access shim friend declaration")
     edit(lddc_h,
          "using ImuMsg = sensor_msgs::msg::Imu;\n#endif",
          "using ImuMsg = sensor_msgs::msg::Imu;\n"
@@ -541,6 +541,14 @@ PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
         "private_lidar_association_pub_",
         "private_imu_association_pub_",
     ], "Lddc declarations")
+    require(lddc_h, [
+        "friend class LddcRosPublishTestAccess;",
+        "rclcpp::Node *cur_node_;",
+        "SampleAssociationMsg",
+        "ValidateSampleAssociation",
+        "private_lidar_association_pub_",
+        "private_imu_association_pub_",
+    ], "Lddc ROS 2 declarations")
     require(lddc_cpp, [
         "PublishSampleAssociation(association, cloud.header, false, index)",
         "PublishSampleAssociation(association, livox_msg.header, false, index)",
@@ -548,8 +556,6 @@ PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
         "if (kOutputToRos == output_type_) {\n#ifdef BUILDING_ROS2\n    auto association_publisher",
         "association.ingress_sequence == 0",
         "association.sample_admission_allowed",
-        "friend class LddcRosPublishTest;",
-        "rclcpp::Node *cur_node_;",
         "SampleAssociationMsg::METADATA_UNKNOWN",
         "SampleAssociationMsg::METADATA_QUERY_PENDING",
         "SampleAssociationMsg::METADATA_VALIDATED",
