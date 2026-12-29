@@ -548,3 +548,55 @@ added, and no Point-LIO consumer exists. The exact per-sample ingress sequence
 remains a process-local ordering aid, not a reboot epoch or trusted session
 token. `sample_admission_allowed` remains false; Point-LIO OutputGate remains
 Closed; no reset/re-arm or Nav2 motion is authorized.
+
+
+## ROS 2 per-sample association overlay source added (2026-12-29)
+
+Added
+`navigation/livox_session_probe/tools/apply_driver_ros_association_overlay.py`
+for Driver pin
+`13eb05e4e6dd7a765b934d0c5fd6236676a57b49`. The script is composable after
+the base sample-association overlay and checks that point/IMU association
+fields are already present and copied through their respective internal
+queues. For full lifecycle verification, apply the existing SDK discovery,
+shutdown, and lifecycle-diagnostics overlays, then this ROS association
+overlay last.
+
+Source changes authored by the overlay:
+
+- Add `msg/SampleAssociation.msg` with exact data `std_msgs/Header`, SDK
+  handle, metadata request generation, per-handle ingress sequence, stable
+  metadata-state constants, diagnostic serial/powerup/time-sync fields,
+  metadata validation flag, and permanently false sample-admission flag.
+- Register the interface in the existing ROS 2
+  `rosidl_generate_interfaces` call and include its generated C++ header.
+- Add ROS 2-only companion publishers for global and multi-topic point-cloud
+  and IMU paths, with `_association` suffixes. Existing data topic names,
+  payload types, and ROS 1 branches are not intentionally changed.
+- Construct each companion from the same dequeued `StoragePacket` or
+  `ImuData` association and copy the exact associated data message Header.
+- Validate the association against the queued sample handle, require a
+  nonzero ingress sequence, require state/validation consistency and nonzero
+  query generation for QueryPending/MetadataValidated, and reject
+  `sample_admission_allowed=true`. Ensure the companion publisher exists
+  before publishing the data, then publish the companion immediately after.
+
+Commits for the overlay source and incremental hardening:
+`0f30a43`, `4b9e6d7`, `286772c`, `9073a0d`, `2cb191a`.
+
+**No verification claim:** the overlay has not yet been applied to a fresh
+pinned Driver checkout, compiled, linted, or runtime-tested. The successful
+verify8 build and no-device GDB lifecycle run used four earlier overlays and
+did not include this new ROS association overlay. A fresh verify workspace is
+required. The standalone association core's 7-test/20-repeat result also
+does not test ROS message generation or publisher behavior.
+
+Remaining tests include a fresh ROS 2 Jazzy Driver build, generated interface
+inspection, full registered CTest/lint result, no-device Init/Uninit
+regression, and deterministic checks for one companion per successfully
+published data sample, exact Header mirroring, state mapping, field copying,
+drop/empty paths, and multi-topic names. No actual MID-360, Point-LIO
+subscriber, ARM64/Orin, or physical robot evidence exists.
+
+Safety remains: `sample_admission_allowed=false`, Point-LIO OutputGate
+Closed, no reset/re-arm, and no Nav2 motion.
