@@ -1,7 +1,7 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.632
-- 更新日期：2026-12-28
+- 文档版本：v0.3.633
+- 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
 - 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
@@ -5934,3 +5934,13 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - The new test is **not yet VM-built or executed**. It belongs to the optional `livox_pinned_driver_queue_association_tests` CTest target and must be compiled against a fresh pinned Driver checkout with the base sample-association overlay applied. Do not infer a test pass from the earlier verify5/verify6 results; those predate this new group.
 - Scope clarification: association is retained inside the Driver point/IMU queues, but there is not yet a companion ROS message/topic exposing it to Point-LIO. Treat this as internal diagnostic propagation only, not an external sample/session contract.
 - Next step: new isolated verification workspace; exact driver pin; apply base association overlay; stage ROS2 manifest; configure the standalone test project with `ROBODOG_DRIVER_ROOT` set to the overlaid source; build and run the pinned-driver queue association CTest (then ASan/UBSan/repeat if the first run passes). No need to rerun the completed verify8 no-device lifecycle test. Keep `sample_admission_allowed=false`, Point-LIO OutputGate Closed, no automatic reset/re-arm, and no Nav2 motion.
+
+
+## Driver sample-observation regression verified; unrelated shutdown target build incompatibility recorded (2026-12-29 / v0.3.633)
+
+- User pulled source commit `ace1912f65bb270cd1a2f630e05032270e9fa973`, confirmed TaskPlan v0.3.632, cloned a fresh Driver checkout at exact pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`, and successfully applied the base sample-association overlay. CRLF-aware `git diff --check` passed; source inspection showed the new `observe_device()` implementation and `TestObserveDevicePreservesQueryStateAcrossSampleIngress` present.
+- Standalone test project configured in Debug with sanitizers enabled and `ROBODOG_DRIVER_ROOT` pointing to that exact overlaid Driver checkout. The pinned-driver queue-association executable compiled and linked successfully.
+- The full standalone build did not complete: the separate existing `test_driver_shutdown_semaphore.cpp` target expects `Semaphore::Wait()` to return bool and a `Semaphore::Close()` method, but the base sample-association-only overlay leaves the pinned upstream `Semaphore` API unchanged (`Wait()` returns void; no `Close()`). This is a cross-target test/overlay compatibility failure, not a failure in the queue-association target. CTest discovery after the interrupted build listed 8 registered tests, but several executables were absent because the build stopped; do not treat this as a full-suite run.
+- Direct execution of `livox_pinned_driver_queue_association_tests` passed. `ctest --repeat until-fail:20` for that exact target completed 20/20 passes (about 2.38 s total). This includes the new regression group covering Unknown entry creation, QueryPending generation/expected-serial retention across repeated observation, QueryPending association capture, sticky Faulted state/detail after a matching failure and another observation, sequence progression, and `sample_admission_allowed=false`.
+- Verification workspace: `~/workspace/livox_driver2_m1_registry_observe_verify1_20261229`; build directory `build-asan`. This is an Ubuntu 24.04 x86-64 VM sanitizer-enabled Debug target pass. It is not a full test-suite build, real-device test, ARM64/Orin test, or downstream Point-LIO integration result.
+- Next engineering step: resolve the standalone harness's shutdown-semaphore target selection/overlay dependency explicitly, without weakening or silently excluding required shutdown coverage. Keep the current workspace unchanged. Separately, design the companion ROS association message/topic contract before implementation; internal queue retention is not yet a public Point-LIO interface. Preserve `sample_admission_allowed=false`, Point-LIO OutputGate Closed, no automatic reset/re-arm, and no Nav2 motion.
