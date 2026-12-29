@@ -977,3 +977,12 @@ the ROS 2 manifest staging and ROS edition/distro flags were omitted. It
 produced no Driver install tree or executable; its later config, ldd and GDB
 checks therefore did not run. Preserve that attempt and use a fresh workspace
 for the corrected build procedure.
+
+
+### verify8 Driver no-device lifecycle result (2026-12-29)
+
+The pinned Livox ROS Driver2 source with the four local overlays now builds in a fresh ROS 2 Jazzy verification workspace against the isolated, patched SDK install. The manual ROS 2 staging step is required before direct colcon builds: copy `package_ROS2.xml` to `package.xml` and `launch_ROS2/` to `launch/`; pass the ROS2/Jazzy CMake settings and the intended SDK include/library paths. Avoid invoking the upstream build script blindly in disposable verification workspaces because it removes workspace-relative build/devel/install directories.
+
+The verify8 no-device runtime used a copy of MID360_config.json with the VM-assigned host IP, and explicitly loaded the SDK shared library from the verify2 install via `LD_LIBRARY_PATH`. Driver/SDK Init succeeded. Under GDB, SIGINT was passed to ROS; the metadata worker and point-cloud/IMU pollers stopped, SDK Deinit completed, Lddc/Lds destructors ran, all observed threads exited, and the inferior exited normally with no remaining GDB threads. A second metadata-worker stop diagnostic reported `joined=false` after the first stop had already reported `joined=true`; this is the repeated idempotent stop path, not a failed first join.
+
+This result is limited to Ubuntu 24.04 x86-64 VM no-device lifecycle behavior. It does not establish real MID-360 discovery, metadata response, point-cloud/IMU data, ARM64/Jetson Orin behavior, or physical robot integration. SDK discovery may emit UDP broadcast traffic on port 56000. Keep `sample_admission_allowed=false`, Point-LIO OutputGate Closed, no automatic reset/re-arm, and no Nav2 motion.
