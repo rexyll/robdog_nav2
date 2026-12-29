@@ -141,12 +141,12 @@ def main():
          "ROS 2 association message alias")
     edit(lddc_h,
          "void PublishPointcloud2Data(const uint8_t index, uint64_t timestamp, const PointCloud2& cloud);",
-         "void PublishPointcloud2Data(const uint8_t index, uint64_t timestamp, const PointCloud2& cloud,\n"
+         "void PublishPointcloud2Data(const uint8_t index, uint64_t timestamp, const PointCloud2& cloud, uint32_t expected_handle,\n"
          "      const robodog_livox_session::SampleAssociation& association);",
          "PointCloud2 publish signature")
     edit(lddc_h,
          "void PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index);",
-         "void PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index,\n"
+         "void PublishCustomPointData(const CustomMsg& livox_msg, const uint8_t index, uint32_t expected_handle,\n"
          "      const robodog_livox_session::SampleAssociation& association);",
          "CustomMsg publish signature")
     edit(lddc_h,
@@ -178,11 +178,11 @@ def main():
     lddc_cpp = root / "src/lddc.cpp"
     edit(lddc_cpp,
          "PublishPointcloud2Data(index, timestamp, cloud);",
-         "PublishPointcloud2Data(index, timestamp, cloud, pkg.association);",
+         "PublishPointcloud2Data(index, timestamp, cloud, pkg.handle, pkg.association);",
          "PointCloud2 association propagation")
     edit(lddc_cpp,
          "PublishCustomPointData(livox_msg, index);",
-         "PublishCustomPointData(livox_msg, index, pkg.association);",
+         "PublishCustomPointData(livox_msg, index, pkg.handle, pkg.association);",
          "CustomMsg association propagation")
     edit(lddc_cpp,
          "void Lddc::PublishPointcloud2Data(const uint8_t index, const uint64_t timestamp, const PointCloud2& cloud) {",
@@ -192,7 +192,10 @@ def main():
     edit(lddc_cpp,
          "  if (kOutputToRos == output_type_) {\n    publisher_ptr->publish(cloud);\n  } else {",
          "  if (kOutputToRos == output_type_) {\n#ifdef BUILDING_ROS2\n"
-         "    if (!publisher_ptr || !ValidateSampleAssociation(association, association.handle)) {\n"
+         "    auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(\n"
+         "        GetCurrentLidarAssociationPublisher(index));\n"
+         "    if (!publisher_ptr || !association_publisher ||\n"
+         "        !ValidateSampleAssociation(association, expected_handle)) {\n"
          "      DRIVER_WARN(*cur_node_, \"Drop PointCloud2 sample with invalid association\");\n"
          "      return;\n    }\n#endif\n"
          "    publisher_ptr->publish(cloud);\n#ifdef BUILDING_ROS2\n"
@@ -219,7 +222,10 @@ def main():
     edit(lddc_cpp,
          "  InitImuMsg(imu_data, imu_msg, timestamp);\n\n#ifdef BUILDING_ROS1",
          "  InitImuMsg(imu_data, imu_msg, timestamp);\n\n#ifdef BUILDING_ROS2\n"
-         "  if (!ValidateSampleAssociation(imu_data.association, imu_data.handle)) {\n"
+         "  auto association_publisher = std::dynamic_pointer_cast<Publisher<SampleAssociationMsg>>(\n"
+         "      GetCurrentImuAssociationPublisher(index));\n"
+         "  if (!association_publisher ||\n"
+         "      !ValidateSampleAssociation(imu_data.association, imu_data.handle)) {\n"
          "    DRIVER_WARN(*cur_node_, \"Drop IMU sample with invalid association\");\n"
          "    return;\n  }\n#endif\n\n#ifdef BUILDING_ROS1",
          "IMU fail-closed validation")
