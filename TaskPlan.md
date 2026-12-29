@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.635
+- 文档版本：v0.3.636
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5963,3 +5963,15 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - Separate DDS data/association publications are not atomic. Any future Point-LIO consumer must use bounded exact-key pairing, detect missing/duplicate/mismatched records, expire unmatched entries, and fail closed. No ROS message/publisher or Point-LIO consumer has yet been implemented.
 - Evidence scope: synthetic Ubuntu 24.04 x86-64 VM tests only. No real MID-360, ARM64/Orin, physical robot, or navigation motion evidence.
 - Safety invariants unchanged: `sample_admission_allowed=false`; Point-LIO OutputGate Closed; no reset/re-arm; no Nav2 motion.
+
+
+## Livox ROS 2 SampleAssociation companion overlay source added（2026-12-29 / v0.3.636）
+
+- 新增 `navigation/livox_session_probe/tools/apply_driver_ros_association_overlay.py`，目标固定上游 Driver commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`。该 overlay 必须在 `apply_driver_sample_association_overlay.py` 之后应用；完整 Driver 验证中建议依次应用 sample association、SDK discovery/query、shutdown、lifecycle diagnostics，最后应用 ROS association overlay。
+- Overlay 源码新增 ROS 2 `msg/SampleAssociation.msg`，包含与数据消息完全一致的 Header、SDK handle、metadata request generation、process-local ingress sequence、固定 metadata-state wire constants、serial/powerup/time-sync 诊断字段、metadata_validated 和永久为 false 的 sample_admission_allowed；并注册到现有 `rosidl_generate_interfaces`。
+- 在 pinned Driver ROS 2 Lddc 路径添加 point-cloud/IMU companion publishers。全局 topic 为 `livox/lidar_association`、`livox/imu_association`；multi-topic 模式在对应数据 topic 名称后追加 `_association`。关联消息从同一个 dequeued StoragePacket/ImuData 中取得不可变 association，并复制对应数据消息的精确 Header；不改变原始点云/IMU topic 名称和消息类型。
+- 发布数据前 fail-closed 检查 association.handle 与队列样本 handle 一致、ingress_sequence 非零、metadata_state 与 metadata_validated 一致、QueryPending/MetadataValidated 的 query generation 非零、sample_admission_allowed 必须为 false，并预先确保 companion publisher 存在；数据消息发布后紧接发布 companion。DDS 两条消息仍非原子，消费者必须按 `(handle, ingress_sequence)` 精确配对，不可按 timestamp 单独配对。
+- Overlay 及后续硬化提交：`0f30a43`、`4b9e6d7`、`286772c`、`9073a0d`、`2cb191a`。修改仅提交到 nav 分支；没有修改用户 VM 或旧 verify 目录。
+- **验证状态：仅有 overlay 源码，尚未应用到新的 pinned Driver checkout，尚未编译、lint 或运行。** verify8 四-overlay build/no-device GDB lifecycle 结果不包含本次 ROS association overlay；之前 standalone 7 个测试重复 20 次也不覆盖 ROSIDL 或 publisher path。不得声称 ROS companion interface 已构建或发布成功。
+- 下一步：创建全新 verify9 exact-pin Driver checkout；按顺序应用 base sample-association、SDK discovery/query、shutdown、lifecycle diagnostics、ROS association overlays；执行 CRLF-aware diff check；按 ROS 2 Jazzy 手动准备 package.xml/launch 并链接已验证 SDK install prefix；构建 Driver、检查生成的 SampleAssociation interface、运行完整 CTest/lint 与 no-device Init/Uninit。之后仍需确定性 publisher-path 测试覆盖 header/字段/state mapping、每条已发布数据恰好一条 companion、invalid/empty/drop path 和 multi-topic 命名。不得修改 verify1/2/7/8 既有现场。
+- 证据范围：当前没有真实 MID-360 discovery/数据、Point-LIO 消费、ARM64/Orin 或真机证据。sample_admission_allowed 继续 false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不启动 Nav2 motion。
