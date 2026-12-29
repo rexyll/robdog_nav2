@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.631
+- 文档版本：v0.3.632
 - 更新日期：2026-12-28
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5924,3 +5924,13 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - Interpretation: verify8 closes the pinned Driver's VM no-device successful-Init/normal-Uninit lifecycle gate, including worker/poller shutdown and process/thread cleanup. The repeated `joined=false` stop diagnostic is the expected second idempotent stop after the worker is no longer joinable; it is not a join failure. The successful SDK Init and empty metadata queue do not establish that a real MID-360 was discovered or queried.
 - Evidence boundary: Ubuntu 24.04 x86-64 VMware only; no physical MID-360 discovery, device-directed command, point-cloud/IMU stream, ARM64/Jetson Orin build/runtime, physical robot, or Nav2 motion test. SDK discovery may emit UDP broadcast traffic on port 56000; no device-control command was intended. Keep `sample_admission_allowed=false`; Point-LIO OutputGate Closed; no automatic reset/re-arm; no Nav2 motion. Preserve verify7 as the failed pre-compilation attempt and verify8 as the successful runtime evidence workspace.
 - Next engineering focus: move from host-side lifecycle proof to the next bounded ingress validation gate (packet/sample association and admission contract review), while retaining explicit hardware-only gates for real MID-360 discovery and data, target ARM64/Orin ABI/runtime, and downstream Point-LIO integration. Do not repeat the completed verify8 build/GDB run without a code or configuration change.
+
+
+## Livox registry ownership audit and sample-observation regression test (2026-12-29 / v0.3.632)
+
+- Re-audited the pinned upstream inheritance: `LdsLidar final : public Lds`. The SDK discovery/query adapter's Begin/Complete/FailMetadataQuery wrappers are methods on Lds and use its base-class `metadata_registry_`; `Lds::CaptureSampleAssociation()` uses that same member. The suspected separate-registry defect is not present.
+- The base sample-association overlay adds `observe_device(handle)` to the driver-local copy of DeviceMetadataRegistry. Its implementation only creates/finds the entry and sets the handle; it does not reset QueryPending, MetadataValidated, or Faulted fields. Because each point/IMU capture calls observe_device before snapshot, add a regression guard so future changes cannot accidentally erase query state on repeated sample ingress.
+- Added `TestObserveDevicePreservesQueryStateAcrossSampleIngress` to `navigation/livox_session_probe/tests/test_driver_queue_association.cpp`. It checks Unknown entry creation, query pending generation and expected serial retention across repeated observation, association snapshot of QueryPending, sticky Faulted state/detail after a matching query failure and another observation, per-handle sequence progression, and `sample_admission_allowed=false`. Source commit: `50c71cbb61a4232323031c9058654bf266f05075`.
+- The new test is **not yet VM-built or executed**. It belongs to the optional `livox_pinned_driver_queue_association_tests` CTest target and must be compiled against a fresh pinned Driver checkout with the base sample-association overlay applied. Do not infer a test pass from the earlier verify5/verify6 results; those predate this new group.
+- Scope clarification: association is retained inside the Driver point/IMU queues, but there is not yet a companion ROS message/topic exposing it to Point-LIO. Treat this as internal diagnostic propagation only, not an external sample/session contract.
+- Next step: new isolated verification workspace; exact driver pin; apply base association overlay; stage ROS2 manifest; configure the standalone test project with `ROBODOG_DRIVER_ROOT` set to the overlaid source; build and run the pinned-driver queue association CTest (then ASan/UBSan/repeat if the first run passes). No need to rerun the completed verify8 no-device lifecycle test. Keep `sample_admission_allowed=false`, Point-LIO OutputGate Closed, no automatic reset/re-arm, and no Nav2 motion.
