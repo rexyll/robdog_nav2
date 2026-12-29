@@ -195,3 +195,8 @@ The second fifth-overlay attempt passed preflight and wrote the message definiti
 The companion publisher requirement applies only when the Driver is publishing ROS messages. In ROS 2 `kOutputToRos`, the data publisher and association publisher must both exist and the association must validate before data publication; the companion follows immediately. In `kOutputToRosBagFile`, the driver writes the existing IMU message to the bag without creating or requiring a ROS association publisher and without applying ROS association validation. This preserves the distinction between ROS diagnostic transport and rosbag recording. ROS 1 behavior remains unchanged.
 
 The overlay source has been corrected accordingly, but this correction has not yet been applied or compiled in a fresh checkout. Separate data/companion DDS publications remain non-atomic, and consumers still must pair by `(handle, ingress_sequence)` and fail closed. No admission authority is added.
+
+
+## Jazzy generated-interface include propagation correction (2026-12-29)
+
+The pinned upstream CMake file uses rosidl_get_typesupport_target() on Jazzy/Humble and links the resulting target, but only assigns the legacy LIVOX_INTERFACES_INCLUDE_DIRECTORIES variable in the non-Jazzy branch. The variable is nevertheless referenced unconditionally by target_include_directories(), producing a CMake NOTFOUND generation error on Jazzy. The overlay now explicitly initializes that legacy variable to an empty string in the Jazzy/Humble branch; generated interface include directories are propagated through the linked C++ typesupport target. This is a source-level build-system correction only and awaits fresh-workspace verification.
