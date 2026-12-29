@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.633
+- 文档版本：v0.3.634
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5944,3 +5944,11 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - Direct execution of `livox_pinned_driver_queue_association_tests` passed. `ctest --repeat until-fail:20` for that exact target completed 20/20 passes (about 2.38 s total). This includes the new regression group covering Unknown entry creation, QueryPending generation/expected-serial retention across repeated observation, QueryPending association capture, sticky Faulted state/detail after a matching failure and another observation, sequence progression, and `sample_admission_allowed=false`.
 - Verification workspace: `~/workspace/livox_driver2_m1_registry_observe_verify1_20261229`; build directory `build-asan`. This is an Ubuntu 24.04 x86-64 VM sanitizer-enabled Debug target pass. It is not a full test-suite build, real-device test, ARM64/Orin test, or downstream Point-LIO integration result.
 - Next engineering step: resolve the standalone harness's shutdown-semaphore target selection/overlay dependency explicitly, without weakening or silently excluding required shutdown coverage. Keep the current workspace unchanged. Separately, design the companion ROS association message/topic contract before implementation; internal queue retention is not yet a public Point-LIO interface. Preserve `sample_admission_allowed=false`, Point-LIO OutputGate Closed, no automatic reset/re-arm, and no Nav2 motion.
+
+
+## Standalone driver test target dependency made explicit (2026-12-29 / v0.3.634)
+
+- Follow-up source review traced the verify1 all-target build failure to CMake unconditionally registering `test_driver_shutdown_semaphore` whenever any pinned Driver root was supplied. That test specifically requires the terminal-close API from `apply_driver_shutdown_overlay.py`; a sample-association-only overlay correctly leaves upstream `Semaphore::Wait()` returning void and has no `Close()`.
+- Updated `navigation/livox_session_probe/CMakeLists.txt` to inspect the pinned Driver semaphore header/source. It registers the shutdown-semaphore integration target only when both bool-returning Wait and Close declarations/definitions are present. A clean base-only checkout now reports the target as skipped; a partially applied shutdown API fails configuration explicitly instead of producing confusing compiler errors. Full four-stage verification still registers and runs the shutdown test.
+- Source commit: `bbef2d326cfe9717a6054e153be5999692ffa78f`. This CMake correction has not yet been configured or built in the VM.
+- Next verification: preserve verify1 unchanged. Create a fresh exact-pin checkout and apply only the base sample-association overlay; configure/build all standalone targets and confirm the CTest list omits only the pinned-driver shutdown test while retaining the queue-association target. Run the full registered suite and repeat the queue target. A separate full-overlay checkout remains required to validate the driver shutdown semaphore integration test. Keep sample admission false, Point-LIO OutputGate Closed, no reset/re-arm, and no Nav2 motion.
