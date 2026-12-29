@@ -1,10 +1,13 @@
-# Livox per-sample ROS association contract (design)
+# Livox per-sample ROS association contract and overlay implementation
 
 ## Status and scope
 
 This document defines the ROS 2 companion-message contract for the diagnostic
-per-sample association already captured by the pinned Driver overlay. It is a
-design contract, not an implementation or hardware-validation claim.
+per-sample association already captured by the pinned Driver overlay. The
+contract is now represented by an apply-time ROS 2 overlay script, but that
+script has not yet been applied to a fresh Driver checkout or compiled. This
+is source implementation only, not a build, runtime, or hardware-validation
+claim.
 
 Target upstream Driver:
 - Repository: `Livox-SDK/livox_ros_driver2`
@@ -130,3 +133,42 @@ grant reset, re-arm, or Point-LIO output-gate authority.
 No Point-LIO consumer, message synchronization, epoch fencing, admission
 policy, automatic reset/re-arm, or Nav2 motion is part of this implementation
 stage. Point-LIO OutputGate remains Closed.
+
+
+## ROS 2 overlay source implementation (2026-12-29)
+
+Added
+`tools/apply_driver_ros_association_overlay.py` for the exact pinned Driver
+commit above. It must be applied after
+`apply_driver_sample_association_overlay.py`; for the complete Driver
+verification, apply the existing SDK-discovery, shutdown, and lifecycle
+diagnostic overlays as well, then apply this ROS association overlay last.
+
+The script adds `msg/SampleAssociation.msg`, registers it with the existing
+ROS 2 `rosidl_generate_interfaces` call, includes the generated C++ header,
+and adds companion publishers to the ROS 2 Lddc path. It preserves the
+existing point-cloud and IMU message types and topic names. Global companion
+topics are `livox/lidar_association` and `livox/imu_association`; multi-topic
+mode appends `_association` to each existing per-source data topic name.
+
+The point-cloud and IMU publisher paths use the immutable association copied
+through their respective queues. Each companion header is copied from the
+exact data message header. Before publishing the data message, the path checks
+the association handle against the queued sample handle, requires a nonzero
+ingress sequence, validates metadata-state/validation consistency (including
+nonzero query generation for QueryPending and MetadataValidated), and rejects
+any true `sample_admission_allowed`. It ensures the companion publisher
+exists before publishing the data message, then publishes the companion
+immediately afterward. The two DDS messages remain non-atomic.
+
+The overlay is guarded to the ROS 2 build path; ROS 1 source paths and all
+existing data topics/messages are intended to remain unchanged. This claim
+still requires a ROS 1 compile check if ROS 1 support is later exercised.
+
+The overlay source has not yet been applied, compiled, linted, or runtime-tested
+by the user. The next gate is a new isolated exact-pin Driver workspace with
+all required overlays, ROS 2 Jazzy staging, a build against the verified SDK
+install prefix, generated-interface inspection, and a no-device Init/Uninit
+regression. No real MID-360 messages are available in that test. Publisher
+pair-count, message-field, and multi-topic runtime behavior still require a
+deterministic publisher-path test or hardware/synthetic message injection.
