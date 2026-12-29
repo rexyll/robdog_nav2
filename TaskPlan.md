@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.657
+- 文档版本：v0.3.658
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6167,3 +6167,11 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 测试源已移除 inline shim；系统头文件排在项目头文件之前，并将 lddc.h 改为相对 src 路径，以匹配 test/ 下 cpplint include_subdir 规则。项目头文件仍通过 Driver target 已有的 src include path 与相对路径解析；需由 VM 编译和 cpplint 实证。
 - 本轮修改仅已提交到 nav，尚未由 VM py_compile、overlay 首次/重复、cpplint、Release build 或 GTest 验证。下一步用户拉取最新 nav 后，在现有 verify19 仅运行第五 overlay 首次及重复执行；不要重跑前四个 overlay。确认 overlay 成功后执行 targeted lint、CRLF-aware diff、build、GTest 和完整 CTest。
 - 安全边界不变：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin/真实硬件验证。
+
+## verify19 publisher GTest typesupport runtime diagnosis and overlay idempotency follow-up (2026-12-29 / v0.3.658)
+
+- 用户在现有 verify19 工作区拉取 516ef2549e2b7cb6b5de73557f3bf67a927e1390 后，overlay5 首次应用返回 0，但重复应用失败：脚本判断完整 GTest block 不存在（因为其后续 compile-definition edit 已改变 block 文本），继而发现 BUILD_TESTING 插入 anchor 不唯一。该问题属于 overlay 幂等判断缺陷，不影响首次应用已成功的源码编辑。现改为以稳定的 ament_add_gtest(livox_ros_association_publishers_test 唯一标记判断是否已注册，并在首次/重复路径均检查完整 CMake postconditions。
+- 用户的 Release build 成功（rc=0），nm -D -C 确认 LddcRosPublishTestAccess 的 7 个桥接符号均由 liblivox_ros_driver2.so 导出，说明上一轮私有方法 DSO 符号可见性问题已解决。定向 GTest 仍在进程装载阶段失败，报未解析的 rosidl_typesupport_cpp::get_message_type_support_handle<livox_ros_driver2::msg::SampleAssociation>()；这是 ROSIDL generated C++ typesupport 链接/动态依赖问题，不是 GTest assertion failure，当前不能记录 publisher-path GTest 通过。
+- 测试文件 cpplint 发现一项 include-order：gtest/gtest.h 被归类到 C system include 组，必须位于 C++ 标准库头文件之前。已将其移到 <chrono> 等标准库头之前；需在 VM 复跑定向 cpplint。
+- 下一步先拉取修正后的 nav，在现有 verify19 只重跑 overlay5（首次与重复）、测试文件 cpplint、CRLF-aware diff。随后用当前 build 的 ldd -r、readelf -d、link.txt、nm -D -C 对比确认 livox_interfaces2__rosidl_typesupport_cpp 是否进入测试程序 DT_NEEDED 且是否导出 SampleAssociation 的 type-support specialization；再针对确认的缺失链接边修正 CMake。不要重跑前四个 overlays，也不要把旧 build 的 GTest 失败解释为测试逻辑失败。
+- 已有证据：Jazzy Release build rc=0；bridge 7 symbols exported。未通过/未验证：overlay5 repeat、cpplint、ROSIDL typesupport runtime load、publisher GTest、完整 CTest。PCL FindFLANN CMP0144 仅为 dev warning。安全边界不变：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发设备控制命令、不启动 Nav2 motion。x86_64 VM 结果不能替代 ARM64/Orin/真实硬件。
