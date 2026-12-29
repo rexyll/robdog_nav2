@@ -6034,3 +6034,11 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 
 - 在更新 v0.3.642 后复核 GitHub 分支实际内容，发现前一轮的修复 blob 未进入最终 tree；v0.3.642 所记录的 empty-replacement 修正并未真正提交到 nav。现已基于分支实际文件重新应用显式 XML 节点删除/重插逻辑，确保不调用 `edit(..., new="")`，避免空字符串匹配恒真导致 no-op。
 - 当前提交将包含修正后的 overlay 脚本与本条 TaskPlan。提交后仍需 fetch_file 回读确认实际分支内容，再由用户在全新 verify clone 执行 py_compile 和应用测试。不得将该源码提交视为 overlay 验证通过。
+
+## ROS association manifest repair repeat-run correction（2026-12-29 / v0.3.644）
+
+- 用户在全新 verify14 中确认固定 Driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`；五个 overlays 首次应用均返回 rc=0，五个 Python 脚本语法检查通过。
+- 第五 overlay 重复执行时，`repair_ros2_package_manifest()` 先删除已位于规范位置的 `member_of_group` 行，再尝试匹配 `apr` 依赖与 `export` 的原始空行边界；删除后留下额外空行，导致 anchor count=0。此次失败发生在 staging、XML/SPDX 验证和构建之前。
+- 已修正 helper：若完整规范区块 `relocated` 已存在，则保持原文不动；只有尚未规范化时才删除旧位置的唯一 member 行并插入规范区块。这样重复执行不再改变空行边界；仍保留 XML 顺序与唯一性 postcondition。修复提交：`0be95627ed93c5dec722dc9e1ecd5c95ba4ab9ad`。
+- 此次仅为脚本源码修复，**尚无 verify14 重复执行通过、manifest/XML/SPDX 检查、ROS2 build 或 CTest 结果**。verify14 保留现场，不复用；下一轮使用全新 verify15，固定 pin 后应用五个 overlays，再重复第五 overlay，确认幂等性和 manifest order，之后才 staging/build。
+- 不修改上游 RapidJSON/launch；保留 verify13 lint baseline。安全边界不变：`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion，不启动真实 MID-360。
