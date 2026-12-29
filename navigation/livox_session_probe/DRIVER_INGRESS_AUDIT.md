@@ -614,3 +614,8 @@ preflight now requires both
 (commit `adaa448`). The user's output confirms no SampleAssociation.msg was
 created and no build/test was run. This is an overlay-script precondition bug,
 not a regression in the base queue propagation implementation.
+
+
+## verify9 second attempt: duplicate publish-block anchors (2026-12-29)
+
+A later fifth-overlay run passed preflight and partially modified verify9 before stopping at the PointCloud2 fail-closed publication edit. The same generic publish-block anchor occurs once in the PointCloud2 function and once in the CustomMsg function. The overlay now uses typed publisher declarations as function-local context, so the two paths receive their respective exact data headers (`cloud.header` and `livox_msg.header`) rather than broadening the expected match count. Source commits: `87c9da8`, `c4f7481`. This script correction is not yet user-executed or build-verified. Preserve the partially modified verify9 checkout, pull latest nav, run `python3 -m py_compile`, then rerun only the ROS association overlay. No ROSIDL/build/CTest/runtime or real-device evidence is claimed.
