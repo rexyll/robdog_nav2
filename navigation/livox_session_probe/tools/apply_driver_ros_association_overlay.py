@@ -256,9 +256,11 @@ bool Lddc::ValidateSampleAssociation(
   }
   switch (association.metadata_state) {
     case MetadataState::Unknown:
-    case MetadataState::QueryPending:
     case MetadataState::Faulted:
       return !association.metadata_validated;
+    case MetadataState::QueryPending:
+      return !association.metadata_validated &&
+             association.metadata_request_generation != 0;
     case MetadataState::MetadataValidated:
       return association.metadata_validated;
     default:
