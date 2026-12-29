@@ -53,6 +53,7 @@ def repair_ros2_package_manifest(root: pathlib.Path):
     member = "  <member_of_group>rosidl_interface_packages</member_of_group>\n"
     relocated = (
         "  <depend>apr</depend>\n\n"
+        "  <test_depend>ament_cmake_gtest</test_depend>\n\n"
         "  <member_of_group>rosidl_interface_packages</member_of_group>\n\n"
         "  <export>"
     )
@@ -92,6 +93,7 @@ def apply_project_owned_source_hygiene(root: pathlib.Path):
         "src/robodog_livox_session/include/robodog_livox_session/device_metadata_registry.hpp",
         "src/robodog_livox_session/include/robodog_livox_session/internal_info_parser.hpp",
         "src/robodog_livox_session/include/robodog_livox_session/sample_association.hpp",
+        "test/test_livox_ros_association_publishers.cpp",
     ]
     paths = [root / relative for relative in relative_paths]
     for path in paths:
@@ -131,6 +133,13 @@ def main():
     ).strip()
     if head != PIN:
         raise RuntimeError(f"Refusing Driver HEAD {head}; required {PIN}")
+
+    test_source = pathlib.Path(__file__).resolve().parents[1] / "tests/test_livox_ros_association_publishers.cpp"
+    test_destination = root / "test/test_livox_ros_association_publishers.cpp"
+    if not test_source.is_file():
+        raise RuntimeError(f"publisher-path test source is missing: {test_source}")
+    test_destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(test_source, test_destination)
 
     repair_ros2_package_manifest(root)
     apply_project_owned_source_hygiene(root)
@@ -222,6 +231,10 @@ def main():
 
     lddc_h = root / "src/lddc.h"
     edit(lddc_h,
+         "class Lddc final {\n public:",
+         "class Lddc final {\n  friend class LddcRosPublishTest;\n public:",
+         "publisher test friend declaration")
+    edit(lddc_h,
          "using ImuMsg = sensor_msgs::msg::Imu;\n#endif",
          "using ImuMsg = sensor_msgs::msg::Imu;\n"
          "using SampleAssociationMsg = livox_ros_driver2::msg::SampleAssociation;\n#endif",
@@ -262,7 +275,21 @@ def main():
          "  PublisherPtr global_imu_association_pub_;\n#endif",
          "ROS 2 association publisher storage")
 
+    edit(lddc_h,
+         "  void SetRosNode(livox_ros::DriverNode *node) { cur_node_ = node; }",
+         "#ifdef BUILDING_ROS2\n  void SetRosNode(rclcpp::Node *node) { cur_node_ = node; }\n#else\n"
+         "  void SetRosNode(livox_ros::DriverNode *node) { cur_node_ = node; }\n#endif",
+         "ROS 2 plain-node test seam")
+    edit(lddc_h,
+         "  livox_ros::DriverNode *cur_node_;",
+         "#ifdef BUILDING_ROS2\n  rclcpp::Node *cur_node_;\n#else\n  livox_ros::DriverNode *cur_node_;\n#endif",
+         "ROS 2 node pointer type")
+
     lddc_cpp = root / "src/lddc.cpp"
+    edit(lddc_cpp,
+         "      frame_id_(frame_id) {\n  publish_period_ns_ = kNsPerSecond / publish_frq_;\n  lds_ = nullptr;\n#if 0",
+         "      frame_id_(frame_id) {\n  publish_period_ns_ = kNsPerSecond / publish_frq_;\n  lds_ = nullptr;\n  cur_node_ = nullptr;\n#if 0",
+         "ROS 2 Lddc node initialization")
     edit(lddc_cpp,
          "PublishPointcloud2Data(index, timestamp, cloud);",
          "PublishPointcloud2Data(index, timestamp, cloud, pkg.handle, pkg.association);",
@@ -485,6 +512,25 @@ PublisherPtr Lddc::GetCurrentImuAssociationPublisher(uint8_t index) {
 PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
     edit(lddc_cpp, anchor, insert, "ROS 2 association publisher implementations")
 
+    test_cmake_anchor = "  if(BUILD_TESTING)\n    find_package(ament_lint_auto REQUIRED)"
+    test_cmake_block = (
+        "  if(BUILD_TESTING)\n"
+        "    find_package(ament_cmake_gtest REQUIRED)\n"
+        "    ament_add_gtest(livox_ros_association_publishers_test\n"
+        "      test/test_livox_ros_association_publishers.cpp)\n"
+        "    if(TARGET livox_ros_association_publishers_test)\n"
+        "      add_dependencies(livox_ros_association_publishers_test ${LIVOX_INTERFACES})\n"
+        "      target_link_libraries(livox_ros_association_publishers_test ${PROJECT_NAME})\n"
+        "      ament_target_dependencies(livox_ros_association_publishers_test rclcpp sensor_msgs)\n"
+        "    endif()\n"
+        "    find_package(ament_lint_auto REQUIRED)"
+    )
+    cmake_source, cmake_eol = read_text(cmake)
+    if test_cmake_block not in cmake_source:
+        if cmake_source.count(test_cmake_anchor) != 1:
+            raise RuntimeError("BUILD_TESTING gtest insertion anchor is not unique")
+        write_text(cmake, cmake_source.replace(test_cmake_anchor, test_cmake_block, 1), cmake_eol)
+
     # The association record is captured at ingress and copied by the IMU
     # queue. Verify that no accidental recapture or timestamp-based join was
     # introduced into the ROS publication path.
@@ -501,6 +547,8 @@ PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
         "if (kOutputToRos == output_type_) {\n#ifdef BUILDING_ROS2\n    auto association_publisher",
         "association.ingress_sequence == 0",
         "association.sample_admission_allowed",
+        "friend class LddcRosPublishTest;",
+        "rclcpp::Node *cur_node_;",
         "SampleAssociationMsg::METADATA_UNKNOWN",
         "SampleAssociationMsg::METADATA_QUERY_PENDING",
         "SampleAssociationMsg::METADATA_VALIDATED",

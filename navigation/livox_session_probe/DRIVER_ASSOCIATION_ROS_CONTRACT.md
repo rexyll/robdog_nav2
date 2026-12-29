@@ -6,9 +6,11 @@ This document defines the ROS 2 companion-message contract for the diagnostic
 per-sample association carried through the pinned Driver queues and published
 on companion topics. The five-overlay integration has been applied to a fresh
 pinned checkout and the ROS 2 Jazzy Release driver plus SampleAssociation
-interface have built and installed successfully. This is build/install evidence
-only: publisher-path runtime behavior, no-device lifecycle, real hardware, and
-Point-LIO consumer behavior remain unverified.
+interface have built and installed successfully. An SDK-independent GTest
+publisher-path harness has now been added to the overlay source, but it has not
+yet been applied, built, or executed. Publisher-path runtime behavior,
+no-device lifecycle, real hardware, and Point-LIO consumer behavior remain
+unverified.
 
 Target upstream Driver:
 - Repository: `Livox-SDK/livox_ros_driver2`
@@ -246,3 +248,40 @@ The fresh verify16 run confirmed the seven owned C++ files pass ament_copyright,
 ## verify18 overlay application and owned-source lint result (2026-12-29)
 
 The fresh verify18 checkout at the pinned Driver revision applied all five overlays successfully; the ROS association overlay also passed a second application, confirming idempotence. All seven project-owned C++ files passed Jazzy ament_copyright, ament_cpplint, and ament_uncrustify. ROS2 staging, package format-3 manifest ordering, and CRLF-aware diff checks passed. This validates source overlay application and owned-source hygiene only. The ROS 2 Jazzy Release build and complete CTest remain the next gates; no no-device runtime, exact DDS pair delivery, Point-LIO consumer, real sensor, ARM64/Orin, or hardware validation is implied. sample_admission_allowed remains false and Point-LIO OutputGate remains Closed.
+
+
+## SDK-independent ROS 2 publisher-path test source (2026-12-29)
+
+The repository now includes
+`tests/test_livox_ros_association_publishers.cpp`. It is copied into the
+pinned Driver checkout's `test/` directory by the ROS association overlay and
+registered as an `ament_cmake_gtest` target. The fixture injects a plain
+`rclcpp::Node` into Lddc and invokes the actual private ROS publish methods
+through a narrowly scoped friend test class. It does not instantiate
+`DriverNode` or `Lds`, and does not call SDK initialization or require a
+physical sensor.
+
+The current cases exercise:
+- PointCloud2 data plus `livox/lidar_association`;
+- CustomMsg data plus `livox/lidar_association`;
+- IMU queue association-copy behavior plus `livox/imu_association`;
+- exact Header stamp/frame equality and association field propagation;
+- rejection of a mismatched handle and any association with
+  `sample_admission_allowed=true`, with neither data nor companion sample
+  published.
+
+The test waits for DDS subscription discovery before publishing. This is
+synthetic same-process ROS 2 transport evidence only when the test is actually
+built and run. It does not prove delivery under packet loss, process restart,
+hardware traffic, or across machines. It currently exercises global topics
+only. Multi-topic publisher naming still depends on the Lds device table and
+is intentionally not covered by constructing an Lds object; the Lds
+constructor's raw point-queue initialization risk must be addressed separately
+before using it as a test fixture.
+
+The overlay also changes the ROS 2 Lddc node seam to accept `rclcpp::Node*`
+(DriverNode remains convertible), explicitly initializes the node pointer to
+null, registers the gtest target, and declares `ament_cmake_gtest` as a test
+dependency. These source changes are pending fresh exact-pin overlay,
+build, and CTest verification. They must not be reported as passing until the
+user runs the new verification workspace.

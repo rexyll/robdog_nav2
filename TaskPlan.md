@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.649
+- 文档版本：v0.3.650
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6093,3 +6093,14 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - ROS2 staging 成功；七个项目自有 C++ 文件的 `ament_copyright`、`ament_cpplint`、`ament_uncrustify` 定向检查全部通过；package format-3 XML 检查确认所有依赖项位于唯一 `member_of_group=rosidl_interface_packages` 之前，且其位于唯一 `export` 之前；CRLF-aware `git diff --check` 通过。
 - verify18 本轮源码应用/卫生检查全部通过，已解除进入构建验证的阻断。下一步在同一 verify18 工作区使用独立 build/install/log 目录执行 ROS 2 Jazzy Release build，CMake 必须显式传入 `-DDISTRO_ROS=jazzy`；构建通过后执行完整 CTest，并如实区分项目自有源码 lint 与 pinned upstream launch/RapidJSON/CMake baseline。
 - 本轮没有执行 build、CTest、no-device runtime、SIGINT teardown 或设备运行；不能将 overlay/lint 通过扩大为 ROSIDL build 或运行时通过。无真实 MID-360、ARM64/Orin、Point-LIO consumer 或硬件证据。安全边界保持：`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion 或真实 LiDAR。
+
+
+## ROS 2 association publisher-path test source added (2026-12-29 / v0.3.650)
+
+- 在 `navigation/livox_session_probe/tests/test_livox_ros_association_publishers.cpp` 新增真实 ROS 2 publisher/subscriber GTest 源码，覆盖三个发布路径：PointCloud2、CustomMsg、IMU。测试创建普通 `rclcpp::Node`，不构造 `DriverNode` 或 `Lds`，不调用 SDK Init/Uninit，也不需要物理 LiDAR。
+- 第五 overlay 现在把测试源码复制到 Driver 的 `test/`，对新增测试文件应用项目自有 MIT copyright/uncrustify hygiene，在 ROS2 BUILD_TESTING 中注册 `ament_cmake_gtest` target，并在 package manifest 增加 `test_depend=ament_cmake_gtest`。
+- 为使普通节点可注入，ROS2 `Lddc::SetRosNode` 改为接收 `rclcpp::Node*`（DriverNode 仍可隐式转换）；ROS2 `cur_node_` 成员改为基类指针并在 Lddc 构造函数中显式置空。增加 friend fixture 仅开放测试调用现有私有发布函数，不复制发布逻辑。
+- 测试覆盖 companion 与数据消息 Header 的 stamp/frame_id 一致、handle/generation/ingress_sequence/metadata 字段传递、IMU queue association 保留，以及 handle 不匹配或 `sample_admission_allowed=true` 时数据和 companion 均不发布。测试等待 DDS subscription discovery 后再发送，以降低本地发现竞态。
+- 当前仅覆盖全局 topic 路径。multi-topic 路径仍依赖 `lds_->lidars_[index].handle`，而 `Lds` 构造会对未显式初始化的 C 风格点云队列调用 DeInitQueue；本轮不为测试构造 `Lds`，multi-topic 命名留待单独重构/验证。
+- **本次只提交测试源码与 overlay 注册，尚未 py_compile、应用 overlay、编译 Driver 或运行 GTest/CTest。** 必须在全新 verify19 工作区固定 Driver pin，按顺序应用五个 overlay，执行 ROS2 staging、Release build、定向 publisher GTest 和完整 CTest。不得将源码提交描述为测试通过。
+- 安全边界不变：测试 association 的 admission 始终 false；不创建 Point-LIO consumer，不开放 OutputGate，不自动 reset/re-arm，不发设备控制命令，不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin 或真实 MID-360。
