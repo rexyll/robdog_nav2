@@ -82,6 +82,15 @@ def main():
     ], "base ingress capture")
 
     cmake = root / "CMakeLists.txt"
+    # Jazzy/Humble expose generated headers through the linked typesupport target.
+    # The legacy include-directory variable is only populated by the non-Jazzy branch;
+    # initialize it so the unconditional target_include_directories() below never
+    # receives a NOTFOUND value on Jazzy.
+    edit(cmake,
+         '    target_link_libraries(${PROJECT_NAME} "${cpp_typesupport_target}")',
+         '    target_link_libraries(${PROJECT_NAME} "${cpp_typesupport_target}")\n    set(LIVOX_INTERFACES_INCLUDE_DIRECTORIES "")',
+         "Jazzy/Humble generated interface include directory")
+
     edit(cmake,
          '    "msg/CustomMsg.msg"\n    DEPENDENCIES builtin_interfaces std_msgs',
          '    "msg/CustomMsg.msg"\n    "msg/SampleAssociation.msg"\n    DEPENDENCIES builtin_interfaces std_msgs',
