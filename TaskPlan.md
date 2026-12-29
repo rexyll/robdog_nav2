@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.655
+- 文档版本：v0.3.656
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6147,3 +6147,13 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 已将该步骤改为显式迁移逻辑：识别并替换 verify19 已有的旧 fixture friend 声明；对 fresh upstream header 则从原始 class/public anchor 插入；若新 shim 已存在则保持不变。该逻辑使同一个第五 overlay 可在 verify19 的部分完成状态继续执行，也可用于全新 clone。
 - 这是脚本级修正，尚未由用户 py_compile 或实际重试验证。下一步拉取最新 nav 后，在原 verify19 checkout 只运行第五 overlay 首次及重复两次；不重跑前四个 overlays。若 overlay 通过，再进行 lint、CRLF diff、build、定向 GTest 和完整 CTest。
 - 安全边界不变：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发设备控制命令、不启动 Nav2 motion。
+
+
+## verify19 exported test bridge and runtime symbol failure (2026-12-29 / v0.3.656)
+
+- verify19 的 GTest 启动阶段出现动态装载错误：undefined symbol Lddc::GetCurrentLidarAssociationPublisher(uint8_t)。这是测试二进制跨 shared-library 边界直接调用 Driver 内部私有方法的符号可见性问题，不是 GTest 断言失败。friend 访问权限只解决编译期访问控制，不能保证私有方法符号从 Driver DSO 导出。
+- 为避免测试直接依赖这些内部符号，已将 shim 改为 Driver shared library 内的 out-of-line bridge：由 lddc.cpp 在同一 DSO 内调用真实私有 getter/publish 方法，bridge 方法仅在 BUILD_TESTING 的专用编译定义下生成，并对测试目标导出 visibility(default)。
+- CMake 注册现在在 BUILD_TESTING 下向 Driver target 添加 PUBLIC BUILDING_LIVOX_ASSOCIATION_TEST_BRIDGE 定义，使 Driver 和 GTest 编译看到一致的 bridge 声明；overlay 通过幂等 edit 迁移已有 GTest CMake block。Header 中 bridge 类声明受专用宏保护，非测试构建不暴露这些方法。
+- 测试源码移除 inline friend shim，改调用 Driver DSO 导出的 bridge；系统头文件先于项目头文件，lddc.h 使用相对 src 路径以适配 test/ 下 cpplint 的 include_subdir 检查。仍需 VM 验证该相对 include 可编译及定向 cpplint 通过。
+- 仍待验证：第五 overlay 首次/重复均返回 0；项目自有源与测试文件 lint；Release build；定向 GTest 实际运行；完整 CTest。之前 livox_ros_association_publishers_test 的 undefined symbol 结果不得记作测试逻辑失败或通过。上游 RapidJSON、launch flake8 和 Driver-wide lint baseline 不处理、不批量格式化。
+- 安全边界保持：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin/真实硬件验证。
