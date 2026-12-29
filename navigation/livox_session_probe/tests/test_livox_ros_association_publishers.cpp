@@ -20,8 +20,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 //
-#include "comm/lidar_imu_data_queue.h"
-
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -35,54 +33,11 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <std_msgs/msg/header.hpp>
 
-#include "lddc.h"
+#include "../src/lddc.h"
+#include "comm/lidar_imu_data_queue.h"
 #include "robodog_livox_session/sample_association.hpp"
 
 namespace livox_ros {
-
-// Friend access is kept in this narrow shim. TEST_F bodies are generated in
-// subclasses of the fixture, and friendship granted to the fixture itself
-// does not extend to those generated subclasses.
-class LddcRosPublishTestAccess {
- public:
-  static PublisherPtr GetCurrentPublisher(Lddc& lddc, uint8_t index) {
-    return lddc.GetCurrentPublisher(index);
-  }
-
-  static PublisherPtr GetCurrentLidarAssociationPublisher(Lddc& lddc,
-                                                           uint8_t index) {
-    return lddc.GetCurrentLidarAssociationPublisher(index);
-  }
-
-  static PublisherPtr GetCurrentImuPublisher(Lddc& lddc, uint8_t index) {
-    return lddc.GetCurrentImuPublisher(index);
-  }
-
-  static PublisherPtr GetCurrentImuAssociationPublisher(Lddc& lddc,
-                                                          uint8_t index) {
-    return lddc.GetCurrentImuAssociationPublisher(index);
-  }
-
-  static void PublishPointcloud2Data(
-      Lddc& lddc, uint8_t index, uint64_t timestamp,
-      const PointCloud2& cloud, uint32_t expected_handle,
-      const robodog_livox_session::SampleAssociation& association) {
-    lddc.PublishPointcloud2Data(index, timestamp, cloud, expected_handle,
-                                association);
-  }
-
-  static void PublishCustomPointData(
-      Lddc& lddc, const CustomMsg& message, uint8_t index,
-      uint32_t expected_handle,
-      const robodog_livox_session::SampleAssociation& association) {
-    lddc.PublishCustomPointData(message, index, expected_handle, association);
-  }
-
-  static void PublishImuData(Lddc& lddc, LidarImuDataQueue& queue,
-                             uint8_t index) {
-    lddc.PublishImuData(queue, index);
-  }
-};
 
 class LddcRosPublishTest : public ::testing::Test {
  protected:
