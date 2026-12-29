@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.634
+- 文档版本：v0.3.635
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -5952,3 +5952,14 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - Updated `navigation/livox_session_probe/CMakeLists.txt` to inspect the pinned Driver semaphore header/source. It registers the shutdown-semaphore integration target only when both bool-returning Wait and Close declarations/definitions are present. A clean base-only checkout now reports the target as skipped; a partially applied shutdown API fails configuration explicitly instead of producing confusing compiler errors. Full four-stage verification still registers and runs the shutdown test.
 - Source commit: `bbef2d326cfe9717a6054e153be5999692ffa78f`. This CMake correction has not yet been configured or built in the VM.
 - Next verification: preserve verify1 unchanged. Create a fresh exact-pin checkout and apply only the base sample-association overlay; configure/build all standalone targets and confirm the CTest list omits only the pinned-driver shutdown test while retaining the queue-association target. Run the full registered suite and repeat the queue target. A separate full-overlay checkout remains required to validate the driver shutdown semaphore integration test. Keep sample admission false, Point-LIO OutputGate Closed, no reset/re-arm, and no Nav2 motion.
+
+
+## 2026-12-29 Livox registry observation regression and ROS companion contract
+
+- VM fresh verification `livox_driver2_m1_registry_observe_verify2_20261229` used pinned Driver commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` and the sample-association overlay only. Debug + ASan configure and all registered targets built successfully. Seven CTest targets passed 20 consecutive runs each: 140 successful executions, zero failures in the supplied output.
+- New `TestObserveDevicePreservesQueryStateAcrossSampleIngress` regression verifies that repeated sample-side `observe_device()` preserves QueryPending and Faulted state, query generation, expected serial, fault detail, and continued `sample_admission_allowed=false`.
+- Verify1's focused association target passed once and 20 repeats, but its all-target build exposed a test-registration mismatch: the shutdown integration target was registered without its required shutdown overlay. CMake now skips that optional target for a base-only checkout and treats a partial shutdown overlay as a configure-time error. Verify2 is the authoritative full-suite result; old verify directories were preserved.
+- Added `navigation/livox_session_probe/DRIVER_ASSOCIATION_ROS_CONTRACT.md` as a design-only ROS 2 companion-message contract. Proposed message carries exact source header, SDK handle, metadata request generation, process-local ingress sequence, stable metadata-state constants, immutable diagnostic metadata, and permanently false sample-admission flag. Pair by `(handle, ingress_sequence)`, never timestamp alone. Publish one companion for each successfully published point-cloud storage packet and IMU sample, preserving existing data topics.
+- Separate DDS data/association publications are not atomic. Any future Point-LIO consumer must use bounded exact-key pairing, detect missing/duplicate/mismatched records, expire unmatched entries, and fail closed. No ROS message/publisher or Point-LIO consumer has yet been implemented.
+- Evidence scope: synthetic Ubuntu 24.04 x86-64 VM tests only. No real MID-360, ARM64/Orin, physical robot, or navigation motion evidence.
+- Safety invariants unchanged: `sample_admission_allowed=false`; Point-LIO OutputGate Closed; no reset/re-arm; no Nav2 motion.
