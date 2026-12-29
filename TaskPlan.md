@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.647
+- 文档版本：v0.3.648
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6076,3 +6076,12 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 已修正第五 overlay（commit `3f34386af57e3b3849c6c604e05b9275112a60a3`）：`ament_uncrustify --reformat` 使用非强制检查模式执行，随后独立调用 `ament_uncrustify` 检查模式并要求成功；版权 postcondition 改为检查 copyright holder、MIT permission 语句和 MIT warranty disclaimer，不再要求工具生成时不存在的 SPDX 行。
 - 同步更新 Driver ingress audit 与 ROS association contract，记录 verify16 结果和修复边界。**修复尚未验证**：必须新建 verify17，固定同一 Driver pin，应用全部五个 overlays，确认第五 overlay 首次及重复执行均为 0，再确认 copyright/cpplint/uncrustify、manifest、CRLF diff、ROS2 Release build 和完整 CTest。保留 verify16，不覆盖。
 - verify16 未进行有效第五 overlay 完整完成后的 build/CTest；没有 no-device runtime、真实 MID-360、ARM64/Orin、Point-LIO consumer 或硬件证据。`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion 或真实 LiDAR。
+
+
+## verify17 overlay syntax defect and correction (2026-12-29 / v0.3.648)
+
+- 用户在全新 verify17 中固定 Driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`；前四个 overlays 首次应用均返回 0。第五 overlay 在 Python 解析阶段即失败：`apply_driver_ros_association_overlay.py` 第 529 行 MIT warranty 文本字符串包含多余反斜杠，导致 `SyntaxError: '(' was never closed`，因此首次和重复执行均未真正运行。
+- 由于第五 overlay 未运行，七个项目自有 C++ 文件未执行版权头生成与格式化；本轮 targeted copyright/cpplint/uncrustify 失败是预期的未应用状态，不能据此判断 verify16 已修复的逻辑失效。ROS2 manifest XML 顺序检查也因 package manifest 未完成第五 overlay 修复而失败；CRLF-aware `git diff --check` 通过。
+- 已修正脚本中 `THE SOFTWARE IS PROVIDED "AS IS"` 的 Python 字符串转义（提交 `7964797c784c2572c092aa3f123a173489dd5938`）。该修正目前只是源码层修复，尚未有 py_compile、overlay 首次/重复应用、定向 lint、XML、build 或 CTest 通过证据。
+- verify17 保留现场，不复用。下一轮使用全新 verify18，先对五个 overlay 执行 `py_compile`，再按顺序应用全部五个 overlays，并重复第五 overlay；只有所有 overlay rc=0 后才 staging ROS2 package，再检查 copyright、cpplint、uncrustify、manifest dependency/member_of_group/export 顺序及 CRLF-aware diff。全部通过后才进行 ROS2 Jazzy Release build（必须传 `-DDISTRO_ROS=jazzy`）和完整 CTest。
+- 不处理 pinned upstream RapidJSON、launch flake8 或上游 CMake lint baseline；不批量格式化上游。安全边界不变：`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion 或真实 MID-360。
