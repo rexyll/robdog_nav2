@@ -1000,3 +1000,8 @@ Association currently survives the Driver's internal point and IMU queues only. 
 The pinned Driver queue-association CTest now has VM evidence in a fresh exact-pin checkout with the base sample-association overlay: the target built, passed once, and passed 20 consecutive repeated executions with sanitizers enabled. The regression protects QueryPending generation/serial and Faulted state/detail from being erased by later `observe_device()` calls, while keeping sample admission disabled.
 
 The all-target standalone build remains incomplete because a separate shutdown-semaphore test expects a bool-returning `Semaphore::Wait()` and `Semaphore::Close()`, which are not part of the pinned upstream semaphore API in this base-overlay-only verification. This does not invalidate the independently built/passed queue-association target, but it is not a full-suite pass. Internal point/IMU queue association still has no companion ROS message/topic for Point-LIO. Keep `sample_admission_allowed=false`, Point-LIO OutputGate Closed, and no Nav2 motion.
+
+
+### Standalone integration-test overlay requirements
+
+The pinned-driver queue-association test requires the base sample-association overlay. The pinned-driver shutdown-semaphore test additionally requires the terminal-close Semaphore API from `apply_driver_shutdown_overlay.py`. CMake now detects that API and only registers the shutdown test when the complete declaration/implementation is present; a partial overlay is a configure-time error. A base-only checkout explicitly skips that shutdown integration target rather than failing an unrelated all-target build. This CMake correction still needs VM validation.
