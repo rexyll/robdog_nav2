@@ -5985,3 +5985,12 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 修正提交：`adaa448`（`Fix ROS association overlay queue propagation preflight`），将 preflight 改为同时要求真实的 push/pop 两个精确 anchor。用户应只重跑第五 overlay，不得重跑前四个。
 - 用户执行的 `colcon build/test --log-base ...` 参数顺序不符合当前 colcon CLI：`--log-base` 是顶层选项，应放在 `colcon` 后、子命令前（例如 `colcon --log-base "$VERIFY9/log" build ...`）。verify9 尚无 build/install 结果。
 - 当前状态：verify9 前四个 overlays 已应用；第五 overlay尚未成功应用；无 ROS 2 companion build、CTest、no-device runtime 或真实设备证据。旧 verify 目录保持不变。
+
+
+## ROS association overlay duplicate PointCloud2/CustomMsg anchor 修正（2026-12-29 / v0.3.638）
+
+- verify9 第二次执行第五 overlay 时，preflight 已通过，且脚本成功写入 msg/SampleAssociation.msg、ROSIDL 注册、生成头文件 include、lddc.h 声明/成员，以及 lddc.cpp 中点云发布调用和 PointCloud2 函数签名；随后在 PointCloud2 fail-closed 发布块停止。用户输出中的消息文件和 lddc.h 新声明证明这是**部分应用**，不是“任何 ROS overlay 修改前停止”。此前 v0.3.637 对第一次失败的描述仅适用于第一次 preflight 失败，不适用于这次执行。
+- 根因：上游 lddc.cpp 的 PointCloud2 与 CustomMsg 发布函数各有一个完全相同的 if (kOutputToRos) { publisher_ptr->publish(...); } 结构，原脚本对通用 PointCloud2 anchor 仍要求恰好 1 处，实际匹配到 2 处。不能简单把 count 改成 2，因为两个分支必须分别使用 cloud.header 和 livox_msg.header。
+- 修正脚本为使用各自类型化的 publisher 声明作为上下文，分别精确定位 PointCloud2 与 CustomMsg 函数体；PointCloud2 companion 复制 cloud.header，CustomMsg companion 复制 livox_msg.header。修正同时保持 edit() 的幂等行为，允许在本次已部分修改的 verify9 checkout 上续跑。源码提交：87c9da81ba6238a6b0f180190f21cbc7e475d54b；随后修正 Python 字符串中的换行转义，最终提交：c4f748177e69d1f2109529cac94b9170291e641e。
+- 以上仅是脚本源码静态修正，尚未由用户拉取、py_compile、续跑 overlay 或编译验证。verify9 保留当前部分应用状态；不要重建目录，也不要重跑前四个 overlays。用户拉取最新 nav 后，只需对原 DRIVER 执行第五 overlay；建议先运行 python3 -m py_compile 检查脚本，再执行 overlay，随后审查完整 diff 和 ROS publisher 实现。
+- 尚未获得 ROSIDL build、Driver build、CTest、no-device runtime 或真实 MID-360 证据。后续构建命令必须使用 colcon --log-base "$VERIFY9/log" build ...（顶层选项置于子命令前）。安全不变量不变：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不启动 Nav2 motion。
