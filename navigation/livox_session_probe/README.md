@@ -1083,3 +1083,8 @@ No ROS association message or publisher source was created in verify9 by the
 failed attempt; rerun only the fifth overlay after pulling the correction.
 The subsequent build/interface/test commands did not execute because no build
 or install tree existed. No build failure or test failure is inferred.
+
+
+### verify9 second attempt and scoped publisher-anchor correction (2026-12-29)
+
+The next run passed preflight and partially applied the ROS association overlay: it created SampleAssociation.msg, registered the interface, added the generated-header include and Lddc declarations/storage, and changed point-cloud call/signature sites. It then stopped because the PointCloud2 and CustomMsg functions share the same generic publish-block text (two matches). The script now anchors each block using its typed ROS publisher declaration, preserving the distinct `cloud.header` and `livox_msg.header` copies (commits `87c9da8`, `c4f7481`). This correction is source-only and has not yet been run by the user. Preserve verify9 and rerun only the fifth overlay after pulling latest nav; do not repeat the first four overlays. Run `python3 -m py_compile` first and inspect the resulting diff. No ROS 2 build, CTest, no-device runtime, or hardware result exists yet.
