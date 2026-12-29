@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.641
+- 文档版本：v0.3.642
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6021,3 +6021,10 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 剩余 lint 失败主要来自 pinned upstream RapidJSON、既有 launch 文件和 CMake 风格；uncrustify 在 RapidJSON 旧代码处直接 parser error。应保留为 upstream lint baseline，另行对项目自有新增文件做针对性检查，不得通过大范围格式化第三方源码消除报告。
 - 本次 overlay/docs/TaskPlan 修改尚待提交后的用户 VM py_compile、全新 exact-pin clone 应用与幂等性、XML schema/lint、Release build 验证。verify13 及旧 verify 目录保持不变。
 - 安全边界：`sample_admission_allowed=false`；Point-LIO OutputGate Closed；不自动 reset/re-arm；不启动 Nav2 motion；不启动真实 MID-360。
+
+
+## ROS association overlay manifest repair idempotence hardening（2026-12-29 / v0.3.642）
+
+- 对 v0.3.641 overlay helper 做提交前二次静态审查，发现通用 edit() helper 对空字符串 replacement 会因 `"" in source` 恒为真而提前返回；若直接用于删除原 member_of_group 节点会造成重复节点。已改为显式读取/计数/删除/插入逻辑，拒绝重复节点或不唯一的依赖/export 边界，并在第二次执行时保持幂等。
+- 此修正仅更新 overlay 脚本和 TaskPlan；尚未在 VM 执行 py_compile 或 fresh clone。应以最新 nav 提交为准，先 py_compile，再在全新 exact-pin clone 应用五个 overlays，随后重复执行第五 overlay 检查幂等性，并验证 package_ROS2.xml 的 member_of_group 唯一且位于全部依赖之后、export 之前。
+- verify13 与旧目录全部保留；安全不变量不变：sample_admission_allowed=false，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion 或真实 MID-360。
