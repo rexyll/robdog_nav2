@@ -6120,3 +6120,13 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 用户的普通 `git diff --check` 将 CRLF 的 `^M` 误判为新增行尾空白；此前约定的 CRLF-aware 检查应使用 `git -c core.whitespace=cr-at-eol diff --check`。仍须执行该检查并记录结果。
 - colcon 的 `--log-base` 是全局选项，应放在子命令前：`colcon --log-base "$LOG" build ...`。此次 `DRIVER_BUILD_RC=2` 是参数解析错误，不是 C++ build 失败；GTest 和 CTest 尚未运行。
 - 本次修复只补充 overlay import 与验证记录；没有宣称 GTest 或 build 已通过。安全边界不变：不连接真实设备、不发送控制命令、sample admission 保持 false。
+
+
+## verify19 ROS publisher GTest compile diagnosis and access-shim correction (2026-12-29 / v0.3.653)
+
+- 用户在 verify19 拉取 7f74c0b84 后确认 Driver checkout 仍固定在 13eb05e4e6dd7a765b934d0c5fd6236676a57b49。第五 overlay 的 shutil import 已修复，但执行在 postcondition 阶段失败：脚本把 friend class LddcRosPublishTest; 与 rclcpp::Node *cur_node_; 错误地要求存在于 lddc.cpp；两者实际属于 lddc.h。已将声明 postcondition 移至 header 检查，C++ 实现 postcondition 保留在 lddc.cpp。
+- 同一轮手动执行第五 overlay 之后的 staging/hygiene 并不能证明 overlay 成功；由于 overlay 在源码编辑前中断，lddc.h 未添加 friend，GTest 源也仍直接调用 Lddc 私有方法。colcon 已进入真实编译，失败点正是这些私有 API 访问，不是 SDK、ROSIDL 生成或运行时问题。
+- 进一步审查确认：TEST_F 生成的测试类是 fixture 的派生类，friend class LddcRosPublishTest; 不会把访问权限传递给派生测试类。已改用独立 LddcRosPublishTestAccess 窄接口类作为 Lddc 的 friend，由该 shim 静态包装现有私有 publisher getter/publish 方法；各测试体只调用 shim，不复制发布实现。
+- 测试文件 comm/lidar_imu_data_queue.h include 移至 C/C++ include 分组前，修正 cpplint 的 include-order 报告。用户对 8 个文件一次性运行 ament_cpplint 时，测试文件被工具以 test/ 作为 root，导致额外 build/include_subdir 报告；该路径诊断需用 Driver package root 单独复核，不能为了迎合错误 root 而改成不自然的相对 include。
+- 上述修正已写入本次 nav 源码变更；仍需用户拉取后在现有 verify19 中只重跑第五 overlay（不重跑前四个），确认首次和重复应用均为 0。随后对七个 owned source 文件运行 ament_cpplint，并以 cpplint --root="$DRIVER" 单独检查测试文件；再运行 CRLF-aware diff、Release build、定向 GTest 和完整 CTest。不得将本次 C++ 编译失败视为测试逻辑失败，也不得称测试通过。
+- 安全边界保持：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发设备控制命令、不启动 Nav2 motion。x86_64 VM 编译/GTest 结果不替代 ARM64/Orin 或真实硬件验证。
