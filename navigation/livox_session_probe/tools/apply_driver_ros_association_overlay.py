@@ -581,10 +581,16 @@ PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
         "    find_package(ament_lint_auto REQUIRED)"
     )
     cmake_source, cmake_eol = read_text(cmake)
-    if test_cmake_block not in cmake_source:
+    if "ament_add_gtest(livox_ros_association_publishers_test" not in cmake_source:
         if cmake_source.count(test_cmake_anchor) != 1:
             raise RuntimeError("BUILD_TESTING gtest insertion anchor is not unique")
-        write_text(cmake, cmake_source.replace(test_cmake_anchor, test_cmake_block, 1), cmake_eol)
+        cmake_source = cmake_source.replace(test_cmake_anchor, test_cmake_block, 1)
+        write_text(cmake, cmake_source, cmake_eol)
+    require(cmake, [
+        "ament_add_gtest(livox_ros_association_publishers_test",
+        "target_compile_definitions(${PROJECT_NAME} PUBLIC BUILDING_LIVOX_ASSOCIATION_TEST_BRIDGE=1)",
+        'target_link_libraries(livox_ros_association_publishers_test ${PROJECT_NAME} "${cpp_typesupport_target}")',
+    ], "ROS association publisher GTest CMake registration")
 
     edit(cmake,
          "    find_package(ament_cmake_gtest REQUIRED)\n    ament_add_gtest(livox_ros_association_publishers_test",
