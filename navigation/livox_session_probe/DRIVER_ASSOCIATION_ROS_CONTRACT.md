@@ -172,3 +172,14 @@ install prefix, generated-interface inspection, and a no-device Init/Uninit
 regression. No real MID-360 messages are available in that test. Publisher
 pair-count, message-field, and multi-topic runtime behavior still require a
 deterministic publisher-path test or hardware/synthetic message injection.
+
+
+## verify9 preflight correction (2026-12-29)
+
+The first attempt reached the ROS association overlay after successfully
+applying the preceding four overlays. Its preflight used an incorrect point
+queue assignment anchor and stopped before making ROS association changes.
+The corrected preflight checks the actual base overlay's queue push and pop
+copies (commit `adaa448`). The failed attempt did not create the message
+definition or alter publisher sources. Build and test commands issued after
+that failure had no build/install tree and therefore did not execute.
