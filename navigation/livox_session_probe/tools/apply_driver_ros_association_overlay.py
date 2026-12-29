@@ -51,11 +51,22 @@ def repair_ros2_package_manifest(root: pathlib.Path):
     """Place package-format-3 dependency tags before member_of_group/export."""
     manifest = root / "package_ROS2.xml"
     member = "  <member_of_group>rosidl_interface_packages</member_of_group>\n"
-    edit(manifest, member, "", "ROS 2 package member_of_group relocation")
-    edit(manifest, "  <depend>apr</depend>\n\n  <export>",
-         "  <depend>apr</depend>\n\n"
-         "  <member_of_group>rosidl_interface_packages</member_of_group>\n\n"
-         "  <export>", "ROS 2 package format-3 dependency ordering")
+    relocated = (
+        "  <depend>apr</depend>\n\n"
+        "  <member_of_group>rosidl_interface_packages</member_of_group>\n\n"
+        "  <export>"
+    )
+    source, newline = read_text(manifest)
+    if source.count(member) > 1:
+        raise RuntimeError("package_ROS2.xml has duplicate member_of_group elements")
+    if member in source:
+        source = source.replace(member, "", 1)
+    anchor = "  <depend>apr</depend>\n\n  <export>"
+    if relocated not in source:
+        if source.count(anchor) != 1:
+            raise RuntimeError("cannot locate package_ROS2.xml dependency/export boundary")
+        source = source.replace(anchor, relocated, 1)
+    write_text(manifest, source, newline)
     package = ET.parse(manifest).getroot()
     children = list(package)
     groups = [i for i, child in enumerate(children) if child.tag == "member_of_group"]

@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.642
+- 文档版本：v0.3.643
 - 更新日期：2026-12-29
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6028,3 +6028,9 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 对 v0.3.641 overlay helper 做提交前二次静态审查，发现通用 edit() helper 对空字符串 replacement 会因 `"" in source` 恒为真而提前返回；若直接用于删除原 member_of_group 节点会造成重复节点。已改为显式读取/计数/删除/插入逻辑，拒绝重复节点或不唯一的依赖/export 边界，并在第二次执行时保持幂等。
 - 此修正仅更新 overlay 脚本和 TaskPlan；尚未在 VM 执行 py_compile 或 fresh clone。应以最新 nav 提交为准，先 py_compile，再在全新 exact-pin clone 应用五个 overlays，随后重复执行第五 overlay 检查幂等性，并验证 package_ROS2.xml 的 member_of_group 唯一且位于全部依赖之后、export 之前。
 - verify13 与旧目录全部保留；安全不变量不变：sample_admission_allowed=false，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion 或真实 MID-360。
+
+
+## ROS association manifest repair commit correction（2026-12-29 / v0.3.643）
+
+- 在更新 v0.3.642 后复核 GitHub 分支实际内容，发现前一轮的修复 blob 未进入最终 tree；v0.3.642 所记录的 empty-replacement 修正并未真正提交到 nav。现已基于分支实际文件重新应用显式 XML 节点删除/重插逻辑，确保不调用 `edit(..., new="")`，避免空字符串匹配恒真导致 no-op。
+- 当前提交将包含修正后的 overlay 脚本与本条 TaskPlan。提交后仍需 fetch_file 回读确认实际分支内容，再由用户在全新 verify clone 执行 py_compile 和应用测试。不得将该源码提交视为 overlay 验证通过。
