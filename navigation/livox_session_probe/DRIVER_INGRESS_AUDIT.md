@@ -499,3 +499,52 @@ unchanged.
 The standalone project previously added the pinned-driver shutdown-semaphore test whenever `ROBODOG_DRIVER_ROOT` was set, even when that checkout had only the base sample-association overlay. The shutdown test is specifically written against the terminal-close Semaphore API added by `apply_driver_shutdown_overlay.py`; compiling it against the unmodified upstream Semaphore API caused the unrelated all-target build failure seen in verify1.
 
 CMake now inspects the pinned Driver semaphore header/source. It registers the shutdown test only when bool-returning `Semaphore::Wait()` and `Semaphore::Close()` declarations and definitions are all present. A base-only overlay emits an explicit skip status; a partial shutdown API fails at configure time. This change is source-only and still requires VM verification. Commit: `bbef2d326cfe9717a6054e153be5999692ffa78f`.
+
+## Per-sample ROS companion contract and registry-observation verification (2026-12-29)
+
+### Registry observation regression result
+
+The pinned Driver checkout at
+`13eb05e4e6dd7a765b934d0c5fd6236676a57b49`, with only
+`apply_driver_sample_association_overlay.py` applied, was verified in the
+fresh workspace
+`livox_driver2_m1_registry_observe_verify2_20261229`.
+
+- Debug + AddressSanitizer configure and all registered target builds passed.
+- Seven CTest targets were discovered.
+- The full suite passed with `--repeat until-fail:20`: 7/7 tests, 140
+  successful executions, no failures in the supplied output.
+- The pinned-driver association target includes a regression asserting that
+  repeated `observe_device()` calls do not erase QueryPending or Faulted
+  metadata state, request generation, expected serial, or failure detail.
+- CRLF-aware `git diff --check` passed.
+
+The first fresh workspace, verify1, had an all-target build failure because the
+shutdown semaphore integration test was registered without the shutdown
+overlay. Its focused pinned-driver association test did pass once and 20
+repeated executions. The CMake test-registration guard was corrected; verify2
+is the authoritative full-suite result. This is synthetic host-side evidence
+on Ubuntu 24.04 x86-64, not physical sensor, ARM64/Orin, or robot evidence.
+
+### ROS companion association contract
+
+A design-only contract is now recorded in
+`DRIVER_ASSOCIATION_ROS_CONTRACT.md`. The proposed ROS 2
+`SampleAssociation` interface mirrors the exact associated data header and
+contains SDK handle, metadata request generation, process-local ingress
+sequence, stable metadata-state wire constants, serial/powerup/time-sync
+diagnostics, metadata_validated, and the permanently false
+sample_admission_allowed field.
+
+The join key is `(handle, ingress_sequence)`; timestamp is not sufficient.
+One companion record is proposed per successfully published point-cloud
+storage packet and per IMU sample, on parallel lidar/IMU association topics.
+The metadata snapshot must be copied from the same dequeued sample record,
+not recaptured during ROS publication. Separate DDS publications are not
+atomic, so consumers need bounded pairing caches and fail-closed behavior.
+
+This is not yet an implementation: no ROS interface or publisher has been
+added, and no Point-LIO consumer exists. The exact per-sample ingress sequence
+remains a process-local ordering aid, not a reboot epoch or trusted session
+token. `sample_admission_allowed` remains false; Point-LIO OutputGate remains
+Closed; no reset/re-arm or Nav2 motion is authorized.
