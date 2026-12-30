@@ -1,16 +1,17 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.665
+- 文档版本：v0.3.666
 - 更新日期：2026-12-30
 
-## verify23 multi-topic association publisher build/GTest pass and declaration-check regex correction（2026-12-30 / v0.3.665）
+## verify23 multi-topic association publisher overlay/build/GTest pass（2026-12-30 / v0.3.666）
 
-- 用户快进到 a9528530b 后，在原 verify23 工作树运行 Overlay6。Python syntax 通过，但 Overlay6 首次和重复运行均在最终 `require(lddc_h, ...)` 处失败：脚本要求函数名与参数处于同一行，而实际 C++ 声明因格式化换行，函数名与 `uint8_t index, uint32_t device_handle` 分布在相邻行。该错误属于脚本验证器的空白/换行敏感性，不是当前 C++ 声明缺失。
-- 用户提供的源码检查确认四个 test bridge getter declarations/definitions 均含 `uint32_t device_handle`；两个 association publisher 函数体均通过 `IpNumToString(device_handle)` 选择设备地址；两个 overlay marker 各出现一次；CRLF-aware `git diff --check` 通过。
-- 尽管 Overlay6 验证器失败，用户仍执行了 Release build，结果 `DRIVER_RELEASE_BUILD_RC=0`。测试可执行文件存在，install setup 成功，清洁 `LD_LIBRARY_PATH` 下 `ldd -r` 通过（无 unresolved symbol）。GTest 列出四个用例：PointCloud2 配对/非法拒绝、CustomMsg 配对/非法拒绝、IMU 队列配对/非法拒绝、多设备 MultiTopic 发布器隔离；CTest `livox_ros_association_publishers_test` 通过（1/1，0.76 s）。这证明当前 verify23 编译树中的合成 publisher 测试行为通过，但由于 Overlay6 首次/重复应用仍失败，不能将 Overlay6 幂等应用验收标记为通过。
-- 修正 `apply_driver_multi_topic_association_overlay.py` 的最终声明验证：新增 `require_declarations()`，使用正则匹配函数名、参数类型与名称，容忍合法 C++ 空白/换行差异；随后修正正则字符串转义。提交 `654484aed2676523f4a6fe1559cc2a80524e768e` 和 `1a81459e7189a9f9e47fc917ec7fec7893952b1c`，均仅在 `nav` 分支。
-- 下一步用户 pull 最新 `nav` 后，在现有 verify23 工作树（只针对本次 Overlay6 脚本验证器修复）运行 py_compile、Overlay6 首次与重复应用，并检查退出码与 diff-check。若两次均通过，再重跑 Release build 与四用例 CTest，确认脚本通过后的确切源码状态。若声明 regex 或其他检查仍失败，停止，不要将已有 build/GTest 结果扩展解释为 Overlay6 幂等应用通过。
-- 安全边界不变：`sample_admission_allowed=false`、Point-LIO OutputGate Closed、不自动 reset/re-arm、不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion；x86_64 VM 结果不替代 ARM64/Orin/真实硬件验证。
+- 用户快进至最新 `nav` HEAD `b3d2c8b49`。在既有 verify23（仅用于收敛此前 Overlay6 部分失败状态）中，Overlay6 Python syntax 通过，首次与重复应用均返回 `RC=0`。脚本对测试源执行 ament_uncrustify 时首次报告格式差异并自动重写；重复运行仍报告差异后再次规范化，最终均输出 No code style divergence / No problems found，说明 overlay 可重复收敛。
+- 用户检查确认四个 `LddcRosPublishTestAccess` getter declarations/definitions 均显式接收 `uint32_t device_handle`；两个 association publisher 函数体分别使用 `IpNumToString(device_handle)` 生成 per-device lidar/IMU companion topic；两个 overlay marker 各出现一次；CRLF-aware `git diff --check` 返回 0。
+- ROS 2 Jazzy Release build 成功（`DRIVER_RELEASE_BUILD_RC=0`）。`ldd -r` 使用隔离 BUILD/INSTALL/SDK/ROS library path 后返回 0，没有 unresolved symbol。测试程序列出四个 GoogleTest case：PointCloud2 paired publish/reject invalid、CustomMsg paired publish/reject invalid、IMU queue pair preservation/reject invalid、MultiTopic publishers isolated per device。定向 CTest `livox_ros_association_publishers_test` 通过（1/1，约 1.03 s）。
+- 因此，verify23 已验证 Overlay6 首次/重复应用、当前源码的 ROS2 Jazzy x86_64 Release 编译、动态链接，以及四类合成 publisher-path 行为；多设备 topic 隔离已获得 synthetic GTest 证据。没有连接真实 MID-360，也没有运行设备 discovery、设备控制或 Nav2 motion。
+- 此前 overlay6 declaration validator 对跨行 C++ 声明的匹配存在空白/换行敏感问题，已在 nav 修正为容忍换行的声明检查；最新 Overlay6 的两次成功运行覆盖了该修正。此次 Overlay6 对测试源的 uncrustify 收敛输出不应与上游全量 lint baseline 混为一谈。
+- 下一阶段按既定计划推进 Driver 无设备 Init/Uninit 与 SIGINT clean-shutdown 验证。优先设计独立、可重复的 synthetic lifecycle tests：不需要 Lds/真实传感器；明确 SDK init/uninit 的单线程调用约束；覆盖正常 shutdown、重复/异常退出、SIGINT 路径及 callback drain/quiesce。先做源码/测试设计审查，再提供用户全新 verify workspace 的验证步骤。不得仅凭当前 publisher-path GTest 推断 Driver lifecycle 已安全。
+- 安全边界不变：`sample_admission_allowed=false`、Point-LIO OutputGate Closed、不自动 reset/re-arm、不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不替代 ARM64/Orin/真实硬件验证。
 
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
