@@ -59,7 +59,7 @@ def edit_function(
         )
     start = source.index(signature)
     body_start = source.index("{", start) + 1
-    end = source.find("\\n}\\n", body_start)
+    end = source.find("\n}\n", body_start)
     if end < 0:
         raise RuntimeError(f"{label}: cannot find function body end in {path}")
     body = source[body_start:end]
