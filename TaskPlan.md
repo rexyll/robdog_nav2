@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.668
+- 文档版本：v0.3.669
 - 更新日期：2026-12-30
 
 ## Livox Driver 无设备 SIGINT 生命周期集成测试已实现，待 VM 验证（2026-12-30 / v0.3.667）
@@ -6267,3 +6267,13 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 已新增第六层 overlay `navigation/livox_session_probe/tools/apply_driver_multi_topic_association_overlay.py`，固定 Driver pin，要求在前五层 overlay 后运行。它新增 handle-explicit ROS2 data/companion publisher getters，使用 queued sample handle 构造 per-device topic，避免为 publisher-path test 构造 Lds；对 publisher-array index 增加边界检查。脚本提交及修正：`37fdbeda617d63254d4272e6563f248d693fe74d`、`d720dc5d49bd361b78d6279baf66d8ca98b8efef`、`fca0db0fd58cd7e2b070d97b725916a93ede1600`。ROS association contract 更新：`dacd20bc60bbe5bbc1fd520a50dcbfd46ec2cf67`。
 - **第六层 overlay 尚未由 VM py_compile、首次/重复应用、定向 lint、ROS2 Release build 或 GTest 验证。** 不得把源代码提交或测试源码存在视为 multi-topic 功能通过。下一步使用全新 verify23 exact-pin workspace，按顺序应用原五层 overlay，再应用第六层 overlay；验证第六层首次与重复均 rc=0、handle-explicit declarations/definitions 唯一且 source postconditions 完整、CRLF-aware diff check 通过。然后执行 ROS2 staging、定向 cpplint（区分新增代码与 pinned upstream baseline）、Release build、清洁 LD_LIBRARY_PATH 下 publisher GTest（预期 4 个测试用例），最后按需记录完整 CTest lint baseline。
 - multi-topic GTest 通过后，下一阶段再验证 Driver 无设备 Init/Uninit 与 SIGINT clean shutdown；不连接真实 MID-360、不发设备控制命令、不执行真实设备 discovery 控制操作。安全边界不变：`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin/真实硬件。
+
+
+## verify24 Driver no-device SIGINT CTest pass and Point-LIO association-consumer audit start（2026-12-30 / v0.3.669）
+
+- 用户在全新 `livox_driver2_m1_ros_assoc_verify24_20261230` 工作区固定 Driver HEAD `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`，overlay 1–7 的 py_compile、首次/重复应用及 postcondition 检查通过；ROS 2 Jazzy Release build 返回 `DRIVER_RELEASE_BUILD_RC=0`，生成 `livox_ros_driver2_node`。CTest discovery 找到 `livox_driver_no_device_sigint_shutdown`；定向 CTest 1/1 PASS，耗时 5.22 秒，`NO_DEVICE_SIGINT_CTEST_RC=0`。
+- 此结果证明 x86_64 VM 上真实 Driver ROS2 node 在最小 `lidar_type=0` 无设备配置下能启动、运行 poller、收到 SIGINT 并 clean exit。该模式跳过 SDK Init 与设备发现；不证明 SDK Init/Uninit、真实 discovery、热插拔、MID-360、ARM64/Orin 或硬件时序。没有连接设备、发送控制命令或启动 Nav2 motion。
+- Point-LIO 只读审计定位到干净源码 `pointlio_patch0010_clean_20261226/src/point_lio`，HEAD `8c847eb`（Bind live Point-LIO filters to owner-thread facade）。现有 `livox_pcl_cbk()` 在预处理后直接进入 `enqueue_lidar_frame()`；`imu_cbk()` 直接写入 `imu_deque`。当前订阅仅包括 LiDAR data topic（CustomMsg 或 PointCloud2）与 IMU topic，所检索源文件没有发现 association companion subscription/consumer 或 `sample_admission_allowed` 检查。因此，当前源码证据不能证明 Point-LIO 输入受 Driver association contract 保护；缺失/错配 companion 尚无入口层拒绝证据。
+- 现有 `OutputGate` 是 owner-thread 输出发布门，初始状态 Closed，并以 mutex 序列化 fault/close/open 与受控发布；它本身不是 ingress admission gate。ROS 输出函数中可见 Cloud、Body Cloud、Map、Odometry/TF、Path 的 gated publication。当前尚未完成全量审计：需要核对 `open_after_quality_gate()` 的实际调用、gate 是否有可达开启路径、`enqueue_lidar_frame()` 和 IMU queue 写入的互斥范围、`sync_packages()` 消费/清队列边界，以及文件保存等非 ROS 输出副作用。
+- 本轮 VM 输出在后半部分因命令/粘贴不完整，不能据此声称已完成全部输出通道及 reset/shutdown 审计。下一步只读检查上述符号引用和队列锁；之后再设计 association ingress adapter。不得提前把独立 DDS data/companion publication 当成原子传输；消费者必须以 handle + ingress_sequence 配对，并对 missing/duplicate/mismatch/header inconsistency/timeout fail-closed。
+- 安全约束保持：Driver `sample_admission_allowed=false`；Point-LIO OutputGate 初始 Closed，不自动 reset/re-arm；不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不替代 ARM64/Orin/真实硬件验证。
