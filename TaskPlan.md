@@ -1,7 +1,20 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.669
+- 文档版本：v0.3.670
 - 更新日期：2026-12-30
+
+
+## verify24 Driver SIGINT pass 与 Point-LIO association ingress / output gate 审计（2026-12-30 / v0.3.670）
+
+- **更正并 supersede v0.3.667 的“待 VM 验证”状态：** 用户 verify24 全新固定 pin Driver 工作树应用 overlay 1–7 首次/重复检查通过，ROS 2 Jazzy Release build 返回 0，生成 `livox_ros_driver2_node`，CTest discovery 找到 `livox_driver_no_device_sigint_shutdown`；该进程级测试 1/1 PASS，约 5.22 s，`NO_DEVICE_SIGINT_CTEST_RC=0`。测试以 `lidar_type=0` 启动真实 Driver ROS2 node，不调用 SDK Init/Uninit，不运行设备发现，不连接 MID-360；只能证明 x86_64 VM 的 no-device ROS node + poller/semaphore shutdown/SIGINT path。
+- 用户确认 Point-LIO 源码目录 `$HOME/workspace/pointlio_patch0010_clean_20261226/src/point_lio` 存在，HEAD 为 `8c847eb`（Bind live Point-LIO filters to owner-thread facade），`git status --short` 无输出。只读审计了 `li_initialization.cpp`、`li_initialization.h`、`common_lib.h`、`laserMapping.cpp`、`robodog_point_lio_output_gate.hpp` 与 `robodog_point_lio_runtime_facade.hpp`。
+- 当前 LiDAR 输入在 `livox_pcl_cbk(CustomMsg)` 中先进行预处理，再经 `enqueue_lidar_frame()` 写入 `lidar_buffer`；IMU 输入在 `imu_cbk(sensor_msgs/Imu)` 中复制消息、调整时间戳后直接进入 `imu_deque`。AVIA 订阅仍为 `livox_ros_driver2::msg::CustomMsg`，其他 LiDAR 类型为 `sensor_msgs::msg::PointCloud2`，IMU 为标准 `sensor_msgs::msg::Imu`。现有 Point-LIO 未订阅 `livox/lidar_association` / `livox/imu_association`，未发现 `SampleAssociation` 或 `sample_admission_allowed` 消费代码；`LidarFrame` 与 IMU queue item 也未携带 association。故当前 `sample_admission_allowed=false` **尚未在 Point-LIO ingress 执行拒绝**：原始 data topic 的回调仍会处理/入队；OutputGate 关闭只抑制 ROS 输出，不等于输入门已接通。
+- `mtx_buffer` 在相关头文件中声明，但此次检查覆盖的 LiDAR enqueue、IMU enqueue、`sync_packages()` 及 estimator-loop 出队路径没有使用锁。经 ROS 2 Jazzy `rclcpp` 实现核对，`MultiThreadedExecutor` 只覆写 `spin()`；此源码只从 estimator 主循环调用继承的 `spin_some()`，后者在调用线程同步执行 ready work。因此当前 callback enqueue 与之后的 estimator dequeue/processing 按现有控制流串行；没有证据表明当前存在这些队列的并发数据竞争。若改为后台 `spin()`、独立 executor 或异步 worker，必须重新设计全队列同步与 reset barrier；显式采用 `SingleThreadedExecutor` 可使 owner-thread 约束更清楚。
+- OutputGate 构造时为 `Closed`；本轮全源码检索只发现 `open_after_quality_gate()` 的类内定义，没有任何实际调用点。live process 中只看到 `fault()`，没有 `Enabled` 转换。已接线的 init/world/body cloud、odometry、TF 和 path 发布函数均由 Gate 阻止，因此当前进程不会输出定位 ROS 消息；这是 fail-closed，但并非已实现的 quality-gate enable path。不得为恢复输出而增加临时 open 调用。
+- **发现 Driver ROS contract 的消费者 join-key 缺口：** `SampleAssociation.msg` 单独携带 `handle` 和 `ingress_sequence`，而固定 Driver 的 `CustomMsg.msg` 只有 Header、timebase、point_num、lidar_id、points；Point-LIO IMU 类型为标准 `sensor_msgs/Imu`。二者 data payload 均没有 `ingress_sequence`，IMU 也没有 SDK handle。虽 companion Header 与 data Header 精确相同，但当前 ROS contract 明确规定时间戳不能作为 join key，且 data/companion 是非原子 DDS 双发布。因此 Point-LIO 只增加两个 companion subscriptions，仍不能在所有重复 Header / 丢失 / 延迟情况下严格验证 `(handle, ingress_sequence)` 一一配对。不得用时间戳近似同步或只靠两个 topic 的 FIFO 假设来伪造该保证。
+- 下一阶段先修正端到端 ROS data contract，再编写 Point-LIO patch 0011：优先新增单一 DDS 样本封装消息（例如 `AssociatedCustomMsg` 与 `AssociatedImu`，内含原始 payload + 完整 association/key），驱动同时保留既有标准数据 topic 供兼容订阅者使用，另在一个 wrapper topic 中发布不可拆分的 data+association pair；Point-LIO 只订阅 wrapper topic，并在预处理/入队之前检查 handle、sequence 非零及唯一性、metadata 状态、Header 一致、`sample_admission_allowed`。若消息结构/兼容策略需要变化，先在契约文档中明确，再同步 driver overlay 与 Point-LIO patch，不得先实现时间戳 join。
+- Point-LIO 新 ingress consumer 应把通过校验的 association 与 `LidarFrame` / IMU queue item 一起保留，拒绝缺失、无效、重复 key、错流/错 handle、Header mismatch、`sample_admission_allowed=false`；异常应保持输入与输出关闭且不得自动 reset/re-arm。metadata parser 的 `metadata_validated` 不能冒充传感器 reboot/session epoch；目前 admission flag 仍必须保持 false，故生产数据不会被准入。
+- 当前结果均为源码审计/协议设计发现；没有对该 Point-LIO 外部 checkout 做修改、构建或运行时测试，没有真实 MID-360 数据、ARM64/Orin 或 Lite3 证据。不连接设备、不发送设备控制命令、不启动 Nav2 motion；OutputGate 继续 Closed。
 
 ## Livox Driver 无设备 SIGINT 生命周期集成测试已实现，待 VM 验证（2026-12-30 / v0.3.667）
 
