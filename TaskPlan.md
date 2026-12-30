@@ -6215,3 +6215,13 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - verify20 已被部分修改（包括 ROS2 staging），不得继续编译或作为干净验证目录；保留作失败证据即可。
 - 已在 `nav` 提交修复 `843b490380a7bd5dfdca15fe63fed42949cf7e02`（`Fix ROS association overlay CMake check ordering`）：将 compile-definition 的幂等 `edit()` 移到完整 CMake `require()` 之前，并注释说明先检查后插入造成首轮/重跑失败的原因。此提交仅修正 overlay 脚本顺序，尚无用户 VM 验证证据。
 - 下一步：用户快进 `nav` 后，在全新 verify21 clone 重做五个 overlay；重点确认 overlay 5 首次和重复执行均 rc=0、CMake 中 compile definition 与 GTest registration 各恰好一份，再检查 ROS2 staging、cpplint 与 modified `lddc.cpp/.h`，之后才进行 Release build 和 targeted association GTest。不得在 verify20 上继续构建；不进行全量 upstream lint 修复，不修改 RapidJSON。Point-LIO OutputGate 继续 Closed，`sample_admission_allowed=false`，不连接真实设备、不自动 reset/re-arm、不启动 Nav2 motion。
+
+
+## Livox ROS association overlay verify21 include-order repeat failure and idempotency correction（2026-12-30 / v0.3.662）
+
+- 用户上传的 verify21 完整日志确认：固定 Driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`；py_compile、overlay 1–4、overlay5 首次应用均通过（各自 rc=0）。overlay5 已正确注册 bridge compile definition 与 publisher GTest，计数分别为 1；ROS2 staging rc=0。
+- overlay5 重复应用失败（rc=1），具体在 `src/lddc.cpp` include-order edit：脚本按首轮 pinned upstream 原始 include block 查找 anchor，但首次运行后 include block 已重排；overlay 后置 uncrustify 又可能规范化 include 布局，导致 repeat 时既找不到旧 anchor，也不满足原始 new-block 字符串比较。此为幂等判断依赖格式化前字节布局的问题，不是编译错误。
+- verify21 的普通 `git diff --check` 报告新增行尾 CR 字符。overlay 脚本内部已使用 `core.whitespace=...cr-at-eol` 运行 diff check 并通过，因此这是工作树 CRLF 与默认 Git whitespace 配置的差异；后续验证应使用脚本内置 CRLF-aware 检查，或显式执行 `git -c core.whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol diff --check`，不要将 CRLF 误判为源代码尾随空格。不得通过无差别 LF 转换制造整文件 diff。
+- 已在 nav 提交 `85a2ccffc4b4428088c5af806b747dac00ddc5b8`（`Make ROS association include overlay idempotent`）：include block 首次应用仍使用 pinned source anchor；重复路径改用 overlay marker 加 required standard/project headers 完整性检查，不再依赖 formatter 后的精确 include 排列。该修正尚无用户 VM 验证。
+- verify21 保留为部分应用的失败证据，不运行 build/CTest。下一步在全新 verify22 checkout，重做全部五层 overlay；要求 overlay5 首次/重复均 rc=0、bridge definition 与 GTest registration 各唯一一次、overlay 内置 CRLF-aware diff check 通过。随后定向 cpplint 与 Release build，再运行隔离 `LD_LIBRARY_PATH` 的 publisher GTest。不得在 verify21 上继续构建。
+- 安全边界不变：`sample_admission_allowed=false`；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin/真实硬件验证。
