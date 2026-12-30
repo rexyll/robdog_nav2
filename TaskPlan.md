@@ -12,7 +12,6 @@
 - 下一步在全新 Driver verify workspace 按顺序应用 overlay 1–7（含已有 association/multi-topic、shutdown、lifecycle diagnostics overlays），确认 overlay7 首次/重复运行均成功，确认 CMake 只注册一个目标；随后用 ROS 2 Jazzy + SDK prefix 做 Release build，检查生成 executable 和 CTest 项，再单独运行该 SIGINT CTest。若测试失败，保留完整 log，不要连接真实 MID-360。
 - 本测试的成功结果最多证明 x86_64 VM 上固定 Driver 构建的无设备节点启动/终止路径；不能称为 SDK Init/Uninit lifecycle pass，也不覆盖真实 SDK callback drain、设备 discovery callback、传感器热插拔或 ARM64/Orin。Point-LIO `sample_admission_allowed=false`、OutputGate Closed，不自动 reset/re-arm；不发送设备控制命令、不启动 Nav2 motion。
 
-- 更新日期：2026-12-30
 
 ## verify23 multi-topic association publisher overlay/build/GTest pass（2026-12-30 / v0.3.666）
 
