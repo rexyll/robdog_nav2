@@ -333,20 +333,37 @@ def main():
 
 
     lddc_cpp = root / "src/lddc.cpp"
-    edit(lddc_cpp,
-         '#include "lddc.h"\n#include "comm/ldq.h"\n#include "comm/comm.h"\n\n'
-         "#include <inttypes.h>\n#include <iostream>\n#include <iomanip>\n"
-         "#include <math.h>\n#include <stdint.h>\n\n"
-         '#include "include/ros_headers.h"\n\n'
-         '#include "driver_node.h"\n#include "lds_lidar.h"\n',
-         '#include "lddc.h"\n\n'
-         "#include <inttypes.h>\n#include <math.h>\n#include <stdint.h>\n\n"
-         "#include <iomanip>\n#include <iostream>\n#include <memory>\n"
-         "#include <string>\n#include <utility>\n#include <vector>\n\n"
-         '#include "comm/comm.h"\n#include "comm/ldq.h"\n'
-         '#include "driver_node.h"\n#include "include/ros_headers.h"\n'
-         '#include "lds_lidar.h"\n',
-         "ROS 2 association include order and direct standard-library dependencies")
+    # The formatter may canonicalize this include block after the first run.
+    # On repeat runs, use the overlay marker plus required headers as the
+    # idempotency contract instead of depending on byte-for-byte include order.
+    lddc_source, _ = read_text(lddc_cpp)
+    if MARKER in lddc_source:
+        require(lddc_cpp, [
+            "#include <memory>",
+            "#include <string>",
+            "#include <utility>",
+            "#include <vector>",
+            '#include "comm/comm.h"',
+            '#include "comm/ldq.h"',
+            '#include "driver_node.h"',
+            '#include "include/ros_headers.h"',
+            '#include "lds_lidar.h"',
+        ], "ROS 2 association include dependencies on repeat")
+    else:
+        edit(lddc_cpp,
+             '#include "lddc.h"\n#include "comm/ldq.h"\n#include "comm/comm.h"\n\n'
+             "#include <inttypes.h>\n#include <iostream>\n#include <iomanip>\n"
+             "#include <math.h>\n#include <stdint.h>\n\n"
+             '#include "include/ros_headers.h"\n\n'
+             '#include "driver_node.h"\n#include "lds_lidar.h"\n',
+             '#include "lddc.h"\n\n'
+             "#include <inttypes.h>\n#include <math.h>\n#include <stdint.h>\n\n"
+             "#include <iomanip>\n#include <iostream>\n#include <memory>\n"
+             "#include <string>\n#include <utility>\n#include <vector>\n\n"
+             '#include "comm/comm.h"\n#include "comm/ldq.h"\n'
+             '#include "driver_node.h"\n#include "include/ros_headers.h"\n'
+             '#include "lds_lidar.h"\n',
+             "ROS 2 association include order and direct standard-library dependencies")
     edit(lddc_cpp,
          "      frame_id_(frame_id) {\n  publish_period_ns_ = kNsPerSecond / publish_frq_;\n  lds_ = nullptr;\n#if 0",
          "      frame_id_(frame_id) {\n  publish_period_ns_ = kNsPerSecond / publish_frq_;\n  lds_ = nullptr;\n  cur_node_ = nullptr;\n#if 0",
