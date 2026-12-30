@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.659
+- 文档版本：v0.3.660
 - 更新日期：2026-12-30
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6196,4 +6196,13 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - cpplint 的完整日志显示项目自有 session 源与新增测试源无违规报告；但修改过的上游 `src/lddc.cpp`、`src/lddc.h` 存在既有上游告警，并发现新加的 test bridge 单行定义/声明过长，以及 association 实现新增标准库符号未显式 include 的告警。不能将整个 cpplint 失败归为上游基线，也不能批量格式化整个 Driver。
 - 已在 overlay 脚本中把新增 `LddcRosPublishTestAccess` bridge 声明/定义改为多行格式，并为 `lddc.cpp` 显式加入 `<memory>`、`<string>`、`<utility>`、`<vector>` 标准库头。脚本修正已提交到 nav（commit `a381f94c082f308b829a4d38e840fc92b19f9e31`）；尚待用户在 verify20 新鲜 workspace 验证 py_compile、五层 overlays、定向 cpplint、Release build、publisher GTest 和完整 CTest。旧 verify19 不应重跑前四层 overlays。
 - 下一步：创建全新 verify20 Driver checkout，按既定 pin 和顺序完整执行五个 overlays 与 ROS2 staging；先验证第五 overlay 幂等，再针对 `lddc.cpp/h` 复核剩余 cpplint 仅为上游基线/非新增代码，之后执行 Release build 和定向 GTest。完整 CTest仍可作为 baseline 记录，但不得通过修改/格式化 RapidJSON 或批量改动上游 launch/CMake 文件来追求全绿。
+- 安全边界不变：`sample_admission_allowed=false`；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin/真实硬件验证。
+
+
+## verify20 overlay cpplint follow-up for modified upstream publisher translation unit (2026-12-30 / v0.3.660)
+
+- 继续拆分 verify19 cpplint 报告：`test/test_livox_ros_association_publishers.cpp` 与项目自有 `src/robodog_livox_session/` 文件未出现 cpplint 违规；`src/lddc.cpp` 和 `src/lddc.h` 因 overlay 修改而进入全包 lint 范围，既包含 pinned upstream 原有 include-subdir/header-guard/line-length/comment 风格告警，也包含新增 test bridge 的过长声明/单行定义和新增标准库依赖缺少直接 include 的告警。
+- 已修复 overlay 生成的新增 bridge 代码格式：PointCloud2/CustomMsg bridge 声明拆分多行；7 个 bridge 定义拆分为多行函数体。并将 `lddc.cpp` 的 include block 按 own-header、C headers、C++ headers、project headers 分组排序，显式加入新增代码实际使用的 `<memory>`、`<string>`、`<utility>`、`<vector>`。
+- 上述改动分两次提交到 nav：`a381f94c082f308b829a4d38e840fc92b19f9e31`（bridge format/direct includes）与 `a78b62b3bcd1976b5e76a57d9399d25fc2beb89a`（include order）。这些是 overlay script 的变更，尚未由 VM py_compile 或 Driver checkout 验证。
+- 下一步使用全新 verify20 工作区和 pinned Driver checkout，按 SDK/Driver pin 及五层 overlay 顺序完整执行；第五层 overlay 要运行两次验证幂等性。随后运行 project-owned hygiene、对 lddc.cpp/h 的 cpplint 全量报告进行 baseline diff 归因、Release build、隔离 LD_LIBRARY_PATH 下定向 publisher GTest。完整 CTest 的四项上游 lint baseline 继续记录，不批量格式化上游源码。
 - 安全边界不变：`sample_admission_allowed=false`；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin/真实硬件验证。
