@@ -627,18 +627,21 @@ PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
             raise RuntimeError("BUILD_TESTING gtest insertion anchor is not unique")
         cmake_source = cmake_source.replace(test_cmake_anchor, test_cmake_block, 1)
         write_text(cmake, cmake_source, cmake_eol)
-    require(cmake, [
-        "ament_add_gtest(livox_ros_association_publishers_test",
-        "target_compile_definitions(${PROJECT_NAME} PUBLIC BUILDING_LIVOX_ASSOCIATION_TEST_BRIDGE=1)",
-        'target_link_libraries(livox_ros_association_publishers_test ${PROJECT_NAME} "${cpp_typesupport_target}")',
-    ], "ROS association publisher GTest CMake registration")
-
+    # Install the bridge definition before checking the complete CMake
+    # contract. The previous order checked this anchor before inserting it,
+    # causing a fresh first run to fail and leaving repeat runs incomplete.
     edit(cmake,
          "    find_package(ament_cmake_gtest REQUIRED)\n    ament_add_gtest(livox_ros_association_publishers_test",
          "    find_package(ament_cmake_gtest REQUIRED)\n"
          "    target_compile_definitions(${PROJECT_NAME} PUBLIC BUILDING_LIVOX_ASSOCIATION_TEST_BRIDGE=1)\n"
          "    ament_add_gtest(livox_ros_association_publishers_test",
          "ROS association test bridge compile definition")
+
+    require(cmake, [
+        "ament_add_gtest(livox_ros_association_publishers_test",
+        "target_compile_definitions(${PROJECT_NAME} PUBLIC BUILDING_LIVOX_ASSOCIATION_TEST_BRIDGE=1)",
+        'target_link_libraries(livox_ros_association_publishers_test ${PROJECT_NAME} "${cpp_typesupport_target}")',
+    ], "ROS association publisher GTest CMake registration")
 
     # The association record is captured at ingress and copied by the IMU
     # queue. Verify that no accidental recapture or timestamp-based join was
