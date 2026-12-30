@@ -1,7 +1,17 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.664
+- 文档版本：v0.3.665
 - 更新日期：2026-12-30
+
+## verify23 multi-topic association publisher build/GTest pass and declaration-check regex correction（2026-12-30 / v0.3.665）
+
+- 用户快进到 a9528530b 后，在原 verify23 工作树运行 Overlay6。Python syntax 通过，但 Overlay6 首次和重复运行均在最终 `require(lddc_h, ...)` 处失败：脚本要求函数名与参数处于同一行，而实际 C++ 声明因格式化换行，函数名与 `uint8_t index, uint32_t device_handle` 分布在相邻行。该错误属于脚本验证器的空白/换行敏感性，不是当前 C++ 声明缺失。
+- 用户提供的源码检查确认四个 test bridge getter declarations/definitions 均含 `uint32_t device_handle`；两个 association publisher 函数体均通过 `IpNumToString(device_handle)` 选择设备地址；两个 overlay marker 各出现一次；CRLF-aware `git diff --check` 通过。
+- 尽管 Overlay6 验证器失败，用户仍执行了 Release build，结果 `DRIVER_RELEASE_BUILD_RC=0`。测试可执行文件存在，install setup 成功，清洁 `LD_LIBRARY_PATH` 下 `ldd -r` 通过（无 unresolved symbol）。GTest 列出四个用例：PointCloud2 配对/非法拒绝、CustomMsg 配对/非法拒绝、IMU 队列配对/非法拒绝、多设备 MultiTopic 发布器隔离；CTest `livox_ros_association_publishers_test` 通过（1/1，0.76 s）。这证明当前 verify23 编译树中的合成 publisher 测试行为通过，但由于 Overlay6 首次/重复应用仍失败，不能将 Overlay6 幂等应用验收标记为通过。
+- 修正 `apply_driver_multi_topic_association_overlay.py` 的最终声明验证：新增 `require_declarations()`，使用正则匹配函数名、参数类型与名称，容忍合法 C++ 空白/换行差异；随后修正正则字符串转义。提交 `654484aed2676523f4a6fe1559cc2a80524e768e` 和 `1a81459e7189a9f9e47fc917ec7fec7893952b1c`，均仅在 `nav` 分支。
+- 下一步用户 pull 最新 `nav` 后，在现有 verify23 工作树（只针对本次 Overlay6 脚本验证器修复）运行 py_compile、Overlay6 首次与重复应用，并检查退出码与 diff-check。若两次均通过，再重跑 Release build 与四用例 CTest，确认脚本通过后的确切源码状态。若声明 regex 或其他检查仍失败，停止，不要将已有 build/GTest 结果扩展解释为 Overlay6 幂等应用通过。
+- 安全边界不变：`sample_admission_allowed=false`、Point-LIO OutputGate Closed、不自动 reset/re-arm、不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion；x86_64 VM 结果不替代 ARM64/Orin/真实硬件验证。
+
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
 - 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
