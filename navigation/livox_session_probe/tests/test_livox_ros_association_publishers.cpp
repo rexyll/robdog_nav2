@@ -152,10 +152,10 @@ TEST_F(LddcRosPublishTest, PointCloud2PublishesPairAndRejectsInvalid) {
   executor.add_node(node);
   using PointCloudPublisher = Publisher<sensor_msgs::msg::PointCloud2>;
   auto data_publisher = std::dynamic_pointer_cast<PointCloudPublisher>(
-      LddcRosPublishTestAccess::GetCurrentPublisher(lddc, 0));
+      LddcRosPublishTestAccess::GetCurrentPublisher(lddc, 0, kHandle));
   using AssociationPublisher = Publisher<SampleAssociationMsg>;
   auto association_publisher = std::dynamic_pointer_cast<AssociationPublisher>(
-      LddcRosPublishTestAccess::GetCurrentLidarAssociationPublisher(lddc, 0));
+      LddcRosPublishTestAccess::GetCurrentLidarAssociationPublisher(lddc, 0, kHandle));
   ASSERT_TRUE(data_publisher);
   ASSERT_TRUE(association_publisher);
   ASSERT_TRUE(SpinUntil(executor, [&]() {
@@ -214,10 +214,10 @@ TEST_F(LddcRosPublishTest, CustomMsgPublishesPairAndRejectsInvalid) {
   executor.add_node(node);
   using CustomPublisher = Publisher<CustomMsg>;
   auto data_publisher = std::dynamic_pointer_cast<CustomPublisher>(
-      LddcRosPublishTestAccess::GetCurrentPublisher(lddc, 0));
+      LddcRosPublishTestAccess::GetCurrentPublisher(lddc, 0, kHandle));
   using AssociationPublisher = Publisher<SampleAssociationMsg>;
   auto association_publisher = std::dynamic_pointer_cast<AssociationPublisher>(
-      LddcRosPublishTestAccess::GetCurrentLidarAssociationPublisher(lddc, 0));
+      LddcRosPublishTestAccess::GetCurrentLidarAssociationPublisher(lddc, 0, kHandle));
   ASSERT_TRUE(data_publisher);
   ASSERT_TRUE(association_publisher);
   ASSERT_TRUE(SpinUntil(executor, [&]() {
@@ -273,10 +273,10 @@ TEST_F(LddcRosPublishTest, ImuQueuePreservesPairAndRejectsInvalid) {
   executor.add_node(node);
   using ImuPublisher = Publisher<ImuMsg>;
   auto data_publisher = std::dynamic_pointer_cast<ImuPublisher>(
-      LddcRosPublishTestAccess::GetCurrentImuPublisher(lddc, 0));
+      LddcRosPublishTestAccess::GetCurrentImuPublisher(lddc, 0, kHandle));
   using AssociationPublisher = Publisher<SampleAssociationMsg>;
   auto association_publisher = std::dynamic_pointer_cast<AssociationPublisher>(
-      LddcRosPublishTestAccess::GetCurrentImuAssociationPublisher(lddc, 0));
+      LddcRosPublishTestAccess::GetCurrentImuAssociationPublisher(lddc, 0, kHandle));
   ASSERT_TRUE(data_publisher);
   ASSERT_TRUE(association_publisher);
   ASSERT_TRUE(SpinUntil(executor, [&]() {
