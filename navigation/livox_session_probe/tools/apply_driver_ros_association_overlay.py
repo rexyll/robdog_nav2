@@ -334,10 +334,19 @@ def main():
 
     lddc_cpp = root / "src/lddc.cpp"
     edit(lddc_cpp,
-         "#include <stdint.h>\n",
-         "#include <stdint.h>\n#include <memory>\n#include <string>\n"
-         "#include <utility>\n#include <vector>\n",
-         "ROS 2 association direct standard-library includes")
+         '#include "lddc.h"\n#include "comm/ldq.h"\n#include "comm/comm.h"\n\n'
+         "#include <inttypes.h>\n#include <iostream>\n#include <iomanip>\n"
+         "#include <math.h>\n#include <stdint.h>\n\n"
+         '#include "include/ros_headers.h"\n\n'
+         '#include "driver_node.h"\n#include "lds_lidar.h"\n',
+         '#include "lddc.h"\n\n'
+         "#include <inttypes.h>\n#include <math.h>\n#include <stdint.h>\n\n"
+         "#include <iomanip>\n#include <iostream>\n#include <memory>\n"
+         "#include <string>\n#include <utility>\n#include <vector>\n\n"
+         '#include "comm/comm.h"\n#include "comm/ldq.h"\n'
+         '#include "driver_node.h"\n#include "include/ros_headers.h"\n'
+         '#include "lds_lidar.h"\n',
+         "ROS 2 association include order and direct standard-library dependencies")
     edit(lddc_cpp,
          "      frame_id_(frame_id) {\n  publish_period_ns_ = kNsPerSecond / publish_frq_;\n  lds_ = nullptr;\n#if 0",
          "      frame_id_(frame_id) {\n  publish_period_ns_ = kNsPerSecond / publish_frq_;\n  lds_ = nullptr;\n  cur_node_ = nullptr;\n#if 0",
