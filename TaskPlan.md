@@ -6175,3 +6175,13 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 测试文件 cpplint 发现一项 include-order：gtest/gtest.h 被归类到 C system include 组，必须位于 C++ 标准库头文件之前。已将其移到 <chrono> 等标准库头之前；需在 VM 复跑定向 cpplint。
 - 下一步先拉取修正后的 nav，在现有 verify19 只重跑 overlay5（首次与重复）、测试文件 cpplint、CRLF-aware diff。随后用当前 build 的 ldd -r、readelf -d、link.txt、nm -D -C 对比确认 livox_interfaces2__rosidl_typesupport_cpp 是否进入测试程序 DT_NEEDED 且是否导出 SampleAssociation 的 type-support specialization；再针对确认的缺失链接边修正 CMake。不要重跑前四个 overlays，也不要把旧 build 的 GTest 失败解释为测试逻辑失败。
 - 已有证据：Jazzy Release build rc=0；bridge 7 symbols exported。未通过/未验证：overlay5 repeat、cpplint、ROSIDL typesupport runtime load、publisher GTest、完整 CTest。PCL FindFLANN CMP0144 仅为 dev warning。安全边界不变：sample_admission_allowed=false；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发设备控制命令、不启动 Nav2 motion。x86_64 VM 结果不能替代 ARM64/Orin/真实硬件。
+
+
+## verify19 full CTest lint_cmake ownership audit（2026-12-30 / v0.3.659）
+
+- 用户上传的 verify19 完整 CTest 日志显示 9 项测试中 4 项通过、5 项失败；publisher association GTest 已在清理 LD_LIBRARY_PATH 后通过，完整 CTest 的其余失败集中在 copyright、cpplint、flake8、lint_cmake、uncrustify。此记录只处理其中 lint_cmake 的归属审计，不改变其他 lint 结论。
+- 对照固定上游 Driver commit `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 的原始 `CMakeLists.txt` 与 `cmake/version.cmake`，确认报告中的 `CMakeLists.txt:1`（尾随空格）、`:60` / `:63`（ROS1 APR if/endif 旧格式）、`:187`（ROS1/ROS2 else 旧格式）、`:234` / `:237`（ROS2 APR if/endif 旧格式）均在 pinned upstream 文件中原样存在。ROS association overlay 的改动位于更后面的 ROSIDL 消息注册、typesupport include 初始化及 BUILD_TESTING GTest 区域，没有改动这些行。
+- `cmake/version.cmake:13`、`:16` 的空格风格问题也逐行存在于 pinned upstream：`if (NOT DEFINED ...)` 与 `set (LIVOX_ROS_DRIVER2_VERSION ...)`。这些不是本项目 overlay 新增或修改的行。
+- 因此，本轮 lint_cmake 报告的 10 个问题全部归类为 pinned upstream baseline；没有发现需要修复的 project-owned CMake 行。**不修改上游 CMake 文件，不通过批量格式化或调整 lint 配置掩盖 baseline。** 当前 overlay 新增的 GTest 注册、test target 链接与 BUILDING_LIVOX_ASSOCIATION_TEST_BRIDGE 编译定义不在 lint_cmake 报告行中。
+- 证据范围：这是基于 pinned upstream 原始文件与 overlay 源码的行级归属审计，不是用户 verify19 工作区重新运行 lint_cmake 的新结果；完整 CTest 仍为 4/9 PASS、5/9 FAIL。ROS 2 Jazzy Release build 已通过，清洁动态库搜索路径下 association publisher GTest 已通过；不能把完整 CTest 描述为全绿。
+- 后续优先处理仍未解决的真实集成问题或扩展 publisher-path 覆盖，不再投入时间修复上述 upstream lint baseline。安全边界保持：`sample_admission_allowed=false`；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不替代 ARM64/Orin/真实硬件验证。
