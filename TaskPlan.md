@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.660
+- 文档版本：v0.3.663
 - 更新日期：2026-12-30
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -6225,3 +6225,14 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 已在 nav 提交 `85a2ccffc4b4428088c5af806b747dac00ddc5b8`（`Make ROS association include overlay idempotent`）：include block 首次应用仍使用 pinned source anchor；重复路径改用 overlay marker 加 required standard/project headers 完整性检查，不再依赖 formatter 后的精确 include 排列。该修正尚无用户 VM 验证。
 - verify21 保留为部分应用的失败证据，不运行 build/CTest。下一步在全新 verify22 checkout，重做全部五层 overlay；要求 overlay5 首次/重复均 rc=0、bridge definition 与 GTest registration 各唯一一次、overlay 内置 CRLF-aware diff check 通过。随后定向 cpplint 与 Release build，再运行隔离 `LD_LIBRARY_PATH` 的 publisher GTest。不得在 verify21 上继续构建。
 - 安全边界不变：`sample_admission_allowed=false`；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin/真实硬件验证。
+
+
+## verify22 ROS association publisher GTest pass and multi-topic routing extension（2026-12-30 / v0.3.663）
+
+- 用户在全新 `livox_driver2_m1_ros_assoc_verify22_20261230` 中固定 Driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`，五层 overlay 与 ROS2 staging 已通过；ROS 2 Jazzy Release build 完成，`DRIVER_RELEASE_BUILD_RC=0`。SampleAssociation C++ header/IDL/JSON 及 C/C++/FastRTPS/introspection/Python/Rust 生成产物均已生成/安装。
+- 测试程序 `ldd -r` 在隔离的 BUILD/SDK/ROS 路径下返回 0。第一次 GTest 运行未把 verify22 的 isolated install prefix 放入 `LD_LIBRARY_PATH`，虽 FastRTPS C++ typesupport .so 已存在于 build 和 install，运行时仍报无法加载 `liblivox_ros_driver2__rosidl_typesupport_fastrtps_cpp.so`，随后产生次级 `invalid allocator`。将 BUILD、BUILD/livox_ros_driver2、INSTALL/livox_ros_driver2/lib、SDK_PREFIX/lib 与 /opt/ros/jazzy/lib 加入清洁搜索路径后，CTest 1/1 PASS，GTest 的 PointCloud2、CustomMsg、IMU 三个测试均通过。此为运行环境搜索路径修正，不是发布器/allocator 代码缺陷。
+- 当前 verify22 的通过范围是 x86_64 VM 上的 ROS2 Jazzy Release build、生成消息/typesupport、动态链接检查及三个 global-topic 合成 publisher-path 测试。未验证 multi-topic、真实 MID-360、无设备 Init/Uninit、设备生命周期、ARM64/Orin 或 Point-LIO consumer。
+- 已扩展 `navigation/livox_session_probe/tests/test_livox_ros_association_publishers.cpp`，新增双设备 synthetic test：使用两个 IP-derived SDK handle，分别订阅并检查 per-device lidar、lidar_association、imu、imu_association topic，验证两个设备数据不串流、各自 companion Header 完全一致、association handle/sequence 字段正确。测试不构造 Lds、不调用 SDK Init/Uninit、不需要真实设备。测试源码提交：`0efa33d318c9ec43a8cc680a07bf69d2e7e4efd5`；随后更新 test bridge 以显式传递 device handle：`99977e34c77eaef9cad81491d35e942b3693173b`。
+- 已新增第六层 overlay `navigation/livox_session_probe/tools/apply_driver_multi_topic_association_overlay.py`，固定 Driver pin，要求在前五层 overlay 后运行。它新增 handle-explicit ROS2 data/companion publisher getters，使用 queued sample handle 构造 per-device topic，避免为 publisher-path test 构造 Lds；对 publisher-array index 增加边界检查。脚本提交及修正：`37fdbeda617d63254d4272e6563f248d693fe74d`、`d720dc5d49bd361b78d6279baf66d8ca98b8efef`、`fca0db0fd58cd7e2b070d97b725916a93ede1600`。ROS association contract 更新：`dacd20bc60bbe5bbc1fd520a50dcbfd46ec2cf67`。
+- **第六层 overlay 尚未由 VM py_compile、首次/重复应用、定向 lint、ROS2 Release build 或 GTest 验证。** 不得把源代码提交或测试源码存在视为 multi-topic 功能通过。下一步使用全新 verify23 exact-pin workspace，按顺序应用原五层 overlay，再应用第六层 overlay；验证第六层首次与重复均 rc=0、handle-explicit declarations/definitions 唯一且 source postconditions 完整、CRLF-aware diff check 通过。然后执行 ROS2 staging、定向 cpplint（区分新增代码与 pinned upstream baseline）、Release build、清洁 LD_LIBRARY_PATH 下 publisher GTest（预期 4 个测试用例），最后按需记录完整 CTest lint baseline。
+- multi-topic GTest 通过后，下一阶段再验证 Driver 无设备 Init/Uninit 与 SIGINT clean shutdown；不连接真实 MID-360、不发设备控制命令、不执行真实设备 discovery 控制操作。安全边界不变：`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin/真实硬件。
