@@ -317,9 +317,15 @@ def main():
          "  __attribute__((visibility(\"default\")))\n"
          "  static PublisherPtr GetCurrentImuAssociationPublisher(Lddc& lddc, uint8_t index);\n"
          "  __attribute__((visibility(\"default\")))\n"
-         "  static void PublishPointcloud2Data(Lddc& lddc, uint8_t index, uint64_t timestamp, const PointCloud2& cloud, uint32_t expected_handle, const robodog_livox_session::SampleAssociation& association);\n"
+         "  static void PublishPointcloud2Data(\n"
+         "      Lddc& lddc, uint8_t index, uint64_t timestamp, const PointCloud2& cloud,\n"
+         "      uint32_t expected_handle,\n"
+         "      const robodog_livox_session::SampleAssociation& association);\n"
          "  __attribute__((visibility(\"default\")))\n"
-         "  static void PublishCustomPointData(Lddc& lddc, const CustomMsg& message, uint8_t index, uint32_t expected_handle, const robodog_livox_session::SampleAssociation& association);\n"
+         "  static void PublishCustomPointData(\n"
+         "      Lddc& lddc, const CustomMsg& message, uint8_t index,\n"
+         "      uint32_t expected_handle,\n"
+         "      const robodog_livox_session::SampleAssociation& association);\n"
          "  __attribute__((visibility(\"default\")))\n"
          "  static void PublishImuData(Lddc& lddc, LidarImuDataQueue& queue, uint8_t index);\n"
          "};\n#endif\n\n}  // namespace livox_ros",
@@ -327,6 +333,11 @@ def main():
 
 
     lddc_cpp = root / "src/lddc.cpp"
+    edit(lddc_cpp,
+         "#include <stdint.h>\n",
+         "#include <stdint.h>\n#include <memory>\n#include <string>\n"
+         "#include <utility>\n#include <vector>\n",
+         "ROS 2 association direct standard-library includes")
     edit(lddc_cpp,
          "      frame_id_(frame_id) {\n  publish_period_ns_ = kNsPerSecond / publish_frq_;\n  lds_ = nullptr;\n#if 0",
          "      frame_id_(frame_id) {\n  publish_period_ns_ = kNsPerSecond / publish_frq_;\n  lds_ = nullptr;\n  cur_node_ = nullptr;\n#if 0",
@@ -555,13 +566,34 @@ PublisherPtr Lddc::GetCurrentPublisher(uint8_t index) {"""
     edit(lddc_cpp,
          "#endif\n\nvoid Lddc::CreateBagFile(const std::string &file_name) {",
          "#endif\n\n#if defined(BUILDING_ROS2) && defined(BUILDING_LIVOX_ASSOCIATION_TEST_BRIDGE)\n"
-         "PublisherPtr LddcRosPublishTestAccess::GetCurrentPublisher(Lddc& lddc, uint8_t index) { return lddc.GetCurrentPublisher(index); }\n"
-         "PublisherPtr LddcRosPublishTestAccess::GetCurrentLidarAssociationPublisher(Lddc& lddc, uint8_t index) { return lddc.GetCurrentLidarAssociationPublisher(index); }\n"
-         "PublisherPtr LddcRosPublishTestAccess::GetCurrentImuPublisher(Lddc& lddc, uint8_t index) { return lddc.GetCurrentImuPublisher(index); }\n"
-         "PublisherPtr LddcRosPublishTestAccess::GetCurrentImuAssociationPublisher(Lddc& lddc, uint8_t index) { return lddc.GetCurrentImuAssociationPublisher(index); }\n"
-         "void LddcRosPublishTestAccess::PublishPointcloud2Data(Lddc& lddc, uint8_t index, uint64_t timestamp, const PointCloud2& cloud, uint32_t expected_handle, const robodog_livox_session::SampleAssociation& association) { lddc.PublishPointcloud2Data(index, timestamp, cloud, expected_handle, association); }\n"
-         "void LddcRosPublishTestAccess::PublishCustomPointData(Lddc& lddc, const CustomMsg& message, uint8_t index, uint32_t expected_handle, const robodog_livox_session::SampleAssociation& association) { lddc.PublishCustomPointData(message, index, expected_handle, association); }\n"
-         "void LddcRosPublishTestAccess::PublishImuData(Lddc& lddc, LidarImuDataQueue& queue, uint8_t index) { lddc.PublishImuData(queue, index); }\n"
+         "PublisherPtr LddcRosPublishTestAccess::GetCurrentPublisher(\n"
+         "    Lddc& lddc, uint8_t index) {\n"
+         "  return lddc.GetCurrentPublisher(index);\n}\n"
+         "PublisherPtr LddcRosPublishTestAccess::GetCurrentLidarAssociationPublisher(\n"
+         "    Lddc& lddc, uint8_t index) {\n"
+         "  return lddc.GetCurrentLidarAssociationPublisher(index);\n}\n"
+         "PublisherPtr LddcRosPublishTestAccess::GetCurrentImuPublisher(\n"
+         "    Lddc& lddc, uint8_t index) {\n"
+         "  return lddc.GetCurrentImuPublisher(index);\n}\n"
+         "PublisherPtr LddcRosPublishTestAccess::GetCurrentImuAssociationPublisher(\n"
+         "    Lddc& lddc, uint8_t index) {\n"
+         "  return lddc.GetCurrentImuAssociationPublisher(index);\n}\n"
+         "void LddcRosPublishTestAccess::PublishPointcloud2Data(\n"
+         "    Lddc& lddc, uint8_t index, uint64_t timestamp, const PointCloud2& cloud,\n"
+         "    uint32_t expected_handle,\n"
+         "    const robodog_livox_session::SampleAssociation& association) {\n"
+         "  lddc.PublishPointcloud2Data(index, timestamp, cloud, expected_handle, association);\n"
+         "}\n"
+         "void LddcRosPublishTestAccess::PublishCustomPointData(\n"
+         "    Lddc& lddc, const CustomMsg& message, uint8_t index,\n"
+         "    uint32_t expected_handle,\n"
+         "    const robodog_livox_session::SampleAssociation& association) {\n"
+         "  lddc.PublishCustomPointData(message, index, expected_handle, association);\n"
+         "}\n"
+         "void LddcRosPublishTestAccess::PublishImuData(\n"
+         "    Lddc& lddc, LidarImuDataQueue& queue, uint8_t index) {\n"
+         "  lddc.PublishImuData(queue, index);\n"
+         "}\n"
          "#endif\n\nvoid Lddc::CreateBagFile(const std::string &file_name) {",
          "exported ROS association test bridge implementations")
 
