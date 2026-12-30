@@ -69,8 +69,8 @@ def main() -> int:
         )
         source = source.replace(registration, addition, 1)
         write_text(cmake, source, newline)
-    elif source.count(MARKER) != 0:
-        raise RuntimeError("unexpected marker collision")
+    elif source.count(MARKER) != 1:
+        raise RuntimeError("no-device SIGINT CTest marker is not unique")
 
     source, _ = read_text(cmake)
     required = [
