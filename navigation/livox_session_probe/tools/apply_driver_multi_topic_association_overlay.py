@@ -79,8 +79,8 @@ def main():
         edit(
             lddc_h,
             "  PublisherPtr CreateAssociationPublisher(std::string &topic_name, uint32_t queue_size);",
-            "  PublisherPtr CreateAssociationPublisher(std::string &topic_name, uint32_t queue_size);\\n"
-            "  PublisherPtr GetCurrentPublisherForHandle(uint8_t index, uint32_t device_handle);\\n"
+            "  PublisherPtr CreateAssociationPublisher(std::string &topic_name, uint32_t queue_size);\n"
+            "  PublisherPtr GetCurrentPublisherForHandle(uint8_t index, uint32_t device_handle);\n"
             "  PublisherPtr GetCurrentImuPublisherForHandle(uint8_t index, uint32_t device_handle);",
             "handle-explicit data publisher declarations",
         )
@@ -125,14 +125,14 @@ def main():
         edit(
             lddc_cpp,
             "std::dynamic_pointer_cast<Publisher<PointCloud2>>(GetCurrentPublisher(index));",
-            "std::dynamic_pointer_cast<Publisher<PointCloud2>>(\\n"
+            "std::dynamic_pointer_cast<Publisher<PointCloud2>>(\n"
             "        GetCurrentPublisherForHandle(index, expected_handle));",
             "PointCloud2 handle-based publisher lookup",
         )
         edit(
             lddc_cpp,
             "std::dynamic_pointer_cast<Publisher<CustomMsg>>(GetCurrentPublisher(index));",
-            "std::dynamic_pointer_cast<Publisher<CustomMsg>>(\\n"
+            "std::dynamic_pointer_cast<Publisher<CustomMsg>>(\n"
             "        GetCurrentPublisherForHandle(index, expected_handle));",
             "CustomMsg handle-based publisher lookup",
         )
@@ -146,8 +146,8 @@ def main():
         edit(
             lddc_cpp,
             "Publisher<ImuMsg>::SharedPtr publisher_ptr = std::dynamic_pointer_cast<Publisher<ImuMsg>>(GetCurrentImuPublisher(index));",
-            "Publisher<ImuMsg>::SharedPtr publisher_ptr =\\n"
-            "      std::dynamic_pointer_cast<Publisher<ImuMsg>>(\\n"
+            "Publisher<ImuMsg>::SharedPtr publisher_ptr =\n"
+            "      std::dynamic_pointer_cast<Publisher<ImuMsg>>(\n"
             "          GetCurrentImuPublisherForHandle(index, imu_data.handle));",
             "IMU handle-based publisher lookup",
         )
@@ -159,10 +159,10 @@ def main():
         )
         edit(
             lddc_cpp,
-            "PublisherPtr base = imu ? GetCurrentImuAssociationPublisher(index)\\n"
+            "PublisherPtr base = imu ? GetCurrentImuAssociationPublisher(index)\n"
             "                          : GetCurrentLidarAssociationPublisher(index);",
-            "PublisherPtr base = imu\\n"
-            "                          ? GetCurrentImuAssociationPublisher(index, association.handle)\\n"
+            "PublisherPtr base = imu\n"
+            "                          ? GetCurrentImuAssociationPublisher(index, association.handle)\n"
             "                          : GetCurrentLidarAssociationPublisher(index, association.handle);",
             "association companion lookup",
         )
@@ -219,14 +219,14 @@ PublisherPtr Lddc::GetCurrentImuPublisherForHandle(
         edit(
             lddc_cpp,
             "PublisherPtr Lddc::GetCurrentLidarAssociationPublisher(uint8_t index) {",
-            "PublisherPtr Lddc::GetCurrentLidarAssociationPublisher(\\n"
+            "PublisherPtr Lddc::GetCurrentLidarAssociationPublisher(\n"
             "    uint8_t index, uint32_t device_handle) {",
             "lidar association publisher signature",
         )
         edit(
             lddc_cpp,
             "PublisherPtr Lddc::GetCurrentImuAssociationPublisher(uint8_t index) {",
-            "PublisherPtr Lddc::GetCurrentImuAssociationPublisher(\\n"
+            "PublisherPtr Lddc::GetCurrentImuAssociationPublisher(\n"
             "    uint8_t index, uint32_t device_handle) {",
             "IMU association publisher signature",
         )
@@ -239,23 +239,23 @@ PublisherPtr Lddc::GetCurrentImuPublisherForHandle(
         )
         edit(
             lddc_cpp,
-            "  uint32_t queue_size = kMinEthPacketQueueSize;\\n"
-            "  if (use_multi_topic_) {\\n"
+            "  uint32_t queue_size = kMinEthPacketQueueSize;\n"
+            "  if (use_multi_topic_) {\n"
             "    if (!private_lidar_association_pub_[index]) {",
-            "  if (index >= kMaxSourceLidar) return PublisherPtr(nullptr);\\n"
-            "  uint32_t queue_size = kMinEthPacketQueueSize;\\n"
-            "  if (use_multi_topic_) {\\n"
+            "  if (index >= kMaxSourceLidar) return PublisherPtr(nullptr);\n"
+            "  uint32_t queue_size = kMinEthPacketQueueSize;\n"
+            "  if (use_multi_topic_) {\n"
             "    if (!private_lidar_association_pub_[index]) {",
             "lidar association publisher index bounds",
         )
         edit(
             lddc_cpp,
-            "  uint32_t queue_size = kMinEthPacketQueueSize;\\n"
-            "  if (use_multi_topic_) {\\n"
+            "  uint32_t queue_size = kMinEthPacketQueueSize;\n"
+            "  if (use_multi_topic_) {\n"
             "    if (!private_imu_association_pub_[index]) {",
-            "  if (index >= kMaxSourceLidar) return PublisherPtr(nullptr);\\n"
-            "  uint32_t queue_size = kMinEthPacketQueueSize;\\n"
-            "  if (use_multi_topic_) {\\n"
+            "  if (index >= kMaxSourceLidar) return PublisherPtr(nullptr);\n"
+            "  uint32_t queue_size = kMinEthPacketQueueSize;\n"
+            "  if (use_multi_topic_) {\n"
             "    if (!private_imu_association_pub_[index]) {",
             "IMU association publisher index bounds",
         )
@@ -297,7 +297,7 @@ PublisherPtr Lddc::GetCurrentImuPublisherForHandle(
         if source.count(BASE_MARKER) != 1:
             raise RuntimeError("base association overlay marker is not unique")
         source = source.replace(
-            BASE_MARKER, BASE_MARKER + "\\n// " + MARKER, 1
+            BASE_MARKER, BASE_MARKER + "\n// " + MARKER, 1
         )
         write_text(lddc_cpp, source, newline)
 
