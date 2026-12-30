@@ -54,8 +54,8 @@ def require_declarations(path: pathlib.Path, names, label: str):
     missing = []
     for name in names:
         pattern = (
-            rf"\\b{re.escape(name)}\\s*\\(\\s*uint8_t\\s+index,"
-            rf"\\s*uint32_t\\s+device_handle\\s*\\)"
+            rf"\b{re.escape(name)}\s*\(\s*uint8_t\s+index,"
+            rf"\s*uint32_t\s+device_handle\s*\)"
         )
         if not re.search(pattern, source):
             missing.append(name)
