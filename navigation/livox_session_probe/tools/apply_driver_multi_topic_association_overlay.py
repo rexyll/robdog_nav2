@@ -47,6 +47,33 @@ def require(path: pathlib.Path, needles, label: str):
         raise RuntimeError(f"{label}: missing required anchors: {missing}")
 
 
+def edit_function(
+    path: pathlib.Path, signature: str, old: str, new: str, label: str
+):
+    """Replace one anchor only inside the named function body."""
+    source, newline = read_text(path)
+    if source.count(signature) != 1:
+        raise RuntimeError(
+            f"{label}: expected one function signature, found "
+            f"{source.count(signature)} in {path}"
+        )
+    start = source.index(signature)
+    body_start = source.index("{", start) + 1
+    end = source.find("\\n}\\n", body_start)
+    if end < 0:
+        raise RuntimeError(f"{label}: cannot find function body end in {path}")
+    body = source[body_start:end]
+    if new in body:
+        return
+    found = body.count(old)
+    if found != 1:
+        raise RuntimeError(
+            f"{label}: expected one anchor in function body, found {found} in {path}"
+        )
+    body = body.replace(old, new, 1)
+    write_text(path, source[:body_start] + body + source[end:], newline)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--driver-root", required=True, type=pathlib.Path)
@@ -240,12 +267,19 @@ PublisherPtr Lddc::GetCurrentImuPublisherForHandle(
             "    uint8_t index, uint32_t device_handle) {",
             "IMU association publisher signature",
         )
-        edit(
+        edit_function(
             lddc_cpp,
+            "PublisherPtr Lddc::GetCurrentLidarAssociationPublisher(",
             "std::string ip_string = IpNumToString(lds_->lidars_[index].handle);",
             "std::string ip_string = IpNumToString(device_handle);",
-            "association publisher handle source",
-            count=2,
+            "lidar association publisher handle source",
+        )
+        edit_function(
+            lddc_cpp,
+            "PublisherPtr Lddc::GetCurrentImuAssociationPublisher(",
+            "std::string ip_string = IpNumToString(lds_->lidars_[index].handle);",
+            "std::string ip_string = IpNumToString(device_handle);",
+            "IMU association publisher handle source",
         )
         edit(
             lddc_cpp,
