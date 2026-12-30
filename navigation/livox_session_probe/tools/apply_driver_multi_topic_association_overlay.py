@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import pathlib
+import re
 import shutil
 import subprocess
 
@@ -45,6 +46,23 @@ def require(path: pathlib.Path, needles, label: str):
     missing = [needle for needle in needles if needle not in source]
     if missing:
         raise RuntimeError(f"{label}: missing required anchors: {missing}")
+
+
+def require_declarations(path: pathlib.Path, names, label: str):
+    """Require handle-explicit declarations while tolerating C++ line wrapping."""
+    source, _ = read_text(path)
+    missing = []
+    for name in names:
+        pattern = (
+            rf"\\b{re.escape(name)}\\s*\\(\\s*uint8_t\\s+index,"
+            rf"\\s*uint32_t\\s+device_handle\\s*\\)"
+        )
+        if not re.search(pattern, source):
+            missing.append(name)
+    if missing:
+        raise RuntimeError(
+            f"{label}: missing handle-explicit declarations: {missing}"
+        )
 
 
 def edit_function(
@@ -357,11 +375,11 @@ PublisherPtr Lddc::GetCurrentImuPublisherForHandle(
         check=True,
     )
 
-    require(lddc_h, [
-        "GetCurrentPublisherForHandle(uint8_t index, uint32_t device_handle)",
-        "GetCurrentImuPublisherForHandle(uint8_t index, uint32_t device_handle)",
-        "GetCurrentLidarAssociationPublisher(uint8_t index, uint32_t device_handle)",
-        "GetCurrentImuAssociationPublisher(uint8_t index, uint32_t device_handle)",
+    require_declarations(lddc_h, [
+        "GetCurrentPublisherForHandle",
+        "GetCurrentImuPublisherForHandle",
+        "GetCurrentLidarAssociationPublisher",
+        "GetCurrentImuAssociationPublisher",
     ], "handle-explicit Lddc declarations")
     require(lddc_cpp, [
         MARKER,
