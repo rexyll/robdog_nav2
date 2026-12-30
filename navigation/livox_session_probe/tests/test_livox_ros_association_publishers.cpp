@@ -34,6 +34,7 @@
 #include <std_msgs/msg/header.hpp>
 
 #include "../src/lddc.h"
+#include "comm/comm.h"
 #include "comm/lidar_imu_data_queue.h"
 #include "robodog_livox_session/sample_association.hpp"
 
@@ -311,6 +312,203 @@ TEST_F(LddcRosPublishTest, ImuQueuePreservesPairAndRejectsInvalid) {
   SpinFor(executor, std::chrono::milliseconds(150));
   EXPECT_EQ(data_messages.size(), 1u);
   EXPECT_EQ(association_messages.size(), 1u);
+}
+
+
+TEST_F(LddcRosPublishTest, MultiTopicPublishersAreIsolatedPerDevice) {
+  const uint32_t handle_a = IpStringToNum("192.168.10.11");
+  const uint32_t handle_b = IpStringToNum("192.168.10.12");
+  ASSERT_NE(handle_a, handle_b);
+
+  auto node = MakeNode("/assoc_multi_topic");
+  std::string frame_id = "base_link";
+  Lddc lddc(kPointCloud2Msg, 1, kSourceRawLidar, kOutputToRos, 10.0, frame_id);
+  lddc.SetRosNode(node.get());
+
+  const auto topic = [](const std::string& stream, uint32_t handle,
+                        bool association) {
+    std::string name = "livox/" + stream + "_" +
+        ReplacePeriodByUnderline(IpNumToString(handle));
+    if (association) {
+      name += "_association";
+    }
+    return name;
+  };
+
+  std::vector<sensor_msgs::msg::PointCloud2> lidar_a_messages;
+  std::vector<sensor_msgs::msg::PointCloud2> lidar_b_messages;
+  std::vector<livox_ros_driver2::msg::SampleAssociation> lidar_a_associations;
+  std::vector<livox_ros_driver2::msg::SampleAssociation> lidar_b_associations;
+  std::vector<sensor_msgs::msg::Imu> imu_a_messages;
+  std::vector<sensor_msgs::msg::Imu> imu_b_messages;
+  std::vector<livox_ros_driver2::msg::SampleAssociation> imu_a_associations;
+  std::vector<livox_ros_driver2::msg::SampleAssociation> imu_b_associations;
+
+  auto lidar_a_sub = node->create_subscription<sensor_msgs::msg::PointCloud2>(
+      topic("lidar", handle_a, false), 10,
+      [&](sensor_msgs::msg::PointCloud2::ConstSharedPtr message) {
+        lidar_a_messages.push_back(*message);
+      });
+  auto lidar_b_sub = node->create_subscription<sensor_msgs::msg::PointCloud2>(
+      topic("lidar", handle_b, false), 10,
+      [&](sensor_msgs::msg::PointCloud2::ConstSharedPtr message) {
+        lidar_b_messages.push_back(*message);
+      });
+  auto lidar_a_assoc_sub =
+      node->create_subscription<livox_ros_driver2::msg::SampleAssociation>(
+          topic("lidar", handle_a, true), 10,
+          [&](livox_ros_driver2::msg::SampleAssociation::ConstSharedPtr message) {
+            lidar_a_associations.push_back(*message);
+          });
+  auto lidar_b_assoc_sub =
+      node->create_subscription<livox_ros_driver2::msg::SampleAssociation>(
+          topic("lidar", handle_b, true), 10,
+          [&](livox_ros_driver2::msg::SampleAssociation::ConstSharedPtr message) {
+            lidar_b_associations.push_back(*message);
+          });
+  auto imu_a_sub = node->create_subscription<sensor_msgs::msg::Imu>(
+      topic("imu", handle_a, false), 10,
+      [&](sensor_msgs::msg::Imu::ConstSharedPtr message) {
+        imu_a_messages.push_back(*message);
+      });
+  auto imu_b_sub = node->create_subscription<sensor_msgs::msg::Imu>(
+      topic("imu", handle_b, false), 10,
+      [&](sensor_msgs::msg::Imu::ConstSharedPtr message) {
+        imu_b_messages.push_back(*message);
+      });
+  auto imu_a_assoc_sub =
+      node->create_subscription<livox_ros_driver2::msg::SampleAssociation>(
+          topic("imu", handle_a, true), 10,
+          [&](livox_ros_driver2::msg::SampleAssociation::ConstSharedPtr message) {
+            imu_a_associations.push_back(*message);
+          });
+  auto imu_b_assoc_sub =
+      node->create_subscription<livox_ros_driver2::msg::SampleAssociation>(
+          topic("imu", handle_b, true), 10,
+          [&](livox_ros_driver2::msg::SampleAssociation::ConstSharedPtr message) {
+            imu_b_associations.push_back(*message);
+          });
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node);
+
+  using PointCloudPublisher = Publisher<sensor_msgs::msg::PointCloud2>;
+  using ImuPublisher = Publisher<sensor_msgs::msg::Imu>;
+  using AssociationPublisher =
+      Publisher<livox_ros_driver2::msg::SampleAssociation>;
+  auto lidar_a_pub =
+      std::dynamic_pointer_cast<PointCloudPublisher>(
+          LddcRosPublishTestAccess::GetCurrentPublisher(lddc, 0, handle_a));
+  auto lidar_b_pub =
+      std::dynamic_pointer_cast<PointCloudPublisher>(
+          LddcRosPublishTestAccess::GetCurrentPublisher(lddc, 1, handle_b));
+  auto lidar_a_assoc_pub =
+      std::dynamic_pointer_cast<AssociationPublisher>(
+          LddcRosPublishTestAccess::GetCurrentLidarAssociationPublisher(
+              lddc, 0, handle_a));
+  auto lidar_b_assoc_pub =
+      std::dynamic_pointer_cast<AssociationPublisher>(
+          LddcRosPublishTestAccess::GetCurrentLidarAssociationPublisher(
+              lddc, 1, handle_b));
+  auto imu_a_pub = std::dynamic_pointer_cast<ImuPublisher>(
+      LddcRosPublishTestAccess::GetCurrentImuPublisher(lddc, 0, handle_a));
+  auto imu_b_pub = std::dynamic_pointer_cast<ImuPublisher>(
+      LddcRosPublishTestAccess::GetCurrentImuPublisher(lddc, 1, handle_b));
+  auto imu_a_assoc_pub =
+      std::dynamic_pointer_cast<AssociationPublisher>(
+          LddcRosPublishTestAccess::GetCurrentImuAssociationPublisher(
+              lddc, 0, handle_a));
+  auto imu_b_assoc_pub =
+      std::dynamic_pointer_cast<AssociationPublisher>(
+          LddcRosPublishTestAccess::GetCurrentImuAssociationPublisher(
+              lddc, 1, handle_b));
+
+  ASSERT_TRUE(lidar_a_pub);
+  ASSERT_TRUE(lidar_b_pub);
+  ASSERT_TRUE(lidar_a_assoc_pub);
+  ASSERT_TRUE(lidar_b_assoc_pub);
+  ASSERT_TRUE(imu_a_pub);
+  ASSERT_TRUE(imu_b_pub);
+  ASSERT_TRUE(imu_a_assoc_pub);
+  ASSERT_TRUE(imu_b_assoc_pub);
+
+  ASSERT_TRUE(SpinUntil(executor, [&]() {
+    return lidar_a_pub->get_subscription_count() > 0 &&
+           lidar_b_pub->get_subscription_count() > 0 &&
+           lidar_a_assoc_pub->get_subscription_count() > 0 &&
+           lidar_b_assoc_pub->get_subscription_count() > 0 &&
+           imu_a_pub->get_subscription_count() > 0 &&
+           imu_b_pub->get_subscription_count() > 0 &&
+           imu_a_assoc_pub->get_subscription_count() > 0 &&
+           imu_b_assoc_pub->get_subscription_count() > 0;
+  }));
+
+  sensor_msgs::msg::PointCloud2 cloud_a;
+  cloud_a.header.frame_id = "lidar_a_frame";
+  cloud_a.header.stamp.sec = 111;
+  cloud_a.header.stamp.nanosec = 222;
+  sensor_msgs::msg::PointCloud2 cloud_b;
+  cloud_b.header.frame_id = "lidar_b_frame";
+  cloud_b.header.stamp.sec = 333;
+  cloud_b.header.stamp.nanosec = 444;
+
+  const auto association_a = MakeAssociation(handle_a, 1001);
+  const auto association_b = MakeAssociation(handle_b, 2002);
+  LddcRosPublishTestAccess::PublishPointcloud2Data(
+      lddc, 0, 0, cloud_a, handle_a, association_a);
+  LddcRosPublishTestAccess::PublishPointcloud2Data(
+      lddc, 1, 0, cloud_b, handle_b, association_b);
+
+  LidarImuDataQueue imu_queue_a;
+  LidarImuDataQueue imu_queue_b;
+  ImuData imu_sample_a{};
+  imu_sample_a.lidar_type = kLivoxLidarType;
+  imu_sample_a.handle = handle_a;
+  imu_sample_a.time_stamp = 1234567890ULL;
+  imu_sample_a.gyro_x = 0.1f;
+  imu_sample_a.acc_x = 1.1f;
+  imu_sample_a.association = MakeAssociation(handle_a, 1002);
+  ImuData imu_sample_b{};
+  imu_sample_b.lidar_type = kLivoxLidarType;
+  imu_sample_b.handle = handle_b;
+  imu_sample_b.time_stamp = 2234567890ULL;
+  imu_sample_b.gyro_x = 0.2f;
+  imu_sample_b.acc_x = 2.1f;
+  imu_sample_b.association = MakeAssociation(handle_b, 2003);
+  imu_queue_a.Push(&imu_sample_a);
+  imu_queue_b.Push(&imu_sample_b);
+  LddcRosPublishTestAccess::PublishImuData(lddc, imu_queue_a, 0);
+  LddcRosPublishTestAccess::PublishImuData(lddc, imu_queue_b, 1);
+
+  ASSERT_TRUE(SpinUntil(executor, [&]() {
+    return lidar_a_messages.size() == 1 && lidar_b_messages.size() == 1 &&
+           lidar_a_associations.size() == 1 &&
+           lidar_b_associations.size() == 1 &&
+           imu_a_messages.size() == 1 && imu_b_messages.size() == 1 &&
+           imu_a_associations.size() == 1 && imu_b_associations.size() == 1;
+  }));
+
+  EXPECT_EQ(lidar_a_messages.size(), 1u);
+  EXPECT_EQ(lidar_b_messages.size(), 1u);
+  EXPECT_EQ(lidar_a_associations.size(), 1u);
+  EXPECT_EQ(lidar_b_associations.size(), 1u);
+  EXPECT_EQ(imu_a_messages.size(), 1u);
+  EXPECT_EQ(imu_b_messages.size(), 1u);
+  EXPECT_EQ(imu_a_associations.size(), 1u);
+  EXPECT_EQ(imu_b_associations.size(), 1u);
+
+  ExpectHeaderEqual(lidar_a_messages.front().header,
+                    lidar_a_associations.front().header);
+  ExpectHeaderEqual(lidar_b_messages.front().header,
+                    lidar_b_associations.front().header);
+  ExpectHeaderEqual(imu_a_messages.front().header,
+                    imu_a_associations.front().header);
+  ExpectHeaderEqual(imu_b_messages.front().header,
+                    imu_b_associations.front().header);
+  ExpectAssociationFields(lidar_a_associations.front(), handle_a, 1001);
+  ExpectAssociationFields(lidar_b_associations.front(), handle_b, 2002);
+  ExpectAssociationFields(imu_a_associations.front(), handle_a, 1002);
+  ExpectAssociationFields(imu_b_associations.front(), handle_b, 2003);
 }
 
 }  // namespace livox_ros
