@@ -80,45 +80,53 @@ def main():
             lddc_h,
             "  PublisherPtr CreateAssociationPublisher(std::string &topic_name, uint32_t queue_size);",
             "  PublisherPtr CreateAssociationPublisher(std::string &topic_name, uint32_t queue_size);\n"
-            "  PublisherPtr GetCurrentPublisherForHandle(uint8_t index, uint32_t device_handle);\n"
-            "  PublisherPtr GetCurrentImuPublisherForHandle(uint8_t index, uint32_t device_handle);",
+            "  PublisherPtr GetCurrentPublisherForHandle(\n"
+            "      uint8_t index, uint32_t device_handle);\n"
+            "  PublisherPtr GetCurrentImuPublisherForHandle(\n"
+            "      uint8_t index, uint32_t device_handle);",
             "handle-explicit data publisher declarations",
         )
         edit(
             lddc_h,
             "  PublisherPtr GetCurrentLidarAssociationPublisher(uint8_t index);",
-            "  PublisherPtr GetCurrentLidarAssociationPublisher(uint8_t index, uint32_t device_handle);",
+            "  PublisherPtr GetCurrentLidarAssociationPublisher(\n"
+            "      uint8_t index, uint32_t device_handle);",
             "handle-explicit lidar association declaration",
         )
         edit(
             lddc_h,
             "  PublisherPtr GetCurrentImuAssociationPublisher(uint8_t index);",
-            "  PublisherPtr GetCurrentImuAssociationPublisher(uint8_t index, uint32_t device_handle);",
+            "  PublisherPtr GetCurrentImuAssociationPublisher(\n"
+            "      uint8_t index, uint32_t device_handle);",
             "handle-explicit IMU association declaration",
         )
 
         edit(
             lddc_h,
             "static PublisherPtr GetCurrentPublisher(Lddc& lddc, uint8_t index);",
-            "static PublisherPtr GetCurrentPublisher(Lddc& lddc, uint8_t index, uint32_t device_handle);",
+            "static PublisherPtr GetCurrentPublisher(\n"
+            "    Lddc& lddc, uint8_t index, uint32_t device_handle);",
             "test bridge data publisher declaration",
         )
         edit(
             lddc_h,
             "static PublisherPtr GetCurrentLidarAssociationPublisher(Lddc& lddc, uint8_t index);",
-            "static PublisherPtr GetCurrentLidarAssociationPublisher(Lddc& lddc, uint8_t index, uint32_t device_handle);",
+            "static PublisherPtr GetCurrentLidarAssociationPublisher(\n"
+            "    Lddc& lddc, uint8_t index, uint32_t device_handle);",
             "test bridge lidar association declaration",
         )
         edit(
             lddc_h,
             "static PublisherPtr GetCurrentImuPublisher(Lddc& lddc, uint8_t index);",
-            "static PublisherPtr GetCurrentImuPublisher(Lddc& lddc, uint8_t index, uint32_t device_handle);",
+            "static PublisherPtr GetCurrentImuPublisher(\n"
+            "    Lddc& lddc, uint8_t index, uint32_t device_handle);",
             "test bridge IMU publisher declaration",
         )
         edit(
             lddc_h,
             "static PublisherPtr GetCurrentImuAssociationPublisher(Lddc& lddc, uint8_t index);",
-            "static PublisherPtr GetCurrentImuAssociationPublisher(Lddc& lddc, uint8_t index, uint32_t device_handle);",
+            "static PublisherPtr GetCurrentImuAssociationPublisher(\n"
+            "    Lddc& lddc, uint8_t index, uint32_t device_handle);",
             "test bridge IMU association declaration",
         )
 
@@ -176,7 +184,8 @@ def main():
       std::string topic_name = "livox/lidar_" +
           ReplacePeriodByUnderline(IpNumToString(device_handle));
       queue_size *= 2;
-      private_pub_[index] = CreatePublisher(transfer_format_, topic_name, queue_size);
+      private_pub_[index] = CreatePublisher(
+          transfer_format_, topic_name, queue_size);
     }
     return private_pub_[index];
   }
@@ -197,7 +206,8 @@ PublisherPtr Lddc::GetCurrentImuPublisherForHandle(
       std::string topic_name = "livox/imu_" +
           ReplacePeriodByUnderline(IpNumToString(device_handle));
       queue_size *= 2;
-      private_imu_pub_[index] = CreatePublisher(kLivoxImuMsg, topic_name, queue_size);
+      private_imu_pub_[index] = CreatePublisher(
+          kLivoxImuMsg, topic_name, queue_size);
     }
     return private_imu_pub_[index];
   }
