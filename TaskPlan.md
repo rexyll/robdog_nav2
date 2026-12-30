@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.663
+- 文档版本：v0.3.664
 - 更新日期：2026-12-30
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
@@ -13,6 +13,15 @@
 
 
 
+
+## verify23 multi-topic overlay anchor failure, partial header mutation, and scoped-anchor correction（2026-12-30 / v0.3.664）
+
+- 用户在全新 livox_driver2_m1_ros_assoc_verify23_20261230 中确认固定 Driver pin 13eb05e4e6dd7a765b934d0c5fd6236676a57b49。Python syntax、overlay 1–5 首次/重复应用、ROS2 staging 与 CRLF-aware git diff --check 均通过。
+- 第六层 multi-topic overlay 首次与重复应用均失败：脚本对 src/lddc.cpp 中 std::string ip_string = IpNumToString(lds_->lidars_[index].handle); 使用全文件 count=2，实际命中 3 次。脚本此前已先修改 src/lddc.h 的 handle-explicit bridge declarations，随后在此 anchor 检查失败，留下部分修改的 verify23 工作树；不能将该目录视为 overlay6 成功或完整构建验证。
+- 用户随后继续执行 build，编译器报告 LddcRosPublishTestAccess 四个 publisher getter 的定义仍为 (Lddc&, uint8_t)，而头文件声明已变成 (Lddc&, uint8_t, uint32_t)。该错误是 overlay6 部分应用造成的 declaration/definition mismatch；构建失败后 install setup 文件与测试可执行文件不存在，随后的 source install/setup.bash、ldd 与 CTest Not Run 均为构建未完成的连带结果，不是独立运行时故障。DRIVER_RELEASE_BUILD_RC=2；没有 GTest 执行证据。
+- 已修正 apply_driver_multi_topic_association_overlay.py：新增 edit_function()，将设备 handle 来源替换限定在 GetCurrentLidarAssociationPublisher() 与 GetCurrentImuAssociationPublisher() 各自函数体，避免误命中同文件的第三处同形代码；该 helper 先检查函数签名唯一性、函数体结束位置与函数体内 anchor 唯一性。提交 b89c64278fb0da794df5cd69c8eff868ee60ecc2；随后修正 helper 的换行边界字符串，使其实际查找函数末尾换行-右花括号-换行，提交 c1d85abc5db1949611eb944a86eb4886a18671fd。
+- **上述 overlay6 修复尚未由用户 VM py_compile、verify23 重跑、Release build 或 GTest 验证。** 下一步先快进 nav，在现有 verify23（仅用于修复刚才失败的 overlay6 步骤）运行更新后的 overlay6；要求首次/重复均 rc=0，四个 bridge getter declarations/definitions 参数一致，marker 唯一、IpNumToString(device_handle) 分别位于两个 association publisher 函数内，且 CRLF-aware diff check 通过。若无法确认该部分工作树已被脚本完整收敛，则停止并改用全新 verify24。
+- overlay6 完成后再运行增量 Release build；只有 build rc=0、测试二进制存在、清洁 LD_LIBRARY_PATH 下 ldd -r 通过后，才运行 publisher GTest。预期四个用例，但不得预先将其记录为通过。继续保持 sample_admission_allowed=false、Point-LIO OutputGate Closed，不自动 reset/re-arm，不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion；x86_64 VM 证据不替代 ARM64/Orin/真实硬件验证。
 
 ## Livox per-sample association ingress integration script prepared（2026-12-27 / v0.3.577）
 
