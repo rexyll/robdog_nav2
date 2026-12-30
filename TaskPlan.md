@@ -1,7 +1,7 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.658
-- 更新日期：2026-12-29
+- 文档版本：v0.3.659
+- 更新日期：2026-12-30
 - 当前工作分支：`nav`（本专项仅在 nav 推进；不创建分支、不合并 main）
 - 仓库：https://github.com/rexyll/robdog_nav2
 - 项目目标：以四足机器人为载体，研究、设计并最终集成完整的 ROS 2 导航模块，覆盖任务管理、传感器接入与时间同步、定位/状态估计/SLAM、环境感知、地图与地形表达、可通行性、全局/局部规划、动态避障、Nav2（仅为其中一个子系统）、四足运动接口、独立安全、运行时部署、监控和分层验证。
@@ -6185,3 +6185,15 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 因此，本轮 lint_cmake 报告的 10 个问题全部归类为 pinned upstream baseline；没有发现需要修复的 project-owned CMake 行。**不修改上游 CMake 文件，不通过批量格式化或调整 lint 配置掩盖 baseline。** 当前 overlay 新增的 GTest 注册、test target 链接与 BUILDING_LIVOX_ASSOCIATION_TEST_BRIDGE 编译定义不在 lint_cmake 报告行中。
 - 证据范围：这是基于 pinned upstream 原始文件与 overlay 源码的行级归属审计，不是用户 verify19 工作区重新运行 lint_cmake 的新结果；完整 CTest 仍为 4/9 PASS、5/9 FAIL。ROS 2 Jazzy Release build 已通过，清洁动态库搜索路径下 association publisher GTest 已通过；不能把完整 CTest 描述为全绿。
 - 后续优先处理仍未解决的真实集成问题或扩展 publisher-path 覆盖，不再投入时间修复上述 upstream lint baseline。安全边界保持：`sample_admission_allowed=false`；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不替代 ARM64/Orin/真实硬件验证。
+
+
+## verify19 full CTest baseline separation and test-bridge lint hygiene (2026-12-30 / v0.3.659)
+
+- 用户在 verify19 使用隔离的 `LD_LIBRARY_PATH` 执行完整 Driver CTest：9 项中 4 项通过（publisher GTest、cppcheck、pep257、xmllint），5 项失败（copyright、cpplint、flake8、lint_cmake、uncrustify）。定向 `livox_ros_association_publishers_test` 已独立通过，耗时约 0.73s；完整 CTest 中同一 GTest 也通过，耗时 1.00s。完整 CTest 的 rc=8 来自 lint，不是 publisher GTest。
+- 审查完整 copyright 输出：54 项报告均指向 RapidJSON/msinttypes 第三方文件、缺失的上游 CONTRIBUTING.md/LICENSE、上游 cmake/version.cmake 和 14 个 launch/launch_ROS2 Python 文件；没有命中项目自有 robodog_livox_session 源文件或新增 publisher GTest 源文件。
+- flake8 的 308 项只涉及 launch/ 与 launch_ROS2/ 的 14 个上游 launch 文件。lint_cmake 的 10 项只涉及 pinned upstream CMakeLists.txt 的既有空格/控制流风格和 cmake/version.cmake；逐行对照 pin 的原始 CMakeLists.txt，报告行 234/237 对应既有 `if (APR_FOUND)` / `endif (APR_FOUND)`，没有命中新加的 GTest CMake block。
+- uncrustify 在第三方 `3rdparty/rapidjson/document.h` 的 SWITCH 解析错误处以 code 70 中止；该全量检查没有完成对后续文件的检查。项目自有 session 源与测试源此前由 overlay 的定向 hygiene 流程运行 ament_uncrustify 检查通过，不能将全量 uncrustify 失败误记为这些文件失败。
+- cpplint 的完整日志显示项目自有 session 源与新增测试源无违规报告；但修改过的上游 `src/lddc.cpp`、`src/lddc.h` 存在既有上游告警，并发现新加的 test bridge 单行定义/声明过长，以及 association 实现新增标准库符号未显式 include 的告警。不能将整个 cpplint 失败归为上游基线，也不能批量格式化整个 Driver。
+- 已在 overlay 脚本中把新增 `LddcRosPublishTestAccess` bridge 声明/定义改为多行格式，并为 `lddc.cpp` 显式加入 `<memory>`、`<string>`、`<utility>`、`<vector>` 标准库头。脚本修正已提交到 nav（commit `a381f94c082f308b829a4d38e840fc92b19f9e31`）；尚待用户在 verify20 新鲜 workspace 验证 py_compile、五层 overlays、定向 cpplint、Release build、publisher GTest 和完整 CTest。旧 verify19 不应重跑前四层 overlays。
+- 下一步：创建全新 verify20 Driver checkout，按既定 pin 和顺序完整执行五个 overlays 与 ROS2 staging；先验证第五 overlay 幂等，再针对 `lddc.cpp/h` 复核剩余 cpplint 仅为上游基线/非新增代码，之后执行 Release build 和定向 GTest。完整 CTest仍可作为 baseline 记录，但不得通过修改/格式化 RapidJSON 或批量改动上游 launch/CMake 文件来追求全绿。
+- 安全边界不变：`sample_admission_allowed=false`；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin/真实硬件验证。
