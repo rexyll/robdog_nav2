@@ -52,7 +52,7 @@ def main() -> int:
         config.write_text('{"lidar_summary_info":{"lidar_type":0}}\n')
         env = os.environ.copy()
         env["ROS_DOMAIN_ID"] = str(180 + (os.getpid() % 50))
-        env["RCUTILS_LOGGING_BUFFERED_STREAM"] = "1"
+        env["RCUTILS_LOGGING_BUFFERED_STREAM"] = "0"
         env["ROS_LOCALHOST_ONLY"] = "1"
 
         with log_path.open("w+") as output:
