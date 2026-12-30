@@ -1,6 +1,6 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.667
+- 文档版本：v0.3.668
 - 更新日期：2026-12-30
 
 ## Livox Driver 无设备 SIGINT 生命周期集成测试已实现，待 VM 验证（2026-12-30 / v0.3.667）
@@ -8,6 +8,7 @@
 - 在 `navigation/livox_session_probe/tests/test_driver_no_device_sigint.py` 新增真实 ROS 2 Driver 可执行文件的进程级测试 harness。测试写入最小配置 `{"lidar_summary_info":{"lidar_type":0}}`，直接启动构建生成的 `livox_ros_driver2_node`，等待 `Init lds lidar success!` 启动标记，再等待 4.5 秒（覆盖 Driver poller 的 3 秒初始延迟），确认进程仍存活后发送 SIGINT；要求 12 秒内退出且返回码为 0，并检查异常终止/崩溃标记。
 - harness 将 ROS_DOMAIN_ID 限定到测试进程独立的高位区间，并设置 localhost-only；测试不传入真实设备配置。根据固定 Driver pin 的 `ParseSummaryInfo()` / `InitLivoxLidar()` 分支，`lidar_type=0` 会跳过 `LivoxLidarSdkInit()` 和设备发现，因此该测试只覆盖实际 DriverNode、两个 poller 线程、关闭 semaphore 唤醒及节点销毁路径，不覆盖 SDK Init/Uninit 或设备网络行为。
 - 新增固定 pin overlay `tools/apply_driver_no_device_sigint_overlay.py`：要求 Driver HEAD 精确为 `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`，将 harness 复制到 Driver `test/`，并在 ROS 2 component executable 注册之后注册 CTest `livox_driver_no_device_sigint_shutdown`，调用生成的真实 executable target，CTest timeout 35 秒。overlay 支持重复应用，并执行 py_compile 与 diff --check。
+- 为避免进程输出重定向到文件时日志缓冲延迟 startup marker 可见性，harness 将 `RCUTILS_LOGGING_BUFFERED_STREAM` 明确设为 `0`；修正提交 `7e653975ae81ef10ec6942164f93c3d05ea26e5d`。
 - GitHub nav 提交：harness `32e45fe8f9c3ceedaf958a2465aace462ef795c0`；overlay 初版 `9397ef23dcdbb5131887d5ce732ace46ce1f39cf`；随后修复 overlay 重复应用分支 `40bbc02688b094b095f0b65a205e8764219b8745`。当前仅完成仓库源码提交；尚无用户 VM overlay 应用、Driver CMake configure/build、CTest 注册或实际 SIGINT 运行证据。
 - 下一步在全新 Driver verify workspace 按顺序应用 overlay 1–7（含已有 association/multi-topic、shutdown、lifecycle diagnostics overlays），确认 overlay7 首次/重复运行均成功，确认 CMake 只注册一个目标；随后用 ROS 2 Jazzy + SDK prefix 做 Release build，检查生成 executable 和 CTest 项，再单独运行该 SIGINT CTest。若测试失败，保留完整 log，不要连接真实 MID-360。
 - 本测试的成功结果最多证明 x86_64 VM 上固定 Driver 构建的无设备节点启动/终止路径；不能称为 SDK Init/Uninit lifecycle pass，也不覆盖真实 SDK callback drain、设备 discovery callback、传感器热插拔或 ARM64/Orin。Point-LIO `sample_admission_allowed=false`、OutputGate Closed，不自动 reset/re-arm；不发送设备控制命令、不启动 Nav2 motion。
