@@ -6,11 +6,12 @@ This document defines the ROS 2 companion-message contract for the diagnostic
 per-sample association carried through the pinned Driver queues and published
 on companion topics. The five-overlay integration has been applied to a fresh
 pinned checkout and the ROS 2 Jazzy Release driver plus SampleAssociation
-interface have built and installed successfully. An SDK-independent GTest
-publisher-path harness has now been added to the overlay source, but it has not
-yet been applied, built, or executed. Publisher-path runtime behavior,
-no-device lifecycle, real hardware, and Point-LIO consumer behavior remain
-unverified.
+interface have built and installed successfully. In verify22, the global-topic
+publisher GTest built and passed all three cases after the test process was
+given the isolated build/install/SDK/ROS library search paths. The six-overlay
+multi-topic extension and its two-device synthetic test have now been added to
+the repository, but are not yet VM-verified. No-device lifecycle, real
+hardware, and Point-LIO consumer behavior remain unverified.
 
 Target upstream Driver:
 - Repository: `Livox-SDK/livox_ros_driver2`
@@ -168,13 +169,17 @@ The overlay is guarded to the ROS 2 build path; ROS 1 source paths and all
 existing data topics/messages are intended to remain unchanged. This claim
 still requires a ROS 1 compile check if ROS 1 support is later exercised.
 
-The overlay source has not yet been applied, compiled, linted, or runtime-tested
-by the user. The next gate is a new isolated exact-pin Driver workspace with
-all required overlays, ROS 2 Jazzy staging, a build against the verified SDK
-install prefix, generated-interface inspection, and a no-device Init/Uninit
-regression. No real MID-360 messages are available in that test. Publisher
-pair-count, message-field, and multi-topic runtime behavior still require a
-deterministic publisher-path test or hardware/synthetic message injection.
+The five-overlay implementation and its global-topic publisher GTest have
+been applied, built, and run in verify22. The initial GTest invocation failed
+because the isolated install prefix was absent from the runtime library search
+path; the retry with the build, install, SDK, and Jazzy library directories
+passed. This is a test-environment correction, not a publisher-code change.
+The new sixth overlay removes the publisher-path test's dependency on an Lds
+instance by resolving per-device topic names from the handle carried by each
+queued sample. Its two-device PointCloud2/IMU isolation test is pending fresh
+VM application, build, and execution. No real MID-360 messages are involved.
+No-device Init/Uninit, hardware, and Point-LIO consumer behavior remain
+unverified.
 
 
 ## verify9 preflight correction (2026-12-29)
@@ -271,17 +276,55 @@ The current cases exercise:
   published.
 
 The test waits for DDS subscription discovery before publishing. This is
-synthetic same-process ROS 2 transport evidence only when the test is actually
-built and run. It does not prove delivery under packet loss, process restart,
-hardware traffic, or across machines. It currently exercises global topics
-only. Multi-topic publisher naming still depends on the Lds device table and
-is intentionally not covered by constructing an Lds object; the Lds
-constructor's raw point-queue initialization risk must be addressed separately
-before using it as a test fixture.
+synthetic same-process ROS 2 transport evidence only. The original three cases
+exercise global topics and do not prove delivery under packet loss, process
+restart, hardware traffic, or across machines. A sixth overlay and fourth test
+case have now been added to cover two synthetic device handles across the
+per-device lidar, lidar-association, IMU, and IMU-association topics. The
+publisher lookup receives the handle from the queued sample and does not
+construct an Lds object, avoiding the Lds constructor's raw point-queue
+initialization risk. This new case remains pending VM verification.
 
-The overlay also changes the ROS 2 Lddc node seam to accept `rclcpp::Node*`
-(DriverNode remains convertible), explicitly initializes the node pointer to
-null, registers the gtest target, and declares `ament_cmake_gtest` as a test
-dependency. These source changes are pending fresh exact-pin overlay,
-build, and CTest verification. They must not be reported as passing until the
-user runs the new verification workspace.
+The fifth overlay also changes the ROS 2 Lddc node seam to accept
+`rclcpp::Node*` (DriverNode remains convertible), explicitly initializes the
+node pointer to null, registers the GTest target, and declares
+`ament_cmake_gtest` as a test dependency. The sixth overlay is applied after
+the fifth and changes only the handle-to-topic publisher lookup plus the
+synthetic test source; it does not change the SampleAssociation wire schema or
+the admission invariant.
+
+
+## verify22 global-topic publisher GTest pass and ROSIDL runtime path diagnosis (2026-12-30)
+
+The fresh exact-pin verify22 workspace completed the ROS 2 Jazzy Release
+Driver build successfully. The generated
+`liblivox_ros_driver2__rosidl_typesupport_fastrtps_cpp.so` existed in both
+build and install trees. The first GTest attempt could not load that library
+because the runtime library search path omitted the isolated Driver install
+prefix. With build, install, SDK, and Jazzy library directories explicitly
+provided, `ldd -r` returned zero and the publisher GTest passed 3/3 cases:
+PointCloud2, CustomMsg, and IMU. This is synthetic global-topic publisher-path
+evidence; it does not verify multi-topic naming, no-device lifecycle, physical
+MID-360 traffic, ARM64/Orin, or Point-LIO consumption.
+
+## Multi-topic publisher routing overlay added (2026-12-30)
+
+A sixth overlay,
+`tools/apply_driver_multi_topic_association_overlay.py`, has been added after
+the existing five overlays. It routes the ROS 2 data and companion publisher
+lookups using the immutable device handle carried by each queued point-cloud
+or IMU sample, rather than dereferencing `lds_->lidars_[index].handle` merely
+to construct a per-device topic. The source adds explicit bounds checks for
+publisher-array indices and preserves the global-topic path.
+
+The publisher GTest source now includes a two-device synthetic case using
+distinct IP-derived handles. It subscribes independently to each device's
+lidar, lidar-association, IMU, and IMU-association topics, publishes one pair
+for each stream/device, and checks header equality and that no device's
+messages appear on the other device's topics. The fixture does not construct
+`Lds` or initialize the SDK. The sixth overlay, its idempotency, compilation,
+and this new test remain pending fresh exact-pin VM verification.
+
+The safety boundary is unchanged: `sample_admission_allowed=false`;
+Point-LIO OutputGate remains Closed; no automatic reset/re-arm, device control,
+or Nav2 motion is introduced.
