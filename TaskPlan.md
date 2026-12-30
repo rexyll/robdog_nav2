@@ -6206,3 +6206,12 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 上述改动分两次提交到 nav：`a381f94c082f308b829a4d38e840fc92b19f9e31`（bridge format/direct includes）与 `a78b62b3bcd1976b5e76a57d9399d25fc2beb89a`（include order）。这些是 overlay script 的变更，尚未由 VM py_compile 或 Driver checkout 验证。
 - 下一步使用全新 verify20 工作区和 pinned Driver checkout，按 SDK/Driver pin 及五层 overlay 顺序完整执行；第五层 overlay 要运行两次验证幂等性。随后运行 project-owned hygiene、对 lddc.cpp/h 的 cpplint 全量报告进行 baseline diff 归因、Release build、隔离 LD_LIBRARY_PATH 下定向 publisher GTest。完整 CTest 的四项上游 lint baseline 继续记录，不批量格式化上游源码。
 - 安全边界不变：`sample_admission_allowed=false`；Point-LIO OutputGate Closed；不自动 reset/re-arm；不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不能替代 ARM64/Orin/真实硬件验证。
+
+
+## Livox ROS association overlay verify20 failure and CMake check-order correction（2026-12-30 / v0.3.661）
+
+- 用户在全新 verify20 工作区 `~/workspace/livox_driver2_m1_ros_assoc_verify20_20261230` 验证固定 Driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`。主仓库已快进至 `2508e7f75`；五个 overlay 脚本 `py_compile` 通过，overlay 1–4 均成功，ROS2 staging 成功。
+- overlay 5 首次执行与重复执行均失败（分别 `OVERLAY5_FIRST_RC=1`、`OVERLAY5_REPEAT_RC=1`）。根因是脚本先 `require(cmake, ... BUILDING_LIVOX_ASSOCIATION_TEST_BRIDGE=1 ...)`，后执行 `edit(cmake, ... target_compile_definitions ...)`：全新工作树在第一次检查时必然缺少该行；失败后 GTest marker 已写入，重复运行又跳过整个 GTest block 插入，因而仍缺少 compile definition。不是 Driver pin 或前四个 overlay 的失败。
+- verify20 已被部分修改（包括 ROS2 staging），不得继续编译或作为干净验证目录；保留作失败证据即可。
+- 已在 `nav` 提交修复 `843b490380a7bd5dfdca15fe63fed42949cf7e02`（`Fix ROS association overlay CMake check ordering`）：将 compile-definition 的幂等 `edit()` 移到完整 CMake `require()` 之前，并注释说明先检查后插入造成首轮/重跑失败的原因。此提交仅修正 overlay 脚本顺序，尚无用户 VM 验证证据。
+- 下一步：用户快进 `nav` 后，在全新 verify21 clone 重做五个 overlay；重点确认 overlay 5 首次和重复执行均 rc=0、CMake 中 compile definition 与 GTest registration 各恰好一份，再检查 ROS2 staging、cpplint 与 modified `lddc.cpp/.h`，之后才进行 Release build 和 targeted association GTest。不得在 verify20 上继续构建；不进行全量 upstream lint 修复，不修改 RapidJSON。Point-LIO OutputGate 继续 Closed，`sample_admission_allowed=false`，不连接真实设备、不自动 reset/re-arm、不启动 Nav2 motion。
