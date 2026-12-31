@@ -1,7 +1,16 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.672
+- 文档版本：v0.3.673
 - 更新日期：2026-12-31
+
+## Driver atomic associated-sample publisher overlay implementation staged（2026-12-31 / v0.3.673）
+
+- 新增 `tests/test_livox_ros_associated_sample_publishers.cpp`，独立覆盖 AssociatedPointCloud2 / AssociatedCustomMsg / AssociatedImu 单消息发布、嵌入 association 的字段和 Header 一致性、原始 data payload 不变，以及 multi-topic 根据 handle 路由到不同 wrapper topic。PointCloud2 case 还覆盖零 handle、零 sequence、handle mismatch、admission=true 的 fail-closed 拒绝；CustomMsg / IMU case 覆盖 admission=true 拒绝。
+- 新增固定 pin overlay `tools/apply_driver_associated_sample_publishers_overlay.py`，要求 v2 ROSIDL interface overlay 已应用；为三个类型各加发布者，单 topic 模式分别使用 `/livox/associated_custom`、`/livox/associated_pointcloud2`、`/livox/associated_imu`，multi-topic 模式按 sample handle 派生 IP suffix 并以 handle 为 map key 缓存 publisher。现有标准 data topics 与 v1 companion topics 保留。
+- 三条现有发布路径在同一个 queue-dequeued data object 上复制构造 wrapper；wrapper association Header 从同一 data Header 复制，不进行时间戳 join 或二次 ingress capture。发布前复用现有 `ValidateSampleAssociation`，并新增 expected handle 非零检查；生产 `sample_admission_allowed` 仍必须 false。
+- **本次只有仓库实现提交，尚未在 VM 应用 overlay9、尚未编译或运行新增 GTests。** 当前脚本/代码不应记录为已经通过。下一步在全新 verify26 中应用 overlays 1–8 后应用 overlay9，检查首次/重复应用、diff check、Jazzy Release build、新增 associated-sample GTest，以及 v1 publisher / no-device SIGINT 回归。
+- 安全边界保持不变：不连接 MID-360、不发送设备控制命令、不准入传感器样本、不打开 Point-LIO OutputGate、不自动 reset/re-arm、不启动 Nav2 motion。当前为 x86_64 VM 软件合成验证，不代表 ARM64/Orin/真实硬件。
+
 
 ## Associated-sample ROSIDL v2 interfaces staged（2026-12-31 / v0.3.672）
 
