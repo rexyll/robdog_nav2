@@ -1,7 +1,16 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.676
+- 文档版本：v0.3.677
 - 更新日期：2026-12-31
+
+
+## Point-LIO associated-sample ingress guard core staged（2026-12-31 / v0.3.677）
+
+- 新增 `include/robodog_livox_session/associated_sample_ingress.hpp`：单 owner-thread 调用、Header equality 结果输入、handle/sequence/metadata consistency/admission flag 检查；LiDAR 与 IMU 共用固定容量 replay window，按 per-handle 128-bit window 支持窗口内乱序、拒绝重复及窗口外 stale key。每进程最多跟踪 16 个 handle，表满时 fail-closed，不驱逐旧 handle。
+- 此 guard 没有 reset/clear、open/admit 或 policy setter。符合结构合同且 `sample_admission_allowed=false` 的样本先 claim replay key，随后返回 `AdmissionClosed`；样本不能通过此核心进入任何 estimator queue。foreign-thread、header mismatch、zero handle/sequence、unknown/inconsistent metadata、admission=true、duplicate/stale、handle capacity overflow 均有独立拒绝原因。
+- 新增 `tests/test_pointlio_associated_sample_ingress.cpp`，含 7 组纯 C++ 测试：关闭准入、Header/key 负例、metadata consistency、admission=true 违约、跨 LiDAR/IMU duplicate、乱序与 stale 窗口、handle capacity 和 owner-thread 约束。已注册到 `navigation/livox_session_probe/CMakeLists.txt` 的独立 CTest。
+- **本提交仅为 validator/replay-window 核心和测试源码，尚未本机编译或由用户 VM 验证；尚未集成 Point-LIO ROS2 subscriptions，也未修改 patch 0011。** 下一步先在 fresh standalone build dir 运行完整 CMake build/CTest；通过后再将 guard 接入 Point-LIO 0010 exact source，切换订阅到 Associated wrapper topics，且在预处理/IMU 入队前全部以 admission-closed 拒绝。
+- 安全边界保持：不订阅 legacy data + v1 companion 进行 join；不进行时间戳/FIFO 配对；生产 admission 不可配置且永久关闭；OutputGate Closed，不自动 reset/re-arm，不连接真实 MID-360、不发设备控制命令、不启动 Nav2 motion。
 
 ## verify27 Driver associated-sample v2 build and regression suite pass（2026-12-31 / v0.3.676）
 
