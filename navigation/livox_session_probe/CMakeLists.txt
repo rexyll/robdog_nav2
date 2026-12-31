@@ -40,6 +40,16 @@ if(ROBODOG_BUILD_TESTS)
   target_compile_options(test_sample_association PRIVATE -Wall -Wextra -Wpedantic)
   add_test(NAME livox_sample_association_tests COMMAND test_sample_association)
 
+  add_executable(test_pointlio_associated_sample_ingress
+    tests/test_pointlio_associated_sample_ingress.cpp)
+  target_link_libraries(test_pointlio_associated_sample_ingress PRIVATE
+    robodog_livox_session_parser Threads::Threads)
+  target_compile_features(test_pointlio_associated_sample_ingress PRIVATE cxx_std_17)
+  target_compile_options(test_pointlio_associated_sample_ingress PRIVATE
+    -Wall -Wextra -Wpedantic)
+  add_test(NAME pointlio_associated_sample_ingress_tests
+    COMMAND test_pointlio_associated_sample_ingress)
+
   add_executable(test_shutdown_semaphore tests/test_shutdown_semaphore.cpp)
   target_include_directories(test_shutdown_semaphore PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
