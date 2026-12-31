@@ -1,5 +1,8 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
+- 文档版本：v0.3.671
+- 更新日期：2026-12-31
+
 ## Associated-sample ROS contract v2 定义（2026-12-31 / v0.3.671）
 
 - 新增 `navigation/livox_session_probe/ASSOCIATED_SAMPLE_ROS_CONTRACT_V2.md`，提交 `a190726578d1b4d0fd8aea1c863da13a66c78d96`。该文档明确 supersede Point-LIO 对 v1 两个独立 DDS topic 做 join 的方案；v1 companion topics 保留作兼容/诊断，但 Point-LIO 不得订阅 legacy data + companion 进行时间戳或 FIFO 配对。
@@ -7,9 +10,6 @@
 - wrapper publisher 必须复用同一队列项的确切 data message 和 immutable association，并检查 handle、sequence、metadata state consistency、Header stamp/frame 完全一致及 `sample_admission_allowed` 不得为 true。Point-LIO 必须在 LiDAR preprocessing / IMU enqueue 之前重复验证，并跨 LiDAR/IMU stream 检查重复 `(handle, ingress_sequence)`。
 - 由于两个 wrapper topic 仍可能被 DDS 分别延迟/重排，消费者不能要求跨 topic 到达严格单调；协议要求 bounded per-handle replay window，拒绝重复及窗口外 stale sequence，不做时间配对。sequence、handle、metadata generation、serial、powerup_count、timestamp 均不是可信 session epoch。
 - 这是协议设计提交，尚未添加 ROSIDL interfaces、Driver wrapper publishers、Point-LIO subscriptions/patch 0011、构建或运行测试。下一步按文档第 Required implementation and verification order，从 Driver ROS2 overlay 的三个 wrapper interfaces 和 publisher path 开始；然后再做 Point-LIO patch 0011。生产 admission 仍永久 false，所有样本应被拒绝；OutputGate Closed，不自动 reset/re-arm，不连接 MID-360、不发送设备控制命令、不启动 Nav2 motion。
-
-- 文档版本：v0.3.671
-- 更新日期：2026-12-31
 
 
 ## verify24 Driver SIGINT pass 与 Point-LIO association ingress / output gate 审计（2026-12-30 / v0.3.670）
