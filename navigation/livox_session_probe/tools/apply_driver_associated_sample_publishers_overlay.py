@@ -154,7 +154,7 @@ def main() -> int:
 
     bridge_anchor = (
         "  static PublisherPtr GetCurrentImuAssociationPublisher(\n"
-        "      Lddc& lddc, uint8_t index, uint32_t device_handle);\n"
+        "    Lddc& lddc, uint8_t index, uint32_t device_handle);\n"
     )
     edit(lddc_h, bridge_anchor, bridge_anchor + (
         "  __attribute__((visibility(\"default\")))\n"
