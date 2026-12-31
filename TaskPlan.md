@@ -1,6 +1,16 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.674
+## verify27 v2 IMU GTest type alias compile failure and correction（2026-12-31 / v0.3.675）
+
+- 用户在 verify27 的 overlay 1–9 首次/重复应用均成功；v2 marker、PointCloud2/CustomMsg/IMU wrapper publish calls、四项 v2 GTest 源码与 CMake registration 均存在，CRLF-aware diff check 通过。
+- Jazzy Release build 中 ROSIDL 的 AssociatedCustomMsg / AssociatedPointCloud2 / AssociatedImu 类型生成成功，Driver shared library `liblivox_ros_driver2.so` 已成功链接，v1 association GTest 目标也成功编译；整个 package build 因 v2 GTest 的 IMU case 编译失败。
+- 编译错误根因明确：测试文件位于 `namespace livox_ros`，前两个 wrapper 类型使用 header 内声明的别名 `AssociatedPointCloud2Msg` 与 `AssociatedCustomMsg`，但 IMU case 错写为未声明的 `AssociatedImu`。正确别名为 `AssociatedImuMsg`（对应 `livox_ros_driver2::msg::AssociatedImu`）。由此引发 vector、subscription callback 和 dynamic_pointer_cast 的后续级联错误；不代表 ROSIDL 生成或生产 publisher 实现失败。
+- 已在 nav 修正测试文件内四个 `AssociatedImu` 引用为 `AssociatedImuMsg`；此改动尚待 VM 拉取后重新构建验证。verify27 当前测试副本是 overlay9 执行时从旧仓库源码复制的，不会自动更新；需在同一 verify27 目录重新运行 overlay9（脚本会刷新测试文件）后再 build。Overlay9 已具幂等性，重复执行前需确认其现有标记/后置条件仍有效。
+- 用户 verify26 的 v1 GTest 在清洁 `LD_LIBRARY_PATH` 下 1/1 PASS，`ldd -r` 返回 0，GDB 单项测试亦通过；verify27 目前仅证明 v1 目标可编译，不应推断 v1 runtime 结果。下一步在 verify27 更新测试副本、重建；成功后使用隔离库路径执行 v2 四项 GTest、v1 association GTest 与 no-device SIGINT CTest。
+- 安全边界不变：`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不连接真实 MID-360、不发设备控制命令、不启动 Nav2 motion；x86_64 VM 结果不能替代 ARM64/Orin/真实硬件验证。
+
+
+- 文档版本：v0.3.675
 - 更新日期：2026-12-31
 
 ## verify26 associated-sample overlay anchor mismatch and regression triage（2026-12-31 / v0.3.674）
