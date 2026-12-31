@@ -1,7 +1,16 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.671
+- 文档版本：v0.3.672
 - 更新日期：2026-12-31
+
+## Associated-sample ROSIDL v2 interfaces staged（2026-12-31 / v0.3.672）
+
+- 新增三个 wrapper message source：`navigation/livox_session_probe/ros2_msgs/AssociatedCustomMsg.msg`、`AssociatedPointCloud2.msg`、`AssociatedImu.msg`。每个消息把原始 payload 与同一个 `SampleAssociation` 放在单个 ROS/DDS 样本内；PointCloud2/IMU 使用 sensor_msgs payload，CustomMsg 使用 Driver 包内类型。
+- 新增固定 Driver pin overlay `tools/apply_driver_associated_sample_interfaces_overlay.py`。要求先完成现有 overlay 1–7，确认 v1 `SampleAssociation.msg` 存在；将三个 wrapper 消息复制到 Driver `msg/`，注册到 `rosidl_generate_interfaces`，声明 sensor_msgs interface dependency，并加入生成头文件 include。脚本对 pin、锚点唯一性、重复运行、冲突文件和 `git diff --check` 做 fail-closed 检查。
+- 当前只完成 ROSIDL interface source 与 overlay 脚本提交；**尚未在 VM 应用、尚未 ROSIDL build，也尚未添加 wrapper publishers / GTests / Point-LIO subscriptions**。因此不能声称 v2 transport 已经可用。下一步在全新 verify workspace 应用 overlay 1–7 后应用此 interface overlay，先做 py_compile、首次/重复应用检查和 Jazzy Release build，检查三个生成类型；通过后再做三条 publisher path 和 synthetic GTest。
+- 消息接口使用 package-local `CustomMsg` 与 `SampleAssociation` 字段类型；sensor_msgs 外部类型显式声明依赖。若 ROSIDL generator 对 package-local field resolution 或生成 namespace 报错，应停止 publisher 层工作，先修复接口层，不得用手工生成头文件或绕开 rosidl。
+- 安全边界保持不变：`sample_admission_allowed=false`、Point-LIO OutputGate Closed、不自动 reset/re-arm、不连接 MID-360、不发送设备控制命令、不启动 Nav2 motion；本阶段没有任何设备交互或硬件验证。
+
 
 ## Associated-sample ROS contract v2 定义（2026-12-31 / v0.3.671）
 
