@@ -1,5 +1,8 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
+- 文档版本：v0.3.675
+- 更新日期：2026-12-31
+
 ## verify27 v2 IMU GTest type alias compile failure and correction（2026-12-31 / v0.3.675）
 
 - 用户在 verify27 的 overlay 1–9 首次/重复应用均成功；v2 marker、PointCloud2/CustomMsg/IMU wrapper publish calls、四项 v2 GTest 源码与 CMake registration 均存在，CRLF-aware diff check 通过。
@@ -9,9 +12,6 @@
 - 用户 verify26 的 v1 GTest 在清洁 `LD_LIBRARY_PATH` 下 1/1 PASS，`ldd -r` 返回 0，GDB 单项测试亦通过；verify27 目前仅证明 v1 目标可编译，不应推断 v1 runtime 结果。下一步在 verify27 更新测试副本、重建；成功后使用隔离库路径执行 v2 四项 GTest、v1 association GTest 与 no-device SIGINT CTest。
 - 安全边界不变：`sample_admission_allowed=false`，Point-LIO OutputGate Closed，不自动 reset/re-arm，不连接真实 MID-360、不发设备控制命令、不启动 Nav2 motion；x86_64 VM 结果不能替代 ARM64/Orin/真实硬件验证。
 
-
-- 文档版本：v0.3.675
-- 更新日期：2026-12-31
 
 ## verify26 associated-sample overlay anchor mismatch and regression triage（2026-12-31 / v0.3.674）
 
