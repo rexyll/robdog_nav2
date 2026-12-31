@@ -279,17 +279,17 @@ TEST_F(AssociatedSamplePublisherTest, ImuWrapperPreservesQueuedAssociation) {
             frame_id);
   lddc.SetRosNode(node.get());
 
-  std::vector<AssociatedImu> received;
-  auto subscription = node->create_subscription<AssociatedImu>(
+  std::vector<AssociatedImuMsg> received;
+  auto subscription = node->create_subscription<AssociatedImuMsg>(
       "livox/associated_imu", 10,
-      [&](AssociatedImu::ConstSharedPtr message) {
+      [&](AssociatedImuMsg::ConstSharedPtr message) {
         received.push_back(*message);
       });
 
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(node);
   auto wrapper_publisher =
-      std::dynamic_pointer_cast<Publisher<AssociatedImu>>(
+      std::dynamic_pointer_cast<Publisher<AssociatedImuMsg>>(
           LddcRosPublishTestAccess::GetCurrentAssociatedImuPublisher(
               lddc, kHandle));
   ASSERT_TRUE(wrapper_publisher);
