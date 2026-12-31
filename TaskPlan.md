@@ -1,7 +1,17 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.677
+- 文档版本：v0.3.678
 - 更新日期：2026-12-31
+
+
+## Point-LIO associated-sample ingress core standalone verification pass（2026-12-31 / v0.3.678）
+
+- 用户在 `pointlio_associated_ingress_core_verify1_20261231` 的独立 Release build 中，CMake configure 返回 0；`test_pointlio_associated_sample_ingress` 目标编译成功，新增 ingress GTest 1/1 PASS。
+- 首次完整 CTest 显示 6 项 `Not Run`，原因是当时只构建了新增测试目标，其他六个测试可执行文件尚不存在；这不是测试断言失败。随后执行完整 `cmake --build "$BUILD" --parallel 2`，所有目标构建成功，`INGRESS_ALL_BUILD_RC=0`；完整 CTest 7/7 PASS，`INGRESS_FULL_CTEST_RC=0`。
+- 该验证覆盖 standalone parser/metadata/sample association/shutdown/queue/discovery 与新增 Point-LIO ingress guard 的纯 C++ 测试。证据范围为 x86_64 VM、GCC 13.3、Release standalone build；尚未证明 Point-LIO ROS2 consumer integration、ROSIDL wrapper subscription、zero estimator updates、ARM64/Orin 或真实传感器运行。
+- 下一阶段为 Point-LIO patch 0011 integration。必须以用户实际 `pointlio_patch0010_clean_20261226/src/point_lio` 的 patch0010 clean source 为基准核对 `laserMapping.cpp`、`li_initialization.cpp/.h`、`common_lib.h`、`package.xml` 与 Driver generated wrapper type names；只订阅 `AssociatedCustomMsg` / `AssociatedPointCloud2` / `AssociatedImu` wrapper，不允许 legacy data/v1 companion fallback 或跨 topic join。先验证 owner-thread executor 与 callback 线程契约，再在任何 LiDAR preprocessing / IMU queue insertion 前运行共享 replay-window guard；wrong-thread 必须 fault OutputGate。由于 admission flag 固定 false，生产 callback 应在预处理/入队前拒绝所有样本，测试验证 queue insertions=0、estimator updates=0，OutputGate 继续 Closed。未核对 exact source 前不生成可能无法应用的 patch。
+- 安全边界保持：不连接真实 MID-360、不发送设备控制命令、不启用样本准入、不自动 reset/re-arm、不打开 OutputGate、不启动 Nav2 motion；x86_64 VM 结果不替代 ARM64/Orin/真实硬件验证。
+
 
 
 ## Point-LIO associated-sample ingress guard core staged（2026-12-31 / v0.3.677）
