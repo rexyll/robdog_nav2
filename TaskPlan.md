@@ -1,7 +1,17 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.675
+- 文档版本：v0.3.676
 - 更新日期：2026-12-31
+
+## verify27 Driver associated-sample v2 build and regression suite pass（2026-12-31 / v0.3.676）
+
+- 用户在 `livox_driver2_associated_publishers_verify27_20261231` 固定 Driver pin `13eb05e4e6dd7a765b934d0c5fd6236676a57b49` 上，Overlay 9 刷新测试源返回 `OVERLAY9_REFRESH_RC=0`，CRLF-aware diff check 返回 0。新增 IMU 测试的四个未声明 `AssociatedImu` 标识符已更新为 `AssociatedImuMsg`。
+- Jazzy Release 增量构建成功：`DRIVER_RELEASE_BUILD_RC=0`。ROSIDL 三种 associated wrapper interfaces 生成/安装，Driver shared library 成功构建，v1 与 v2 publisher GTest target 均成功链接；CTest discovery 共 11 项，其中 v2 associated publisher GTest 已正式注册。
+- v2 atomic associated-sample GTest 1/1 PASS（测试程序内四个用例覆盖 PointCloud2、CustomMsg、IMU wrapper 与 multi-topic handle routing）；v1 association publisher regression 1/1 PASS；no-device SIGINT CTest 1/1 PASS（约 5.22 s）。三个定向测试均使用当前 verify27 build/install/SDK/ROS 路径构成的隔离 `LD_LIBRARY_PATH`，无测试失败。
+- 该结果验证的是 x86_64 VM / ROS 2 Jazzy 中合成消息的 Driver v2 wrapper publisher path、v1 compatibility path 与 no-device SIGINT shutdown path；不代表 SDK Init/Uninit、设备发现、真实 MID-360 LiDAR/IMU 流、重启/热插拔、ARM64/Orin 或硬件时序已验证。
+- Driver v2 publisher transport 阶段已达到软件合成验收。下一步转向 Point-LIO patch 0011：只订阅 AssociatedPointCloud2/AssociatedCustomMsg 与 AssociatedImu wrapper；在任何 LiDAR preprocessing 和 IMU enqueue 前验证 embedded association；跨流共享 bounded per-handle replay window，拒绝 duplicate/stale/malformed/header mismatch/metadata inconsistency；以显式 SingleThreadedExecutor owner-thread 执行回调；所有输入暂时继续因 admission=false 而被拒绝。禁止订阅 legacy data + companion topic 进行 join；OutputGate 保持 Closed，不增加自动 open/reset/re-arm。
+- 安全边界保持：不连接真实 MID-360、不发送设备控制命令、不准入任何传感器样本、不打开 Point-LIO OutputGate、不启动 Nav2 motion。x86_64 VM 结果不替代 ARM64/Orin/真实硬件验证。
+
 
 ## verify27 v2 IMU GTest type alias compile failure and correction（2026-12-31 / v0.3.675）
 
