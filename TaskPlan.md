@@ -1,6 +1,16 @@
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.673
+## verify26 associated-sample overlay anchor mismatch and regression triage（2026-12-31 / v0.3.674）
+
+- 用户在全新 `livox_driver2_associated_publishers_verify26_20261231` 使用 pinned Driver HEAD `13eb05e4e6dd7a765b934d0c5fd6236676a57b49`。Overlay 1–8 已执行；9 个 overlay 的 Python `py_compile` 通过，overlay 1–8 输出显示应用成功；ROS2 staging 已按前序流程完成。
+- Overlay 9 首次与重复应用均失败，错误为 `exported wrapper publisher test bridge declarations` 的 `lddc.h` 锚点期望 1 个、实际 0 个。检查确认 overlay 6 已将 bridge 的参数行格式化为 4 空格缩进，而 overlay 9 锚点错误要求 6 空格。失败发生在 lddc.h 已部分写入 wrapper aliases、声明和 handle-keyed maps 之后；未写入 lddc.cpp wrapper publisher marker/方法、CMake v2 GTest registration。
+- 已修正 overlay 9 bridge declaration anchor，按 overlay 6 实际生成的 4 空格缩进匹配；修正已提交到 `nav`。尚待全新 verify27 首次/重复应用确认。verify26 已被 overlay9 部分修改，必须保留作故障证据，不得继续当作干净 overlay9/build 验证目录。
+- verify26 Jazzy Release build 返回 `DRIVER_RELEASE_BUILD_RC=0`，三个 v2 ROSIDL wrapper 类型均生成/安装；但由于 overlay9 未完成，构建没有包含 v2 publisher methods 或 associated-sample GTest。CTest discovery 只有 10 项，未注册 `livox_ros_associated_sample_publishers_test`；按该名称执行显示 `No tests were found`，不能记作通过。
+- v1 `livox_ros_association_publishers_test` 在第一个 PointCloud2 test 以 signal 11 / return code -11 退出；verify25 的同项曾通过。当前未有 backtrace 或 clean `LD_LIBRARY_PATH` 的重跑结果，根因未确定，不能归类为确定的代码回归或环境问题。下一步用 verify26 已构建二进制先执行隔离库路径下的 `ldd -r` 与 v1 CTest；若仍崩溃，再用 GDB 收集 backtrace。no-device SIGINT CTest 仍 1/1 PASS；CRLF-aware `git diff --check` 返回 0。
+- 下一轮新建 verify27，从 pinned Driver HEAD 开始完整应用 overlays 1–9；验证 overlay9 首次/重复 rc=0、v2 marker/发布调用/CTest registration 唯一存在、Release build、v2 四项 GTests、v1 回归测试和 no-device SIGINT。不得复用 verify26。安全边界不变：`sample_admission_allowed=false)，Point-LIO OutputGate Closed，不自动 reset/re-arm，不连接真实 MID-360、不发设备控制命令、不启动 Nav2 motion；x86_64 VM 结果不替代 ARM64/Orin/真实硬件验证。
+
+
+- 文档版本：v0.3.674
 - 更新日期：2026-12-31
 
 ## Driver atomic associated-sample publisher overlay implementation staged（2026-12-31 / v0.3.673）
