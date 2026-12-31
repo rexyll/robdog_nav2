@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install the atomic associated-sample ROSIDL interfaces into a pinned Driver2 checkout."""
+"""Install atomic associated-sample ROSIDL interfaces into a pinned Driver2 checkout."""
 from __future__ import annotations
 
 import argparse
@@ -9,20 +9,21 @@ import subprocess
 
 PIN = "13eb05e4e6dd7a765b934d0c5fd6236676a57b49"
 MARKER = "ROBODOG_ASSOCIATED_SAMPLE_INTERFACES_V2"
+ROSIDL_CALL = "  rosidl_generate_interfaces(" + "$" + "{LIVOX_INTERFACES}"
 
 
 def read_text(path: pathlib.Path) -> tuple[str, str]:
     raw = path.read_bytes()
-    crlf, lf = raw.count(b"\\r\\n"), raw.count(b"\\n")
+    crlf, lf = raw.count(b"\r\n"), raw.count(b"\n")
     if crlf and crlf != lf:
         raise RuntimeError(f"mixed LF/CRLF line endings: {path}")
-    if b"\\r" in raw.replace(b"\\r\\n", b""):
+    if b"\r" in raw.replace(b"\r\n", b""):
         raise RuntimeError(f"unsupported bare CR line endings: {path}")
-    return raw.replace(b"\\r\\n", b"\\n").decode("utf-8"), "\\r\\n" if crlf else "\\n"
+    return raw.replace(b"\r\n", b"\n").decode("utf-8"), "\r\n" if crlf else "\n"
 
 
 def write_text(path: pathlib.Path, content: str, newline: str) -> None:
-    path.write_bytes(content.replace("\\n", newline).encode("utf-8"))
+    path.write_bytes(content.replace("\n", newline).encode("utf-8"))
 
 
 def require(path: pathlib.Path, needles: tuple[str, ...], label: str) -> str:
@@ -49,8 +50,7 @@ def main() -> int:
 
     cmake = driver / "CMakeLists.txt"
     ros_headers = driver / "src/include/ros2_headers.h"
-    association_msg = driver / "msg/SampleAssociation.msg"
-    require(association_msg, (
+    require(driver / "msg/SampleAssociation.msg", (
         "uint64 ingress_sequence",
         "uint8 METADATA_UNKNOWN=0",
         "uint8 METADATA_QUERY_PENDING=1",
@@ -63,6 +63,24 @@ def main() -> int:
         "CustomPoint[] points",
     ), "upstream CustomMsg interface")
 
+    cmake_source, cmake_newline = read_text(cmake)
+    if MARKER not in cmake_source:
+        find_std = "  find_package(std_msgs REQUIRED)\n"
+        old = (
+            '    "msg/SampleAssociation.msg"\n'
+            "    DEPENDENCIES builtin_interfaces std_msgs"
+        )
+        include_anchor = '#include "livox_ros_driver2/msg/sample_association.hpp"'
+        ros_headers_source, _ = read_text(ros_headers)
+        if cmake_source.count(find_std) != 1:
+            raise RuntimeError("cannot uniquely locate std_msgs dependency declaration")
+        if cmake_source.count(old) != 1:
+            raise RuntimeError("cannot uniquely locate ROSIDL SampleAssociation registration")
+        if cmake_source.count(ROSIDL_CALL) != 1:
+            raise RuntimeError("cannot uniquely locate rosidl_generate_interfaces call")
+        if ros_headers_source.count(include_anchor) != 1:
+            raise RuntimeError("cannot uniquely locate SampleAssociation generated header include")
+
     source_dir = repo / "navigation/livox_session_probe/ros2_msgs"
     names = (
         "AssociatedCustomMsg.msg",
@@ -73,57 +91,47 @@ def main() -> int:
         source = source_dir / name
         if not source.is_file():
             raise RuntimeError(f"associated-sample interface source is missing: {source}")
-        destination = driver / "msg" / name
         expected = source.read_text(encoding="utf-8")
+        destination = driver / "msg" / name
         if destination.exists() and destination.read_text(encoding="utf-8") != expected:
             raise RuntimeError(f"refusing to overwrite a different interface: {destination}")
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
 
-    cmake_source, newline = read_text(cmake)
+    for name in names:
+        shutil.copy2(source_dir / name, driver / "msg" / name)
+
     if MARKER not in cmake_source:
-        find_std = "  find_package(std_msgs REQUIRED)\\n"
-        if cmake_source.count(find_std) != 1:
-            raise RuntimeError("cannot uniquely locate std_msgs dependency declaration")
+        find_std = "  find_package(std_msgs REQUIRED)\n"
         cmake_source = cmake_source.replace(
-            find_std, find_std + "  find_package(sensor_msgs REQUIRED)\\n", 1
+            find_std, find_std + "  find_package(sensor_msgs REQUIRED)\n", 1
         )
         old = (
-            '    "msg/SampleAssociation.msg"\\n'
+            '    "msg/SampleAssociation.msg"\n'
             "    DEPENDENCIES builtin_interfaces std_msgs"
         )
         new = (
-            '    "msg/SampleAssociation.msg"\\n'
-            '    "msg/AssociatedCustomMsg.msg"\\n'
-            '    "msg/AssociatedPointCloud2.msg"\\n'
-            '    "msg/AssociatedImu.msg"\\n'
+            '    "msg/SampleAssociation.msg"\n'
+            '    "msg/AssociatedCustomMsg.msg"\n'
+            '    "msg/AssociatedPointCloud2.msg"\n'
+            '    "msg/AssociatedImu.msg"\n'
             "    DEPENDENCIES builtin_interfaces std_msgs sensor_msgs"
         )
-        if cmake_source.count(old) != 1:
-            raise RuntimeError("cannot uniquely locate ROSIDL SampleAssociation registration")
         cmake_source = cmake_source.replace(old, new, 1)
         cmake_source = cmake_source.replace(
-            "  rosidl_generate_interfaces(${LIVOX_INTERFACES}",
-            "  # " + MARKER + "\\n  rosidl_generate_interfaces(${LIVOX_INTERFACES}",
-            1,
+            ROSIDL_CALL, "  # " + MARKER + "\n" + ROSIDL_CALL, 1
         )
-        write_text(cmake, cmake_source, newline)
-    elif cmake_source.count(MARKER) != 1:
-        raise RuntimeError("associated-sample interface marker is not unique")
+        write_text(cmake, cmake_source, cmake_newline)
 
-    header_source, newline = read_text(ros_headers)
+    ros_headers_source, header_newline = read_text(ros_headers)
     include_anchor = '#include "livox_ros_driver2/msg/sample_association.hpp"'
-    if include_anchor not in header_source:
-        raise RuntimeError("SampleAssociation generated header include is missing")
-    additions = (
-        include_anchor + "\\n"
-        '#include "livox_ros_driver2/msg/associated_custom_msg.hpp"\\n'
-        '#include "livox_ros_driver2/msg/associated_point_cloud2.hpp"\\n'
-        '#include "livox_ros_driver2/msg/associated_imu.hpp"'
-    )
-    if "associated_custom_msg.hpp" not in header_source:
-        header_source = header_source.replace(include_anchor, additions, 1)
-        write_text(ros_headers, header_source, newline)
+    if "associated_custom_msg.hpp" not in ros_headers_source:
+        additions = (
+            include_anchor + "\n"
+            '#include "livox_ros_driver2/msg/associated_custom_msg.hpp"\n'
+            '#include "livox_ros_driver2/msg/associated_point_cloud2.hpp"\n'
+            '#include "livox_ros_driver2/msg/associated_imu.hpp"'
+        )
+        ros_headers_source = ros_headers_source.replace(include_anchor, additions, 1)
+        write_text(ros_headers, ros_headers_source, header_newline)
 
     cmake_source = require(cmake, (
         MARKER,
@@ -133,7 +141,7 @@ def main() -> int:
         "DEPENDENCIES builtin_interfaces std_msgs sensor_msgs",
         "find_package(sensor_msgs REQUIRED)",
     ), "ROSIDL associated-sample registration")
-    header_source = require(ros_headers, (
+    require(ros_headers, (
         "associated_custom_msg.hpp",
         "associated_point_cloud2.hpp",
         "associated_imu.hpp",
