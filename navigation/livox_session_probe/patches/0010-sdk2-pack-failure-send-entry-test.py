@@ -218,11 +218,18 @@ def update_file(root: Path, rel: str, source: str) -> str:
             "sdk_core/command_handler/mid360_command_handler.cpp": "Mid360CommandHandler",
             "sdk_core/command_handler/mid360s_command_handler.cpp": "Mid360sCommandHandler",
         }[rel]
-        source = replace_once(
-            source,
-            '#include "command_handler/' + cls.lower().replace("commandhandler", "_command_handler") + '.h"',
-            '#include "command_handler/' + cls.lower().replace("commandhandler", "_command_handler") + '.h"\n\n#include <utility>',
-            rel + " include")
+        # The local SDK tree may contain repeated handler-header includes
+        # from prior instrumentation. Insert the standard header after the
+        # first real include directive instead of requiring a unique anchor.
+        require("#include <utility>" not in source,
+                rel + " already includes <utility>; refusing duplicate injection")
+        first_include = source.find("#include ")
+        require(first_include >= 0, rel + " has no include directive")
+        first_include_end = source.find("\n", first_include)
+        require(first_include_end >= 0, rel + " first include line is unterminated")
+        source = (source[:first_include_end + 1] +
+                  "#include <utility>\n" +
+                  source[first_include_end + 1:])
         ctor = (
             cls + "::" + cls + "(DeviceManager* device_manager)\n"
             "    : CommandHandler(device_manager),\n"
