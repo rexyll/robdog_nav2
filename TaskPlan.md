@@ -1,11 +1,11 @@
-## SDK2 unmatched dev_type ACK source audit and regression test staged（2027-01-01 / v0.3.686）
+## SDK2 unmatched dev_type ACK regression 0009 VM build and CTest pass（2027-01-01 / v0.3.687）
 
-- 用户提供了 canonical dirty SDK2 工作区中 `GeneralCommandHandler::Handler(dev_type, ...)` 的完整 ACK 路径、设备处理器 ACK 入口及测试 main。重新核对后确认：**当前生产源码已经在 `commands_.find(seq)` 未命中时记录日志并立即 `return`，且该 return 位于 `cmd_handler->Handle()` 之前**。因此 unmatched ACK 不会进入 HAP/MID360/MID360S device handler；此前把当前源码误读为缺少 return 的判断已纠正。旧的 `.cmd_lifecycle.bak` 片段才是未修复的旧实现，不能代表当前工作树。
-- 新增 `navigation/livox_session_probe/patches/0009-sdk2-unmatched-ack-dispatch-test.py`（提交 `3a495cf238a3dafa0c5a8b0172c6c776477222e0`，随后脚本说明修订提交 `b371a7fcd152a09af71ba08413c2811e695bf235`，并将合成 ACK 缓冲区移至测试函数作用域以保证回调 payload 在断言期间仍有效（`8240b89c1a390c5013234f247f7a6e4395a41e7b`））。脚本固定 SDK HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`，要求 0007/0008 测试标记和当前生产源码精确锚点存在；只修改 ACK 测试源，新增独立 `.cmd_unmatched_ack_test.bak`，生产 `general_command_handler.cpp` 保持字节不变。
-- 新测试通过 `Handler(dev_type, ...)` 先注入一个没有 pending entry 的 ACK，再注入真正 pending sequence 的 ACK；断言前者不触发 callback、不消费仍 pending 的请求，后者成功回调一次且 payload 正确，完成后的重复 ACK 不产生第二次 callback。生产源代码的 unmatched-return-before-device-dispatch 条件由脚本静态锚点验证。该行为测试本身不单独观测 device handler 内部是否被调用，不能将其描述成 fake-handler invocation spy。
-- **0009 目前仅提交脚本，尚未由用户 VM 执行 py_compile、应用、构建或 CTest。** 下一步先拉取 `nav`，审阅脚本；在 canonical SDK dirty 工作区运行 py_compile 和脚本，确认只新增测试函数/main 调用、生产源文件无 diff、备份存在、`git diff --check` 通过；然后执行增量 Release build、focused ACK CTest 和完整 CTest。若测试源已有变化或锚点不匹配，停止，不手工绕过。
-- 0008 已由用户 VM 成功应用；Release build 成功，focused ACK CTest 1/1 PASS，完整 CTest 9/9 PASS。保留 canonical SDK 所有 dirty/untracked 修改与既有备份；不 reset/clean，不连接真实 MID-360，不发送设备控制命令，不启动 Nav2 motion。x86_64 VM 结果不替代 ARM64/Orin/实机验证。
-
+- 用户在 canonical dirty SDK2 工作区 `~/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2`（HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`）确认 0009 测试函数及调用点已存在，独立备份 `.cmd_unmatched_ack_test.bak` 存在；未重复运行补丁脚本。独立构建目录 `~/workspace/sdk2_command_lifecycle_verify_20270101` 存在 CMakeCache，CTest discovery 明确列出 9 项测试。
+- 用户 VM 增量构建成功，所有 SDK library、9 个 test targets 和 examples 均构建完成。focused `livox_sdk_command_handler_ack_test` 1/1 PASS；完整 CTest 9/9 PASS（0.33 s）。不是空测试目录：日志显示实际执行 #1–#9。
+- 生产文件 `sdk_core/command_handler/general_command_handler.cpp` SHA256 构建前后均为 `c3b67ac7432c391ad455c662c48448cd63c8c62ca58c4cc9c29e942e7da06529`，确认本轮测试验证期间该文件字节未变；0009 仅在测试源新增 unmatched dev_type ACK regression。新增测试先投递无 pending entry 的 ACK，检查 callback 未触发且 pending 请求保留；再投递匹配 ACK，检查 callback 恰好一次且 payload 正确；完成后重复 ACK 不产生第二次 callback。
+- 0009 的测试行为已通过当前 x86_64 VM Release build/CTest。它与生产源码静态锚点共同支持 unmatched sequence 在 device handler dispatch 前被丢弃；该测试不是 fake-handler invocation spy，也不覆盖真实 MID-360、所有设备类型/硬件时序、TSAN 或穷尽式并发。
+- 下一步优先处理仍未被专项测试证明的 device send/Pack failure 行为：审阅 canonical dirty SDK 中 0005 后的实际九条发送路径，设计窄、可控且不触碰真实网络/设备的 Pack/send seam 或纯 helper regression，明确断言 Pack 失败不发送、pending 恰好完成一次。先做源码审计与测试设计，不在未定义安全 seam 前连接真实设备或发送命令。
+- 保留 canonical SDK 全部 dirty/untracked 修改及所有 `.cmd_*.bak` 备份；不 reset/clean、不覆盖或删除备份，不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 结果不替代 ARM64/Orin/实机验证。
 ## SDK2 ACK regression namespace compile fix 0008 VM pass（2027-01-01 / v0.3.685）
 
 - 用户在 canonical SDK2 工作区应用 0008 namespace 修复后，Release build 成功；focused ACK CTest 1/1 PASS，完整 CTest 9/9 PASS。该修复只在测试匿名 namespace 的 `ReentrantCapture` 前增加 `using namespace livox::lidar;`，不修改 SDK production code。
@@ -53,7 +53,7 @@
 
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.684
+- 文档版本：v0.3.687
 - 更新日期：2027-01-01
 
 
