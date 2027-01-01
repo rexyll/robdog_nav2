@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -230,18 +231,24 @@ def update_file(root: Path, rel: str, source: str) -> str:
         source = (source[:first_include_end + 1] +
                   "#include <utility>\n" +
                   source[first_include_end + 1:])
-        ctor = (
-            cls + "::" + cls + "(DeviceManager* device_manager)\n"
-            "    : CommandHandler(device_manager),\n"
-            "      comm_port_(new CommPort),\n"
-            "      is_view_(false) {}\n"
+        # Match the production constructor structurally: local SDK trees may
+        # have harmless whitespace changes and an empty multi-line body.
+        ctor_pattern = (
+            re.escape(cls + "::" + cls) +
+            r"\\(DeviceManager\\*\\s+device_manager\\)\\s*"
+            r":\\s*CommandHandler\\(device_manager\\)\\s*,\\s*"
+            r"comm_port_\\(new\\s+CommPort\\)\\s*,\\s*"
+            r"is_view_\\(false\\)\\s*\\{\\s*\\}"
         )
-        injected = ctor + "\n" + cls + "::" + cls + "(\n" \
-            "    DeviceManager* device_manager, std::unique_ptr<CommPort> comm_port)\n" \
-            "    : CommandHandler(device_manager),\n" \
-            "      comm_port_(std::move(comm_port)),\n" \
-            "      is_view_(false) {}\n"
-        source = replace_once(source, ctor, injected, rel + " constructor")
+        injected = "\\n\\n" + cls + "::" + cls + "(\\n" \\
+            "    DeviceManager* device_manager, std::unique_ptr<CommPort> comm_port)\\n" \\
+            "    : CommandHandler(device_manager),\\n" \\
+            "      comm_port_(std::move(comm_port)),\\n" \\
+            "      is_view_(false) {}\\n"
+        source, ctor_count = re.subn(
+            ctor_pattern, lambda match: match.group(0) + injected,
+            source, count=1)
+        require(ctor_count == 1, rel + " production constructor anchor is not unique")
     elif rel.endswith("command_handler_ack_dispatch_test.cpp"):
         source = replace_once(
             source,
