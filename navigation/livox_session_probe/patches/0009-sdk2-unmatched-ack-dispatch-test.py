@@ -54,6 +54,7 @@ int test_dev_type_unmatched_ack_isolated(const uint8_t* payload,
   }
 
   CommPort comm_port;
+  alignas(8) std::array<uint8_t, 128> packet_bytes{};
   auto dispatch_ack = [&](uint16_t sequence) -> bool {
     CommPacket response{};
     response.protocol = kLidarSdk;
@@ -65,7 +66,6 @@ int test_dev_type_unmatched_ack_isolated(const uint8_t* payload,
     response.data = const_cast<uint8_t*>(payload);
     response.data_len = static_cast<uint16_t>(payload_size);
 
-    alignas(8) std::array<uint8_t, 128> packet_bytes{};
     uint32_t packet_size = 0;
     if (comm_port.Pack(packet_bytes.data(), packet_bytes.size(),
                        &packet_size, response) != 0) {
