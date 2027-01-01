@@ -1,4 +1,11 @@
-## SDK2 ACK dispatch and callback reentrancy patch 0007 staged（2027-01-01 / v0.3.684）
+## SDK2 ACK regression namespace compile fix 0008（2027-01-01 / v0.3.685）
+
+- 用户在 canonical SDK2 工作区执行 0007 后，应用脚本成功、\`git diff --check\` 通过；Release build 在编译 \`command_handler_ack_dispatch_test.cpp\` 时失败。错误集中在新增 \`ReentrantCapture\` / \`reentrant_callback\`：匿名 namespace 的 struct/member/function 作用域没有引入 \`livox::lidar\`，导致 \`GeneralCommandHandler\`、\`Command\`、\`kCommandTypeCmd\`、\`MakeCommandCallbackWithSize\` 未声明。不是 SDK production library 编译错误。
+- 新增 \`navigation/livox_session_probe/patches/0008-sdk2-ack-test-namespace-fix.py\`，提交 \`3b777793338499bd0df2ff73d9e5a4fa6b0d3ed6\`。脚本固定 SDK HEAD \`f5d9375f84efe2b15bc0a052d3e18482ed13adf4\)，要求 0007 两个测试标记存在、插入锚点唯一，创建独立 \`.cmd_namespace_fix.bak\` 后仅在 \`struct ReentrantCapture\` 前插入匿名 namespace 作用域的 \`using namespace livox::lidar;\`；不修改生产代码或 CMake，不覆盖既有备份。
+- 0008 只提交了修复脚本；**尚未在用户 VM 执行，未验证 py_compile、应用、构建或 CTest**。后续应先拉取 \`nav\`，检查脚本，应用后确认只新增一行 namespace directive，再重新构建并运行 focused ACK CTest 与 full CTest。
+- 保留已应用 0007 的两个备份及 canonical SDK 其余 dirty/untracked 文件；不 reset/clean，不连接真实设备。
+
+## SDK2 ACK dispatch and callback reentrancy patch 0007 staged（2027-01-01 / v0.3.685）
 
 - 用户提供 canonical dirty SDK2 工作区的完整 ACK test、CMake target、GeneralCommandHandler 初始化/创建路径及设备 ACK callback 代码。确认现有 \`test_general_direct_ack()\` 使用无 dev_type 的 \`Handler(handle, ...)\` 重载，只覆盖 GeneralCommandHandler 直接回调；不能代表设备类型分发路径。
 - 确认 \`Init(host_ip, is_view, device_manager)\` 不创建设备命令处理器；在 \`is_view=true\` 时必须显式 \`CreateCommandHandler(kLivoxLidarTypeMid360)\`，再使用 \`Handler(dev_type, handle, ...)\` 注入带非空 payload 的 ACK，才能覆盖 MID360 设备 handler 的 ACK callback dispatch。
