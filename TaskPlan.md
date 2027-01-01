@@ -6396,3 +6396,13 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 现有 command_handler_ack_dispatch_test.cpp 的 test_pending_lifecycle() 已验证 Register duplicate reject、CompleteCommand(SendFailed)调用一次及重复 completion不再调用、Destroy关闭注册、Init重新开放；它没有并发调度。此前 ACK test repeat 1000次也是顺序重复，不是 race test。
 - 下一阶段优先为 pending completion做确定性并发测试（ACK vs send failure、ACK vs timeout、duplicate/unmatched ACK及callback-outside-lock/reentrant），并为9个设备发送方法建立可控 Pack/send seam 或最小可验证helper，明确断言 Pack 失败时不触发网络发送且 pending 只完成一次。不要以真实设备/真实网络制造失败。
 - canonical SDK dirty worktree中原有约42项改动及两批备份均保留；禁止 reset/clean/删除备份。无真实 MID-360 连接、无控制命令、无 Nav2 motion。
+
+
+## SDK2 pending completion race regression tests staged（2027-01-01 / v0.3.682）
+
+- 基于已应用并通过 build/CTest 的 0004/0005 代码，新增测试补丁脚本 navigation/livox_session_probe/patches/0006-sdk2-command-race-tests-apply.py（commit f50b6da79d45f2cd8105e3459efe4c916d11213f）。
+- 0006 只修改 SDK 的 sdk_core/tests/command_handler_ack_dispatch_test.cpp，要求 SDK HEAD 固定为 f5d9375f84efe2b15bc0a052d3e18482ed13adf4、0004 lifecycle test marker存在，并拒绝覆盖已有备份；新增独立 .cmd_race_test.bak。
+- 新测试对同一 pending map 的两种竞争各执行128轮：ACK Handler vs CompleteCommand(SendFailed)，ACK Handler vs CommandsHandle(timeout)。通过 ready/go 原子同步门闩让两个线程同时起跑，join后要求 callback 恰好一次且状态只能是两个竞争结果之一；随后再投递重复 ACK，要求不产生第二次 callback。
+- 当前仅完成脚本编写及静态审阅；尚未在 VM 执行 py_compile、尚未应用、尚未编译/测试。std::thread链接和实际竞态测试行为仍需用户VM验证。
+- 0006不覆盖Pack失败专项测试：0005目前只做了源码改动、构建和现有9项CTest；尚未证明 device handler 在Pack失败时不会发送数据包。下一步分别验证0006并设计可控 Pack/send seam。
+- 保留 canonical SDK dirty worktree全部现有修改、.cmd_lifecycle.bak、.cmd_lifecycle_pack.bak；不reset/clean、不删除备份、不连接真实设备、不发送设备控制命令、不启动Nav2运动。
