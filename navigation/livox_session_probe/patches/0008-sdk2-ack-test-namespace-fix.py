@@ -14,7 +14,7 @@ EXPECTED_HEAD = "f5d9375f84efe2b15bc0a052d3e18482ed13adf4"
 TEST_REL = Path("sdk_core/tests/command_handler_ack_dispatch_test.cpp")
 BACKUP_SUFFIX = ".cmd_namespace_fix.bak"
 ANCHOR = "struct ReentrantCapture {"
-INSERTION = "using namespace livox::lidar;\\n\\n"
+INSERTION = "using namespace livox::lidar;\n\n"
 
 
 def require(condition: bool, message: str) -> None:
@@ -56,7 +56,7 @@ def main() -> int:
             "0007 dev_type ACK test is missing; apply 0007 first")
     require(source.count(ANCHOR) == 1,
             "ReentrantCapture insertion anchor is not unique")
-    require("using namespace livox::lidar;\\n\\n" + ANCHOR not in source,
+    require("using namespace livox::lidar;\n\n" + ANCHOR not in source,
             "namespace fix already appears to be applied")
 
     updated = source.replace(ANCHOR, INSERTION + ANCHOR, 1)
