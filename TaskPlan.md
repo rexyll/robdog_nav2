@@ -6384,3 +6384,15 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 下一步用户先 git pull --ff-only origin nav，对 0005 脚本执行 python3 -m py_compile，再运行脚本；检查 9 个方法均仅一处 RegisterCommand、每个均有 Pack status check 与 CompleteCommand failure cleanup，并确认三个新备份存在。之后执行 SDK2 Release build 和完整 CTest。新增 Pack failure 专项测试仍需设计（最好注入 Pack/send seam 或可控 fake，不应依赖真实网络）。
 - 0004 现有 ACK dispatch test --repeat until-fail:1000 通过只能说明该顺序测试重复稳定，不能证明 ACK-vs-send-return、ACK-vs-send-failure、ACK-vs-timeout 并发竞争。并发 exactly-once、device-type Handler unmatched ACK、真实 send failure 路径仍未充分验证。不要将 SDK2 lifecycle 标记为完成。
 - 不修改 SDK dirty 工作区以外的文件，不覆盖既有 42 项修改；不执行 git reset/clean，不删除 .cmd_lifecycle.bak、.cmd_lifecycle_pack.bak 或历史验证工作区。无真实 MID-360 连接、无设备控制命令、无 Nav2 motion。
+
+
+## SDK2 0005 Pack failure patch VM validation（2027-01-01 / v0.3.681）
+
+- 用户提供 Pasted text(20270101-121409).txt，完整记录了 0005 在 canonical dirty SDK2 工作区上的执行结果。
+- 主仓库已快进到 c9b10e1a4；0005 python3 -m py_compile 成功，脚本输出 PACK_FAILURE_PATCH_APPLIED=1、预期 SDK HEAD f5d9375f84efe2b15bc0a052d3e18482ed13adf4、PATCHED_SEND_METHODS=9。
+- 三个 device command-handler 文件分别检查到 RegisterCommand(command)=3、Pack command failed=3、CompleteCommand(...)=6；原始 .cmd_lifecycle.bak 和新增 .cmd_lifecycle_pack.bak 均存在。git diff --check 无输出。
+- Release build BUILD_RC=0，shared/static SDK libraries、examples和test targets全部完成；完整 CTest 9/9 PASS（0.29s）。RapidJSON pragma diagnostics为warning，不是构建失败。
+- 结论：0005 已在该 VM 工作区成功应用并通过当前构建/测试；只证明编译及现有9个测试，不证明真实 Pack-failure设备发送路径或并发竞争已覆盖。sdk_protocol_bounds_test 是现有测试目标，但此次日志仅给出其CTest通过，不能据此声称它验证了 device handler 的 Pack-failure cleanup。
+- 现有 command_handler_ack_dispatch_test.cpp 的 test_pending_lifecycle() 已验证 Register duplicate reject、CompleteCommand(SendFailed)调用一次及重复 completion不再调用、Destroy关闭注册、Init重新开放；它没有并发调度。此前 ACK test repeat 1000次也是顺序重复，不是 race test。
+- 下一阶段优先为 pending completion做确定性并发测试（ACK vs send failure、ACK vs timeout、duplicate/unmatched ACK及callback-outside-lock/reentrant），并为9个设备发送方法建立可控 Pack/send seam 或最小可验证helper，明确断言 Pack 失败时不触发网络发送且 pending 只完成一次。不要以真实设备/真实网络制造失败。
+- canonical SDK dirty worktree中原有约42项改动及两批备份均保留；禁止 reset/clean/删除备份。无真实 MID-360 连接、无控制命令、无 Nav2 motion。
