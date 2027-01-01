@@ -6,11 +6,11 @@
 - **0009 目前仅提交脚本，尚未由用户 VM 执行 py_compile、应用、构建或 CTest。** 下一步先拉取 `nav`，审阅脚本；在 canonical SDK dirty 工作区运行 py_compile 和脚本，确认只新增测试函数/main 调用、生产源文件无 diff、备份存在、`git diff --check` 通过；然后执行增量 Release build、focused ACK CTest 和完整 CTest。若测试源已有变化或锚点不匹配，停止，不手工绕过。
 - 0008 已由用户 VM 成功应用；Release build 成功，focused ACK CTest 1/1 PASS，完整 CTest 9/9 PASS。保留 canonical SDK 所有 dirty/untracked 修改与既有备份；不 reset/clean，不连接真实 MID-360，不发送设备控制命令，不启动 Nav2 motion。x86_64 VM 结果不替代 ARM64/Orin/实机验证。
 
-## SDK2 unmatched dev_type ACK audit and regression test staged（2027-01-01 / v0.3.686）
+## SDK2 ACK regression namespace compile fix 0008 VM pass（2027-01-01 / v0.3.685）
 
-- 用户在 canonical SDK2 工作区执行 0007 后，应用脚本成功、\`git diff --check\` 通过；Release build 在编译 \`command_handler_ack_dispatch_test.cpp\` 时失败。错误集中在新增 \`ReentrantCapture\` / \`reentrant_callback\`：匿名 namespace 的 struct/member/function 作用域没有引入 \`livox::lidar\`，导致 \`GeneralCommandHandler\`、\`Command\`、\`kCommandTypeCmd\`、\`MakeCommandCallbackWithSize\` 未声明。不是 SDK production library 编译错误。
+- 用户在 canonical SDK2 工作区应用 0008 namespace 修复后，Release build 成功；focused ACK CTest 1/1 PASS，完整 CTest 9/9 PASS。该修复只在测试匿名 namespace 的 `ReentrantCapture` 前增加 `using namespace livox::lidar;`，不修改 SDK production code。
 - 新增 \`navigation/livox_session_probe/patches/0008-sdk2-ack-test-namespace-fix.py\`，提交 \`3b777793338499bd0df2ff73d9e5a4fa6b0d3ed6\`。脚本固定 SDK HEAD \`f5d9375f84efe2b15bc0a052d3e18482ed13adf4\)，要求 0007 两个测试标记存在、插入锚点唯一，创建独立 \`.cmd_namespace_fix.bak\` 后仅在 \`struct ReentrantCapture\` 前插入匿名 namespace 作用域的 \`using namespace livox::lidar;\`；不修改生产代码或 CMake，不覆盖既有备份。
-- 0008 只提交了修复脚本；**尚未在用户 VM 执行，未验证 py_compile、应用、构建或 CTest**。后续应先拉取 \`nav\`，检查脚本，应用后确认只新增一行 namespace directive，再重新构建并运行 focused ACK CTest 与 full CTest。
+- 0008 已在用户 VM 成功应用；用户确认 py_compile、应用检查、增量 Release build、focused ACK CTest 1/1 和完整 CTest 9/9 均通过。
 - 保留已应用 0007 的两个备份及 canonical SDK 其余 dirty/untracked 文件；不 reset/clean，不连接真实设备。
 
 ## SDK2 ACK dispatch and callback reentrancy patch 0007 staged（2027-01-01 / v0.3.684）
