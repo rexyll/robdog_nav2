@@ -169,13 +169,13 @@ def main() -> int:
     init_sig = "bool GeneralCommandHandler::Init(const std::string& host_ip, const bool is_view, DeviceManager* device_manager)"
     cpp = replace_function_body(cpp, init_sig, lambda b: b.replace(
         "  return true;",
-        "  {\\n    std::lock_guard<std::mutex> lock(commands_mutex_);\\n"
-        "    commands_accepting_ = true;\\n  }\\n  return true;", 1))
+        "  {\n    std::lock_guard<std::mutex> lock(commands_mutex_);\n"
+        "    commands_accepting_ = true;\n  }\n  return true;", 1))
     init_custom_sig = "bool GeneralCommandHandler::Init(std::shared_ptr<std::vector<LivoxLidarCfg>>& custom_lidars_cfg_ptr, DeviceManager* device_manager)"
     cpp = replace_function_body(cpp, init_custom_sig, lambda b: b.replace(
         "  return true;",
-        "  {\\n    std::lock_guard<std::mutex> lock(commands_mutex_);\\n"
-        "    commands_accepting_ = true;\\n  }\\n  return true;", 1))
+        "  {\n    std::lock_guard<std::mutex> lock(commands_mutex_);\n"
+        "    commands_accepting_ = true;\n  }\n  return true;", 1))
 
     destroy_sig = "void GeneralCommandHandler::Destory()"
     def fix_destroy(body: str) -> str:
