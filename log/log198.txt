@@ -1,0 +1,1719 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ cd "$HOME/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2"
+
+echo "===== 1. COMMAND MAP DECLARATION ====="
+rg -n -C 5 "commands_|commands_mutex_|RegisterCommand|CompleteCommand" \
+  sdk_core/command_handler
+
+echo
+echo "===== 2. ACK LOOKUP AND COMPLETION ====="
+sed -n '195,285p' \
+  sdk_core/command_handler/general_command_handler.cpp
+
+echo
+echo "===== 3. COMMAND STRUCT ====="
+rg -n -C 8 "struct Command|class Command" sdk_core
+
+echo
+echo "===== 4. SEQUENCE GENERATION ====="
+rg -n -C 5 "seq_num|sequence|seq.*fetch|seq.*\\+\\+" \
+  sdk_core/command_handler
+===== 1. COMMAND MAP DECLARATION =====
+sdk_core/command_handler/general_command_handler.h
+85-  
+86-  livox_status SendLoggerCommand(uint32_t handle, uint16_t command_id, uint8_t *data,
+87-                                 uint16_t length, const std::shared_ptr<CommandCallback> &cb);
+88-
+89-  void CommandsHandle(TimePoint now);
+90:  bool RegisterCommand(const Command& command);
+91:  bool CompleteCommand(uint32_t seq, livox_status status);
+92-  void AddCommand(const Command& command);
+93-  void AddDetectedLidar(const std::shared_ptr<std::vector<LivoxLidarCfg>>& custom_lidars_cfg_ptr);
+94-
+95-  void SetLivoxLidarInfoChangeCallback(LivoxLidarInfoChangeCallback cb, void* client_data) {
+96-    livox_lidar_info_change_cb_ = cb;
+--
+147-  std::map<uint32_t, DeviceInfo> devices_;
+148-
+149-  std::mutex command_handle_mutex_;
+150-  std::map<uint8_t, std::shared_ptr<CommandHandler>> lidars_command_handler_;
+151-
+152:  std::mutex commands_mutex_;
+153:  std::map<uint32_t, std::pair<Command, TimePoint> > commands_;
+154-
+155-  LivoxLidarInfoChangeCallback livox_lidar_info_change_cb_;
+156-  void* livox_lidar_info_change_client_data_;
+157-
+158-  LivoxLidarInfoCallback livox_lidar_info_cb_;
+--
+164-  LivoxLidarCmdObserverCallBack cmd_observer_cb_{nullptr};
+165-  void* cmd_observer_client_data_{nullptr};
+166-
+167-  std::string detection_host_ip_;
+168-  bool is_view_;
+169:  bool commands_accepting_;
+170-};
+171-
+172-}  // namespace livox
+173-} // namespace lidar
+174-
+
+sdk_core/command_handler/mid360_command_handler.cpp.cmd_lifecycle_pack.bak
+199-livox_status Mid360CommandHandler::SendCommand(const Command &command, const uint16_t lidar_cmd_port) {
+200-  if (command.packet.cmd_type == kCommandTypeAck) {
+201-    return kLivoxLidarStatusFailure;
+202-  }
+203-
+204:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+205-    return kLivoxLidarStatusSendFailed;
+206-  }
+207-
+208-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+209-  int size = 0;
+--
+217-
+218-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+219-  if (byte_send < 0) {
+220-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+221-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+222:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+223-    return kLivoxLidarStatusSendFailed;
+224-  }
+225-  return kLivoxLidarStatusSuccess;
+226-}
+227-
+228-livox_status Mid360CommandHandler::SendCommand(const Command &command) {
+229-  if (command.packet.cmd_type == kCommandTypeAck) {
+230-    return kLivoxLidarStatusFailure;
+231-  }
+232-
+233:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+234-    return kLivoxLidarStatusSendFailed;
+235-  }
+236-
+237-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+238-  int size = 0;
+--
+245-
+246-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+247-  if (byte_send < 0) {
+248-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+249-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+250:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+251-    return kLivoxLidarStatusSendFailed;
+252-  }
+253-  return kLivoxLidarStatusSuccess;
+254-}
+255-
+256-livox_status Mid360CommandHandler::SendLoggerCommand(const Command &command) {
+257-  if (command.packet.cmd_type == kCommandTypeAck) {
+258-    return kLivoxLidarStatusFailure;
+259-  }
+260-
+261:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+262-    return kLivoxLidarStatusSendFailed;
+263-  }
+264-
+265-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+266-  int size = 0;
+--
+273-
+274-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+275-  if (byte_send < 0) {
+276-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+277-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+278:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+279-    return kLivoxLidarStatusSendFailed;
+280-  }
+281-  return kLivoxLidarStatusSuccess;
+282-}
+283-
+
+sdk_core/command_handler/mid360s_command_handler.cpp
+203-
+204-
+205-
+206-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+207-  uint32_t packed_size = 0;
+208:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+209-    return kLivoxLidarStatusSendFailed;
+210-  }
+211-  const int32_t pack_status = comm_port_->Pack(
+212-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+213-  if (pack_status != 0) {
+214-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+215-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+216:    GeneralCommandHandler::GetInstance().CompleteCommand(
+217-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+218-    return kLivoxLidarStatusSendFailed;
+219-  }
+220-  const int size = static_cast<int>(packed_size);
+221-
+--
+227-
+228-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+229-  if (byte_send < 0) {
+230-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+231-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+232:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+233-    return kLivoxLidarStatusSendFailed;
+234-  }
+235-  return kLivoxLidarStatusSuccess;
+236-}
+237-
+--
+242-
+243-
+244-
+245-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+246-  uint32_t packed_size = 0;
+247:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+248-    return kLivoxLidarStatusSendFailed;
+249-  }
+250-  const int32_t pack_status = comm_port_->Pack(
+251-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+252-  if (pack_status != 0) {
+253-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+254-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+255:    GeneralCommandHandler::GetInstance().CompleteCommand(
+256-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+257-    return kLivoxLidarStatusSendFailed;
+258-  }
+259-  const int size = static_cast<int>(packed_size);
+260-
+--
+265-
+266-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+267-  if (byte_send < 0) {
+268-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+269-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+270:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+271-    return kLivoxLidarStatusSendFailed;
+272-  }
+273-  return kLivoxLidarStatusSuccess;
+274-}
+275-
+--
+280-
+281-
+282-
+283-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+284-  uint32_t packed_size = 0;
+285:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+286-    return kLivoxLidarStatusSendFailed;
+287-  }
+288-  const int32_t pack_status = comm_port_->Pack(
+289-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+290-  if (pack_status != 0) {
+291-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+292-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+293:    GeneralCommandHandler::GetInstance().CompleteCommand(
+294-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+295-    return kLivoxLidarStatusSendFailed;
+296-  }
+297-  const int size = static_cast<int>(packed_size);
+298-
+--
+303-
+304-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+305-  if (byte_send < 0) {
+306-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+307-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+308:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+309-    return kLivoxLidarStatusSendFailed;
+310-  }
+311-  return kLivoxLidarStatusSuccess;
+312-}
+313-
+
+sdk_core/command_handler/general_command_handler.cpp
+51-      livox_lidar_info_change_client_data_(nullptr),
+52-      livox_lidar_info_cb_(nullptr),
+53-      livox_lidar_info_client_data_(nullptr),
+54-      detection_host_ip_(""), 
+55-      is_view_(false),
+56:      commands_accepting_(false) {
+57-}
+58-
+59-GeneralCommandHandler& GeneralCommandHandler::GetInstance() {
+60-  static GeneralCommandHandler general_command_handler;
+61-  return general_command_handler;
+--
+65-  is_view_ = is_view;
+66-  detection_host_ip_ = host_ip;
+67-  device_manager_ = device_manager;
+68-  comm_port_.reset(new CommPort());
+69-  {
+70:    std::lock_guard<std::mutex> lock(commands_mutex_);
+71:    commands_accepting_ = true;
+72-  }
+73-  return true; 
+74-}
+75-
+76-bool GeneralCommandHandler::Init(std::shared_ptr<std::vector<LivoxLidarCfg>>& custom_lidars_cfg_ptr, DeviceManager* device_manager) {
+--
+88-  if (lidars_command_handler_.find(kLivoxLidarTypeMid360s) == lidars_command_handler_.end()) {
+89-    lidars_command_handler_[kLivoxLidarTypeMid360s].reset(new Mid360sCommandHandler(device_manager_));
+90-  }
+91-  AddDetectedLidar(custom_lidars_cfg_ptr);
+92-  {
+93:    std::lock_guard<std::mutex> lock(commands_mutex_);
+94:    commands_accepting_ = true;
+95-  }
+96-  return true;
+97-}
+98-
+99-void GeneralCommandHandler::AddDetectedLidar(const std::shared_ptr<std::vector<LivoxLidarCfg>>& custom_lidars_cfg_ptr) {
+--
+123-    std::lock_guard<std::mutex> lock(command_handle_mutex_);
+124-    lidars_command_handler_.clear();
+125-  }
+126-
+127-  {
+128:    std::lock_guard<std::mutex> lock(commands_mutex_);
+129:    commands_.clear();
+130:    commands_accepting_ = false;
+131-  }
+132-
+133-  livox_lidar_info_change_cb_ = nullptr;
+134-  livox_lidar_info_change_client_data_ = nullptr;
+135-  livox_lidar_device_discovered_cb_ = nullptr;
+--
+166-
+167-  if (packet.cmd_type == kCommandTypeAck) {
+168-    uint32_t seq = packet.seq_num;
+169-    Command command;
+170-    {
+171:      std::lock_guard<std::mutex> lock(commands_mutex_);
+172:      if (commands_.find(seq) == commands_.end()) {
+173-        LOG_ERROR("Handle cmd ack failed, can not find command");
+174-        return;
+175-      }
+176-
+177:      command = commands_[seq].first;
+178-      command.packet = packet;
+179:      commands_.erase(seq);
+180-    }
+181-
+182-    if (command.cb) {
+183-      DispatchCommandCallbackWithSize(command.cb, kLivoxLidarStatusSuccess,
+184-          handle, command.packet.data, command.packet.data_len);
+--
+242-
+243-  Command command;
+244-  if (packet.cmd_type == kCommandTypeAck) {
+245-    const uint32_t seq = packet.seq_num;
+246-    {
+247:      std::lock_guard<std::mutex> lock(commands_mutex_);
+248:      auto it = commands_.find(seq);
+249:      if (it == commands_.end()) {
+250-        LOG_ERROR("Handle cmd ack failed, can not find command, seq:{}", seq);
+251-        return;
+252-      }
+253-      command = it->second.first;
+254-      command.packet = packet;
+255:      commands_.erase(it);
+256-    }
+257-  } else if (packet.cmd_type == kCommandTypeCmd) {
+258-    command.packet = packet;
+259-    command.handle = handle;
+260-  }
+--
+795-
+796-  return cmd_handler->SendLoggerCommand(command);
+797-}
+798-
+799-
+800:bool GeneralCommandHandler::RegisterCommand(const Command& command) {
+801-  if (command.packet.cmd_type == kCommandTypeAck) {
+802-    return false;
+803-  }
+804-
+805-  Command stored = command;
+806-  stored.packet.data = nullptr;
+807-  stored.packet.data_len = 0;
+808-
+809:  std::lock_guard<std::mutex> lock(commands_mutex_);
+810:  if (!commands_accepting_) {
+811-    return false;
+812-  }
+813-  const TimePoint deadline = std::chrono::steady_clock::now() +
+814-      std::chrono::milliseconds(command.time_out);
+815:  return commands_.emplace(command.packet.seq_num,
+816-      std::make_pair(stored, deadline)).second;
+817-}
+818-
+819:bool GeneralCommandHandler::CompleteCommand(uint32_t seq, livox_status status) {
+820-  Command command;
+821-  {
+822:    std::lock_guard<std::mutex> lock(commands_mutex_);
+823:    auto it = commands_.find(seq);
+824:    if (it == commands_.end()) {
+825-      return false;
+826-    }
+827-    command = it->second.first;
+828:    commands_.erase(it);
+829-  }
+830-
+831-  DispatchCommandCallbackWithSize(command.cb, status, command.handle, nullptr, 0);
+832-  return true;
+833-}
+834-
+835-void GeneralCommandHandler::AddCommand(const Command& command) {
+836:  if (!RegisterCommand(command)) {
+837-    LOG_ERROR("Add command rejected, seq:{}, command_id:{}",
+838-        command.packet.seq_num, command.packet.cmd_id);
+839-  }
+840-}
+841-
+842-void GeneralCommandHandler::CommandsHandle(TimePoint now) {
+843-  std::list<Command> timeout_commands;
+844-
+845-  {
+846:    std::lock_guard<std::mutex> lock(commands_mutex_);
+847:    std::map<uint32_t, std::pair<Command, TimePoint> >::iterator ite = commands_.begin();
+848:    while (ite != commands_.end()) {
+849-      std::pair<Command, TimePoint> &command_pair = ite->second;
+850-      if (now > command_pair.second) {
+851-        timeout_commands.push_back(command_pair.first);
+852-        uint32_t seq = ite->first;
+853-        ++ite;
+854:        commands_.erase(seq);
+855-      } else {
+856-        ++ite;
+857-      }
+858-    }
+859-  }
+
+sdk_core/command_handler/hap_command_handler.cpp
+203-
+204-
+205-
+206-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+207-  uint32_t packed_size = 0;
+208:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+209-    return kLivoxLidarStatusSendFailed;
+210-  }
+211-  const int32_t pack_status = comm_port_->Pack(
+212-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+213-  if (pack_status != 0) {
+214-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+215-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+216:    GeneralCommandHandler::GetInstance().CompleteCommand(
+217-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+218-    return kLivoxLidarStatusSendFailed;
+219-  }
+220-  const int size = static_cast<int>(packed_size);
+221-
+--
+228-  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+229-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+230-  if (byte_send < 0) {
+231-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+232-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+233:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+234-    return kLivoxLidarStatusSendFailed;
+235-  }
+236-  return kLivoxLidarStatusSuccess;
+237-}
+238-
+--
+243-
+244-
+245-
+246-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+247-  uint32_t packed_size = 0;
+248:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+249-    return kLivoxLidarStatusSendFailed;
+250-  }
+251-  const int32_t pack_status = comm_port_->Pack(
+252-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+253-  if (pack_status != 0) {
+254-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+255-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+256:    GeneralCommandHandler::GetInstance().CompleteCommand(
+257-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+258-    return kLivoxLidarStatusSendFailed;
+259-  }
+260-  const int size = static_cast<int>(packed_size);
+261-
+--
+267-  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+268-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+269-  if (byte_send < 0) {
+270-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+271-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+272:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+273-    return kLivoxLidarStatusSendFailed;
+274-  }
+275-  return kLivoxLidarStatusSuccess;
+276-}
+277-
+--
+282-
+283-
+284-  
+285-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+286-  uint32_t packed_size = 0;
+287:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+288-    return kLivoxLidarStatusSendFailed;
+289-  }
+290-  const int32_t pack_status = comm_port_->Pack(
+291-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+292-  if (pack_status != 0) {
+293-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+294-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+295:    GeneralCommandHandler::GetInstance().CompleteCommand(
+296-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+297-    return kLivoxLidarStatusSendFailed;
+298-  }
+299-  const int size = static_cast<int>(packed_size);
+300-
+--
+306-  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+307-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+308-  if (byte_send < 0) {
+309-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+310-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+311:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+312-    return kLivoxLidarStatusSendFailed;
+313-  }
+314-  return kLivoxLidarStatusSuccess;
+315-}
+316-
+
+sdk_core/command_handler/general_command_handler.h.cmd_lifecycle.bak
+145-  std::map<uint32_t, DeviceInfo> devices_;
+146-
+147-  std::mutex command_handle_mutex_;
+148-  std::map<uint8_t, std::shared_ptr<CommandHandler>> lidars_command_handler_;
+149-
+150:  std::mutex commands_mutex_;
+151:  std::map<uint32_t, std::pair<Command, TimePoint> > commands_;
+152-
+153-  LivoxLidarInfoChangeCallback livox_lidar_info_change_cb_;
+154-  void* livox_lidar_info_change_client_data_;
+155-
+156-  LivoxLidarInfoCallback livox_lidar_info_cb_;
+
+sdk_core/command_handler/general_command_handler.cpp.cmd_lifecycle.bak
+114-    std::lock_guard<std::mutex> lock(command_handle_mutex_);
+115-    lidars_command_handler_.clear();
+116-  }
+117-
+118-  {
+119:    std::mutex commands_mutex_;
+120:    std::map<uint32_t, std::pair<Command, TimePoint> > commands_;
+121-  }
+122-
+123-  livox_lidar_info_change_cb_ = nullptr;
+124-  livox_lidar_info_change_client_data_ = nullptr;
+125-  livox_lidar_device_discovered_cb_ = nullptr;
+--
+156-
+157-  if (packet.cmd_type == kCommandTypeAck) {
+158-    uint32_t seq = packet.seq_num;
+159-    Command command;
+160-    {
+161:      std::lock_guard<std::mutex> lock(commands_mutex_);
+162:      if (commands_.find(seq) == commands_.end()) {
+163-        LOG_ERROR("Handle cmd ack failed, can not find command");
+164-        return;
+165-      }
+166-
+167:      command = commands_[seq].first;
+168-      command.packet = packet;
+169:      commands_.erase(seq);
+170-    }
+171-
+172-    if (command.cb) {
+173-      DispatchCommandCallbackWithSize(command.cb, kLivoxLidarStatusSuccess,
+174-          handle, command.packet.data, command.packet.data_len);
+--
+231-  }
+232-
+233-  Command command;
+234-  if (packet.cmd_type == kCommandTypeAck) {
+235-    uint16_t seq = packet.seq_num;
+236:    std::lock_guard<std::mutex> lock(commands_mutex_);
+237:    if (commands_.find(seq) != commands_.end()) {
+238:      command = commands_[seq].first;
+239-      command.packet = packet;
+240:      commands_.erase(seq);
+241-    }
+242-  } else if (packet.cmd_type == kCommandTypeCmd) {
+243-    command.packet = packet;
+244-    command.handle = handle;
+245-  }
+--
+789-void GeneralCommandHandler::AddCommand(const Command& command) {
+790-  if (command.packet.cmd_type == kCommandTypeAck) {
+791-    return;
+792-  }
+793-  
+794:  std::lock_guard<std::mutex> lock(commands_mutex_);
+795:  commands_[command.packet.seq_num] = std::make_pair(command, std::chrono::steady_clock::now() + std::chrono::milliseconds(command.time_out));
+796:  Command &cmd = commands_[command.packet.seq_num].first;
+797-  if (cmd.packet.data != NULL) {
+798-    cmd.packet.data = NULL;
+799-    cmd.packet.data_len = 0;
+800-  }
+801-}
+802-
+803-void GeneralCommandHandler::CommandsHandle(TimePoint now) {
+804-  std::list<Command> timeout_commands;
+805-
+806-  {
+807:    std::lock_guard<std::mutex> lock(commands_mutex_);
+808:    std::map<uint32_t, std::pair<Command, TimePoint> >::iterator ite = commands_.begin();
+809:    while (ite != commands_.end()) {
+810-      std::pair<Command, TimePoint> &command_pair = ite->second;
+811-      if (now > command_pair.second) {
+812-        timeout_commands.push_back(command_pair.first);
+813-        uint32_t seq = ite->first;
+814-        ++ite;
+815:        commands_.erase(seq);
+816-      } else {
+817-        ++ite;
+818-      }
+819-    }
+820-  }
+
+sdk_core/command_handler/mid360_command_handler.cpp
+203-
+204-
+205-
+206-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+207-  uint32_t packed_size = 0;
+208:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+209-    return kLivoxLidarStatusSendFailed;
+210-  }
+211-  const int32_t pack_status = comm_port_->Pack(
+212-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+213-  if (pack_status != 0) {
+214-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+215-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+216:    GeneralCommandHandler::GetInstance().CompleteCommand(
+217-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+218-    return kLivoxLidarStatusSendFailed;
+219-  }
+220-  const int size = static_cast<int>(packed_size);
+221-
+--
+227-
+228-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+229-  if (byte_send < 0) {
+230-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+231-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+232:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+233-    return kLivoxLidarStatusSendFailed;
+234-  }
+235-  return kLivoxLidarStatusSuccess;
+236-}
+237-
+--
+242-
+243-
+244-
+245-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+246-  uint32_t packed_size = 0;
+247:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+248-    return kLivoxLidarStatusSendFailed;
+249-  }
+250-  const int32_t pack_status = comm_port_->Pack(
+251-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+252-  if (pack_status != 0) {
+253-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+254-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+255:    GeneralCommandHandler::GetInstance().CompleteCommand(
+256-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+257-    return kLivoxLidarStatusSendFailed;
+258-  }
+259-  const int size = static_cast<int>(packed_size);
+260-
+--
+265-
+266-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+267-  if (byte_send < 0) {
+268-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+269-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+270:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+271-    return kLivoxLidarStatusSendFailed;
+272-  }
+273-  return kLivoxLidarStatusSuccess;
+274-}
+275-
+--
+280-
+281-
+282-
+283-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+284-  uint32_t packed_size = 0;
+285:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+286-    return kLivoxLidarStatusSendFailed;
+287-  }
+288-  const int32_t pack_status = comm_port_->Pack(
+289-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+290-  if (pack_status != 0) {
+291-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+292-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+293:    GeneralCommandHandler::GetInstance().CompleteCommand(
+294-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+295-    return kLivoxLidarStatusSendFailed;
+296-  }
+297-  const int size = static_cast<int>(packed_size);
+298-
+--
+303-
+304-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+305-  if (byte_send < 0) {
+306-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+307-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+308:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+309-    return kLivoxLidarStatusSendFailed;
+310-  }
+311-  return kLivoxLidarStatusSuccess;
+312-}
+313-
+
+sdk_core/command_handler/mid360s_command_handler.cpp.cmd_lifecycle_pack.bak
+199-livox_status Mid360sCommandHandler::SendCommand(const Command &command, const uint16_t lidar_cmd_port) {
+200-  if (command.packet.cmd_type == kCommandTypeAck) {
+201-    return kLivoxLidarStatusFailure;
+202-  }
+203-
+204:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+205-    return kLivoxLidarStatusSendFailed;
+206-  }
+207-
+208-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+209-  int size = 0;
+--
+217-
+218-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+219-  if (byte_send < 0) {
+220-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+221-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+222:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+223-    return kLivoxLidarStatusSendFailed;
+224-  }
+225-  return kLivoxLidarStatusSuccess;
+226-}
+227-
+228-livox_status Mid360sCommandHandler::SendCommand(const Command &command) {
+229-  if (command.packet.cmd_type == kCommandTypeAck) {
+230-    return kLivoxLidarStatusFailure;
+231-  }
+232-
+233:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+234-    return kLivoxLidarStatusSendFailed;
+235-  }
+236-
+237-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+238-  int size = 0;
+--
+245-
+246-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+247-  if (byte_send < 0) {
+248-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+249-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+250:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+251-    return kLivoxLidarStatusSendFailed;
+252-  }
+253-  return kLivoxLidarStatusSuccess;
+254-}
+255-
+256-livox_status Mid360sCommandHandler::SendLoggerCommand(const Command &command) {
+257-  if (command.packet.cmd_type == kCommandTypeAck) {
+258-    return kLivoxLidarStatusFailure;
+259-  }
+260-
+261:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+262-    return kLivoxLidarStatusSendFailed;
+263-  }
+264-
+265-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+266-  int size = 0;
+--
+273-
+274-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+275-  if (byte_send < 0) {
+276-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+277-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+278:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+279-    return kLivoxLidarStatusSendFailed;
+280-  }
+281-  return kLivoxLidarStatusSuccess;
+282-}
+283-
+
+sdk_core/command_handler/hap_command_handler.cpp.cmd_lifecycle_pack.bak
+199-livox_status HapCommandHandler::SendCommand(const Command &command, const uint16_t lidar_cmd_port) {
+200-  if (command.packet.cmd_type == kCommandTypeAck) {
+201-    return kLivoxLidarStatusFailure;
+202-  }
+203-
+204:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+205-    return kLivoxLidarStatusSendFailed;
+206-  }
+207-
+208-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+209-  int size = 0;
+--
+218-  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+219-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+220-  if (byte_send < 0) {
+221-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+222-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+223:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+224-    return kLivoxLidarStatusSendFailed;
+225-  }
+226-  return kLivoxLidarStatusSuccess;
+227-}
+228-
+229-livox_status HapCommandHandler::SendCommand(const Command &command) {
+230-  if (command.packet.cmd_type == kCommandTypeAck) {
+231-    return kLivoxLidarStatusFailure;
+232-  }
+233-
+234:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+235-    return kLivoxLidarStatusSendFailed;
+236-  }
+237-
+238-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+239-  int size = 0;
+--
+247-  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+248-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+249-  if (byte_send < 0) {
+250-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+251-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+252:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+253-    return kLivoxLidarStatusSendFailed;
+254-  }
+255-  return kLivoxLidarStatusSuccess;
+256-}
+257-
+258-livox_status HapCommandHandler::SendLoggerCommand(const Command &command) {
+259-  if (command.packet.cmd_type == kCommandTypeAck) {
+260-    return kLivoxLidarStatusFailure;
+261-  }
+262-
+263:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+264-    return kLivoxLidarStatusSendFailed;
+265-  }
+266-  
+267-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+268-  int size = 0;
+--
+276-  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+277-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+278-  if (byte_send < 0) {
+279-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+280-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+281:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+282-    return kLivoxLidarStatusSendFailed;
+283-  }
+284-  return kLivoxLidarStatusSuccess;
+285-}
+286-
+
+===== 2. ACK LOOKUP AND COMPLETION =====
+    command.packet = packet;
+    cmd_handler->Handle(handle, lidar_port, command);
+  }
+}
+
+void GeneralCommandHandler::Handler(const uint8_t dev_type, const uint32_t handle, const uint16_t lidar_port,
+    uint8_t *buf, uint32_t buf_size) {
+  if (buf == nullptr || buf_size == 0) {
+    return;
+  }
+  
+  if (cmd_observer_cb_) {
+    cmd_observer_cb_(handle, reinterpret_cast<LivoxLidarCmdPacket*>(buf), cmd_observer_client_data_);
+  }
+
+  if (dev_type == kLivoxLidarTypePA && lidar_port == kPaLidarFaultPort) {
+    std::shared_ptr<CommandHandler> cmd_handler = GetLidarCommandHandler(dev_type);
+    if (cmd_handler == nullptr) {
+      LOG_ERROR("GeneralCommandHandler::Handler get cmd handler failed");
+      return;
+    }
+    Command command;
+    command.packet.data = buf;
+    command.packet.data_len = buf_size;
+    cmd_handler->Handle(handle, lidar_port, command);
+    return;
+  }
+
+  CommPacket packet;
+  memset(&packet, 0, sizeof(packet));
+  if (!(comm_port_->ParseCommStream((uint8_t*)buf, buf_size, &packet))) {
+    LOG_INFO("Parse Command Stream failed.");
+    return;
+  }
+  
+  if (lidar_port == kDetectionPort && packet.cmd_id == kCommandIDLidarSearch) {
+    if (packet.cmd_type == kCommandTypeCmd) {
+      return;
+    }
+    HandleDetectionData(handle, lidar_port, packet);
+    return;
+  }
+
+  std::shared_ptr<CommandHandler> cmd_handler = GetLidarCommandHandler(dev_type);
+  if (cmd_handler == nullptr) {
+    return;
+  }
+
+  Command command;
+  if (packet.cmd_type == kCommandTypeAck) {
+    const uint32_t seq = packet.seq_num;
+    {
+      std::lock_guard<std::mutex> lock(commands_mutex_);
+      auto it = commands_.find(seq);
+      if (it == commands_.end()) {
+        LOG_ERROR("Handle cmd ack failed, can not find command, seq:{}", seq);
+        return;
+      }
+      command = it->second.first;
+      command.packet = packet;
+      commands_.erase(it);
+    }
+  } else if (packet.cmd_type == kCommandTypeCmd) {
+    command.packet = packet;
+    command.handle = handle;
+  }
+  cmd_handler->Handle(handle, lidar_port, command);
+}
+
+bool GeneralCommandHandler::VerifyNetSegment(const DetectionData* detection_data) {
+  if (is_view_) {
+    if (detection_host_ip_.empty()) {
+      LOG_ERROR("Verify net segment faield, the host ip is empty.");
+      return false;
+    }
+
+    std::vector<uint8_t> host_ip_vec;
+    if (!BuildRequest::IpToU8(detection_host_ip_, ".", host_ip_vec)) {
+      return false;
+    }
+    
+    if (host_ip_vec[0] == detection_data->lidar_ip[0] &&
+        host_ip_vec[1] == detection_data->lidar_ip[1] &&
+        host_ip_vec[2] == detection_data->lidar_ip[2]) {
+      LOG_INFO("Host ip:{}, lidar ip:{}.{}.{}.{}", detection_host_ip_.c_str(), detection_data->lidar_ip[0],
+          detection_data->lidar_ip[1], detection_data->lidar_ip[2], detection_data->lidar_ip[3]);
+      return true;
+    }
+    std::string lidar_ip = std::to_string(detection_data->lidar_ip[0]) + "." +
+      std::to_string(detection_data->lidar_ip[1]) + "." +
+      std::to_string(detection_data->lidar_ip[2]) + "." +
+
+===== 3. COMMAND STRUCT =====
+sdk_core/base/command_callback.h
+27-
+28-#include <functional>
+29-#include <memory>
+30-#include "livox_lidar_api.h"
+31-
+32-namespace livox {
+33-namespace lidar {
+34-
+35:class CommandCallback {
+36- public:
+37-  virtual ~CommandCallback() {}
+38-  virtual void operator()(livox_status status,uint32_t handle, void *data) = 0;
+39-};
+40-
+41-/*
+42- * A derived interface avoids changing CommandCallback's existing virtual
+43- * interface or the vtables of existing callback implementations.
+
+sdk_core/device_manager.h
+55-namespace livox {
+56-namespace lidar {
+57-
+58-static const size_t kMaxBufferSize = 8192;
+59-const uint8_t kSdkVer = 3;
+60-
+61-class Protector {};
+62-
+63:struct Command {
+64- public:
+65-  Command() : packet(), handle(0), lidar_ip(""), time_out(KDefaultTimeOut), cb(nullptr) {}
+66-  Command (uint32_t seq_num, 
+67-           uint16_t cmd_id,
+68-           uint8_t cmd_type,
+69-           uint8_t sender_type,
+70-           uint8_t* data,
+71-           uint16_t data_len,
+
+sdk_core/command_handler/command_impl.h
+39-
+40-#include "livox_lidar_def.h"
+41-#include "device_manager.h"
+42-#include "command_handler.h"
+43-
+44-namespace livox {
+45-namespace lidar {
+46-
+47:class CommandImpl {
+48- public:
+49-  static livox_status QueryLivoxLidarInternalInfo(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data);
+50-
+51-  static livox_status QueryLivoxLidarInternalInfoWithSize(uint32_t handle, QueryLivoxLidarInternalInfoCallbackWithSize cb, void* client_data);
+52-
+53-  static livox_status QueryLivoxLidarFwType(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data);
+54-
+55-  static livox_status QueryLivoxLidarFirmwareVer(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data);
+
+sdk_core/command_handler/command_handler.h
+36-#include "comm/define.h"
+37-
+38-#include "livox_lidar_def.h"
+39-#include "device_manager.h"
+40-
+41-namespace livox {
+42-namespace lidar {
+43-
+44:class CommandHandler {
+45- public:
+46-  CommandHandler(DeviceManager* device_manager) : device_manager_(device_manager) {}
+47-  ~CommandHandler() {}
+48-
+49-  virtual bool Init(bool is_view) = 0;
+50-  virtual bool Init(const std::map<uint32_t, LivoxLidarCfg>& custom_lidars_cfg_map) = 0;
+51-
+52-  virtual void Handle(const uint32_t handle, uint16_t lidar_port, const Command& command) = 0;
+
+===== 4. SEQUENCE GENERATION =====
+sdk_core/command_handler/general_command_handler.cpp.cmd_lifecycle.bak
+153-    HandleDetectionData(handle, lidar_port, packet);
+154-    return;
+155-  }
+156-
+157-  if (packet.cmd_type == kCommandTypeAck) {
+158:    uint32_t seq = packet.seq_num;
+159-    Command command;
+160-    {
+161-      std::lock_guard<std::mutex> lock(commands_mutex_);
+162-      if (commands_.find(seq) == commands_.end()) {
+163-        LOG_ERROR("Handle cmd ack failed, can not find command");
+--
+230-    return;
+231-  }
+232-
+233-  Command command;
+234-  if (packet.cmd_type == kCommandTypeAck) {
+235:    uint16_t seq = packet.seq_num;
+236-    std::lock_guard<std::mutex> lock(commands_mutex_);
+237-    if (commands_.find(seq) != commands_.end()) {
+238-      command = commands_[seq].first;
+239-      command.packet = packet;
+240-      commands_.erase(seq);
+--
+790-  if (command.packet.cmd_type == kCommandTypeAck) {
+791-    return;
+792-  }
+793-  
+794-  std::lock_guard<std::mutex> lock(commands_mutex_);
+795:  commands_[command.packet.seq_num] = std::make_pair(command, std::chrono::steady_clock::now() + std::chrono::milliseconds(command.time_out));
+796:  Command &cmd = commands_[command.packet.seq_num].first;
+797-  if (cmd.packet.data != NULL) {
+798-    cmd.packet.data = NULL;
+799-    cmd.packet.data_len = 0;
+800-  }
+801-}
+
+sdk_core/command_handler/hap_command_handler.cpp
+59-  return true;
+60-}
+61-
+62-void HapCommandHandler::Handle(const uint32_t handle, uint16_t lidar_port, const Command& command) {
+63-  if (command.packet.cmd_type == kCommandTypeAck) {
+64:    LOG_INFO(" Receive Ack: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+65-    OnCommandAck(handle, command);
+66-  } else if (command.packet.cmd_type == kCommandTypeCmd) {
+67:    LOG_INFO(" Receive Command: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+68-    OnCommandCmd(handle, lidar_port, command);
+69-  }
+70-}
+71-
+72-void HapCommandHandler::OnCommandAck(uint32_t handle, const Command &command) {
+--
+210-  }
+211-  const int32_t pack_status = comm_port_->Pack(
+212-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+213-  if (pack_status != 0) {
+214-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+215:        command.packet.cmd_id, command.packet.seq_num, pack_status);
+216-    GeneralCommandHandler::GetInstance().CompleteCommand(
+217:        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+218-    return kLivoxLidarStatusSendFailed;
+219-  }
+220-  const int size = static_cast<int>(packed_size);
+221-
+222-
+223-  struct sockaddr_in servaddr;
+224-  servaddr.sin_family = AF_INET;
+225-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+226-  servaddr.sin_port = htons(lidar_cmd_port);
+227-
+228:  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+229-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+230-  if (byte_send < 0) {
+231-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+232:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+233:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+234-    return kLivoxLidarStatusSendFailed;
+235-  }
+236-  return kLivoxLidarStatusSuccess;
+237-}
+238-
+--
+250-  }
+251-  const int32_t pack_status = comm_port_->Pack(
+252-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+253-  if (pack_status != 0) {
+254-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+255:        command.packet.cmd_id, command.packet.seq_num, pack_status);
+256-    GeneralCommandHandler::GetInstance().CompleteCommand(
+257:        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+258-    return kLivoxLidarStatusSendFailed;
+259-  }
+260-  const int size = static_cast<int>(packed_size);
+261-
+262-  struct sockaddr_in servaddr;
+263-  servaddr.sin_family = AF_INET;
+264-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+265-  servaddr.sin_port = htons(kHAPCmdPort);
+266-
+267:  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+268-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+269-  if (byte_send < 0) {
+270-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+271:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+272:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+273-    return kLivoxLidarStatusSendFailed;
+274-  }
+275-  return kLivoxLidarStatusSuccess;
+276-}
+277-
+--
+289-  }
+290-  const int32_t pack_status = comm_port_->Pack(
+291-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+292-  if (pack_status != 0) {
+293-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+294:        command.packet.cmd_id, command.packet.seq_num, pack_status);
+295-    GeneralCommandHandler::GetInstance().CompleteCommand(
+296:        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+297-    return kLivoxLidarStatusSendFailed;
+298-  }
+299-  const int size = static_cast<int>(packed_size);
+300-
+301-  struct sockaddr_in servaddr;
+302-  servaddr.sin_family = AF_INET;
+303-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+304-  servaddr.sin_port = htons(kHAPLogPort);
+305-
+306:  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+307-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+308-  if (byte_send < 0) {
+309-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+310:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+311:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+312-    return kLivoxLidarStatusSendFailed;
+313-  }
+314-  return kLivoxLidarStatusSuccess;
+315-}
+316-
+
+sdk_core/command_handler/mid360_command_handler.cpp.cmd_lifecycle.bak
+59-  return true;
+60-}
+61-
+62-void Mid360CommandHandler::Handle(const uint32_t handle, uint16_t lidar_port, const Command& command) {
+63-  if (command.packet.cmd_type == kCommandTypeAck) {
+64:    LOG_INFO(" Receive Ack: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+65-    OnCommandAck(handle, command);
+66-  } else if (command.packet.cmd_type == kCommandTypeCmd) {
+67:    LOG_INFO(" Receive Command: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+68-    OnCommandCmd(handle, lidar_port, command);
+69-  }
+70-}
+71-
+72-void Mid360CommandHandler::OnCommandAck(uint32_t handle, const Command &command) {
+--
+214-  servaddr.sin_port = htons(lidar_cmd_port);
+215-
+216-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+217-  if (byte_send < 0) {
+218-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+219:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+220-    if (command.cb) {
+221-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+222-    }
+223-    return kLivoxLidarStatusSendFailed;
+224-  }
+--
+240-  servaddr.sin_port = htons(kMid360LidarCmdPort);
+241-
+242-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+243-  if (byte_send < 0) {
+244-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+245:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+246-    if (command.cb) {
+247-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+248-    }
+249-    return kLivoxLidarStatusSendFailed;
+250-  }
+--
+266-  servaddr.sin_port = htons(kMid360LidarLogPort);
+267-
+268-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+269-  if (byte_send < 0) {
+270-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+271:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+272-    if (command.cb) {
+273-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+274-    }
+275-    return kLivoxLidarStatusSendFailed;
+276-  }
+
+sdk_core/command_handler/general_command_handler.cpp
+163-    HandleDetectionData(handle, lidar_port, packet);
+164-    return;
+165-  }
+166-
+167-  if (packet.cmd_type == kCommandTypeAck) {
+168:    uint32_t seq = packet.seq_num;
+169-    Command command;
+170-    {
+171-      std::lock_guard<std::mutex> lock(commands_mutex_);
+172-      if (commands_.find(seq) == commands_.end()) {
+173-        LOG_ERROR("Handle cmd ack failed, can not find command");
+--
+240-    return;
+241-  }
+242-
+243-  Command command;
+244-  if (packet.cmd_type == kCommandTypeAck) {
+245:    const uint32_t seq = packet.seq_num;
+246-    {
+247-      std::lock_guard<std::mutex> lock(commands_mutex_);
+248-      auto it = commands_.find(seq);
+249-      if (it == commands_.end()) {
+250-        LOG_ERROR("Handle cmd ack failed, can not find command, seq:{}", seq);
+--
+810-  if (!commands_accepting_) {
+811-    return false;
+812-  }
+813-  const TimePoint deadline = std::chrono::steady_clock::now() +
+814-      std::chrono::milliseconds(command.time_out);
+815:  return commands_.emplace(command.packet.seq_num,
+816-      std::make_pair(stored, deadline)).second;
+817-}
+818-
+819-bool GeneralCommandHandler::CompleteCommand(uint32_t seq, livox_status status) {
+820-  Command command;
+--
+833-}
+834-
+835-void GeneralCommandHandler::AddCommand(const Command& command) {
+836-  if (!RegisterCommand(command)) {
+837-    LOG_ERROR("Add command rejected, seq:{}, command_id:{}",
+838:        command.packet.seq_num, command.packet.cmd_id);
+839-  }
+840-}
+841-
+842-void GeneralCommandHandler::CommandsHandle(TimePoint now) {
+843-  std::list<Command> timeout_commands;
+
+sdk_core/command_handler/mid360s_command_handler.cpp.cmd_lifecycle_pack.bak
+59-  return true;
+60-}
+61-
+62-void Mid360sCommandHandler::Handle(const uint32_t handle, uint16_t lidar_port, const Command& command) {
+63-  if (command.packet.cmd_type == kCommandTypeAck) {
+64:    LOG_INFO(" Receive Ack: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+65-    OnCommandAck(handle, command);
+66-  } else if (command.packet.cmd_type == kCommandTypeCmd) {
+67:    LOG_INFO(" Receive Command: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+68-    OnCommandCmd(handle, lidar_port, command);
+69-  }
+70-}
+71-
+72-void Mid360sCommandHandler::OnCommandAck(uint32_t handle, const Command &command) {
+--
+216-  servaddr.sin_port = htons(lidar_cmd_port);
+217-
+218-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+219-  if (byte_send < 0) {
+220-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+221:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+222:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+223-    return kLivoxLidarStatusSendFailed;
+224-  }
+225-  return kLivoxLidarStatusSuccess;
+226-}
+227-
+--
+244-  servaddr.sin_port = htons(kMid360sLidarCmdPort);
+245-
+246-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+247-  if (byte_send < 0) {
+248-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+249:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+250:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+251-    return kLivoxLidarStatusSendFailed;
+252-  }
+253-  return kLivoxLidarStatusSuccess;
+254-}
+255-
+--
+272-  servaddr.sin_port = htons(kMid360sLidarLogPort);
+273-
+274-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+275-  if (byte_send < 0) {
+276-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+277:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+278:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+279-    return kLivoxLidarStatusSendFailed;
+280-  }
+281-  return kLivoxLidarStatusSuccess;
+282-}
+283-
+
+sdk_core/command_handler/mid360_command_handler.cpp.cmd_lifecycle_pack.bak
+59-  return true;
+60-}
+61-
+62-void Mid360CommandHandler::Handle(const uint32_t handle, uint16_t lidar_port, const Command& command) {
+63-  if (command.packet.cmd_type == kCommandTypeAck) {
+64:    LOG_INFO(" Receive Ack: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+65-    OnCommandAck(handle, command);
+66-  } else if (command.packet.cmd_type == kCommandTypeCmd) {
+67:    LOG_INFO(" Receive Command: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+68-    OnCommandCmd(handle, lidar_port, command);
+69-  }
+70-}
+71-
+72-void Mid360CommandHandler::OnCommandAck(uint32_t handle, const Command &command) {
+--
+216-  servaddr.sin_port = htons(lidar_cmd_port);
+217-
+218-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+219-  if (byte_send < 0) {
+220-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+221:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+222:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+223-    return kLivoxLidarStatusSendFailed;
+224-  }
+225-  return kLivoxLidarStatusSuccess;
+226-}
+227-
+--
+244-  servaddr.sin_port = htons(kMid360LidarCmdPort);
+245-
+246-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+247-  if (byte_send < 0) {
+248-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+249:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+250:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+251-    return kLivoxLidarStatusSendFailed;
+252-  }
+253-  return kLivoxLidarStatusSuccess;
+254-}
+255-
+--
+272-  servaddr.sin_port = htons(kMid360LidarLogPort);
+273-
+274-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+275-  if (byte_send < 0) {
+276-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+277:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+278:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+279-    return kLivoxLidarStatusSendFailed;
+280-  }
+281-  return kLivoxLidarStatusSuccess;
+282-}
+283-
+
+sdk_core/command_handler/hap_command_handler.cpp.cmd_lifecycle.bak
+59-  return true;
+60-}
+61-
+62-void HapCommandHandler::Handle(const uint32_t handle, uint16_t lidar_port, const Command& command) {
+63-  if (command.packet.cmd_type == kCommandTypeAck) {
+64:    LOG_INFO(" Receive Ack: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+65-    OnCommandAck(handle, command);
+66-  } else if (command.packet.cmd_type == kCommandTypeCmd) {
+67:    LOG_INFO(" Receive Command: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+68-    OnCommandCmd(handle, lidar_port, command);
+69-  }
+70-}
+71-
+72-void HapCommandHandler::OnCommandAck(uint32_t handle, const Command &command) {
+--
+211-  struct sockaddr_in servaddr;
+212-  servaddr.sin_family = AF_INET;
+213-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+214-  servaddr.sin_port = htons(lidar_cmd_port);
+215-
+216:  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+217-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+218-  if (byte_send < 0) {
+219-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+220:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+221-    if (command.cb) {
+222-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+223-    }
+224-    return kLivoxLidarStatusSendFailed;
+225-  }
+--
+240-  struct sockaddr_in servaddr;
+241-  servaddr.sin_family = AF_INET;
+242-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+243-  servaddr.sin_port = htons(kHAPCmdPort);
+244-
+245:  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+246-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+247-  if (byte_send < 0) {
+248-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+249:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+250-    if (command.cb) {
+251-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+252-    }
+253-    return kLivoxLidarStatusSendFailed;
+254-  }
+--
+269-  struct sockaddr_in servaddr;
+270-  servaddr.sin_family = AF_INET;
+271-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+272-  servaddr.sin_port = htons(kHAPLogPort);
+273-
+274:  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+275-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+276-  if (byte_send < 0) {
+277-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+278:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+279-    if (command.cb) {
+280-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+281-    }
+282-    return kLivoxLidarStatusSendFailed;
+283-  }
+
+sdk_core/command_handler/hap_command_handler.cpp.cmd_lifecycle_pack.bak
+59-  return true;
+60-}
+61-
+62-void HapCommandHandler::Handle(const uint32_t handle, uint16_t lidar_port, const Command& command) {
+63-  if (command.packet.cmd_type == kCommandTypeAck) {
+64:    LOG_INFO(" Receive Ack: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+65-    OnCommandAck(handle, command);
+66-  } else if (command.packet.cmd_type == kCommandTypeCmd) {
+67:    LOG_INFO(" Receive Command: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+68-    OnCommandCmd(handle, lidar_port, command);
+69-  }
+70-}
+71-
+72-void HapCommandHandler::OnCommandAck(uint32_t handle, const Command &command) {
+--
+213-  struct sockaddr_in servaddr;
+214-  servaddr.sin_family = AF_INET;
+215-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+216-  servaddr.sin_port = htons(lidar_cmd_port);
+217-
+218:  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+219-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+220-  if (byte_send < 0) {
+221-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+222:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+223:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+224-    return kLivoxLidarStatusSendFailed;
+225-  }
+226-  return kLivoxLidarStatusSuccess;
+227-}
+228-
+--
+242-  struct sockaddr_in servaddr;
+243-  servaddr.sin_family = AF_INET;
+244-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+245-  servaddr.sin_port = htons(kHAPCmdPort);
+246-
+247:  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+248-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+249-  if (byte_send < 0) {
+250-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+251:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+252:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+253-    return kLivoxLidarStatusSendFailed;
+254-  }
+255-  return kLivoxLidarStatusSuccess;
+256-}
+257-
+--
+271-  struct sockaddr_in servaddr;
+272-  servaddr.sin_family = AF_INET;
+273-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+274-  servaddr.sin_port = htons(kHAPLogPort);
+275-
+276:  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+277-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+278-  if (byte_send < 0) {
+279-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+280:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+281:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+282-    return kLivoxLidarStatusSendFailed;
+283-  }
+284-  return kLivoxLidarStatusSuccess;
+285-}
+286-
+
+sdk_core/command_handler/mid360s_command_handler.cpp.cmd_lifecycle.bak
+59-  return true;
+60-}
+61-
+62-void Mid360sCommandHandler::Handle(const uint32_t handle, uint16_t lidar_port, const Command& command) {
+63-  if (command.packet.cmd_type == kCommandTypeAck) {
+64:    LOG_INFO(" Receive Ack: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+65-    OnCommandAck(handle, command);
+66-  } else if (command.packet.cmd_type == kCommandTypeCmd) {
+67:    LOG_INFO(" Receive Command: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+68-    OnCommandCmd(handle, lidar_port, command);
+69-  }
+70-}
+71-
+72-void Mid360sCommandHandler::OnCommandAck(uint32_t handle, const Command &command) {
+--
+214-  servaddr.sin_port = htons(lidar_cmd_port);
+215-
+216-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+217-  if (byte_send < 0) {
+218-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+219:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+220-    if (command.cb) {
+221-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+222-    }
+223-    return kLivoxLidarStatusSendFailed;
+224-  }
+--
+240-  servaddr.sin_port = htons(kMid360sLidarCmdPort);
+241-
+242-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+243-  if (byte_send < 0) {
+244-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+245:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+246-    if (command.cb) {
+247-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+248-    }
+249-    return kLivoxLidarStatusSendFailed;
+250-  }
+--
+266-  servaddr.sin_port = htons(kMid360sLidarLogPort);
+267-
+268-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+269-  if (byte_send < 0) {
+270-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+271:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+272-    if (command.cb) {
+273-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+274-    }
+275-    return kLivoxLidarStatusSendFailed;
+276-  }
+
+sdk_core/command_handler/mid360s_command_handler.cpp
+59-  return true;
+60-}
+61-
+62-void Mid360sCommandHandler::Handle(const uint32_t handle, uint16_t lidar_port, const Command& command) {
+63-  if (command.packet.cmd_type == kCommandTypeAck) {
+64:    LOG_INFO(" Receive Ack: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+65-    OnCommandAck(handle, command);
+66-  } else if (command.packet.cmd_type == kCommandTypeCmd) {
+67:    LOG_INFO(" Receive Command: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+68-    OnCommandCmd(handle, lidar_port, command);
+69-  }
+70-}
+71-
+72-void Mid360sCommandHandler::OnCommandAck(uint32_t handle, const Command &command) {
+--
+210-  }
+211-  const int32_t pack_status = comm_port_->Pack(
+212-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+213-  if (pack_status != 0) {
+214-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+215:        command.packet.cmd_id, command.packet.seq_num, pack_status);
+216-    GeneralCommandHandler::GetInstance().CompleteCommand(
+217:        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+218-    return kLivoxLidarStatusSendFailed;
+219-  }
+220-  const int size = static_cast<int>(packed_size);
+221-
+222-
+--
+226-  servaddr.sin_port = htons(lidar_cmd_port);
+227-
+228-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+229-  if (byte_send < 0) {
+230-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+231:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+232:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+233-    return kLivoxLidarStatusSendFailed;
+234-  }
+235-  return kLivoxLidarStatusSuccess;
+236-}
+237-
+--
+249-  }
+250-  const int32_t pack_status = comm_port_->Pack(
+251-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+252-  if (pack_status != 0) {
+253-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+254:        command.packet.cmd_id, command.packet.seq_num, pack_status);
+255-    GeneralCommandHandler::GetInstance().CompleteCommand(
+256:        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+257-    return kLivoxLidarStatusSendFailed;
+258-  }
+259-  const int size = static_cast<int>(packed_size);
+260-
+261-  struct sockaddr_in servaddr;
+--
+264-  servaddr.sin_port = htons(kMid360sLidarCmdPort);
+265-
+266-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+267-  if (byte_send < 0) {
+268-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+269:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+270:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+271-    return kLivoxLidarStatusSendFailed;
+272-  }
+273-  return kLivoxLidarStatusSuccess;
+274-}
+275-
+--
+287-  }
+288-  const int32_t pack_status = comm_port_->Pack(
+289-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+290-  if (pack_status != 0) {
+291-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+292:        command.packet.cmd_id, command.packet.seq_num, pack_status);
+293-    GeneralCommandHandler::GetInstance().CompleteCommand(
+294:        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+295-    return kLivoxLidarStatusSendFailed;
+296-  }
+297-  const int size = static_cast<int>(packed_size);
+298-
+299-  struct sockaddr_in servaddr;
+--
+302-  servaddr.sin_port = htons(kMid360sLidarLogPort);
+303-
+304-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+305-  if (byte_send < 0) {
+306-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+307:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+308:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+309-    return kLivoxLidarStatusSendFailed;
+310-  }
+311-  return kLivoxLidarStatusSuccess;
+312-}
+313-
+
+sdk_core/command_handler/mid360_command_handler.cpp
+59-  return true;
+60-}
+61-
+62-void Mid360CommandHandler::Handle(const uint32_t handle, uint16_t lidar_port, const Command& command) {
+63-  if (command.packet.cmd_type == kCommandTypeAck) {
+64:    LOG_INFO(" Receive Ack: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+65-    OnCommandAck(handle, command);
+66-  } else if (command.packet.cmd_type == kCommandTypeCmd) {
+67:    LOG_INFO(" Receive Command: Id {} Seq {}", command.packet.cmd_id, command.packet.seq_num);
+68-    OnCommandCmd(handle, lidar_port, command);
+69-  }
+70-}
+71-
+72-void Mid360CommandHandler::OnCommandAck(uint32_t handle, const Command &command) {
+--
+210-  }
+211-  const int32_t pack_status = comm_port_->Pack(
+212-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+213-  if (pack_status != 0) {
+214-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+215:        command.packet.cmd_id, command.packet.seq_num, pack_status);
+216-    GeneralCommandHandler::GetInstance().CompleteCommand(
+217:        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+218-    return kLivoxLidarStatusSendFailed;
+219-  }
+220-  const int size = static_cast<int>(packed_size);
+221-
+222-
+--
+226-  servaddr.sin_port = htons(lidar_cmd_port);
+227-
+228-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+229-  if (byte_send < 0) {
+230-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+231:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+232:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+233-    return kLivoxLidarStatusSendFailed;
+234-  }
+235-  return kLivoxLidarStatusSuccess;
+236-}
+237-
+--
+249-  }
+250-  const int32_t pack_status = comm_port_->Pack(
+251-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+252-  if (pack_status != 0) {
+253-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+254:        command.packet.cmd_id, command.packet.seq_num, pack_status);
+255-    GeneralCommandHandler::GetInstance().CompleteCommand(
+256:        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+257-    return kLivoxLidarStatusSendFailed;
+258-  }
+259-  const int size = static_cast<int>(packed_size);
+260-
+261-  struct sockaddr_in servaddr;
+--
+264-  servaddr.sin_port = htons(kMid360LidarCmdPort);
+265-
+266-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+267-  if (byte_send < 0) {
+268-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+269:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+270:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+271-    return kLivoxLidarStatusSendFailed;
+272-  }
+273-  return kLivoxLidarStatusSuccess;
+274-}
+275-
+--
+287-  }
+288-  const int32_t pack_status = comm_port_->Pack(
+289-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+290-  if (pack_status != 0) {
+291-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+292:        command.packet.cmd_id, command.packet.seq_num, pack_status);
+293-    GeneralCommandHandler::GetInstance().CompleteCommand(
+294:        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+295-    return kLivoxLidarStatusSendFailed;
+296-  }
+297-  const int size = static_cast<int>(packed_size);
+298-
+299-  struct sockaddr_in servaddr;
+--
+302-  servaddr.sin_port = htons(kMid360LidarLogPort);
+303-
+304-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+305-  if (byte_send < 0) {
+306-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+307:        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+308:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+309-    return kLivoxLidarStatusSendFailed;
+310-  }
+311-  return kLivoxLidarStatusSuccess;
+312-}
+313-
