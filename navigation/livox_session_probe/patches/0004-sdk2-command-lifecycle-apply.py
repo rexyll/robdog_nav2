@@ -136,7 +136,7 @@ def main() -> int:
     for rel in rels:
         path = root / rel
         require(path.is_file(), "missing required source: " + rel)
-        original[rel] = path.read_text()
+        original[rel] = path.read_bytes().decode("utf-8")
 
     h = original[rels[0]]
     cpp = original[rels[1]]
@@ -433,7 +433,7 @@ int test_pending_lifecycle() {
             target = root / rel
             fd, temp_name = tempfile.mkstemp(prefix=target.name + ".", dir=str(target.parent))
             try:
-                with os.fdopen(fd, "w") as stream:
+                with os.fdopen(fd, "w", newline="") as stream:
                     stream.write(content)
                 os.replace(temp_name, target)
             finally:
