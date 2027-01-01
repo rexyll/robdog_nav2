@@ -76,6 +76,9 @@ class FailingPackProtocol final : public livox::lidar::Protocol {
   uint32_t pack_calls{0};
 };
 
+'''
+
+PACK_FAILURE_TESTS = r'''
 template <typename Handler, typename Send>
 int test_pack_failure_entry(uint32_t sequence, int error_code, Send send) {
   using namespace livox::lidar;
@@ -93,83 +96,62 @@ int test_pack_failure_entry(uint32_t sequence, int error_code, Send send) {
   command.cb = MakeCommandCallbackWithSize(capture_callback, &capture);
 
   const livox_status status = send(*handler, command);
-  if (status != kLivoxLidarStatusSendFailed) {
-    return error_code;
-  }
-  if (protocol->pack_calls != 1) {
-    return error_code + 1;
-  }
+  if (status != kLivoxLidarStatusSendFailed) return error_code;
+  if (protocol->pack_calls != 1) return error_code + 1;
   if (capture.calls.load() != 1 ||
       capture.status != kLivoxLidarStatusSendFailed ||
-      capture.handle != command.handle) {
-    return error_code + 2;
-  }
-  // A false result proves RegisterCommand's pending entry was removed by
-  // the Pack-failure completion path. The callback must not run a second time.
+      capture.handle != command.handle) return error_code + 2;
   if (GeneralCommandHandler::GetInstance().CompleteCommand(
-          sequence, kLivoxLidarStatusSendFailed)) {
-    return error_code + 3;
-  }
-  if (capture.calls.load() != 1) {
-    return error_code + 4;
-  }
+          sequence, kLivoxLidarStatusSendFailed)) return error_code + 3;
+  if (capture.calls.load() != 1) return error_code + 4;
   return 0;
 }
 
 int test_all_device_pack_failure_entries() {
   using namespace livox::lidar;
-
   int result = test_pack_failure_entry<HapCommandHandler>(
-      0x7101, 160, [](HapCommandHandler& handler, const Command& command) {
-        return PackFailureTestAccess::Send(handler, command, 56000);
+      0x7101, 160, [](HapCommandHandler& h, const Command& c) {
+        return PackFailureTestAccess::Send(h, c, 56000);
       });
   if (result != 0) return result;
-
   result = test_pack_failure_entry<HapCommandHandler>(
-      0x7102, 166, [](HapCommandHandler& handler, const Command& command) {
-        return handler.SendCommand(command);
+      0x7102, 166, [](HapCommandHandler& h, const Command& c) {
+        return h.SendCommand(c);
       });
   if (result != 0) return result;
-
   result = test_pack_failure_entry<HapCommandHandler>(
-      0x7103, 172, [](HapCommandHandler& handler, const Command& command) {
-        return handler.SendLoggerCommand(command);
+      0x7103, 172, [](HapCommandHandler& h, const Command& c) {
+        return h.SendLoggerCommand(c);
       });
   if (result != 0) return result;
-
   result = test_pack_failure_entry<Mid360CommandHandler>(
-      0x7104, 178, [](Mid360CommandHandler& handler, const Command& command) {
-        return PackFailureTestAccess::Send(handler, command, 56000);
+      0x7104, 178, [](Mid360CommandHandler& h, const Command& c) {
+        return PackFailureTestAccess::Send(h, c, 56000);
       });
   if (result != 0) return result;
-
   result = test_pack_failure_entry<Mid360CommandHandler>(
-      0x7105, 184, [](Mid360CommandHandler& handler, const Command& command) {
-        return handler.SendCommand(command);
+      0x7105, 184, [](Mid360CommandHandler& h, const Command& c) {
+        return h.SendCommand(c);
       });
   if (result != 0) return result;
-
   result = test_pack_failure_entry<Mid360CommandHandler>(
-      0x7106, 190, [](Mid360CommandHandler& handler, const Command& command) {
-        return handler.SendLoggerCommand(command);
+      0x7106, 190, [](Mid360CommandHandler& h, const Command& c) {
+        return h.SendLoggerCommand(c);
       });
   if (result != 0) return result;
-
   result = test_pack_failure_entry<Mid360sCommandHandler>(
-      0x7107, 196, [](Mid360sCommandHandler& handler, const Command& command) {
-        return PackFailureTestAccess::Send(handler, command, 56000);
+      0x7107, 196, [](Mid360sCommandHandler& h, const Command& c) {
+        return PackFailureTestAccess::Send(h, c, 56000);
       });
   if (result != 0) return result;
-
   result = test_pack_failure_entry<Mid360sCommandHandler>(
-      0x7108, 202, [](Mid360sCommandHandler& handler, const Command& command) {
-        return handler.SendCommand(command);
+      0x7108, 202, [](Mid360sCommandHandler& h, const Command& c) {
+        return h.SendCommand(c);
       });
   if (result != 0) return result;
-
   return test_pack_failure_entry<Mid360sCommandHandler>(
-      0x7109, 208, [](Mid360sCommandHandler& handler, const Command& command) {
-        return handler.SendLoggerCommand(command);
+      0x7109, 208, [](Mid360sCommandHandler& h, const Command& c) {
+        return h.SendLoggerCommand(c);
       });
 }
 
@@ -268,7 +250,12 @@ def update_file(root: Path, rel: str, source: str) -> str:
             source,
             "struct Capture {",
             FAILING_PROTOCOL + "\nstruct Capture {",
-            rel + " failure test code")
+            rel + " failing protocol")
+        callback_anchor = "  ++capture->calls;\n}\n\n"
+        source = replace_once(
+            source, callback_anchor,
+            callback_anchor + PACK_FAILURE_TESTS + "\n",
+            rel + " pack failure test functions")
         source = replace_once(
             source,
             "}  // namespace\n\nint main()",
