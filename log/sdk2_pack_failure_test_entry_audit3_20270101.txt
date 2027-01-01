@@ -1,0 +1,282 @@
+========== COMM PORT DECLARATION / IMPLEMENTATION ==========
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#ifndef COMM_COMM_PORT_H_
+#define COMM_COMM_PORT_H_
+
+#include <stdint.h>
+#include "protocol.h"
+
+namespace livox {
+namespace lidar {
+const uint32_t kCacheSize = 8192;
+
+class CommPort {
+ public:
+  CommPort();
+
+  ~CommPort();
+
+  int32_t Pack(uint8_t *o_buf, uint32_t o_buf_size, uint32_t *o_len, const CommPacket &i_packet);
+
+  bool ParseCommStream(uint8_t *o_buf, uint32_t buf_size, CommPacket *o_pack);
+ private:
+  Protocol *protocol_;
+};
+
+} // namespace lidar
+}  // namespace livox
+#endif  // COMM_COMM_PORT_H_
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#include "comm/comm_port.h"
+#include <stdio.h>
+#include <string.h>
+#include <iostream>
+
+#include "sdk_protocol.h"
+
+namespace livox {
+namespace lidar {
+
+CommPort::CommPort() {
+  protocol_ = new SdkProtocol();
+}
+
+CommPort::~CommPort() {
+  if (protocol_) {
+    delete protocol_;
+  }
+}
+
+int32_t CommPort::Pack(uint8_t *o_buf, uint32_t o_buf_size, uint32_t *o_len, const CommPacket &i_packet) {
+  return protocol_->Pack(o_buf, o_buf_size, o_len, i_packet);
+}
+
+bool CommPort::ParseCommStream(uint8_t *buf, uint32_t buf_size, CommPacket *o_pack) {
+  if (!(protocol_->CheckPreamble(buf, buf_size))) {
+    printf("Comm Port Check Preamble error.\n");
+    return false;
+  }
+  return protocol_->ParsePacket(buf, buf_size, o_pack);
+}
+
+} // namespace lidar
+}  // namespace livox
+
+========== PROTOCOL ABSTRACT INTERFACE ==========
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#ifndef COMM_PROTOCOL_H_
+#define COMM_PROTOCOL_H_
+
+#include <stdint.h>
+
+namespace livox {
+namespace lidar {
+
+typedef struct CommPacket CommPacket;
+
+typedef int (*RequestPackCb)(CommPacket *packet);
+
+typedef enum { kRequestPack, kAckPack, kMsgPack } PacketType;
+
+typedef enum { kLidarSdk, kRsvd1, kProtocolUndef } ProtocolType;
+
+typedef enum { kNoNeed, kNeedAck, kDelayAck } NeedAckType;
+
+typedef enum { kParseSuccess, kParseFail } ParseResult;
+
+typedef struct LogCommPacket {
+  uint8_t packet_type;
+  uint8_t protocol;
+  uint8_t protocol_version;
+  uint8_t cmd_set;
+  uint32_t cmd_code;
+  uint32_t sender;
+  uint32_t sub_sender;
+  uint32_t receiver;
+  uint32_t sub_receiver;
+  uint32_t seq_num;
+  uint8_t *data;
+  uint16_t data_len;
+  uint32_t padding;
+} LogCommPacket;
+
+typedef struct CommPacket {
+  uint8_t protocol;
+  uint8_t version;
+  uint32_t seq_num;
+  uint16_t cmd_id;
+  uint8_t cmd_type;
+  uint8_t sender_type;
+  uint8_t* data;
+  uint16_t data_len;
+} CommPacket;
+
+class Protocol {
+ public:
+  virtual ~Protocol(){};
+
+  virtual bool ParsePacket(uint8_t *i_buf, uint32_t i_len, CommPacket *o_packet) = 0;
+
+  virtual int32_t Pack(uint8_t *o_buf, uint32_t o_buf_size, uint32_t *o_len, const CommPacket &i_packet) = 0;
+
+  virtual uint32_t GetPreambleLen() = 0;
+
+  virtual uint32_t GetPacketWrapperLen() = 0;
+
+  virtual uint32_t GetPacketLen(uint8_t *buf) = 0;
+
+  virtual bool CheckPreamble(uint8_t *buf, uint32_t buf_size) = 0;
+
+};
+
+} // namespace lidar
+}  // namespace livox
+#endif  // COMM_PROTOCOL_H_
+
+========== COMM PORT ALL USE SITES ==========
+sdk_core/device_manager.h:184:  std::unique_ptr<CommPort> comm_port_;
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:99:  CommPort comm_port;
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:213:  CommPort comm_port;
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:438:  CommPort comm_port;
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:478:  CommPort comm_port;
+sdk_core/device_manager.cpp:72:  comm_port_.reset(new CommPort());
+sdk_core/device_manager.cpp:134:  comm_port_.reset(new CommPort());
+sdk_core/command_handler/mid360s_command_handler.h:80:  std::unique_ptr<CommPort> comm_port_;
+sdk_core/command_handler/hap_command_handler.h:81:  std::unique_ptr<CommPort> comm_port_;
+sdk_core/logger_handler/logger_manager.h:104:  std::unique_ptr<CommPort> comm_port_;
+sdk_core/command_handler/mid360_command_handler.h:80:  std::unique_ptr<CommPort> comm_port_;
+sdk_core/command_handler/general_command_handler.h:139:  std::unique_ptr<CommPort> comm_port_;
+sdk_core/command_handler/mid360_command_handler.cpp:44:      comm_port_(new CommPort),
+sdk_core/command_handler/hap_command_handler.cpp:44:      comm_port_(new CommPort), 
+sdk_core/command_handler/general_command_handler.cpp:68:  comm_port_.reset(new CommPort());
+sdk_core/command_handler/general_command_handler.cpp:80:    comm_port_.reset(new CommPort());
+sdk_core/command_handler/mid360s_command_handler.cpp:44:      comm_port_(new CommPort),
+sdk_core/logger_handler/logger_manager.cpp:87:  comm_port_.reset(new CommPort());
+sdk_core/comm/comm_port.cpp:35:CommPort::CommPort() {
+sdk_core/comm/comm_port.cpp:39:CommPort::~CommPort() {
+sdk_core/comm/comm_port.cpp:45:int32_t CommPort::Pack(uint8_t *o_buf, uint32_t o_buf_size, uint32_t *o_len, const CommPacket &i_packet) {
+sdk_core/comm/comm_port.cpp:49:bool CommPort::ParseCommStream(uint8_t *buf, uint32_t buf_size, CommPacket *o_pack) {
+sdk_core/comm/comm_port.h:35:class CommPort {
+sdk_core/comm/comm_port.h:37:  CommPort();
+sdk_core/comm/comm_port.h:39:  ~CommPort();
+
+========== PRIVATE PORT OVERLOAD CALL SITES ==========
+sdk_core/command_handler/mid360_command_handler.cpp.cmd_lifecycle_pack.bak:133:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+sdk_core/command_handler/mid360_command_handler.cpp.cmd_lifecycle_pack.bak:150:  SendCommand(command, lidar_cmd_port);
+sdk_core/command_handler/hap_command_handler.cpp.cmd_lifecycle.bak:133:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+sdk_core/command_handler/hap_command_handler.cpp.cmd_lifecycle.bak:150:  SendCommand(command, lidar_cmd_port);
+sdk_core/command_handler/hap_command_handler.cpp:133:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+sdk_core/command_handler/hap_command_handler.cpp:150:  SendCommand(command, lidar_cmd_port);
+sdk_core/command_handler/hap_command_handler.cpp.cmd_lifecycle_pack.bak:133:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+sdk_core/command_handler/hap_command_handler.cpp.cmd_lifecycle_pack.bak:150:  SendCommand(command, lidar_cmd_port);
+sdk_core/command_handler/mid360_command_handler.cpp:133:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+sdk_core/command_handler/mid360_command_handler.cpp:150:  SendCommand(command, lidar_cmd_port);
+sdk_core/command_handler/mid360_command_handler.cpp.cmd_lifecycle.bak:133:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+sdk_core/command_handler/mid360_command_handler.cpp.cmd_lifecycle.bak:150:  SendCommand(command, lidar_cmd_port);
+sdk_core/command_handler/mid360s_command_handler.cpp.cmd_lifecycle.bak:133:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+sdk_core/command_handler/mid360s_command_handler.cpp.cmd_lifecycle.bak:150:  SendCommand(command, lidar_cmd_port);
+sdk_core/command_handler/mid360s_command_handler.cpp:133:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+sdk_core/command_handler/mid360s_command_handler.cpp:150:  SendCommand(command, lidar_cmd_port);
+sdk_core/command_handler/mid360s_command_handler.cpp.cmd_lifecycle_pack.bak:133:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+sdk_core/command_handler/mid360s_command_handler.cpp.cmd_lifecycle_pack.bak:150:  SendCommand(command, lidar_cmd_port);
+
+========== HAP PORT OVERLOAD CONTEXT ==========
+133:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+150:  SendCommand(command, lidar_cmd_port);
+199:livox_status HapCommandHandler::SendCommand(const Command &command, const uint16_t lidar_cmd_port) {
+229:  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+239:livox_status HapCommandHandler::SendCommand(const Command &command) {
+268:  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+
+========== MID360 PORT OVERLOAD CONTEXT ==========
+133:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+150:  SendCommand(command, lidar_cmd_port);
+199:livox_status Mid360CommandHandler::SendCommand(const Command &command, const uint16_t lidar_cmd_port) {
+228:  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+238:livox_status Mid360CommandHandler::SendCommand(const Command &command) {
+266:  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+
+========== MID360S PORT OVERLOAD CONTEXT ==========
+133:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+150:  SendCommand(command, lidar_cmd_port);
+199:livox_status Mid360sCommandHandler::SendCommand(const Command &command, const uint16_t lidar_cmd_port) {
+228:  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+238:livox_status Mid360sCommandHandler::SendCommand(const Command &command) {
+266:  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+
+========== DEVICE MANAGER SEND DECLARATIONS ==========
+sdk_core/device_manager.h:113:  int SendCommand(const uint8_t dev_type, const uint32_t handle, const std::vector<uint8_t>& buf, 
+sdk_core/device_manager.cpp:766:int DeviceManager::SendCommand(const uint8_t dev_type, const uint32_t handle, const std::vector<uint8_t>& buf, 
+sdk_core/device_manager.h:115:  int SendLoggerCommand(const uint8_t dev_type, const uint32_t handle, const std::vector<uint8_t>& buf, 
+sdk_core/device_manager.cpp:790:int DeviceManager::SendLoggerCommand(const uint8_t dev_type, const uint32_t handle, const std::vector<uint8_t>& buf, 
+
+AUDIT3_FINISHED=1
