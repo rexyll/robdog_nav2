@@ -41,7 +41,7 @@ def function_body(source: str, signature: str):
         ch = source[i]
         nxt = source[i + 1] if i + 1 < len(source) else ""
         if line_comment:
-            if ch == "\\n":
+            if ch == "\n":
                 line_comment = False
         elif block_comment:
             if ch == "*" and nxt == "/":
@@ -50,7 +50,7 @@ def function_body(source: str, signature: str):
         elif in_string:
             if escaped:
                 escaped = False
-            elif ch == "\\\\":
+            elif ch == "\\":
                 escaped = True
             elif ch == in_string:
                 in_string = None
