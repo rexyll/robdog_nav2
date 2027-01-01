@@ -1,0 +1,1119 @@
+========== SDK HEAD / WORKTREE ==========
+f5d9375f84efe2b15bc0a052d3e18482ed13adf4
+ M 3rdparty/FastCRC/FastCRCsw.cpp
+ M CMakeLists.txt
+ M include/livox_lidar_api.h
+ M include/livox_lidar_def.h
+ M sdk_core/CMakeLists.txt
+ M sdk_core/base/command_callback.h
+ M sdk_core/base/io_thread.cpp
+ M sdk_core/base/io_thread.h
+ M sdk_core/base/logging.cpp
+ M sdk_core/base/multiple_io/multiple_io_base.cpp
+ M sdk_core/base/multiple_io/multiple_io_base.h
+ M sdk_core/base/multiple_io/multiple_io_epoll.cpp
+ M sdk_core/base/multiple_io/multiple_io_kqueue.cpp
+ M sdk_core/base/multiple_io/multiple_io_poll.cpp
+ M sdk_core/base/multiple_io/multiple_io_poll.h
+ M sdk_core/base/multiple_io/multiple_io_select.cpp
+ M sdk_core/base/thread_base.cpp
+ M sdk_core/base/wake_up/wake_up_pipe.h
+ M sdk_core/comm/define.h
+ M sdk_core/comm/sdk_protocol.cpp
+ M sdk_core/command_handler/command_impl.cpp
+ M sdk_core/command_handler/command_impl.h
+ M sdk_core/command_handler/general_command_handler.cpp
+ M sdk_core/command_handler/general_command_handler.h
+ M sdk_core/command_handler/hap_command_handler.cpp
+ M sdk_core/command_handler/mid360_command_handler.cpp
+ M sdk_core/command_handler/mid360s_command_handler.cpp
+ M sdk_core/device_manager.cpp
+ M sdk_core/device_manager.h
+ M sdk_core/livox_lidar_sdk.cpp
+ M sdk_core/logger_handler/file_manager.h
+ M sdk_core/logger_handler/logger_manager.cpp
+ M sdk_core/logger_handler/logger_manager.h
+?? sdk_core/CMakeLists.txt.cmd_test_timeout.bak
+?? sdk_core/command_handler/general_command_handler.cpp.cmd_lifecycle.bak
+?? sdk_core/command_handler/general_command_handler.h.cmd_lifecycle.bak
+?? sdk_core/command_handler/hap_command_handler.cpp.cmd_lifecycle.bak
+?? sdk_core/command_handler/hap_command_handler.cpp.cmd_lifecycle_pack.bak
+?? sdk_core/command_handler/mid360_command_handler.cpp.cmd_lifecycle.bak
+?? sdk_core/command_handler/mid360_command_handler.cpp.cmd_lifecycle_pack.bak
+?? sdk_core/command_handler/mid360s_command_handler.cpp.cmd_lifecycle.bak
+?? sdk_core/command_handler/mid360s_command_handler.cpp.cmd_lifecycle_pack.bak
+?? sdk_core/tests/
+
+========== HAP HANDLER HEADER ==========
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#ifndef HAP_COMMAND_HANDLER_H_
+#define HAP_COMMAND_HANDLER_H_
+
+#include <memory>
+#include <map>
+#include <list>
+#include <mutex>
+
+#include "base/command_callback.h"
+#include "base/io_thread.h"
+
+#include "comm/protocol.h"
+#include "comm/comm_port.h"
+#include "comm/define.h"
+
+#include "livox_lidar_def.h"
+#include "device_manager.h"
+
+#include "command_handler.h"
+
+namespace livox {
+namespace lidar {  
+
+class HapCommandHandler : public CommandHandler {
+ public:
+  HapCommandHandler(DeviceManager* device_manager);
+  ~HapCommandHandler() {}
+  static HapCommandHandler& GetInstance();
+  virtual bool Init(bool is_view);
+
+  virtual bool Init(const std::map<uint32_t, LivoxLidarCfg>& custom_lidars_cfg_map);
+  virtual void Handle(const uint32_t handle, uint16_t lidar_port, const Command& command);
+  virtual void UpdateLidarCfg(const ViewLidarIpInfo& view_lidar_info);
+  virtual void UpdateLidarCfg(const uint32_t handle, const uint16_t lidar_cmd_port);
+  virtual livox_status SendCommand(const Command& command);
+  virtual livox_status SendLoggerCommand(const Command &command);
+
+  static void UpdateLidarCallback(livox_status status, uint32_t handle, LivoxLidarAsyncControlResponse *response, void *client_data);
+  void AddDevice(const uint32_t handle);
+ private:
+  void SetCustomLidar(const uint32_t handle, const uint16_t lidar_cmd_port, const LivoxLidarCfg& lidar_cfg);
+  void SetViewLidar(const ViewLidarIpInfo& view_lidar_info);
+  livox_status SendCommand(const Command &command, const uint16_t lidar_cmd_port);
+
+  
+  bool GetHostInfo(const uint32_t handle, std::string& host_ip, uint16_t& cmd_port);
+
+  void CommandsHandle(TimePoint now);
+
+  void OnCommand(uint32_t handle, const Command &command);
+  void OnCommandAck(uint32_t handle, const Command &command);
+  void OnCommandCmd(const uint32_t handle, const uint16_t lidar_port, const Command &command);
+  bool IsStatusException(const Command &command);
+  void QueryDiagnosisInfo(uint32_t handle);
+  void OnLidarInfoChange(const Command &command);
+ private:
+  std::unique_ptr<CommPort> comm_port_;
+  std::mutex device_mutex_;
+  std::set<uint32_t> devices_;
+  std::map<uint32_t, LivoxLidarCfg> custom_lidars_;
+  bool is_view_;
+};
+
+}  // namespace livox
+} // namespace lidar
+
+#endif  // HAP_COMMAND_HANDLER_H_
+
+========== MID360 HANDLER HEADER ==========
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#ifndef MID360_COMMAND_HANDLER_H_
+#define MID360_COMMAND_HANDLER_H_
+
+#include <memory>
+#include <map>
+#include <list>
+#include <mutex>
+
+#include "base/command_callback.h"
+#include "base/io_thread.h"
+
+#include "comm/protocol.h"
+#include "comm/comm_port.h"
+#include "comm/define.h"
+
+#include "livox_lidar_def.h"
+#include "device_manager.h"
+
+#include "command_handler.h"
+
+namespace livox {
+namespace lidar {  
+
+class Mid360CommandHandler : public CommandHandler {
+ public:
+  Mid360CommandHandler(DeviceManager* device_manager);
+  ~Mid360CommandHandler() {}
+  virtual bool Init(bool is_view);
+
+  virtual bool Init(const std::map<uint32_t, LivoxLidarCfg>& custom_lidars_cfg_map);
+  virtual void Handle(const uint32_t handle, uint16_t lidar_port, const Command& command);
+  virtual void UpdateLidarCfg(const ViewLidarIpInfo& view_lidar_info);
+  virtual void UpdateLidarCfg(const uint32_t handle, const uint16_t lidar_cmd_port);
+  virtual livox_status SendCommand(const Command& command);  
+  virtual livox_status SendLoggerCommand(const Command &command);
+
+  static void UpdateLidarCallback(livox_status status, uint32_t handle, LivoxLidarAsyncControlResponse *response, void *client_data);
+  void AddDevice(const uint32_t handle);
+ private:
+  void SetCustomLidar(const uint32_t handle, const uint16_t lidar_cmd_port, const LivoxLidarCfg& lidar_cfg);
+  void SetViewLidar(const ViewLidarIpInfo& view_lidar_info);
+  livox_status SendCommand(const Command &command, const uint16_t lidar_cmd_port);
+
+  
+  bool GetHostInfo(const uint32_t handle, std::string& host_ip, uint16_t& cmd_port);
+
+  void CommandsHandle(TimePoint now);
+
+  void OnCommand(uint32_t handle, const Command &command);
+  void OnCommandAck(const uint32_t handle, const Command &command);
+  void OnCommandCmd(const uint32_t handle, const uint16_t lidar_port, const Command &command);
+  bool IsStatusException(const Command &command);
+  void QueryDiagnosisInfo(uint32_t handle);
+  void OnLidarInfoChange(const Command &command);
+ private:
+  std::unique_ptr<CommPort> comm_port_;
+  std::mutex device_mutex_;
+  std::set<uint32_t> devices_;
+  std::map<uint32_t, LivoxLidarCfg> custom_lidars_;
+  bool is_view_;
+};
+
+}  // namespace livox
+} // namespace lidar
+
+#endif  // MID360_COMMAND_HANDLER_H_
+
+========== MID360S HANDLER HEADER ==========
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#ifndef MID360S_COMMAND_HANDLER_H_
+#define MID360S_COMMAND_HANDLER_H_
+
+#include <memory>
+#include <map>
+#include <list>
+#include <mutex>
+
+#include "base/command_callback.h"
+#include "base/io_thread.h"
+
+#include "comm/protocol.h"
+#include "comm/comm_port.h"
+#include "comm/define.h"
+
+#include "livox_lidar_def.h"
+#include "device_manager.h"
+
+#include "command_handler.h"
+
+namespace livox {
+namespace lidar {  
+
+class Mid360sCommandHandler : public CommandHandler {
+ public:
+  Mid360sCommandHandler(DeviceManager* device_manager);
+  ~Mid360sCommandHandler() {}
+  virtual bool Init(bool is_view);
+
+  virtual bool Init(const std::map<uint32_t, LivoxLidarCfg>& custom_lidars_cfg_map);
+  virtual void Handle(const uint32_t handle, uint16_t lidar_port, const Command& command);
+  virtual void UpdateLidarCfg(const ViewLidarIpInfo& view_lidar_info);
+  virtual void UpdateLidarCfg(const uint32_t handle, const uint16_t lidar_cmd_port);
+  virtual livox_status SendCommand(const Command& command);  
+  virtual livox_status SendLoggerCommand(const Command &command);
+
+  static void UpdateLidarCallback(livox_status status, uint32_t handle, LivoxLidarAsyncControlResponse *response, void *client_data);
+  void AddDevice(const uint32_t handle);
+ private:
+  void SetCustomLidar(const uint32_t handle, const uint16_t lidar_cmd_port, const LivoxLidarCfg& lidar_cfg);
+  void SetViewLidar(const ViewLidarIpInfo& view_lidar_info);
+  livox_status SendCommand(const Command &command, const uint16_t lidar_cmd_port);
+
+  
+  bool GetHostInfo(const uint32_t handle, std::string& host_ip, uint16_t& cmd_port);
+
+  void CommandsHandle(TimePoint now);
+
+  void OnCommand(uint32_t handle, const Command &command);
+  void OnCommandAck(const uint32_t handle, const Command &command);
+  void OnCommandCmd(const uint32_t handle, const uint16_t lidar_port, const Command &command);
+  bool IsStatusException(const Command &command);
+  void QueryDiagnosisInfo(uint32_t handle);
+  void OnLidarInfoChange(const Command &command);
+ private:
+  std::unique_ptr<CommPort> comm_port_;
+  std::mutex device_mutex_;
+  std::set<uint32_t> devices_;
+  std::map<uint32_t, LivoxLidarCfg> custom_lidars_;
+  bool is_view_;
+};
+
+}  // namespace livox
+} // namespace lidar
+
+#endif  // MID360S_COMMAND_HANDLER_H_
+
+========== ACK DISPATCH TEST SOURCE ==========
+#include "base/logging.h"
+#include "command_handler/general_command_handler.h"
+#include "command_handler/hap_command_handler.h"
+#include "command_handler/mid360_command_handler.h"
+#include "command_handler/mid360s_command_handler.h"
+#include "comm/comm_port.h"
+#include "device_manager.h"
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <thread>
+
+namespace {
+
+struct Capture {
+  livox_status status{kLivoxLidarStatusFailure};
+  uint32_t handle{0};
+  const uint8_t* data{nullptr};
+  uint32_t size{0};
+  std::atomic<uint32_t> calls{0};
+};
+
+void capture_callback(livox_status status, uint32_t handle,
+                     const uint8_t* data, uint32_t size, void* context) {
+  auto* capture = static_cast<Capture*>(context);
+  capture->status = status;
+  capture->handle = handle;
+  capture->data = data;
+  capture->size = size;
+  ++capture->calls;
+}
+
+template <typename Handler>
+int test_device_handler(uint32_t handle, const uint8_t* payload,
+                        uint32_t payload_size, int success_code,
+                        int timeout_code) {
+  using namespace livox::lidar;
+  Handler handler(nullptr);
+
+  Capture success;
+  Command ack;
+  ack.packet.cmd_type = kCommandTypeAck;
+  ack.packet.data = const_cast<uint8_t*>(payload);
+  ack.packet.data_len = static_cast<uint16_t>(payload_size);
+  ack.cb = MakeCommandCallbackWithSize(capture_callback, &success);
+  handler.Handle(handle, 0, ack);
+  if (success.calls.load() != 1 || success.status != kLivoxLidarStatusSuccess ||
+      success.handle != handle || success.data != payload ||
+      success.size != payload_size) {
+    return success_code;
+  }
+
+  Capture timeout;
+  Command timed_out;
+  timed_out.packet.cmd_type = kCommandTypeAck;
+  timed_out.packet.data = nullptr;
+  timed_out.packet.data_len = 0;
+  timed_out.cb = MakeCommandCallbackWithSize(capture_callback, &timeout);
+  handler.Handle(handle, 0, timed_out);
+  if (timeout.calls.load() != 1 || timeout.status != kLivoxLidarStatusTimeout ||
+      timeout.handle != handle || timeout.data != nullptr ||
+      timeout.size != 0) {
+    return timeout_code;
+  }
+  return 0;
+}
+
+int test_general_direct_ack(const uint8_t* payload, uint32_t payload_size) {
+  using namespace livox::lidar;
+  GeneralCommandHandler& general = GeneralCommandHandler::GetInstance();
+  if (!general.Init("127.0.0.1", true, nullptr)) {
+    return 50;
+  }
+
+  const uint32_t handle = 0x0100007f;
+  const uint32_t sequence = 0x2468;
+  Capture success;
+  Command request;
+  request.packet.seq_num = sequence;
+  request.packet.cmd_type = kCommandTypeCmd;
+  request.cb = MakeCommandCallbackWithSize(capture_callback, &success);
+  general.AddCommand(request);
+
+  CommPacket response{};
+  response.protocol = kLidarSdk;
+  response.version = 3;
+  response.seq_num = sequence;
+  response.cmd_id = kCommandIDLidarGetInternalInfo;
+  response.cmd_type = kCommandTypeAck;
+  response.sender_type = kLidarSend;
+  response.data = const_cast<uint8_t*>(payload);
+  response.data_len = static_cast<uint16_t>(payload_size);
+
+  alignas(8) std::array<uint8_t, 128> packet_bytes{};
+  uint32_t packet_size = 0;
+  CommPort comm_port;
+  if (comm_port.Pack(packet_bytes.data(), packet_bytes.size(),
+                     &packet_size, response) != 0) {
+    return 51;
+  }
+  general.Handler(handle, kMid360LidarCmdPort,
+                  packet_bytes.data(), packet_size);
+  if (success.calls != 1 || success.status != kLivoxLidarStatusSuccess ||
+      success.handle != handle || success.size != payload_size ||
+      success.data == nullptr ||
+      std::memcmp(success.data, payload, payload_size) != 0) {
+    return 52;
+  }
+
+  Capture timeout;
+  Command pending;
+  pending.handle = handle;
+  pending.packet.seq_num = sequence + 1;
+  pending.packet.cmd_type = kCommandTypeCmd;
+  pending.cb = MakeCommandCallbackWithSize(capture_callback, &timeout);
+  general.AddCommand(pending);
+  general.CommandsHandle(std::chrono::steady_clock::now() +
+                         std::chrono::seconds(2));
+  if (timeout.calls != 1 || timeout.status != kLivoxLidarStatusTimeout ||
+      timeout.handle != handle || timeout.data != nullptr || timeout.size != 0) {
+    return 53;
+  }
+  return 0;
+}
+
+
+int test_pending_lifecycle() {
+  using namespace livox::lidar;
+  GeneralCommandHandler& general = GeneralCommandHandler::GetInstance();
+
+  const uint32_t handle = 0x0200007f;
+  const uint32_t sequence = 0x5A31;
+  Capture original_capture;
+  Capture duplicate_capture;
+
+  Command original;
+  original.handle = handle;
+  original.packet.seq_num = sequence;
+  original.packet.cmd_type = kCommandTypeCmd;
+  original.cb = MakeCommandCallbackWithSize(capture_callback, &original_capture);
+  if (!general.RegisterCommand(original)) {
+    return 90;
+  }
+
+  Command duplicate = original;
+  duplicate.cb = MakeCommandCallbackWithSize(capture_callback, &duplicate_capture);
+  if (general.RegisterCommand(duplicate)) {
+    return 91;
+  }
+
+  if (!general.CompleteCommand(sequence, kLivoxLidarStatusSendFailed)) {
+    return 92;
+  }
+  if (general.CompleteCommand(sequence, kLivoxLidarStatusSendFailed)) {
+    return 93;
+  }
+  if (original_capture.calls.load() != 1 ||
+      original_capture.status != kLivoxLidarStatusSendFailed ||
+      duplicate_capture.calls.load() != 0) {
+    return 94;
+  }
+
+  Command pending;
+  pending.handle = handle;
+  pending.packet.seq_num = sequence + 1;
+  pending.packet.cmd_type = kCommandTypeCmd;
+  pending.cb = MakeCommandCallbackWithSize(capture_callback, &original_capture);
+  if (!general.RegisterCommand(pending)) {
+    return 95;
+  }
+
+  general.Destory();
+  if (general.RegisterCommand(pending)) {
+    return 96;
+  }
+  if (!general.Init("127.0.0.1", true, nullptr)) {
+    return 97;
+  }
+  if (!general.RegisterCommand(pending)) {
+    return 98;
+  }
+  if (!general.CompleteCommand(sequence + 1, kLivoxLidarStatusSendFailed)) {
+    return 99;
+  }
+  return 0;
+}
+
+
+struct ConcurrentCapture {
+  std::atomic<livox_status> status{kLivoxLidarStatusFailure};
+  std::atomic<uint32_t> handle{0};
+  std::atomic<uint32_t> size{0};
+  std::atomic<uint32_t> calls{0};
+};
+
+void concurrent_capture_callback(livox_status status, uint32_t handle,
+                                 const uint8_t*, uint32_t size,
+                                 void* context) {
+  auto* capture = static_cast<ConcurrentCapture*>(context);
+  capture->status.store(status, std::memory_order_relaxed);
+  capture->handle.store(handle, std::memory_order_relaxed);
+  capture->size.store(size, std::memory_order_relaxed);
+  capture->calls.fetch_add(1, std::memory_order_release);
+}
+
+int test_completion_races() {
+  using namespace livox::lidar;
+  GeneralCommandHandler& general = GeneralCommandHandler::GetInstance();
+  const uint32_t handle = 0x0300007f;
+  CommPort comm_port;
+
+  // ACK dispatch competes with an independent send-failure completion.
+  // Exactly one path must remove the pending entry and invoke its callback.
+  for (uint32_t i = 0; i < 128; ++i) {
+    const uint16_t sequence = static_cast<uint16_t>(0x3000 + i);
+    ConcurrentCapture capture;
+    Command request;
+    request.handle = handle;
+    request.packet.seq_num = sequence;
+    request.packet.cmd_type = kCommandTypeCmd;
+    request.cb = MakeCommandCallbackWithSize(concurrent_capture_callback, &capture);
+    if (!general.RegisterCommand(request)) {
+      return 110;
+    }
+
+    CommPacket response{};
+    response.protocol = kLidarSdk;
+    response.version = 3;
+    response.seq_num = sequence;
+    response.cmd_id = kCommandIDLidarGetInternalInfo;
+    response.cmd_type = kCommandTypeAck;
+    response.sender_type = kLidarSend;
+    alignas(8) std::array<uint8_t, 128> packet_bytes{};
+    uint32_t packet_size = 0;
+    if (comm_port.Pack(packet_bytes.data(), packet_bytes.size(),
+                       &packet_size, response) != 0) {
+      return 111;
+    }
+
+    std::atomic<uint32_t> ready{0};
+    std::atomic<bool> go{false};
+    std::thread ack_thread([&]() {
+      ready.fetch_add(1, std::memory_order_release);
+      while (!go.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      general.Handler(handle, kMid360LidarCmdPort,
+                      packet_bytes.data(), packet_size);
+    });
+    std::thread failure_thread([&]() {
+      ready.fetch_add(1, std::memory_order_release);
+      while (!go.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      general.CompleteCommand(sequence, kLivoxLidarStatusSendFailed);
+    });
+    while (ready.load(std::memory_order_acquire) != 2) {
+      std::this_thread::yield();
+    }
+    go.store(true, std::memory_order_release);
+    ack_thread.join();
+    failure_thread.join();
+
+    if (capture.calls.load(std::memory_order_acquire) != 1 ||
+        (capture.status.load(std::memory_order_relaxed) != kLivoxLidarStatusSuccess &&
+         capture.status.load(std::memory_order_relaxed) != kLivoxLidarStatusSendFailed)) {
+      return 112;
+    }
+    // A duplicate ACK after the winner has completed must be ignored.
+    general.Handler(handle, kMid360LidarCmdPort,
+                    packet_bytes.data(), packet_size);
+    if (capture.calls.load(std::memory_order_acquire) != 1) {
+      return 113;
+    }
+  }
+
+  // ACK dispatch competes with timeout extraction using the same pending map.
+  for (uint32_t i = 0; i < 128; ++i) {
+    const uint16_t sequence = static_cast<uint16_t>(0x4000 + i);
+    ConcurrentCapture capture;
+    Command request;
+    request.handle = handle;
+    request.packet.seq_num = sequence;
+    request.packet.cmd_type = kCommandTypeCmd;
+    request.cb = MakeCommandCallbackWithSize(concurrent_capture_callback, &capture);
+    if (!general.RegisterCommand(request)) {
+      return 114;
+    }
+
+    CommPacket response{};
+    response.protocol = kLidarSdk;
+    response.version = 3;
+    response.seq_num = sequence;
+    response.cmd_id = kCommandIDLidarGetInternalInfo;
+    response.cmd_type = kCommandTypeAck;
+    response.sender_type = kLidarSend;
+    alignas(8) std::array<uint8_t, 128> packet_bytes{};
+    uint32_t packet_size = 0;
+    if (comm_port.Pack(packet_bytes.data(), packet_bytes.size(),
+                       &packet_size, response) != 0) {
+      return 115;
+    }
+
+    std::atomic<uint32_t> ready{0};
+    std::atomic<bool> go{false};
+    std::thread ack_thread([&]() {
+      ready.fetch_add(1, std::memory_order_release);
+      while (!go.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      general.Handler(handle, kMid360LidarCmdPort,
+                      packet_bytes.data(), packet_size);
+    });
+    std::thread timeout_thread([&]() {
+      ready.fetch_add(1, std::memory_order_release);
+      while (!go.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      general.CommandsHandle(std::chrono::steady_clock::now() +
+                             std::chrono::seconds(2));
+    });
+    while (ready.load(std::memory_order_acquire) != 2) {
+      std::this_thread::yield();
+    }
+    go.store(true, std::memory_order_release);
+    ack_thread.join();
+    timeout_thread.join();
+
+    if (capture.calls.load(std::memory_order_acquire) != 1 ||
+        (capture.status.load(std::memory_order_relaxed) != kLivoxLidarStatusSuccess &&
+         capture.status.load(std::memory_order_relaxed) != kLivoxLidarStatusTimeout)) {
+      return 116;
+    }
+    general.Handler(handle, kMid360LidarCmdPort,
+                    packet_bytes.data(), packet_size);
+    if (capture.calls.load(std::memory_order_acquire) != 1) {
+      return 117;
+    }
+  }
+  return 0;
+}
+
+
+using namespace livox::lidar;
+
+struct ReentrantCapture {
+  GeneralCommandHandler* general{nullptr};
+  Capture nested_capture;
+  std::atomic<uint32_t> calls{0};
+  bool nested_registered{false};
+  bool nested_completed{false};
+};
+
+void reentrant_callback(livox_status, uint32_t, const uint8_t*, uint32_t,
+                        void* context) {
+  auto* state = static_cast<ReentrantCapture*>(context);
+  if (state->calls.fetch_add(1) != 0) {
+    return;
+  }
+
+  Command nested;
+  nested.packet.seq_num = 0x6B32;
+  nested.packet.cmd_type = kCommandTypeCmd;
+  nested.cb = MakeCommandCallbackWithSize(capture_callback,
+                                           &state->nested_capture);
+  state->nested_registered = state->general->RegisterCommand(nested);
+  if (state->nested_registered) {
+    state->nested_completed = state->general->CompleteCommand(
+        nested.packet.seq_num, kLivoxLidarStatusSendFailed);
+  }
+}
+
+int test_callback_reentrancy() {
+  using namespace livox::lidar;
+  GeneralCommandHandler& general = GeneralCommandHandler::GetInstance();
+  if (!general.Init("127.0.0.1", true, nullptr)) {
+    return 130;
+  }
+
+  ReentrantCapture state;
+  state.general = &general;
+  Command request;
+  request.packet.seq_num = 0x6B31;
+  request.packet.cmd_type = kCommandTypeCmd;
+  request.cb = MakeCommandCallbackWithSize(reentrant_callback, &state);
+  if (!general.RegisterCommand(request)) {
+    return 131;
+  }
+  if (!general.CompleteCommand(request.packet.seq_num,
+                               kLivoxLidarStatusSendFailed)) {
+    return 132;
+  }
+  if (state.calls.load() != 1 || !state.nested_registered ||
+      !state.nested_completed || state.nested_capture.calls.load() != 1 ||
+      state.nested_capture.status != kLivoxLidarStatusSendFailed) {
+    return 133;
+  }
+  return 0;
+}
+
+int test_dev_type_ack_dispatch(const uint8_t* payload,
+                               uint32_t payload_size) {
+  using namespace livox::lidar;
+  GeneralCommandHandler& general = GeneralCommandHandler::GetInstance();
+  if (!general.Init("127.0.0.1", true, nullptr)) {
+    return 140;
+  }
+  // The host/view Init overload does not create device handlers.
+  general.CreateCommandHandler(kLivoxLidarTypeMid360);
+
+  const uint32_t handle = 0x0400007f;
+  const uint16_t sequence = 0x6C41;
+  Capture capture;
+  Command request;
+  request.handle = handle;
+  request.packet.seq_num = sequence;
+  request.packet.cmd_type = kCommandTypeCmd;
+  request.cb = MakeCommandCallbackWithSize(capture_callback, &capture);
+  if (!general.RegisterCommand(request)) {
+    return 141;
+  }
+
+  CommPacket response{};
+  response.protocol = kLidarSdk;
+  response.version = 3;
+  response.seq_num = sequence;
+  response.cmd_id = kCommandIDLidarGetInternalInfo;
+  response.cmd_type = kCommandTypeAck;
+  response.sender_type = kLidarSend;
+  response.data = const_cast<uint8_t*>(payload);
+  response.data_len = static_cast<uint16_t>(payload_size);
+
+  alignas(8) std::array<uint8_t, 128> packet_bytes{};
+  uint32_t packet_size = 0;
+  CommPort comm_port;
+  if (comm_port.Pack(packet_bytes.data(), packet_bytes.size(),
+                     &packet_size, response) != 0) {
+    return 142;
+  }
+
+  general.Handler(kLivoxLidarTypeMid360, handle, kMid360LidarCmdPort,
+                  packet_bytes.data(), packet_size);
+  if (capture.calls.load() != 1 ||
+      capture.status != kLivoxLidarStatusSuccess ||
+      capture.handle != handle || capture.size != payload_size ||
+      capture.data == nullptr ||
+      std::memcmp(capture.data, payload, payload_size) != 0) {
+    return 143;
+  }
+  return 0;
+}
+
+
+int test_dev_type_unmatched_ack_isolated(const uint8_t* payload,
+                                         uint32_t payload_size) {
+  GeneralCommandHandler& general = GeneralCommandHandler::GetInstance();
+  if (!general.Init("127.0.0.1", true, nullptr)) {
+    return 150;
+  }
+  general.CreateCommandHandler(kLivoxLidarTypeMid360);
+
+  const uint32_t handle = 0x0500007f;
+  const uint16_t pending_sequence = 0x6D51;
+  const uint16_t unmatched_sequence = 0x6D52;
+  Capture capture;
+  Command request;
+  request.handle = handle;
+  request.packet.seq_num = pending_sequence;
+  request.packet.cmd_type = kCommandTypeCmd;
+  request.cb = MakeCommandCallbackWithSize(capture_callback, &capture);
+  if (!general.RegisterCommand(request)) {
+    return 151;
+  }
+
+  CommPort comm_port;
+  alignas(8) std::array<uint8_t, 128> packet_bytes{};
+  auto dispatch_ack = [&](uint16_t sequence) -> bool {
+    CommPacket response{};
+    response.protocol = kLidarSdk;
+    response.version = 3;
+    response.seq_num = sequence;
+    response.cmd_id = kCommandIDLidarGetInternalInfo;
+    response.cmd_type = kCommandTypeAck;
+    response.sender_type = kLidarSend;
+    response.data = const_cast<uint8_t*>(payload);
+    response.data_len = static_cast<uint16_t>(payload_size);
+
+    uint32_t packet_size = 0;
+    if (comm_port.Pack(packet_bytes.data(), packet_bytes.size(),
+                       &packet_size, response) != 0) {
+      return false;
+    }
+    general.Handler(kLivoxLidarTypeMid360, handle, kMid360LidarCmdPort,
+                    packet_bytes.data(), packet_size);
+    return true;
+  };
+
+  if (!dispatch_ack(unmatched_sequence)) {
+    return 152;
+  }
+  // An ACK with no pending sequence must not consume the live request.
+  if (capture.calls.load() != 0) {
+    return 153;
+  }
+  if (!dispatch_ack(pending_sequence)) {
+    return 154;
+  }
+  if (capture.calls.load() != 1 ||
+      capture.status != kLivoxLidarStatusSuccess ||
+      capture.handle != handle || capture.size != payload_size ||
+      capture.data == nullptr ||
+      std::memcmp(capture.data, payload, payload_size) != 0) {
+    return 155;
+  }
+  // A second ACK for the now-completed sequence must remain a no-op.
+  if (!dispatch_ack(pending_sequence) || capture.calls.load() != 1) {
+    return 156;
+  }
+  return 0;
+}
+
+}  // namespace
+
+int main() {
+  // Match the SDK initialization path: LivoxLidarSdkInit() calls InitLogger()
+  // before GeneralCommandHandler can emit LOG_* messages.
+  InitLogger();
+  using namespace livox::lidar;
+  const uint8_t payload[] = {0x00, 0x02, 0x00, 0xAA, 0xBB};
+  int result = test_general_direct_ack(payload, sizeof(payload));
+  if (result != 0) {
+    return result;
+  }
+  result = test_pending_lifecycle();
+  if (result != 0) {
+    return result;
+  }
+  result = test_completion_races();
+  if (result != 0) {
+    return result;
+  }
+  result = test_callback_reentrancy();
+  if (result != 0) {
+    return result;
+  }
+  result = test_dev_type_ack_dispatch(payload, sizeof(payload));
+  if (result != 0) {
+    return result;
+  }
+  result = test_dev_type_unmatched_ack_isolated(
+      payload, sizeof(payload));
+  if (result != 0) {
+    return result;
+  }
+  result = test_device_handler<HapCommandHandler>(
+      11, payload, sizeof(payload), 60, 61);
+  if (result != 0) {
+    return result;
+  }
+  result = test_device_handler<Mid360CommandHandler>(
+      12, payload, sizeof(payload), 70, 71);
+  if (result != 0) {
+    return result;
+  }
+  return test_device_handler<Mid360sCommandHandler>(
+      13, payload, sizeof(payload), 80, 81);
+}
+
+========== TEST TARGET REGISTRATION ==========
+./sdk_core/CMakeLists.txt-153-        LIBRARY DESTINATION lib)
+./sdk_core/CMakeLists.txt-154-
+./sdk_core/CMakeLists.txt-155-option(LIVOX_SDK_BUILD_TESTS "Build Livox SDK regression tests" OFF)
+./sdk_core/CMakeLists.txt-156-if(LIVOX_SDK_BUILD_TESTS)
+./sdk_core/CMakeLists.txt-157-  enable_testing()
+./sdk_core/CMakeLists.txt:158:  add_executable(livox_sdk_protocol_bounds_test
+./sdk_core/CMakeLists.txt-159-          tests/sdk_protocol_bounds_test.cpp
+./sdk_core/CMakeLists.txt-160-          comm/sdk_protocol.cpp
+./sdk_core/CMakeLists.txt-161-          ../3rdparty/FastCRC/FastCRCsw.cpp
+./sdk_core/CMakeLists.txt-162-          )
+./sdk_core/CMakeLists.txt-163-  target_include_directories(livox_sdk_protocol_bounds_test PRIVATE
+--
+./sdk_core/CMakeLists.txt-166-          ../3rdparty
+./sdk_core/CMakeLists.txt-167-          )
+./sdk_core/CMakeLists.txt-168-  target_compile_options(livox_sdk_protocol_bounds_test PRIVATE
+./sdk_core/CMakeLists.txt-169-          -Wall -Wextra -Wpedantic
+./sdk_core/CMakeLists.txt-170-          )
+./sdk_core/CMakeLists.txt:171:  add_test(NAME livox_sdk_protocol_bounds_test
+./sdk_core/CMakeLists.txt-172-          COMMAND livox_sdk_protocol_bounds_test)
+./sdk_core/CMakeLists.txt-173-
+./sdk_core/CMakeLists.txt:174:  add_executable(livox_sdk_command_handler_ack_test
+./sdk_core/CMakeLists.txt:175:          tests/command_handler_ack_dispatch_test.cpp)
+./sdk_core/CMakeLists.txt-176-  target_include_directories(livox_sdk_command_handler_ack_test PRIVATE
+./sdk_core/CMakeLists.txt-177-          . ../include ../3rdparty)
+./sdk_core/CMakeLists.txt-178-  target_link_libraries(livox_sdk_command_handler_ack_test PRIVATE
+./sdk_core/CMakeLists.txt-179-          ${SDK_LIBRARY_SHARED})
+./sdk_core/CMakeLists.txt:180:  add_test(NAME livox_sdk_command_handler_ack_test
+./sdk_core/CMakeLists.txt-181-          COMMAND livox_sdk_command_handler_ack_test)
+./sdk_core/CMakeLists.txt-182-  set_tests_properties(livox_sdk_command_handler_ack_test
+./sdk_core/CMakeLists.txt-183-          PROPERTIES TIMEOUT 10)
+./sdk_core/CMakeLists.txt-184-
+./sdk_core/CMakeLists.txt-185-  if(UNIX)
+./sdk_core/CMakeLists.txt:186:    add_executable(livox_sdk_logger_abi_test
+./sdk_core/CMakeLists.txt-187-            tests/sdk_logger_abi_test.cpp
+./sdk_core/CMakeLists.txt-188-            base/logging.cpp)
+./sdk_core/CMakeLists.txt-189-    target_include_directories(livox_sdk_logger_abi_test PRIVATE
+./sdk_core/CMakeLists.txt-190-            . ../include)
+./sdk_core/CMakeLists.txt-191-    target_link_libraries(livox_sdk_logger_abi_test PRIVATE spdlog::spdlog)
+./sdk_core/CMakeLists.txt:192:    add_test(NAME livox_sdk_logger_abi_test
+./sdk_core/CMakeLists.txt-193-            COMMAND livox_sdk_logger_abi_test)
+./sdk_core/CMakeLists.txt-194-  endif()
+./sdk_core/CMakeLists.txt-195-
+./sdk_core/CMakeLists.txt-196-  if(UNIX)
+./sdk_core/CMakeLists.txt:197:    add_executable(livox_sdk_io_thread_shutdown_test
+./sdk_core/CMakeLists.txt-198-            tests/io_thread_shutdown_test.cpp)
+./sdk_core/CMakeLists.txt-199-    target_include_directories(livox_sdk_io_thread_shutdown_test PRIVATE
+./sdk_core/CMakeLists.txt-200-            . ../include ../3rdparty)
+./sdk_core/CMakeLists.txt-201-    target_link_libraries(livox_sdk_io_thread_shutdown_test PRIVATE
+./sdk_core/CMakeLists.txt-202-            ${SDK_LIBRARY_SHARED})
+./sdk_core/CMakeLists.txt:203:    add_test(NAME livox_sdk_io_thread_shutdown_test
+./sdk_core/CMakeLists.txt-204-            COMMAND livox_sdk_io_thread_shutdown_test)
+./sdk_core/CMakeLists.txt-205-
+./sdk_core/CMakeLists.txt:206:    add_executable(livox_sdk_wakeup_init_failure_test
+./sdk_core/CMakeLists.txt-207-            tests/wakeup_init_failure_test.cpp
+./sdk_core/CMakeLists.txt-208-            base/multiple_io/multiple_io_base.cpp
+./sdk_core/CMakeLists.txt-209-            base/multiple_io/multiple_io_epoll.cpp
+./sdk_core/CMakeLists.txt-210-            base/wake_up/unix/wake_up_pipe.cpp)
+./sdk_core/CMakeLists.txt-211-    target_include_directories(livox_sdk_wakeup_init_failure_test PRIVATE
+./sdk_core/CMakeLists.txt-212-            . ../include ../3rdparty)
+./sdk_core/CMakeLists.txt-213-    target_compile_definitions(livox_sdk_wakeup_init_failure_test PRIVATE HAVE_EPOLL)
+./sdk_core/CMakeLists.txt:214:    add_test(NAME livox_sdk_wakeup_init_failure_test
+./sdk_core/CMakeLists.txt-215-            COMMAND livox_sdk_wakeup_init_failure_test)
+./sdk_core/CMakeLists.txt-216-
+./sdk_core/CMakeLists.txt:217:    add_executable(livox_sdk_poll_wakeup_init_failure_test
+./sdk_core/CMakeLists.txt-218-            tests/poll_wakeup_init_failure_test.cpp
+./sdk_core/CMakeLists.txt-219-            base/multiple_io/multiple_io_base.cpp
+./sdk_core/CMakeLists.txt-220-            base/multiple_io/multiple_io_poll.cpp
+./sdk_core/CMakeLists.txt-221-            base/wake_up/unix/wake_up_pipe.cpp)
+./sdk_core/CMakeLists.txt-222-    target_include_directories(livox_sdk_poll_wakeup_init_failure_test PRIVATE
+./sdk_core/CMakeLists.txt-223-            . ../include ../3rdparty)
+./sdk_core/CMakeLists.txt-224-    target_compile_definitions(livox_sdk_poll_wakeup_init_failure_test PRIVATE HAVE_POLL)
+./sdk_core/CMakeLists.txt:225:    add_test(NAME livox_sdk_poll_wakeup_init_failure_test
+./sdk_core/CMakeLists.txt-226-            COMMAND livox_sdk_poll_wakeup_init_failure_test)
+./sdk_core/CMakeLists.txt-227-
+./sdk_core/CMakeLists.txt:228:    add_executable(livox_sdk_select_wakeup_init_failure_test
+./sdk_core/CMakeLists.txt-229-            tests/select_wakeup_init_failure_test.cpp
+./sdk_core/CMakeLists.txt-230-            base/multiple_io/multiple_io_base.cpp
+./sdk_core/CMakeLists.txt-231-            base/multiple_io/multiple_io_select.cpp
+./sdk_core/CMakeLists.txt-232-            base/wake_up/unix/wake_up_pipe.cpp)
+./sdk_core/CMakeLists.txt-233-    target_include_directories(livox_sdk_select_wakeup_init_failure_test PRIVATE
+./sdk_core/CMakeLists.txt-234-            . ../include ../3rdparty)
+./sdk_core/CMakeLists.txt-235-    target_compile_definitions(livox_sdk_select_wakeup_init_failure_test PRIVATE HAVE_SELECT)
+./sdk_core/CMakeLists.txt:236:    add_test(NAME livox_sdk_select_wakeup_init_failure_test
+./sdk_core/CMakeLists.txt-237-            COMMAND livox_sdk_select_wakeup_init_failure_test)
+./sdk_core/CMakeLists.txt-238-
+./sdk_core/CMakeLists.txt:239:    add_executable(livox_sdk_io_thread_unstarted_join_test
+./sdk_core/CMakeLists.txt-240-            tests/io_thread_unstarted_join_test.cpp)
+./sdk_core/CMakeLists.txt-241-    target_include_directories(livox_sdk_io_thread_unstarted_join_test PRIVATE
+./sdk_core/CMakeLists.txt-242-            . ../include)
+./sdk_core/CMakeLists.txt-243-    target_link_libraries(livox_sdk_io_thread_unstarted_join_test PRIVATE
+./sdk_core/CMakeLists.txt-244-            ${SDK_LIBRARY_SHARED})
+./sdk_core/CMakeLists.txt:245:    add_test(NAME livox_sdk_io_thread_unstarted_join_test
+./sdk_core/CMakeLists.txt-246-            COMMAND livox_sdk_io_thread_unstarted_join_test)
+./sdk_core/CMakeLists.txt-247-
+./sdk_core/CMakeLists.txt:248:    add_executable(livox_sdk_init_failure_rollback_test
+./sdk_core/CMakeLists.txt-249-            tests/sdk_init_failure_rollback_test.cpp)
+./sdk_core/CMakeLists.txt-250-    target_include_directories(livox_sdk_init_failure_rollback_test PRIVATE
+./sdk_core/CMakeLists.txt-251-            ../include)
+./sdk_core/CMakeLists.txt-252-    target_link_libraries(livox_sdk_init_failure_rollback_test PRIVATE
+./sdk_core/CMakeLists.txt-253-            ${SDK_LIBRARY_SHARED})
+./sdk_core/CMakeLists.txt:254:    add_test(NAME livox_sdk_init_failure_rollback_test
+./sdk_core/CMakeLists.txt-255-            COMMAND livox_sdk_init_failure_rollback_test)
+./sdk_core/CMakeLists.txt-256-    set_tests_properties(livox_sdk_init_failure_rollback_test PROPERTIES
+./sdk_core/CMakeLists.txt-257-            TIMEOUT 15 SKIP_RETURN_CODE 77)
+./sdk_core/CMakeLists.txt-258-  endif()
+./sdk_core/CMakeLists.txt-259-endif()
+--
+./samples/debug_point_cloud/CMakeLists.txt-1-cmake_minimum_required(VERSION 3.0)
+./samples/debug_point_cloud/CMakeLists.txt-2-
+./samples/debug_point_cloud/CMakeLists.txt-3-set(DEMO_NAME debug_point_cloud)
+./samples/debug_point_cloud/CMakeLists.txt:4:add_executable(${DEMO_NAME} main.cpp)
+./samples/debug_point_cloud/CMakeLists.txt-5-
+./samples/debug_point_cloud/CMakeLists.txt-6-target_link_libraries(${DEMO_NAME}
+./samples/debug_point_cloud/CMakeLists.txt-7-        PUBLIC
+./samples/debug_point_cloud/CMakeLists.txt-8-        livox_lidar_sdk_static)
+./samples/debug_point_cloud/CMakeLists.txt-9-
+--
+./samples/multi_lidars_upgrade/CMakeLists.txt-1-cmake_minimum_required(VERSION 3.0)
+./samples/multi_lidars_upgrade/CMakeLists.txt-2-
+./samples/multi_lidars_upgrade/CMakeLists.txt-3-set(DEMO_NAME multi_lidars_upgrade)
+./samples/multi_lidars_upgrade/CMakeLists.txt:4:add_executable(${DEMO_NAME} main.cpp)
+./samples/multi_lidars_upgrade/CMakeLists.txt-5-
+./samples/multi_lidars_upgrade/CMakeLists.txt-6-target_link_libraries(${DEMO_NAME}
+./samples/multi_lidars_upgrade/CMakeLists.txt-7-        PUBLIC
+./samples/multi_lidars_upgrade/CMakeLists.txt-8-        livox_lidar_sdk_static
+./samples/multi_lidars_upgrade/CMakeLists.txt-9-        )
+--
+./samples/lidar_cmd_observer/CMakeLists.txt-1-cmake_minimum_required(VERSION 3.0)
+./samples/lidar_cmd_observer/CMakeLists.txt-2-
+./samples/lidar_cmd_observer/CMakeLists.txt-3-set(DEMO_NAME lidar_cmd_observer)
+./samples/lidar_cmd_observer/CMakeLists.txt:4:add_executable(${DEMO_NAME} main.cpp)
+./samples/lidar_cmd_observer/CMakeLists.txt-5-
+./samples/lidar_cmd_observer/CMakeLists.txt-6-target_include_directories(
+./samples/lidar_cmd_observer/CMakeLists.txt-7-        ${DEMO_NAME}
+./samples/lidar_cmd_observer/CMakeLists.txt-8-        PRIVATE
+./samples/lidar_cmd_observer/CMakeLists.txt-9-        ../../3rdparty/
+--
+./samples/livox_lidar_rmc_time_sync/CMakeLists.txt-1-cmake_minimum_required(VERSION 3.0)
+./samples/livox_lidar_rmc_time_sync/CMakeLists.txt-2-
+./samples/livox_lidar_rmc_time_sync/CMakeLists.txt-3-set(DEMO_NAME livox_lidar_rmc_time_sync)
+./samples/livox_lidar_rmc_time_sync/CMakeLists.txt-4-if (WIN32)
+./samples/livox_lidar_rmc_time_sync/CMakeLists.txt:5:  add_executable(${DEMO_NAME} main.cpp win/synchro.cpp)
+./samples/livox_lidar_rmc_time_sync/CMakeLists.txt-6-elseif(UNIX)
+./samples/livox_lidar_rmc_time_sync/CMakeLists.txt:7:  add_executable(${DEMO_NAME} main.cpp linux/synchro.cpp)
+./samples/livox_lidar_rmc_time_sync/CMakeLists.txt-8-endif()
+./samples/livox_lidar_rmc_time_sync/CMakeLists.txt-9-
+./samples/livox_lidar_rmc_time_sync/CMakeLists.txt-10-target_link_libraries(${DEMO_NAME}
+./samples/livox_lidar_rmc_time_sync/CMakeLists.txt-11-        PUBLIC
+./samples/livox_lidar_rmc_time_sync/CMakeLists.txt-12-        livox_lidar_sdk_static
+--
+./samples/logger/CMakeLists.txt-1-cmake_minimum_required(VERSION 3.0)
+./samples/logger/CMakeLists.txt-2-
+./samples/logger/CMakeLists.txt-3-set(DEMO_NAME logger)
+./samples/logger/CMakeLists.txt:4:add_executable(${DEMO_NAME} main.cpp)
+./samples/logger/CMakeLists.txt-5-
+./samples/logger/CMakeLists.txt-6-target_link_libraries(${DEMO_NAME}
+./samples/logger/CMakeLists.txt-7-        PUBLIC
+./samples/logger/CMakeLists.txt-8-        livox_lidar_sdk_static)
+./samples/logger/CMakeLists.txt-9-
+--
+./samples/livox_lidar_quick_start/CMakeLists.txt-1-cmake_minimum_required(VERSION 3.0)
+./samples/livox_lidar_quick_start/CMakeLists.txt-2-
+./samples/livox_lidar_quick_start/CMakeLists.txt-3-set(DEMO_NAME livox_lidar_quick_start)
+./samples/livox_lidar_quick_start/CMakeLists.txt:4:add_executable(${DEMO_NAME} main.cpp)
+./samples/livox_lidar_quick_start/CMakeLists.txt-5-
+./samples/livox_lidar_quick_start/CMakeLists.txt-6-target_link_libraries(${DEMO_NAME}
+./samples/livox_lidar_quick_start/CMakeLists.txt-7-        PUBLIC
+./samples/livox_lidar_quick_start/CMakeLists.txt-8-        livox_lidar_sdk_static
+./samples/livox_lidar_quick_start/CMakeLists.txt-9-				)
+
+========== EXISTING 0005 PATCH MARKERS ==========
+sdk_core/command_handler/hap_command_handler.cpp:208:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+sdk_core/command_handler/hap_command_handler.cpp:214:    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+sdk_core/command_handler/hap_command_handler.cpp:216:    GeneralCommandHandler::GetInstance().CompleteCommand(
+sdk_core/command_handler/hap_command_handler.cpp:233:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+sdk_core/command_handler/hap_command_handler.cpp:248:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+sdk_core/command_handler/hap_command_handler.cpp:254:    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+sdk_core/command_handler/hap_command_handler.cpp:256:    GeneralCommandHandler::GetInstance().CompleteCommand(
+sdk_core/command_handler/hap_command_handler.cpp:272:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+sdk_core/command_handler/hap_command_handler.cpp:287:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+sdk_core/command_handler/hap_command_handler.cpp:293:    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+sdk_core/command_handler/hap_command_handler.cpp:295:    GeneralCommandHandler::GetInstance().CompleteCommand(
+sdk_core/command_handler/hap_command_handler.cpp:311:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+sdk_core/command_handler/mid360_command_handler.cpp:208:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+sdk_core/command_handler/mid360_command_handler.cpp:214:    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+sdk_core/command_handler/mid360_command_handler.cpp:216:    GeneralCommandHandler::GetInstance().CompleteCommand(
+sdk_core/command_handler/mid360_command_handler.cpp:232:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+sdk_core/command_handler/mid360_command_handler.cpp:247:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+sdk_core/command_handler/mid360_command_handler.cpp:253:    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+sdk_core/command_handler/mid360_command_handler.cpp:255:    GeneralCommandHandler::GetInstance().CompleteCommand(
+sdk_core/command_handler/mid360_command_handler.cpp:270:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+sdk_core/command_handler/mid360_command_handler.cpp:285:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+sdk_core/command_handler/mid360_command_handler.cpp:291:    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+sdk_core/command_handler/mid360_command_handler.cpp:293:    GeneralCommandHandler::GetInstance().CompleteCommand(
+sdk_core/command_handler/mid360_command_handler.cpp:308:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+sdk_core/command_handler/mid360s_command_handler.cpp:208:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+sdk_core/command_handler/mid360s_command_handler.cpp:214:    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+sdk_core/command_handler/mid360s_command_handler.cpp:216:    GeneralCommandHandler::GetInstance().CompleteCommand(
+sdk_core/command_handler/mid360s_command_handler.cpp:232:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+sdk_core/command_handler/mid360s_command_handler.cpp:247:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+sdk_core/command_handler/mid360s_command_handler.cpp:253:    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+sdk_core/command_handler/mid360s_command_handler.cpp:255:    GeneralCommandHandler::GetInstance().CompleteCommand(
+sdk_core/command_handler/mid360s_command_handler.cpp:270:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+sdk_core/command_handler/mid360s_command_handler.cpp:285:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+sdk_core/command_handler/mid360s_command_handler.cpp:291:    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+sdk_core/command_handler/mid360s_command_handler.cpp:293:    GeneralCommandHandler::GetInstance().CompleteCommand(
+sdk_core/command_handler/mid360s_command_handler.cpp:308:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+
+========== BACKUP STATE ==========
+--- sdk_core/comm/comm_port.h
+-rw-rw-r-- 1 earl earl 1671 Dec 28 22:27 sdk_core/comm/comm_port.h
+--- sdk_core/command_handler/hap_command_handler.h
+-rw-rw-r-- 1 earl earl 3424 Dec 28 22:27 sdk_core/command_handler/hap_command_handler.h
+--- sdk_core/command_handler/mid360_command_handler.h
+-rw-rw-r-- 1 earl earl 3407 Dec 28 22:27 sdk_core/command_handler/mid360_command_handler.h
+--- sdk_core/command_handler/mid360s_command_handler.h
+-rw-rw-r-- 1 earl earl 3413 Dec 28 22:27 sdk_core/command_handler/mid360s_command_handler.h
+--- sdk_core/tests/command_handler_ack_dispatch_test.cpp
+-rw------- 1 earl earl 18587 Jan  1 20:43 sdk_core/tests/command_handler_ack_dispatch_test.cpp
+-rw-rw-r-- 1 earl earl  4903 Dec 28 22:27 sdk_core/tests/command_handler_ack_dispatch_test.cpp.cmd_lifecycle.bak
+-rw------- 1 earl earl 16190 Jan  1 20:38 sdk_core/tests/command_handler_ack_dispatch_test.cpp.cmd_unmatched_ack_test.bak
+
+AUDIT4_FINISHED=1
