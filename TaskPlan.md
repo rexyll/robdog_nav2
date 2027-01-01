@@ -5,7 +5,7 @@
 - 0008 只提交了修复脚本；**尚未在用户 VM 执行，未验证 py_compile、应用、构建或 CTest**。后续应先拉取 \`nav\`，检查脚本，应用后确认只新增一行 namespace directive，再重新构建并运行 focused ACK CTest 与 full CTest。
 - 保留已应用 0007 的两个备份及 canonical SDK 其余 dirty/untracked 文件；不 reset/clean，不连接真实设备。
 
-## SDK2 ACK dispatch and callback reentrancy patch 0007 staged（2027-01-01 / v0.3.685）
+## SDK2 ACK dispatch and callback reentrancy patch 0007 staged（2027-01-01 / v0.3.684）
 
 - 用户提供 canonical dirty SDK2 工作区的完整 ACK test、CMake target、GeneralCommandHandler 初始化/创建路径及设备 ACK callback 代码。确认现有 \`test_general_direct_ack()\` 使用无 dev_type 的 \`Handler(handle, ...)\` 重载，只覆盖 GeneralCommandHandler 直接回调；不能代表设备类型分发路径。
 - 确认 \`Init(host_ip, is_view, device_manager)\` 不创建设备命令处理器；在 \`is_view=true\` 时必须显式 \`CreateCommandHandler(kLivoxLidarTypeMid360)\`，再使用 \`Handler(dev_type, handle, ...)\` 注入带非空 payload 的 ACK，才能覆盖 MID360 设备 handler 的 ACK callback dispatch。
