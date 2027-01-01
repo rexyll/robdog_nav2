@@ -1,0 +1,215 @@
+===== GENERAL HEADER =====
+cat: sdk_core/general_command_handler.h: No such file or directory
+===== GENERAL IMPLEMENTATION: SEND / PENDING / LIFECYCLE =====
+rg: sdk_core/general_command_handler.cpp: No such file or directory (os error 2)
+===== GENERAL HEADER DECLARATIONS =====
+rg: sdk_core/general_command_handler.h: No such file or directory (os error 2)
+===== EXISTING ACK TEST =====
+#include "base/logging.h"
+#include "command_handler/general_command_handler.h"
+#include "command_handler/hap_command_handler.h"
+#include "command_handler/mid360_command_handler.h"
+#include "command_handler/mid360s_command_handler.h"
+#include "comm/comm_port.h"
+#include "device_manager.h"
+
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+
+namespace {
+
+struct Capture {
+  livox_status status{kLivoxLidarStatusFailure};
+  uint32_t handle{0};
+  const uint8_t* data{nullptr};
+  uint32_t size{0};
+  uint32_t calls{0};
+};
+
+void capture_callback(livox_status status, uint32_t handle,
+                     const uint8_t* data, uint32_t size, void* context) {
+  auto* capture = static_cast<Capture*>(context);
+  capture->status = status;
+  capture->handle = handle;
+  capture->data = data;
+  capture->size = size;
+  ++capture->calls;
+}
+
+template <typename Handler>
+int test_device_handler(uint32_t handle, const uint8_t* payload,
+                        uint32_t payload_size, int success_code,
+                        int timeout_code) {
+  using namespace livox::lidar;
+  Handler handler(nullptr);
+
+  Capture success;
+  Command ack;
+  ack.packet.cmd_type = kCommandTypeAck;
+  ack.packet.data = const_cast<uint8_t*>(payload);
+  ack.packet.data_len = static_cast<uint16_t>(payload_size);
+  ack.cb = MakeCommandCallbackWithSize(capture_callback, &success);
+  handler.Handle(handle, 0, ack);
+  if (success.calls != 1 || success.status != kLivoxLidarStatusSuccess ||
+      success.handle != handle || success.data != payload ||
+      success.size != payload_size) {
+    return success_code;
+  }
+
+  Capture timeout;
+  Command timed_out;
+  timed_out.packet.cmd_type = kCommandTypeAck;
+  timed_out.packet.data = nullptr;
+  timed_out.packet.data_len = 0;
+  timed_out.cb = MakeCommandCallbackWithSize(capture_callback, &timeout);
+  handler.Handle(handle, 0, timed_out);
+  if (timeout.calls != 1 || timeout.status != kLivoxLidarStatusTimeout ||
+      timeout.handle != handle || timeout.data != nullptr ||
+      timeout.size != 0) {
+    return timeout_code;
+  }
+  return 0;
+}
+
+int test_general_direct_ack(const uint8_t* payload, uint32_t payload_size) {
+  using namespace livox::lidar;
+  GeneralCommandHandler& general = GeneralCommandHandler::GetInstance();
+  if (!general.Init("127.0.0.1", true, nullptr)) {
+    return 50;
+  }
+
+  const uint32_t handle = 0x0100007f;
+  const uint32_t sequence = 0x2468;
+  Capture success;
+  Command request;
+  request.packet.seq_num = sequence;
+  request.packet.cmd_type = kCommandTypeCmd;
+  request.cb = MakeCommandCallbackWithSize(capture_callback, &success);
+  general.AddCommand(request);
+
+  CommPacket response{};
+  response.protocol = kLidarSdk;
+  response.version = 3;
+  response.seq_num = sequence;
+  response.cmd_id = kCommandIDLidarGetInternalInfo;
+  response.cmd_type = kCommandTypeAck;
+  response.sender_type = kLidarSend;
+  response.data = const_cast<uint8_t*>(payload);
+  response.data_len = static_cast<uint16_t>(payload_size);
+
+  alignas(8) std::array<uint8_t, 128> packet_bytes{};
+  uint32_t packet_size = 0;
+  CommPort comm_port;
+  if (comm_port.Pack(packet_bytes.data(), packet_bytes.size(),
+                     &packet_size, response) != 0) {
+    return 51;
+  }
+  general.Handler(handle, kMid360LidarCmdPort,
+                  packet_bytes.data(), packet_size);
+  if (success.calls != 1 || success.status != kLivoxLidarStatusSuccess ||
+      success.handle != handle || success.size != payload_size ||
+      success.data == nullptr ||
+      std::memcmp(success.data, payload, payload_size) != 0) {
+    return 52;
+  }
+
+  Capture timeout;
+  Command pending;
+  pending.handle = handle;
+  pending.packet.seq_num = sequence + 1;
+  pending.packet.cmd_type = kCommandTypeCmd;
+  pending.cb = MakeCommandCallbackWithSize(capture_callback, &timeout);
+  general.AddCommand(pending);
+  general.CommandsHandle(std::chrono::steady_clock::now() +
+                         std::chrono::seconds(2));
+  if (timeout.calls != 1 || timeout.status != kLivoxLidarStatusTimeout ||
+      timeout.handle != handle || timeout.data != nullptr || timeout.size != 0) {
+    return 53;
+  }
+  return 0;
+}
+
+}  // namespace
+
+int main() {
+  // Match the SDK initialization path: LivoxLidarSdkInit() calls InitLogger()
+  // before GeneralCommandHandler can emit LOG_* messages.
+  InitLogger();
+  using namespace livox::lidar;
+  const uint8_t payload[] = {0x00, 0x02, 0x00, 0xAA, 0xBB};
+  int result = test_general_direct_ack(payload, sizeof(payload));
+  if (result != 0) {
+    return result;
+  }
+  result = test_device_handler<HapCommandHandler>(
+      11, payload, sizeof(payload), 60, 61);
+  if (result != 0) {
+    return result;
+  }
+  result = test_device_handler<Mid360CommandHandler>(
+      12, payload, sizeof(payload), 70, 71);
+  if (result != 0) {
+    return result;
+  }
+  return test_device_handler<Mid360sCommandHandler>(
+      13, payload, sizeof(payload), 80, 81);
+}
+===== SDK INIT / UNINIT CALL ORDER =====
+sdk_core/livox_lidar_sdk.cpp-71-    version->major = LIVOX_LIDAR_SDK_MAJOR_VERSION;
+sdk_core/livox_lidar_sdk.cpp-72-    version->minor = LIVOX_LIDAR_SDK_MINOR_VERSION;
+sdk_core/livox_lidar_sdk.cpp-73-    version->patch = LIVOX_LIDAR_SDK_PATCH_VERSION;
+sdk_core/livox_lidar_sdk.cpp-74-  }
+sdk_core/livox_lidar_sdk.cpp-75-}
+sdk_core/livox_lidar_sdk.cpp-76-
+sdk_core/livox_lidar_sdk.cpp:77:bool LivoxLidarSdkInit(const char* path, const char* host_ip, const LivoxLidarLoggerCfgInfo* log_cfg_info) {
+sdk_core/livox_lidar_sdk.cpp-78-  if (is_initialized) {
+sdk_core/livox_lidar_sdk.cpp-79-    return false;
+sdk_core/livox_lidar_sdk.cpp-80-  }
+sdk_core/livox_lidar_sdk.cpp-81-
+sdk_core/livox_lidar_sdk.cpp-82-#ifdef WIN32
+sdk_core/livox_lidar_sdk.cpp-83-  WORD sockVersion = MAKEWORD(2, 0);
+--
+sdk_core/livox_lidar_sdk.cpp-122-  }
+sdk_core/livox_lidar_sdk.cpp-123-
+sdk_core/livox_lidar_sdk.cpp-124-  is_initialized = true;
+sdk_core/livox_lidar_sdk.cpp-125-  return true;
+sdk_core/livox_lidar_sdk.cpp-126-}
+sdk_core/livox_lidar_sdk.cpp-127-
+sdk_core/livox_lidar_sdk.cpp:128:void LivoxLidarSdkUninit() {
+sdk_core/livox_lidar_sdk.cpp-129-  if (!is_initialized) {
+sdk_core/livox_lidar_sdk.cpp-130-    return;
+sdk_core/livox_lidar_sdk.cpp-131-  }
+sdk_core/livox_lidar_sdk.cpp-132-
+sdk_core/livox_lidar_sdk.cpp-133-  DeviceManager::GetInstance().StopDetection();
+sdk_core/livox_lidar_sdk.cpp-134-  LoggerManager::GetInstance().PrepareForShutdown();
+--
+sdk_core/tests/command_handler_ack_dispatch_test.cpp-124-  return 0;
+sdk_core/tests/command_handler_ack_dispatch_test.cpp-125-}
+sdk_core/tests/command_handler_ack_dispatch_test.cpp-126-
+sdk_core/tests/command_handler_ack_dispatch_test.cpp-127-}  // namespace
+sdk_core/tests/command_handler_ack_dispatch_test.cpp-128-
+sdk_core/tests/command_handler_ack_dispatch_test.cpp-129-int main() {
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:130:  // Match the SDK initialization path: LivoxLidarSdkInit() calls InitLogger()
+sdk_core/tests/command_handler_ack_dispatch_test.cpp-131-  // before GeneralCommandHandler can emit LOG_* messages.
+sdk_core/tests/command_handler_ack_dispatch_test.cpp-132-  InitLogger();
+sdk_core/tests/command_handler_ack_dispatch_test.cpp-133-  using namespace livox::lidar;
+sdk_core/tests/command_handler_ack_dispatch_test.cpp-134-  const uint8_t payload[] = {0x00, 0x02, 0x00, 0xAA, 0xBB};
+sdk_core/tests/command_handler_ack_dispatch_test.cpp-135-  int result = test_general_direct_ack(payload, sizeof(payload));
+sdk_core/tests/command_handler_ack_dispatch_test.cpp-136-  if (result != 0) {
+--
+sdk_core/tests/sdk_init_failure_rollback_test.cpp-57-  }
+sdk_core/tests/sdk_init_failure_rollback_test.cpp-58-
+sdk_core/tests/sdk_init_failure_rollback_test.cpp-59-  // The view-mode Init creates SDK I/O workers and its broadcast socket
+sdk_core/tests/sdk_init_failure_rollback_test.cpp-60-  // before it attempts to bind this unassigned host address. This forces a
+sdk_core/tests/sdk_init_failure_rollback_test.cpp-61-  // partial DeviceManager Init failure after resources have been created.
+sdk_core/tests/sdk_init_failure_rollback_test.cpp-62-  for (int attempt = 0; attempt < 2; ++attempt) {
+sdk_core/tests/sdk_init_failure_rollback_test.cpp:63:    if (LivoxLidarSdkInit(nullptr, invalid_host.c_str(), nullptr)) {
+sdk_core/tests/sdk_init_failure_rollback_test.cpp:64:      LivoxLidarSdkUninit();
+sdk_core/tests/sdk_init_failure_rollback_test.cpp-65-      std::cerr << "SDK unexpectedly initialized on an unassigned host IP\n";
+sdk_core/tests/sdk_init_failure_rollback_test.cpp-66-      return 1;
+sdk_core/tests/sdk_init_failure_rollback_test.cpp-67-    }
+sdk_core/tests/sdk_init_failure_rollback_test.cpp-68-  }
+sdk_core/tests/sdk_init_failure_rollback_test.cpp-69-
+sdk_core/tests/sdk_init_failure_rollback_test.cpp-70-  std::cout << "SDK partial Init rollback and repeated-failure cleanup passed\n";
