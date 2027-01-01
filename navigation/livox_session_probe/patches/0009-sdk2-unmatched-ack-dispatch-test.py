@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drop unmatched SDK2 dev_type ACKs before device-handler dispatch."""
+"""Add SDK2 regression coverage for unmatched dev_type ACK handling."""
 from __future__ import annotations
 
 import argparse
@@ -13,7 +13,6 @@ from pathlib import Path
 EXPECTED_HEAD = "f5d9375f84efe2b15bc0a052d3e18482ed13adf4"
 GENERAL_REL = Path("sdk_core/command_handler/general_command_handler.cpp")
 TEST_REL = Path("sdk_core/tests/command_handler_ack_dispatch_test.cpp")
-GENERAL_BACKUP_SUFFIX = ".cmd_unmatched_ack.bak"
 TEST_BACKUP_SUFFIX = ".cmd_unmatched_ack_test.bak"
 
 OLD_ACK_BLOCK = """  if (packet.cmd_type == kCommandTypeAck) {
@@ -31,7 +30,6 @@ OLD_ACK_BLOCK = """  if (packet.cmd_type == kCommandTypeAck) {
     }
   } else if (packet.cmd_type == kCommandTypeCmd) {"""
 
-NEW_ACK_BLOCK = OLD_ACK_BLOCK  # Existing source already has the required fail-closed return.
 
 TEST_CODE = r'''
 int test_dev_type_unmatched_ack_isolated(const uint8_t* payload,
@@ -135,11 +133,7 @@ def main() -> int:
     test_path = root / TEST_REL
     require(general_path.is_file() and test_path.is_file(),
             "required GeneralCommandHandler or ACK test source is missing")
-    general_backup = general_path.with_name(
-        general_path.name + GENERAL_BACKUP_SUFFIX)
     test_backup = test_path.with_name(test_path.name + TEST_BACKUP_SUFFIX)
-    require(not general_backup.exists(),
-            "refusing to overwrite " + str(general_backup))
     require(not test_backup.exists(),
             "refusing to overwrite " + str(test_backup))
 
@@ -177,27 +171,23 @@ def main() -> int:
   }
 """, 1)
 
-    # The production branch is already fail-closed in the audited 0004 source.
-    # Keep it byte-identical and validate the exact return-before-dispatch shape.
-    require(NEW_ACK_BLOCK == OLD_ACK_BLOCK,
-            "internal ACK block expectation mismatch")
+    # Production code is already fail-closed; verify that the unmatched ACK
+    # return is inside the sequence lookup and precedes device-handler dispatch.
     require(test_updated.count("int test_dev_type_unmatched_ack_isolated(") == 1,
             "unmatched ACK test insertion failed")
 
-    shutil.copy2(general_path, general_backup)
     shutil.copy2(test_path, test_backup)
     try:
         atomic_replace(test_path, test_updated)
     except Exception:
         shutil.copy2(test_backup, test_path)
-        shutil.copy2(general_backup, general_path)
         raise
 
     print("UNMATCHED_ACK_TEST_PATCH_APPLIED=1")
     print("SDK_ROOT=" + str(root))
     print("SDK_HEAD=" + head)
-    print("BACKUPS=" + general_backup.name + "," + test_backup.name)
-    print("PRODUCTION_CHECK=unmatched dev_type ACK returns before cmd_handler->Handle")
+    print("BACKUP=" + test_backup.name)
+    print("PRODUCTION_CHECK=existing unmatched-sequence return is before cmd_handler->Handle; production source unchanged")
     print("ADDED_TEST=unmatched ACK preserves pending request; matching ACK completes once")
     print("NOTE=Production source was verified and left byte-identical; no build or test was run.")
     return 0
