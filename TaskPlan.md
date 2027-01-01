@@ -6400,7 +6400,7 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 
 ## SDK2 pending completion race regression tests staged（2027-01-01 / v0.3.682）
 
-- 基于已应用并通过 build/CTest 的 0004/0005 代码，新增测试补丁脚本 navigation/livox_session_probe/patches/0006-sdk2-command-race-tests-apply.py（commit f50b6da79d45f2cd8105e3459efe4c916d11213f）。
+- 基于已应用并通过 build/CTest 的 0004/0005 代码，新增测试补丁脚本 navigation/livox_session_probe/patches/0006-sdk2-command-race-tests-apply.py（初始提交 f50b6da79d45f2cd8105e3459efe4c916d11213f；后续线程安全修订提交 327c4ec6813c7d27592e35baf939f9290a021803、5547570c847810fe9fc5cc34a416e721a6066879）。
 - 0006 只修改 SDK 的 sdk_core/tests/command_handler_ack_dispatch_test.cpp，要求 SDK HEAD 固定为 f5d9375f84efe2b15bc0a052d3e18482ed13adf4、0004 lifecycle test marker存在，并拒绝覆盖已有备份；新增独立 .cmd_race_test.bak。
 - 新测试对同一 pending map 的两种竞争各执行128轮：ACK Handler vs CompleteCommand(SendFailed)，ACK Handler vs CommandsHandle(timeout)。通过 ready/go 原子同步门闩让两个线程同时起跑，join后要求 callback 恰好一次且状态只能是两个竞争结果之一；随后再投递重复 ACK，要求不产生第二次 callback。
 - 当前仅完成脚本编写及静态审阅；尚未在 VM 执行 py_compile、尚未应用、尚未编译/测试。std::thread链接和实际竞态测试行为仍需用户VM验证。
