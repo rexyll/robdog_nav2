@@ -6374,3 +6374,13 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 现有 `OutputGate` 是 owner-thread 输出发布门，初始状态 Closed，并以 mutex 序列化 fault/close/open 与受控发布；它本身不是 ingress admission gate。ROS 输出函数中可见 Cloud、Body Cloud、Map、Odometry/TF、Path 的 gated publication。当前尚未完成全量审计：需要核对 `open_after_quality_gate()` 的实际调用、gate 是否有可达开启路径、`enqueue_lidar_frame()` 和 IMU queue 写入的互斥范围、`sync_packages()` 消费/清队列边界，以及文件保存等非 ROS 输出副作用。
 - 本轮 VM 输出在后半部分因命令/粘贴不完整，不能据此声称已完成全部输出通道及 reset/shutdown 审计。下一步只读检查上述符号引用和队列锁；之后再设计 association ingress adapter。不得提前把独立 DDS data/companion publication 当成原子传输；消费者必须以 handle + ingress_sequence 配对，并对 missing/duplicate/mismatch/header inconsistency/timeout fail-closed。
 - 安全约束保持：Driver `sample_admission_allowed=false`；Point-LIO OutputGate 初始 Closed，不自动 reset/re-arm；不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion。x86_64 VM 证据不替代 ARM64/Orin/真实硬件验证。
+
+
+## SDK2 command lifecycle Pack failure handling follow-up（2027-01-01 / v0.3.680）
+
+- 复核用户上传的 SDK2 lifecycle build/test 日志及已应用的 0004 代码后，确认 9 个 HAP/MID360/MID360S ordinary/logger/port send methods 均先注册 pending，再调用 CommPort::Pack()；Pack 返回值未检查。上游 SDK v1.3.1 SdkProtocol::Pack() 明确以 0 表示成功、-1 表示 protocol/size 校验失败；因此当前实现可能在打包失败后仍发送无效缓冲区，且 pending 不会即时清理。
+- 新增 navigation/livox_session_probe/patches/0005-sdk2-pack-failure-apply.py（nav commit acb509647058a5576a368de2d5d5515e3f71220f）。该增量脚本只修改三个 device command-handler .cpp，要求 SDK HEAD 固定为 f5d9375f84efe2b15bc0a052d3e18482ed13adf4、要求 0004 已应用及原始 .cmd_lifecycle.bak 备份存在，并为三个文件另建 .cmd_lifecycle_pack.bak。每个发送方法将 buffer allocation 放在 pending 注册之前；注册后检查 Pack status，失败时通过 CompleteCommand(seq, SendFailed) 清理 pending 并返回，不执行网络发送；成功后才调用 DeviceManager send。每个文件 3 个方法，共 9 个路径。
+- 脚本已做静态源码审阅，修正了 C++ function parser 的转义处理和原 0004 backup existence check；但尚未在 VM 运行 py_compile、尚未执行脚本、尚未构建或测试。不能将 Pack failure 修复记为已应用/已验证。
+- 下一步用户先 git pull --ff-only origin nav，对 0005 脚本执行 python3 -m py_compile，再运行脚本；检查 9 个方法均仅一处 RegisterCommand、每个均有 Pack status check 与 CompleteCommand failure cleanup，并确认三个新备份存在。之后执行 SDK2 Release build 和完整 CTest。新增 Pack failure 专项测试仍需设计（最好注入 Pack/send seam 或可控 fake，不应依赖真实网络）。
+- 0004 现有 ACK dispatch test --repeat until-fail:1000 通过只能说明该顺序测试重复稳定，不能证明 ACK-vs-send-return、ACK-vs-send-failure、ACK-vs-timeout 并发竞争。并发 exactly-once、device-type Handler unmatched ACK、真实 send failure 路径仍未充分验证。不要将 SDK2 lifecycle 标记为完成。
+- 不修改 SDK dirty 工作区以外的文件，不覆盖既有 42 项修改；不执行 git reset/clean，不删除 .cmd_lifecycle.bak、.cmd_lifecycle_pack.bak 或历史验证工作区。无真实 MID-360 连接、无设备控制命令、无 Nav2 motion。
