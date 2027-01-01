@@ -1,7 +1,16 @@
+## SDK2 command lifecycle patch applicator staged（2027-01-01 / v0.3.679）
+
+- 完成对 SDK v1.3.1（HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`）GeneralCommandHandler、HAP/MID360/MID360S 发送路径、callback ABI 和现有 ACK 测试的源码审查。确认原实现存在发送后才登记 pending、General 层忽略设备发送状态、设备层发送失败直接回调且 port 路径残留 pending、序列号冲突覆盖、Destroy 局部变量 shadowing 导致成员 map 未清理，以及 dev_type ACK unmatched 时仍向设备 handler 分发默认 Command 等问题。
+- 在 `navigation/livox_session_probe/patches/0004-sdk2-command-lifecycle-apply.py` 新增 fail-closed 应用脚本（提交 `413c9d295da9b6ffe07aa4fa70ebd1ec7dc398b7`）。脚本固定检查 SDK HEAD，先验证六个目标文件和全部源码锚点，再创建相邻备份并原子写入；按字节读取以保留原始换行，不执行 reset/clean，不改动其他文件。修改范围限于 GeneralCommandHandler 两文件、三种设备 handler 实现及现有 ACK 测试。
+- 预期实现：General pending map 通过非覆盖 emplace 注册；设备普通/Logger/port 共九条发送入口统一在 I/O 前注册；send failure 与 ACK/timeout 竞争由 pending 摘除保证至多一次 callback；General 公共发送入口传播底层 status；dev_type ACK 在释放 mutex 后分发且 unmatched ACK 丢弃；Destroy 清空真实成员 map 并关闭注册，Init 重新开放；timeout 通过 size-aware 兼容分发且保留旧 callback ABI。
+- 新增的 ACK 测试目前覆盖 pending 序列号冲突、完成一次性及 Destroy/重新 Init；原有 ACK/timeout 与三种 device handler callback 测试保留。**当前只提交了应用脚本，尚未在 SDK 工作区应用、尚未编译或运行测试；脚本尚未经过本地 Python/SDK 构建验证，也没有真实 sendto 故障注入或 ACK-vs-send-return 并发测试。** 不得将其记为 SDK 修复已验证。
+- 下一步由用户先审阅脚本，再在 canonical dirty SDK 工作区执行；脚本会创建六个 `.cmd_lifecycle.bak` 文件。随后运行 `git diff --check`、检查变更范围和所有九条发送函数，再用独立 Release build 配置 `LIVOX_SDK_BUILD_TESTS=ON` 完整构建和 CTest。若脚本任一锚点失败则停止，不手工绕过检查；若构建/测试失败，保留日志与备份供分析。
+- 安全边界：本阶段仅修改 SDK 命令生命周期代码，不连接真实 MID-360、不发送设备控制命令、不启动导航运动；x86_64 VM 测试不替代 ARM64/Orin/实机验证。
+
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.678
-- 更新日期：2026-12-31
+- 文档版本：v0.3.679
+- 更新日期：2027-01-01
 
 
 ## Point-LIO associated-sample ingress core standalone verification pass（2026-12-31 / v0.3.678）
