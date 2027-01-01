@@ -15,6 +15,23 @@ REL = Path("sdk_core/tests/command_handler_ack_dispatch_test.cpp")
 BACKUP_SUFFIX = ".cmd_race_test.bak"
 
 RACE_TEST = r'''
+struct ConcurrentCapture {
+  std::atomic<livox_status> status{kLivoxLidarStatusFailure};
+  std::atomic<uint32_t> handle{0};
+  std::atomic<uint32_t> size{0};
+  std::atomic<uint32_t> calls{0};
+};
+
+void concurrent_capture_callback(livox_status status, uint32_t handle,
+                                 const uint8_t*, uint32_t size,
+                                 void* context) {
+  auto* capture = static_cast<ConcurrentCapture*>(context);
+  capture->status.store(status, std::memory_order_relaxed);
+  capture->handle.store(handle, std::memory_order_relaxed);
+  capture->size.store(size, std::memory_order_relaxed);
+  capture->calls.fetch_add(1, std::memory_order_release);
+}
+
 int test_completion_races() {
   using namespace livox::lidar;
   GeneralCommandHandler& general = GeneralCommandHandler::GetInstance();
@@ -25,12 +42,12 @@ int test_completion_races() {
   // Exactly one path must remove the pending entry and invoke its callback.
   for (uint32_t i = 0; i < 128; ++i) {
     const uint16_t sequence = static_cast<uint16_t>(0x3000 + i);
-    Capture capture;
+    ConcurrentCapture capture;
     Command request;
     request.handle = handle;
     request.packet.seq_num = sequence;
     request.packet.cmd_type = kCommandTypeCmd;
-    request.cb = MakeCommandCallbackWithSize(capture_callback, &capture);
+    request.cb = MakeCommandCallbackWithSize(concurrent_capture_callback, &capture);
     if (!general.RegisterCommand(request)) {
       return 110;
     }
@@ -73,15 +90,15 @@ int test_completion_races() {
     ack_thread.join();
     failure_thread.join();
 
-    if (capture.calls.load() != 1 ||
-        (capture.status != kLivoxLidarStatusSuccess &&
-         capture.status != kLivoxLidarStatusSendFailed)) {
+    if (capture.calls.load(std::memory_order_acquire) != 1 ||
+        (capture.status.load(std::memory_order_relaxed) != kLivoxLidarStatusSuccess &&
+         capture.status.load(std::memory_order_relaxed) != kLivoxLidarStatusSendFailed)) {
       return 112;
     }
     // A duplicate ACK after the winner has completed must be ignored.
     general.Handler(handle, kMid360LidarCmdPort,
                     packet_bytes.data(), packet_size);
-    if (capture.calls.load() != 1) {
+    if (capture.calls.load(std::memory_order_acquire) != 1) {
       return 113;
     }
   }
@@ -138,9 +155,9 @@ int test_completion_races() {
     ack_thread.join();
     timeout_thread.join();
 
-    if (capture.calls.load() != 1 ||
-        (capture.status != kLivoxLidarStatusSuccess &&
-         capture.status != kLivoxLidarStatusTimeout)) {
+    if (capture.calls.load(std::memory_order_acquire) != 1 ||
+        (capture.status.load(std::memory_order_relaxed) != kLivoxLidarStatusSuccess &&
+         capture.status.load(std::memory_order_relaxed) != kLivoxLidarStatusTimeout)) {
       return 116;
     }
     general.Handler(handle, kMid360LidarCmdPort,
