@@ -106,12 +106,12 @@ int test_completion_races() {
   // ACK dispatch competes with timeout extraction using the same pending map.
   for (uint32_t i = 0; i < 128; ++i) {
     const uint16_t sequence = static_cast<uint16_t>(0x4000 + i);
-    Capture capture;
+    ConcurrentCapture capture;
     Command request;
     request.handle = handle;
     request.packet.seq_num = sequence;
     request.packet.cmd_type = kCommandTypeCmd;
-    request.cb = MakeCommandCallbackWithSize(capture_callback, &capture);
+    request.cb = MakeCommandCallbackWithSize(concurrent_capture_callback, &capture);
     if (!general.RegisterCommand(request)) {
       return 114;
     }
@@ -162,7 +162,7 @@ int test_completion_races() {
     }
     general.Handler(handle, kMid360LidarCmdPort,
                     packet_bytes.data(), packet_size);
-    if (capture.calls.load() != 1) {
+    if (capture.calls.load(std::memory_order_acquire) != 1) {
       return 117;
     }
   }
