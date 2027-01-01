@@ -1,3 +1,13 @@
+## SDK2 ACK dispatch and callback reentrancy patch 0007 staged（2027-01-01 / v0.3.684）
+
+- 用户提供 canonical dirty SDK2 工作区的完整 ACK test、CMake target、GeneralCommandHandler 初始化/创建路径及设备 ACK callback 代码。确认现有 \`test_general_direct_ack()\` 使用无 dev_type 的 \`Handler(handle, ...)\` 重载，只覆盖 GeneralCommandHandler 直接回调；不能代表设备类型分发路径。
+- 确认 \`Init(host_ip, is_view, device_manager)\` 不创建设备命令处理器；在 \`is_view=true\` 时必须显式 \`CreateCommandHandler(kLivoxLidarTypeMid360)\`，再使用 \`Handler(dev_type, handle, ...)\` 注入带非空 payload 的 ACK，才能覆盖 MID360 设备 handler 的 ACK callback dispatch。
+- 新增 \`navigation/livox_session_probe/patches/0007-sdk2-ack-dispatch-reentrancy-apply.py\`（提交 \`d9435bd18350b9f3fea950f2b8188ea1e6303dfb\`）。脚本固定 SDK HEAD 为 \`f5d9375f84efe2b15bc0a052d3e18482ed13adf4\`，只修改 ACK test source 和 \`sdk_core/CMakeLists.txt\`；分别创建独立 \`.cmd_reentrant_test.bak\` 与 \`.cmd_test_timeout.bak\`，拒绝重复应用/覆盖备份，并在写入失败时回滚两目标文件。
+- 0007 新增 callback reentrancy 回归：在 pending completion callback 内同步 RegisterCommand + CompleteCommand 第二条命令，检查嵌套 callback 完成；新增真实 synthetic MID360 dev_type Handler ACK dispatch 测试，检查成功状态、handle、payload size/content；为 ACK CTest 设置 10 秒 timeout，避免锁回归无限挂起。
+- 没有增加 \`Threads::Threads\`：当前 ACK test 已经使用 \`std::thread\` 且用户报告 SDK Release build/CTest 9/9 成功；CMake minimum 仍为 3.0，贸然依赖 imported target 可能引入兼容性变化。先以用户实际 build 结果决定是否需要显式线程链接。
+- **0007 目前仅提交应用脚本，尚未在 canonical SDK 工作区执行，未运行 py_compile、build 或 CTest。** 用户 VM 运行前应先检查脚本；成功应用后执行 diff check、独立 Release build、focused ACK CTest 与完整 CTest。该测试不覆盖 unmatched ACK 的 device-handler 分发隔离、真实 send failure/Pack failure 注入、TSAN 或真实硬件。
+- 保留 canonical SDK 全部 dirty/untracked 文件及既有 \`.cmd_lifecycle.bak\`、\`.cmd_lifecycle_pack.bak\`、\`.cmd_race_test.bak\`；不 reset/clean，不连接真实 MID-360，不发送设备控制命令，不启动 Nav2 motion。VM x86_64 结果不替代 ARM64/Orin/实机验证。
+
 ## SDK2 pending completion race tests 0006 VM pass（2027-01-01 / v0.3.683）
 
 - 用户在 canonical dirty SDK2 工作区 `~/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2`（HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`）成功应用 0006；脚本输出 `RACE_TEST_PATCH_APPLIED=1`，新增测试文件备份 `.cmd_race_test.bak` 存在。SDK 主仓库在本轮快进到 `90726061d`。
