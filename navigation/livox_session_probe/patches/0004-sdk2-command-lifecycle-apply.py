@@ -330,7 +330,7 @@ void GeneralCommandHandler::AddCommand(const Command& command) {
     # Destroy close/re-init, while retaining its existing device callback coverage.
     require("std::atomic<uint32_t> calls" not in test, "ACK test already appears patched")
     test = test.replace("#include <array>\n", "#include <array>\n#include <atomic>\n", 1)
-    test = test.replace("#include <cstring>\n", "#include <cstring>\n#include <thread>\n", 1)
+    test = test.replace("#include <cstring>\n", "#include <cstring>\n", 1)
     test = test.replace("  uint32_t calls{0};", "  std::atomic<uint32_t> calls{0};", 1)
     test = test.replace("success.calls !=", "success.calls.load() !=", 1)
     test = test.replace("timeout.calls !=", "timeout.calls.load() !=", 1)
