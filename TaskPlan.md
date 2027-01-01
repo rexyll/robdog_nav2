@@ -1,3 +1,12 @@
+## SDK2 pending completion race tests 0006 VM pass（2027-01-01 / v0.3.683）
+
+- 用户在 canonical dirty SDK2 工作区 `~/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2`（HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`）成功应用 0006；脚本输出 `RACE_TEST_PATCH_APPLIED=1`，新增测试文件备份 `.cmd_race_test.bak` 存在。SDK 主仓库在本轮快进到 `90726061d`。
+- 0006 在现有 ACK lifecycle test 中加入两组并发竞争，每组 128 轮：ACK Handler vs `CompleteCommand(SendFailed)`，以及 ACK Handler vs `CommandsHandle(Timeout)`。ready/go 原子门闩同步起跑；每轮 join 后检查 callback 恰好一次且 status 为竞争双方之一，再投递重复 ACK 检查不产生第二次 callback。
+- 用户 VM 增量 Release build 成功（`BUILD_RC=0`）；focused `livox_sdk_command_handler_ack_test` 1/1 PASS；完整 CTest 9/9 PASS（0.34 s）。本次并发测试通过，但只是在当前 x86_64 VM/构建环境中未观察到失败，不等价于 ThreadSanitizer、穷尽式并发证明或真实设备发送路径验证。
+- 当前覆盖：pending map 上 ACK-vs-SendFailed 和 ACK-vs-Timeout 的 exactly-once；重复 ACK 在完成后被忽略。仍未覆盖 callback 重入/outside-lock 的独立断言、dev_type Handler unmatched ACK 不向 device handler 分发、真实 device send failure、Pack failure 注入/不发包断言、序列号回绕与长期压力。
+- 下一步先读取 canonical dirty SDK 的当前本地源码（特别是 dev_type Handler、GeneralCommandHandler 的 Init/Destroy/handler map、CommandHandler 抽象接口及 ACK 测试）再设计 0007。不得直接依据上游 v1.3.1 文件代替本地 0004/0005 后的 dirty source；如果要测试 dev_type unmatched ACK，应使用窄的 test seam/fake handler，避免真实网络和设备。callback 重入测试应有受控超时，避免回归时无限挂住 CTest。
+- 保留 SDK 工作区全部原有 dirty/untracked 修改和 `.cmd_lifecycle.bak`、`.cmd_lifecycle_pack.bak`、`.cmd_race_test.bak`；不执行 reset/clean，不删除备份。无真实 MID-360 连接、无设备控制命令、无 Nav2 motion。
+
 ## SDK2 command lifecycle patches 0004/0005 VM build and regression pass（2027-01-01 / v0.3.681）
 
 - 用户在 canonical dirty SDK2 工作区 `~/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2`（原始 HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`）成功应用 0004 与 0005。0004 修改 GeneralCommandHandler 两文件、HAP/MID360/MID360S 三个 handler 和 ACK dispatch test；0005 修改三个 device handler 实现中的九条普通/Logger/port 发送入口。
