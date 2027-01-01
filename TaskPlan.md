@@ -1,4 +1,12 @@
-## SDK2 ACK regression namespace compile fix 0008（2027-01-01 / v0.3.685）
+## SDK2 unmatched dev_type ACK source audit and regression test staged（2027-01-01 / v0.3.686）
+
+- 用户提供了 canonical dirty SDK2 工作区中 `GeneralCommandHandler::Handler(dev_type, ...)` 的完整 ACK 路径、设备处理器 ACK 入口及测试 main。重新核对后确认：**当前生产源码已经在 `commands_.find(seq)` 未命中时记录日志并立即 `return`，且该 return 位于 `cmd_handler->Handle()` 之前**。因此 unmatched ACK 不会进入 HAP/MID360/MID360S device handler；此前把当前源码误读为缺少 return 的判断已纠正。旧的 `.cmd_lifecycle.bak` 片段才是未修复的旧实现，不能代表当前工作树。
+- 新增 `navigation/livox_session_probe/patches/0009-sdk2-unmatched-ack-dispatch-test.py`（提交 `3a495cf238a3dafa0c5a8b0172c6c776477222e0`，随后脚本说明修订提交 `b371a7fcd152a09af71ba08413c2811e695bf235`）。脚本固定 SDK HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`，要求 0007/0008 测试标记和当前生产源码精确锚点存在；只修改 ACK 测试源，新增独立 `.cmd_unmatched_ack_test.bak`，生产 `general_command_handler.cpp` 保持字节不变。
+- 新测试通过 `Handler(dev_type, ...)` 先注入一个没有 pending entry 的 ACK，再注入真正 pending sequence 的 ACK；断言前者不触发 callback、不消费仍 pending 的请求，后者成功回调一次且 payload 正确，完成后的重复 ACK 不产生第二次 callback。生产源代码的 unmatched-return-before-device-dispatch 条件由脚本静态锚点验证。该行为测试本身不单独观测 device handler 内部是否被调用，不能将其描述成 fake-handler invocation spy。
+- **0009 目前仅提交脚本，尚未由用户 VM 执行 py_compile、应用、构建或 CTest。** 下一步先拉取 `nav`，审阅脚本；在 canonical SDK dirty 工作区运行 py_compile 和脚本，确认只新增测试函数/main 调用、生产源文件无 diff、备份存在、`git diff --check` 通过；然后执行增量 Release build、focused ACK CTest 和完整 CTest。若测试源已有变化或锚点不匹配，停止，不手工绕过。
+- 0008 已由用户 VM 成功应用；Release build 成功，focused ACK CTest 1/1 PASS，完整 CTest 9/9 PASS。保留 canonical SDK 所有 dirty/untracked 修改与既有备份；不 reset/clean，不连接真实 MID-360，不发送设备控制命令，不启动 Nav2 motion。x86_64 VM 结果不替代 ARM64/Orin/实机验证。
+
+## SDK2 unmatched dev_type ACK audit and regression test staged（2027-01-01 / v0.3.686）
 
 - 用户在 canonical SDK2 工作区执行 0007 后，应用脚本成功、\`git diff --check\` 通过；Release build 在编译 \`command_handler_ack_dispatch_test.cpp\` 时失败。错误集中在新增 \`ReentrantCapture\` / \`reentrant_callback\`：匿名 namespace 的 struct/member/function 作用域没有引入 \`livox::lidar\`，导致 \`GeneralCommandHandler\`、\`Command\`、\`kCommandTypeCmd\`、\`MakeCommandCallbackWithSize\` 未声明。不是 SDK production library 编译错误。
 - 新增 \`navigation/livox_session_probe/patches/0008-sdk2-ack-test-namespace-fix.py\`，提交 \`3b777793338499bd0df2ff73d9e5a4fa6b0d3ed6\`。脚本固定 SDK HEAD \`f5d9375f84efe2b15bc0a052d3e18482ed13adf4\)，要求 0007 两个测试标记存在、插入锚点唯一，创建独立 \`.cmd_namespace_fix.bak\` 后仅在 \`struct ReentrantCapture\` 前插入匿名 namespace 作用域的 \`using namespace livox::lidar;\`；不修改生产代码或 CMake，不覆盖既有备份。
