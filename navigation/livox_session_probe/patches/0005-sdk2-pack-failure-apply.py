@@ -133,7 +133,7 @@ def main() -> int:
         source = path.read_bytes().decode("utf-8")
         require("RegisterCommand(command)" in source,
                 "0004 lifecycle patch marker missing: " + rel)
-        require(".cmd_lifecycle.bak" in [p.name for p in path.parent.glob(path.name + ".cmd_lifecycle.bak")],
+        require((path.parent / (path.name + ".cmd_lifecycle.bak")).is_file(),
                 "0004 backup missing for " + rel)
         signatures = (
             "livox_status " + cls + "::SendCommand(const Command &command, const uint16_t lidar_cmd_port)",
