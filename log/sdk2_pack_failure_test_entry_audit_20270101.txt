@@ -1,0 +1,772 @@
+========== COMM PORT HEADER / IMPLEMENTATION ==========
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#ifndef COMM_COMM_PORT_H_
+#define COMM_COMM_PORT_H_
+
+#include <stdint.h>
+#include "protocol.h"
+
+namespace livox {
+namespace lidar {
+const uint32_t kCacheSize = 8192;
+
+class CommPort {
+ public:
+  CommPort();
+
+  ~CommPort();
+
+  int32_t Pack(uint8_t *o_buf, uint32_t o_buf_size, uint32_t *o_len, const CommPacket &i_packet);
+
+  bool ParseCommStream(uint8_t *o_buf, uint32_t buf_size, CommPacket *o_pack);
+ private:
+  Protocol *protocol_;
+};
+
+} // namespace lidar
+}  // namespace livox
+#endif  // COMM_COMM_PORT_H_
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#include "comm/comm_port.h"
+#include <stdio.h>
+#include <string.h>
+#include <iostream>
+
+#include "sdk_protocol.h"
+
+namespace livox {
+namespace lidar {
+
+CommPort::CommPort() {
+  protocol_ = new SdkProtocol();
+}
+
+CommPort::~CommPort() {
+  if (protocol_) {
+    delete protocol_;
+  }
+}
+
+int32_t CommPort::Pack(uint8_t *o_buf, uint32_t o_buf_size, uint32_t *o_len, const CommPacket &i_packet) {
+  return protocol_->Pack(o_buf, o_buf_size, o_len, i_packet);
+}
+
+bool CommPort::ParseCommStream(uint8_t *buf, uint32_t buf_size, CommPacket *o_pack) {
+  if (!(protocol_->CheckPreamble(buf, buf_size))) {
+    printf("Comm Port Check Preamble error.\n");
+    return false;
+  }
+  return protocol_->ParsePacket(buf, buf_size, o_pack);
+}
+
+} // namespace lidar
+}  // namespace livox
+
+========== PROTOCOL INTERFACE ==========
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#ifndef COMM_PROTOCOL_H_
+#define COMM_PROTOCOL_H_
+
+#include <stdint.h>
+
+namespace livox {
+namespace lidar {
+
+typedef struct CommPacket CommPacket;
+
+typedef int (*RequestPackCb)(CommPacket *packet);
+
+typedef enum { kRequestPack, kAckPack, kMsgPack } PacketType;
+
+typedef enum { kLidarSdk, kRsvd1, kProtocolUndef } ProtocolType;
+
+typedef enum { kNoNeed, kNeedAck, kDelayAck } NeedAckType;
+
+typedef enum { kParseSuccess, kParseFail } ParseResult;
+
+typedef struct LogCommPacket {
+  uint8_t packet_type;
+  uint8_t protocol;
+  uint8_t protocol_version;
+  uint8_t cmd_set;
+  uint32_t cmd_code;
+  uint32_t sender;
+  uint32_t sub_sender;
+  uint32_t receiver;
+  uint32_t sub_receiver;
+  uint32_t seq_num;
+  uint8_t *data;
+  uint16_t data_len;
+  uint32_t padding;
+} LogCommPacket;
+
+typedef struct CommPacket {
+  uint8_t protocol;
+  uint8_t version;
+  uint32_t seq_num;
+  uint16_t cmd_id;
+  uint8_t cmd_type;
+  uint8_t sender_type;
+  uint8_t* data;
+  uint16_t data_len;
+} CommPacket;
+
+class Protocol {
+ public:
+  virtual ~Protocol(){};
+
+  virtual bool ParsePacket(uint8_t *i_buf, uint32_t i_len, CommPacket *o_packet) = 0;
+
+  virtual int32_t Pack(uint8_t *o_buf, uint32_t o_buf_size, uint32_t *o_len, const CommPacket &i_packet) = 0;
+
+  virtual uint32_t GetPreambleLen() = 0;
+
+  virtual uint32_t GetPacketWrapperLen() = 0;
+
+  virtual uint32_t GetPacketLen(uint8_t *buf) = 0;
+
+  virtual bool CheckPreamble(uint8_t *buf, uint32_t buf_size) = 0;
+
+};
+
+} // namespace lidar
+}  // namespace livox
+#endif  // COMM_PROTOCOL_H_
+
+========== SDK PROTOCOL PACK ==========
+sdk_core/comm/protocol.h-64-  uint32_t seq_num;
+sdk_core/comm/protocol.h-65-  uint16_t cmd_id;
+sdk_core/comm/protocol.h-66-  uint8_t cmd_type;
+sdk_core/comm/protocol.h-67-  uint8_t sender_type;
+sdk_core/comm/protocol.h-68-  uint8_t* data;
+sdk_core/comm/protocol.h-69-  uint16_t data_len;
+sdk_core/comm/protocol.h-70-} CommPacket;
+sdk_core/comm/protocol.h-71-
+sdk_core/comm/protocol.h-72-class Protocol {
+sdk_core/comm/protocol.h-73- public:
+sdk_core/comm/protocol.h-74-  virtual ~Protocol(){};
+sdk_core/comm/protocol.h-75-
+sdk_core/comm/protocol.h:76:  virtual bool ParsePacket(uint8_t *i_buf, uint32_t i_len, CommPacket *o_packet) = 0;
+sdk_core/comm/protocol.h-77-
+sdk_core/comm/protocol.h:78:  virtual int32_t Pack(uint8_t *o_buf, uint32_t o_buf_size, uint32_t *o_len, const CommPacket &i_packet) = 0;
+sdk_core/comm/protocol.h-79-
+sdk_core/comm/protocol.h-80-  virtual uint32_t GetPreambleLen() = 0;
+sdk_core/comm/protocol.h-81-
+sdk_core/comm/protocol.h:82:  virtual uint32_t GetPacketWrapperLen() = 0;
+sdk_core/comm/protocol.h-83-
+sdk_core/comm/protocol.h:84:  virtual uint32_t GetPacketLen(uint8_t *buf) = 0;
+sdk_core/comm/protocol.h-85-
+sdk_core/comm/protocol.h-86-  virtual bool CheckPreamble(uint8_t *buf, uint32_t buf_size) = 0;
+sdk_core/comm/protocol.h-87-
+sdk_core/comm/protocol.h-88-};
+sdk_core/comm/protocol.h-89-
+sdk_core/comm/protocol.h-90-} // namespace lidar
+sdk_core/comm/protocol.h-91-}  // namespace livox
+sdk_core/comm/protocol.h-92-#endif  // COMM_PROTOCOL_H_
+--
+sdk_core/comm/sdk_protocol.h-56-  uint32_t seq_num;
+sdk_core/comm/sdk_protocol.h-57-  uint16_t cmd_id;
+sdk_core/comm/sdk_protocol.h-58-  uint8_t cmd_type;
+sdk_core/comm/sdk_protocol.h-59-  uint8_t sender_type;
+sdk_core/comm/sdk_protocol.h-60-  char rsvd[6];
+sdk_core/comm/sdk_protocol.h-61-  uint16_t crc16_h;
+sdk_core/comm/sdk_protocol.h-62-  uint32_t crc32_d;
+sdk_core/comm/sdk_protocol.h-63-  uint8_t data[1];
+sdk_core/comm/sdk_protocol.h-64-} SdkPacket;
+sdk_core/comm/sdk_protocol.h-65-
+sdk_core/comm/sdk_protocol.h-66-#pragma pack()
+sdk_core/comm/sdk_protocol.h-67-
+sdk_core/comm/sdk_protocol.h:68:class SdkProtocol : public Protocol {
+sdk_core/comm/sdk_protocol.h-69- public:
+sdk_core/comm/sdk_protocol.h-70-  SdkProtocol();
+sdk_core/comm/sdk_protocol.h-71-
+sdk_core/comm/sdk_protocol.h-72-  ~SdkProtocol();
+sdk_core/comm/sdk_protocol.h-73-
+sdk_core/comm/sdk_protocol.h-74-  bool ParsePacket(uint8_t *i_buf, uint32_t buf_size, CommPacket *o_packet);
+sdk_core/comm/sdk_protocol.h-75-
+sdk_core/comm/sdk_protocol.h-76-  int32_t Pack(uint8_t *o_buf, uint32_t o_buf_size, uint32_t *o_len, const CommPacket &i_packet);
+sdk_core/comm/sdk_protocol.h-77-
+sdk_core/comm/sdk_protocol.h-78-  uint32_t GetPreambleLen();
+sdk_core/comm/sdk_protocol.h-79-
+sdk_core/comm/sdk_protocol.h-80-  uint32_t GetPacketWrapperLen();
+--
+sdk_core/comm/sdk_protocol.cpp-30-namespace lidar {
+sdk_core/comm/sdk_protocol.cpp-31-
+sdk_core/comm/sdk_protocol.cpp-32-const uint8_t kSdkProtocolSof = 0xAA;
+sdk_core/comm/sdk_protocol.cpp-33-const uint8_t kSdkVer = 0;
+sdk_core/comm/sdk_protocol.cpp-34-const uint32_t kSdkPacketCrcSize = 4;          // crc32
+sdk_core/comm/sdk_protocol.cpp-35-const uint32_t kSdkPacketPreambleCrcSize = 2;  // crc16
+sdk_core/comm/sdk_protocol.cpp-36-
+sdk_core/comm/sdk_protocol.cpp-37-SdkProtocol::SdkProtocol() {}
+sdk_core/comm/sdk_protocol.cpp-38-
+sdk_core/comm/sdk_protocol.cpp-39-SdkProtocol::~SdkProtocol() {
+sdk_core/comm/sdk_protocol.cpp-40-}
+sdk_core/comm/sdk_protocol.cpp-41-
+sdk_core/comm/sdk_protocol.cpp:42:int32_t SdkProtocol::Pack(uint8_t *o_buf, uint32_t o_buf_size, uint32_t *o_len, const CommPacket &i_packet) {
+sdk_core/comm/sdk_protocol.cpp-43-  if (kLidarSdk != i_packet.protocol) {
+sdk_core/comm/sdk_protocol.cpp-44-    return -1;
+sdk_core/comm/sdk_protocol.cpp-45-  }
+sdk_core/comm/sdk_protocol.cpp-46-
+sdk_core/comm/sdk_protocol.cpp-47-  SdkPacket *sdk_packet = (SdkPacket *)o_buf;
+sdk_core/comm/sdk_protocol.cpp-48-
+sdk_core/comm/sdk_protocol.cpp-49-  sdk_packet->sof = kSdkProtocolSof;
+sdk_core/comm/sdk_protocol.cpp-50-  sdk_packet->version = kSdkVer;
+sdk_core/comm/sdk_protocol.cpp-51-  sdk_packet->length = i_packet.data_len + GetPacketWrapperLen();
+sdk_core/comm/sdk_protocol.cpp-52-  if (sdk_packet->length > o_buf_size) {
+sdk_core/comm/sdk_protocol.cpp-53-    return -1;
+sdk_core/comm/sdk_protocol.cpp-54-  }
+
+========== HANDLER CONSTRUCTORS AND SEND METHODS ==========
+
+----- sdk_core/command_handler/hap_command_handler.cpp -----
+rg: regex parse error:
+    (?:CommandHandler::.*CommandHandler|SendCommand\\(|SendLoggerCommand\\()
+                                                     ^
+error: unclosed group
+
+----- sdk_core/command_handler/mid360_command_handler.cpp -----
+rg: regex parse error:
+    (?:CommandHandler::.*CommandHandler|SendCommand\\(|SendLoggerCommand\\()
+                                                     ^
+error: unclosed group
+
+----- sdk_core/command_handler/mid360s_command_handler.cpp -----
+rg: regex parse error:
+    (?:CommandHandler::.*CommandHandler|SendCommand\\(|SendLoggerCommand\\()
+                                                     ^
+error: unclosed group
+
+========== BASE COMMAND HANDLER ==========
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#ifndef COMMAND_HANDLER_H_
+#define COMMAND_HANDLER_H_
+
+#include <memory>
+#include <map>
+#include <mutex>
+
+#include "base/command_callback.h"
+#include "base/io_thread.h"
+
+#include "comm/protocol.h"
+#include "comm/define.h"
+
+#include "livox_lidar_def.h"
+#include "device_manager.h"
+
+namespace livox {
+namespace lidar {
+
+class CommandHandler {
+ public:
+  CommandHandler(DeviceManager* device_manager) : device_manager_(device_manager) {}
+  ~CommandHandler() {}
+
+  virtual bool Init(bool is_view) = 0;
+  virtual bool Init(const std::map<uint32_t, LivoxLidarCfg>& custom_lidars_cfg_map) = 0;
+
+  virtual void Handle(const uint32_t handle, uint16_t lidar_port, const Command& command) = 0;
+  virtual void UpdateLidarCfg(const ViewLidarIpInfo& view_lidar_info) = 0;
+  virtual void UpdateLidarCfg(const uint32_t handle, const uint16_t lidar_cmd_port) = 0;
+  virtual livox_status SendCommand(const Command& command) = 0;
+  virtual livox_status SendLoggerCommand(const Command &command) = 0;
+ protected:
+  DeviceManager* device_manager_;
+};
+
+}  // namespace livox
+} // namespace lidar
+
+#endif  // COMMAND_HANDLER_H_
+rg: sdk_core/command_handler/command_handler.cpp: No such file or directory (os error 2)
+sdk_core/command_handler/general_command_handler.cpp-795-
+sdk_core/command_handler/general_command_handler.cpp-796-  return cmd_handler->SendLoggerCommand(command);
+sdk_core/command_handler/general_command_handler.cpp-797-}
+sdk_core/command_handler/general_command_handler.cpp-798-
+sdk_core/command_handler/general_command_handler.cpp-799-
+sdk_core/command_handler/general_command_handler.cpp:800:bool GeneralCommandHandler::RegisterCommand(const Command& command) {
+sdk_core/command_handler/general_command_handler.cpp-801-  if (command.packet.cmd_type == kCommandTypeAck) {
+sdk_core/command_handler/general_command_handler.cpp-802-    return false;
+sdk_core/command_handler/general_command_handler.cpp-803-  }
+sdk_core/command_handler/general_command_handler.cpp-804-
+sdk_core/command_handler/general_command_handler.cpp-805-  Command stored = command;
+--
+sdk_core/command_handler/general_command_handler.cpp-814-      std::chrono::milliseconds(command.time_out);
+sdk_core/command_handler/general_command_handler.cpp-815-  return commands_.emplace(command.packet.seq_num,
+sdk_core/command_handler/general_command_handler.cpp-816-      std::make_pair(stored, deadline)).second;
+sdk_core/command_handler/general_command_handler.cpp-817-}
+sdk_core/command_handler/general_command_handler.cpp-818-
+sdk_core/command_handler/general_command_handler.cpp:819:bool GeneralCommandHandler::CompleteCommand(uint32_t seq, livox_status status) {
+sdk_core/command_handler/general_command_handler.cpp-820-  Command command;
+sdk_core/command_handler/general_command_handler.cpp-821-  {
+sdk_core/command_handler/general_command_handler.cpp-822-    std::lock_guard<std::mutex> lock(commands_mutex_);
+sdk_core/command_handler/general_command_handler.cpp-823-    auto it = commands_.find(seq);
+sdk_core/command_handler/general_command_handler.cpp-824-    if (it == commands_.end()) {
+--
+sdk_core/command_handler/general_command_handler.cpp-831-  DispatchCommandCallbackWithSize(command.cb, status, command.handle, nullptr, 0);
+sdk_core/command_handler/general_command_handler.cpp-832-  return true;
+sdk_core/command_handler/general_command_handler.cpp-833-}
+sdk_core/command_handler/general_command_handler.cpp-834-
+sdk_core/command_handler/general_command_handler.cpp-835-void GeneralCommandHandler::AddCommand(const Command& command) {
+sdk_core/command_handler/general_command_handler.cpp:836:  if (!RegisterCommand(command)) {
+sdk_core/command_handler/general_command_handler.cpp-837-    LOG_ERROR("Add command rejected, seq:{}, command_id:{}",
+sdk_core/command_handler/general_command_handler.cpp-838-        command.packet.seq_num, command.packet.cmd_id);
+sdk_core/command_handler/general_command_handler.cpp-839-  }
+sdk_core/command_handler/general_command_handler.cpp-840-}
+sdk_core/command_handler/general_command_handler.cpp-841-
+
+========== TEST SOURCE CURRENT STATE ==========
+#include "base/logging.h"
+#include "command_handler/general_command_handler.h"
+#include "command_handler/hap_command_handler.h"
+#include "command_handler/mid360_command_handler.h"
+#include "command_handler/mid360s_command_handler.h"
+#include "comm/comm_port.h"
+#include "device_manager.h"
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <thread>
+
+namespace {
+
+struct Capture {
+  livox_status status{kLivoxLidarStatusFailure};
+  uint32_t handle{0};
+  const uint8_t* data{nullptr};
+  uint32_t size{0};
+  std::atomic<uint32_t> calls{0};
+};
+
+void capture_callback(livox_status status, uint32_t handle,
+                     const uint8_t* data, uint32_t size, void* context) {
+  auto* capture = static_cast<Capture*>(context);
+  capture->status = status;
+  capture->handle = handle;
+  capture->data = data;
+  capture->size = size;
+  ++capture->calls;
+}
+
+template <typename Handler>
+int test_device_handler(uint32_t handle, const uint8_t* payload,
+                        uint32_t payload_size, int success_code,
+                        int timeout_code) {
+  using namespace livox::lidar;
+  Handler handler(nullptr);
+
+  Capture success;
+  Command ack;
+  ack.packet.cmd_type = kCommandTypeAck;
+  ack.packet.data = const_cast<uint8_t*>(payload);
+  ack.packet.data_len = static_cast<uint16_t>(payload_size);
+  ack.cb = MakeCommandCallbackWithSize(capture_callback, &success);
+  handler.Handle(handle, 0, ack);
+  if (success.calls.load() != 1 || success.status != kLivoxLidarStatusSuccess ||
+      success.handle != handle || success.data != payload ||
+      success.size != payload_size) {
+    return success_code;
+  }
+
+  Capture timeout;
+  Command timed_out;
+  timed_out.packet.cmd_type = kCommandTypeAck;
+  timed_out.packet.data = nullptr;
+  timed_out.packet.data_len = 0;
+  timed_out.cb = MakeCommandCallbackWithSize(capture_callback, &timeout);
+  handler.Handle(handle, 0, timed_out);
+  if (timeout.calls.load() != 1 || timeout.status != kLivoxLidarStatusTimeout ||
+      timeout.handle != handle || timeout.data != nullptr ||
+      timeout.size != 0) {
+    return timeout_code;
+  }
+  return 0;
+}
+
+int test_general_direct_ack(const uint8_t* payload, uint32_t payload_size) {
+  using namespace livox::lidar;
+  GeneralCommandHandler& general = GeneralCommandHandler::GetInstance();
+  if (!general.Init("127.0.0.1", true, nullptr)) {
+    return 50;
+  }
+
+  const uint32_t handle = 0x0100007f;
+  const uint32_t sequence = 0x2468;
+  Capture success;
+  Command request;
+  request.packet.seq_num = sequence;
+  request.packet.cmd_type = kCommandTypeCmd;
+  request.cb = MakeCommandCallbackWithSize(capture_callback, &success);
+  general.AddCommand(request);
+
+  CommPacket response{};
+  response.protocol = kLidarSdk;
+  response.version = 3;
+  response.seq_num = sequence;
+  response.cmd_id = kCommandIDLidarGetInternalInfo;
+  response.cmd_type = kCommandTypeAck;
+  response.sender_type = kLidarSend;
+  response.data = const_cast<uint8_t*>(payload);
+  response.data_len = static_cast<uint16_t>(payload_size);
+
+  alignas(8) std::array<uint8_t, 128> packet_bytes{};
+  uint32_t packet_size = 0;
+  CommPort comm_port;
+  if (comm_port.Pack(packet_bytes.data(), packet_bytes.size(),
+                     &packet_size, response) != 0) {
+    return 51;
+  }
+  general.Handler(handle, kMid360LidarCmdPort,
+                  packet_bytes.data(), packet_size);
+  if (success.calls != 1 || success.status != kLivoxLidarStatusSuccess ||
+      success.handle != handle || success.size != payload_size ||
+      success.data == nullptr ||
+      std::memcmp(success.data, payload, payload_size) != 0) {
+    return 52;
+  }
+
+  Capture timeout;
+  Command pending;
+  pending.handle = handle;
+  pending.packet.seq_num = sequence + 1;
+  pending.packet.cmd_type = kCommandTypeCmd;
+  pending.cb = MakeCommandCallbackWithSize(capture_callback, &timeout);
+  general.AddCommand(pending);
+  general.CommandsHandle(std::chrono::steady_clock::now() +
+                         std::chrono::seconds(2));
+  if (timeout.calls != 1 || timeout.status != kLivoxLidarStatusTimeout ||
+      timeout.handle != handle || timeout.data != nullptr || timeout.size != 0) {
+    return 53;
+  }
+  return 0;
+}
+
+
+int test_pending_lifecycle() {
+  using namespace livox::lidar;
+  GeneralCommandHandler& general = GeneralCommandHandler::GetInstance();
+
+  const uint32_t handle = 0x0200007f;
+  const uint32_t sequence = 0x5A31;
+  Capture original_capture;
+  Capture duplicate_capture;
+
+  Command original;
+  original.handle = handle;
+  original.packet.seq_num = sequence;
+  original.packet.cmd_type = kCommandTypeCmd;
+  original.cb = MakeCommandCallbackWithSize(capture_callback, &original_capture);
+  if (!general.RegisterCommand(original)) {
+    return 90;
+  }
+
+  Command duplicate = original;
+  duplicate.cb = MakeCommandCallbackWithSize(capture_callback, &duplicate_capture);
+  if (general.RegisterCommand(duplicate)) {
+    return 91;
+  }
+
+  if (!general.CompleteCommand(sequence, kLivoxLidarStatusSendFailed)) {
+    return 92;
+  }
+  if (general.CompleteCommand(sequence, kLivoxLidarStatusSendFailed)) {
+    return 93;
+  }
+  if (original_capture.calls.load() != 1 ||
+      original_capture.status != kLivoxLidarStatusSendFailed ||
+      duplicate_capture.calls.load() != 0) {
+    return 94;
+  }
+
+  Command pending;
+  pending.handle = handle;
+  pending.packet.seq_num = sequence + 1;
+  pending.packet.cmd_type = kCommandTypeCmd;
+  pending.cb = MakeCommandCallbackWithSize(capture_callback, &original_capture);
+  if (!general.RegisterCommand(pending)) {
+    return 95;
+  }
+
+  general.Destory();
+  if (general.RegisterCommand(pending)) {
+    return 96;
+  }
+  if (!general.Init("127.0.0.1", true, nullptr)) {
+    return 97;
+  }
+  if (!general.RegisterCommand(pending)) {
+    return 98;
+  }
+  if (!general.CompleteCommand(sequence + 1, kLivoxLidarStatusSendFailed)) {
+    return 99;
+  }
+  return 0;
+}
+
+
+struct ConcurrentCapture {
+  std::atomic<livox_status> status{kLivoxLidarStatusFailure};
+  std::atomic<uint32_t> handle{0};
+  std::atomic<uint32_t> size{0};
+  std::atomic<uint32_t> calls{0};
+};
+
+void concurrent_capture_callback(livox_status status, uint32_t handle,
+                                 const uint8_t*, uint32_t size,
+                                 void* context) {
+  auto* capture = static_cast<ConcurrentCapture*>(context);
+  capture->status.store(status, std::memory_order_relaxed);
+  capture->handle.store(handle, std::memory_order_relaxed);
+  capture->size.store(size, std::memory_order_relaxed);
+  capture->calls.fetch_add(1, std::memory_order_release);
+}
+
+int test_completion_races() {
+  using namespace livox::lidar;
+  GeneralCommandHandler& general = GeneralCommandHandler::GetInstance();
+  const uint32_t handle = 0x0300007f;
+  CommPort comm_port;
+
+  // ACK dispatch competes with an independent send-failure completion.
+  // Exactly one path must remove the pending entry and invoke its callback.
+  for (uint32_t i = 0; i < 128; ++i) {
+    const uint16_t sequence = static_cast<uint16_t>(0x3000 + i);
+    ConcurrentCapture capture;
+    Command request;
+    request.handle = handle;
+    request.packet.seq_num = sequence;
+    request.packet.cmd_type = kCommandTypeCmd;
+    request.cb = MakeCommandCallbackWithSize(concurrent_capture_callback, &capture);
+    if (!general.RegisterCommand(request)) {
+      return 110;
+    }
+
+    CommPacket response{};
+    response.protocol = kLidarSdk;
+    response.version = 3;
+    response.seq_num = sequence;
+    response.cmd_id = kCommandIDLidarGetInternalInfo;
+    response.cmd_type = kCommandTypeAck;
+    response.sender_type = kLidarSend;
+    alignas(8) std::array<uint8_t, 128> packet_bytes{};
+    uint32_t packet_size = 0;
+    if (comm_port.Pack(packet_bytes.data(), packet_bytes.size(),
+                       &packet_size, response) != 0) {
+      return 111;
+    }
+
+    std::atomic<uint32_t> ready{0};
+    std::atomic<bool> go{false};
+    std::thread ack_thread([&]() {
+      ready.fetch_add(1, std::memory_order_release);
+      while (!go.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      general.Handler(handle, kMid360LidarCmdPort,
+                      packet_bytes.data(), packet_size);
+    });
+    std::thread failure_thread([&]() {
+      ready.fetch_add(1, std::memory_order_release);
+      while (!go.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      general.CompleteCommand(sequence, kLivoxLidarStatusSendFailed);
+    });
+    while (ready.load(std::memory_order_acquire) != 2) {
+      std::this_thread::yield();
+    }
+    go.store(true, std::memory_order_release);
+    ack_thread.join();
+    failure_thread.join();
+
+    if (capture.calls.load(std::memory_order_acquire) != 1 ||
+        (capture.status.load(std::memory_order_relaxed) != kLivoxLidarStatusSuccess &&
+         capture.status.load(std::memory_order_relaxed) != kLivoxLidarStatusSendFailed)) {
+      return 112;
+    }
+    // A duplicate ACK after the winner has completed must be ignored.
+    general.Handler(handle, kMid360LidarCmdPort,
+                    packet_bytes.data(), packet_size);
+    if (capture.calls.load(std::memory_order_acquire) != 1) {
+      return 113;
+    }
+  }
+
+  // ACK dispatch competes with timeout extraction using the same pending map.
+  for (uint32_t i = 0; i < 128; ++i) {
+    const uint16_t sequence = static_cast<uint16_t>(0x4000 + i);
+    ConcurrentCapture capture;
+    Command request;
+    request.handle = handle;
+    request.packet.seq_num = sequence;
+    request.packet.cmd_type = kCommandTypeCmd;
+    request.cb = MakeCommandCallbackWithSize(concurrent_capture_callback, &capture);
+    if (!general.RegisterCommand(request)) {
+      return 114;
+    }
+
+    CommPacket response{};
+    response.protocol = kLidarSdk;
+    response.version = 3;
+    response.seq_num = sequence;
+    response.cmd_id = kCommandIDLidarGetInternalInfo;
+    response.cmd_type = kCommandTypeAck;
+    response.sender_type = kLidarSend;
+    alignas(8) std::array<uint8_t, 128> packet_bytes{};
+    uint32_t packet_size = 0;
+    if (comm_port.Pack(packet_bytes.data(), packet_bytes.size(),
+                       &packet_size, response) != 0) {
+      return 115;
+    }
+
+    std::atomic<uint32_t> ready{0};
+    std::atomic<bool> go{false};
+    std::thread ack_thread([&]() {
+      ready.fetch_add(1, std::memory_order_release);
+      while (!go.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      general.Handler(handle, kMid360LidarCmdPort,
+                      packet_bytes.data(), packet_size);
+    });
+    std::thread timeout_thread([&]() {
+      ready.fetch_add(1, std::memory_order_release);
+      while (!go.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+      }
+      general.CommandsHandle(std::chrono::steady_clock::now() +
+                             std::chrono::seconds(2));
+    });
+    while (ready.load(std::memory_order_acquire) != 2) {
+      std::this_thread::yield();
+    }
+    go.store(true, std::memory_order_release);
+    ack_thread.join();
+    timeout_thread.join();
+
+    if (capture.calls.load(std::memory_order_acquire) != 1 ||
+        (capture.status.load(std::memory_order_relaxed) != kLivoxLidarStatusSuccess &&
+         capture.status.load(std::memory_order_relaxed) != kLivoxLidarStatusTimeout)) {
+      return 116;
+    }
+    general.Handler(handle, kMid360LidarCmdPort,
+                    packet_bytes.data(), packet_size);
+    if (capture.calls.load(std::memory_order_acquire) != 1) {
+      return 117;
+    }
+  }
+  return 0;
+}
+
+
+using namespace livox::lidar;
+
+struct ReentrantCapture {
+  GeneralCommandHandler* general{nullptr};
+  Capture nested_capture;
+  std::atomic<uint32_t> calls{0};
+  bool nested_registered{false};
+  bool nested_completed{false};
+};
+
+void reentrant_callback(livox_status, uint32_t, const uint8_t*, uint32_t,
+                        void* context) {
+  auto* state = static_cast<ReentrantCapture*>(context);
+  if (state->calls.fetch_add(1) != 0) {
+
+ENTRY_AUDIT_FINISHED=1
