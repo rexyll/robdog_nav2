@@ -1,3 +1,13 @@
+## SDK2 command lifecycle patches 0004/0005 VM build and regression pass（2027-01-01 / v0.3.681）
+
+- 用户在 canonical dirty SDK2 工作区 `~/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2`（原始 HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`）成功应用 0004 与 0005。0004 修改 GeneralCommandHandler 两文件、HAP/MID360/MID360S 三个 handler 和 ACK dispatch test；0005 修改三个 device handler 实现中的九条普通/Logger/port 发送入口。
+- 0005 运行结果：`PACK_FAILURE_PATCH_APPLIED=1`、`PATCHED_SEND_METHODS=9`；三个源文件分别核验到 `RegisterCommand=3`、`Pack command failed=3`、`CompleteCommand=6`。六个 0004 备份与三个 0005 备份均存在；SDK `git diff --check` 无输出。
+- 使用既有独立 Release build `~/workspace/sdk2_command_lifecycle_verify_20270101` 增量构建成功（`BUILD_RC=0`）；完整 CTest 9/9 PASS（`0.29 s`）。RapidJSON 的 pragma warning 仍存在，属于 warning，不影响本次成功结论。
+- 当前验证边界：已验证源码脚本应用、九条发送路径静态计数、Release 编译和现有九项 CTest；没有验证真实 CommPort::Pack 失败注入、真实 device send failure、ACK-vs-SendFailed 并发、ACK-vs-timeout 并发、timeout 与 callback 重入，也没有接真实 MID-360。1000 次 ACK test 重复（此前 0004 阶段）仍只是同一确定性测试重复，不等价于竞争测试。
+- 下一步先审计 0004/0005 后的确切 SDK source 和现有 test harness，再新增纯合成/可控注入测试：至少覆盖多个竞争完成者对同一 pending seq 的 exactly-once（ACK/SendFailed/Timeout 终态只允许一个成功摘除）、callback 在 pending mutex 外执行且可重入、dev_type Handler unmatched ACK 丢弃，以及 Pack 失败路径确实不发包并清理 pending。若无法在不触碰真实网络/设备的条件下对 device send 与 Pack 做可靠注入，应先抽取窄的纯函数/transport seam，不要用真实 MID-360 或 UDP 端点替代测试。
+- 用户的 canonical SDK 工作区是 dirty 且含其他独立 SDK 生命周期、IO 和 logger 修改；所有后续 SDK 修改必须由 fail-closed 脚本在该工作区应用，保留全部现有改动与九个备份；禁止 reset/clean/覆盖/删除。主仓库继续只使用 `nav`，TaskPlan 是唯一进度台账。
+- 安全边界：不连接真实 MID-360、不发送设备控制命令、不启动 Nav2 motion；VM x86_64 结果不替代 ARM64/Orin/实机验证。
+
 ## SDK2 command lifecycle patch applicator staged（2027-01-01 / v0.3.679）
 
 - 完成对 SDK v1.3.1（HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`）GeneralCommandHandler、HAP/MID360/MID360S 发送路径、callback ABI 和现有 ACK 测试的源码审查。确认原实现存在发送后才登记 pending、General 层忽略设备发送状态、设备层发送失败直接回调且 port 路径残留 pending、序列号冲突覆盖、Destroy 局部变量 shadowing 导致成员 map 未清理，以及 dev_type ACK unmatched 时仍向设备 handler 分发默认 Command 等问题。
