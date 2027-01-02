@@ -6,7 +6,9 @@ from pathlib import Path
 
 EXPECTED_HEAD = "f5d9375f84efe2b15bc0a052d3e18482ed13adf4"
 BACKUP_SUFFIX = ".0012_test_seam_isolation.bak"
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(os.environ.get("LIVOX_SDK_ROOT", Path.cwd())).resolve()
+if not (ROOT / "sdk_core" / "CMakeLists.txt").is_file():
+    raise SystemExit("ERROR: run from the Livox-SDK2 root or set LIVOX_SDK_ROOT")
 CHANGES: dict[str, tuple[Path, bytes, bytes]] = {}
 
 def fail(message: str) -> None:
