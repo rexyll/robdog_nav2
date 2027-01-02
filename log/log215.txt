@@ -1,0 +1,1837 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ SDK="$HOME/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2"
+
+echo "===== 1. DEVICE MANAGER IO THREAD CREATION ====="
+grep -n -A100 -B15 \
+  -E 'bool DeviceManager::(CreateIOThread|CreateDetectionIOThread|CreateCommandIOThread|CreateDataIOThread)' \
+  "$SDK/sdk_core/device_manager.cpp"
+
+echo
+echo "===== 2. DEVICE MANAGER ONDATA DISPATCH ====="
+sed -n '440,570p' "$SDK/sdk_core/device_manager.cpp"
+
+echo
+echo "===== 3. DEVICE MANAGER DESTROY ====="
+sed -n '810,945p' "$SDK/sdk_core/device_manager.cpp"
+
+echo
+echo "===== 4. DATA HANDLER CALLBACK EXECUTION ====="
+sed -n '1,180p' "$SDK/sdk_core/data_handler/data_handler.cpp"
+
+echo
+echo "===== 5. COMMAND CALLBACK FACTORY ====="
+  "$SDK/sdk_core/device_manager.cpp"read|detection_io_thread_|cmd_io_thread_|data_io_thread_' \
+===== 1. DEVICE MANAGER IO THREAD CREATION =====
+180-}
+181-
+182-void DeviceManager::GetLidarConfigMap() {
+183-  for (auto it = lidars_cfg_ptr_->begin(); it != lidars_cfg_ptr_->end(); ++it) {
+184-    const LivoxLidarCfg& lidar_cfg = *it;
+185-    type_lidars_cfg_map_[lidar_cfg.device_type] = lidar_cfg;
+186-  }
+187-
+188-  for (auto it = custom_lidars_cfg_ptr_->begin(); it != custom_lidars_cfg_ptr_->end(); ++it) {
+189-    const LivoxLidarCfg& lidar_cfg = *it;
+190-    uint32_t lidar_ip = inet_addr(lidar_cfg.lidar_net_info.lidar_ipaddr.c_str());
+191-    custom_lidars_cfg_map_[lidar_ip] = lidar_cfg;
+192-  }
+193-}
+194-
+195:bool DeviceManager::CreateIOThread() {
+196-  if (!CreateDetectionIOThread()) {
+197-    LOG_ERROR("Device manager init failed, create detection io thread failed.");
+198-    return false;
+199-  }
+200-
+201-  if (!CreateCommandIOThread()) {
+202-    LOG_ERROR("Device manager init failed, create comman io thread failed.");
+203-    return false;
+204-  }
+205-  
+206-  if (!CreateDataIOThread()) {
+207-    LOG_ERROR("Device manager init failed, create data io thread failed.");
+208-    return false;
+209-  }
+210-  return true;
+211-}
+212-
+213:bool DeviceManager::CreateDetectionIOThread() {
+214-  detection_io_thread_ = std::make_shared<IOThread>();
+215-  if (detection_io_thread_ == nullptr || !(detection_io_thread_->Init(true, false))) {
+216-    LOG_ERROR("Create command io thread failed, thread_ptr is nullptr or thread init failed");
+217-    return false;
+218-  }
+219-  return detection_io_thread_->Start();
+220-}
+221-
+222:bool DeviceManager::CreateCommandIOThread() {
+223-  cmd_io_thread_ = std::make_shared<IOThread>();
+224-  if (cmd_io_thread_ == nullptr || !(cmd_io_thread_->Init(true, false))) {
+225-    LOG_ERROR("Create command io thread failed, thread_ptr is nullptr or thread init failed");
+226-    return false;
+227-  }
+228-  return cmd_io_thread_->Start();
+229-}
+230-
+231:bool DeviceManager::CreateDataIOThread() {
+232-  data_io_thread_ = std::make_shared<IOThread>();
+233-  if (data_io_thread_ == nullptr || !(data_io_thread_->Init(true, false))) {
+234-    LOG_ERROR("Create command io thread failed, thread_ptr is nullptr or thread init failed");
+235-    return false;
+236-  }
+237-  return data_io_thread_->Start();
+238-}
+239-
+240-bool DeviceManager::CreateChannel() {
+241-  if (!CreateDetectionChannel()) {
+242-    LOG_ERROR("Create detection channel failed.");
+243-    return false;
+244-  }
+245-
+246-  for (auto it = custom_lidars_cfg_ptr_->begin(); it != custom_lidars_cfg_ptr_->end(); ++it) {
+247-    const HostNetInfo& host_net_info = it->host_net_info;
+248-    if (!CreateDataChannel(host_net_info)) {
+249-      LOG_ERROR("Create data channel failed.");
+250-      return false;
+251-    }
+252-
+253-    if (!CreateCommandChannel(it->device_type, host_net_info)) {
+254-      LOG_ERROR("Create command channel failed.");
+255-      return false;
+256-    }
+257-  }
+258-  return true;
+259-}
+260-
+261-bool DeviceManager::CreateDetectionChannel() {
+262-#ifdef WIN32
+263-#else
+264-  detection_broadcast_socket_ = util::CreateSocket(kDetectionPort, true, true, true, "255.255.255.255", "");
+265-  if (detection_broadcast_socket_ < 0) {
+266-    LOG_ERROR("Create detection broadcast socket failed.");
+267-    return false;
+268-  }
+269-  detection_io_thread_->GetLoop().lock()->AddDelegate(detection_broadcast_socket_, this, nullptr);
+270-#endif
+271-
+272-  std::string key = detection_host_ip_ + ":" + std::to_string(kDetectionPort);
+273-  detection_socket_ = util::CreateSocket(kDetectionPort, true, true, true, detection_host_ip_, "");
+274-  if (detection_socket_ < 0) {
+275-    LOG_ERROR("Create detection socket failed.");
+276-    return false;
+277-  }
+278-  detection_io_thread_->GetLoop().lock()->AddDelegate(detection_socket_, this, nullptr);
+279-
+280-  channel_info_[key] = detection_socket_;
+281-  if (custom_command_channel_.find(key) == custom_command_channel_.end()) {
+282-    custom_command_channel_[key] = detection_socket_;
+283-  }
+284-
+285-  return true;
+286-}
+287-
+288-bool DeviceManager::CreateDataChannel(const HostNetInfo& host_net_info) {
+289-  if (!CreateDataSocketAndAddDelegate(host_net_info.host_ip, host_net_info.point_data_port, host_net_info.multicast_ip)) {
+290-    LOG_ERROR("Create socket and add delegate failed.");
+291-    return false;
+292-  }
+293-
+294-  if (!CreateDataSocketAndAddDelegate(host_net_info.host_ip, host_net_info.imu_data_port, host_net_info.multicast_ip)) {
+295-    LOG_ERROR("Create socket and add delegate failed.");
+296-    return false;
+297-  }
+298-
+299-  if (!CreateDataSocketAndAddDelegate(host_net_info.host_ip, kHostDebugPointCloudPort, host_net_info.multicast_ip)) {
+300-    LOG_ERROR("Create debug point cloud socket and add delegate failed.");
+301-    return false;
+302-  }
+303-  return true;
+304-}
+305-
+306-bool DeviceManager::CreateCommandChannel(const uint8_t dev_type, const HostNetInfo& host_net_info) {
+307-  if (sdk_framework_cfg_ptr_->master_sdk) {
+308-    if (!CreateCmdSocketAndAddDelegate(dev_type, host_net_info.host_ip, host_net_info.cmd_data_port, kCmd)) {
+309-      LOG_ERROR("Create socket and add delegate failed.");
+310-      return false;
+311-    }
+312-  }
+313-
+314-  if (!CreateCmdSocketAndAddDelegate(dev_type, host_net_info.host_ip, host_net_info.push_msg_port, kPush)) {
+315-    LOG_ERROR("Create socket and add delegate failed.");
+316-    return false;
+317-  }
+318-
+319-  if (dev_type == kLivoxLidarTypePA) {
+320-    //if (!CreateCmdSocketAndAddDelegate(dev_type, host_net_info.push_msg_ip, kPaHostFaultPort, is_custom)) {
+321-    if (!CreateCmdSocketAndAddDelegate(dev_type, host_net_info.host_ip, kPaHostFaultPort, kFault)) {
+322-      LOG_ERROR("Create socket and add delegate failed.");
+323-      return false;
+324-    }
+325-  }
+326-
+327-#ifdef WIN32
+328-#else
+329-  if (dev_type == kLivoxLidarTypeMid360 || dev_type == kLivoxLidarTypeMid360s) {
+330-    socket_t broadcast_socket = util::CreateSocket(host_net_info.push_msg_port, true, true, true, "255.255.255.255", "");
+331-    if (broadcast_socket < 0) {
+
+===== 2. DEVICE MANAGER ONDATA DISPATCH =====
+    LOG_ERROR("Detection lidars failed, Pack command failed.");
+    return;
+  }
+
+  struct sockaddr_in servaddr;
+  servaddr.sin_family = AF_INET;
+  servaddr.sin_addr.s_addr = inet_addr("255.255.255.255");
+  servaddr.sin_port = htons(kDetectionPort);
+
+  int byte_send = sendto(detection_socket_, (const char*)buf.data(),
+                         static_cast<int>(packed_size), 0,
+      (const struct sockaddr *) &servaddr, sizeof(servaddr));
+  if (byte_send < 0) {
+    LOG_INFO("Detection lidars failed, Send to lidar failed.");
+  }
+}
+
+void DeviceManager::OnData(socket_t sock, void *client_data) {
+  struct sockaddr addr;
+  int addrlen = sizeof(addr);
+
+  std::unique_ptr<char[]> buf = nullptr;
+  if (buf.get() == NULL) {
+    buf.reset(new char[kMaxBufferSize]);
+  }
+
+  int size = util::RecvFrom(sock, reinterpret_cast<char *>(buf.get()), kMaxBufferSize, 0, &addr, &addrlen);
+  if (size <= 0) {
+    return;
+  }
+
+  uint32_t handle = ((struct sockaddr_in *)&addr)->sin_addr.s_addr;
+  uint16_t port = ntohs(((struct sockaddr_in *)&addr)->sin_port);
+
+  struct in_addr tmp_addr;
+  tmp_addr.s_addr = handle;
+  std::string lidar_ip = inet_ntoa(tmp_addr);
+
+  if (lidar_ip == detection_host_ip_) {
+    return;
+  }
+
+  if (port == kMid360LidarDebugPointCloudPort || port == kHAPDebugPointCloudPort) {
+    DebugPointCloudManager::GetInstance().Handler(handle, port, (uint8_t*)(buf.get()), size);
+  }
+
+  if (port == kHAPLogPort || port == kPaLidarLogPort || port == kMid360LidarLogPort) {
+    LoggerManager::GetInstance().Handler(handle, port, (uint8_t*)(buf.get()), size);
+  }
+
+  if (is_view_) {
+    std::shared_ptr<ViewLidarIpInfo> view_lidar_info_ptr = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(view_lidars_info_mutex_);
+      if (view_lidars_info_.find(handle) != view_lidars_info_.end()) {
+        view_lidar_info_ptr = view_lidars_info_[handle];
+      }
+    }
+
+    if (view_lidar_info_ptr != nullptr) {
+      if (port == view_lidar_info_ptr->lidar_point_port || port == view_lidar_info_ptr->lidar_imu_data_port) {
+        DataHandler::GetInstance().Handle(view_lidar_info_ptr->dev_type, handle, (uint8_t*)(buf.get()), size);
+      } else {
+        GeneralCommandHandler::GetInstance().Handler(view_lidar_info_ptr->dev_type, handle, port, (uint8_t*)(buf.get()), size);
+      }
+    } else {
+      GeneralCommandHandler::GetInstance().Handler(handle, port, (uint8_t*)(buf.get()), size);
+    }
+    return;
+  }
+
+  if (custom_lidars_cfg_map_.find(handle) != custom_lidars_cfg_map_.end()) {
+    const LivoxLidarCfg& lidar_cfg = custom_lidars_cfg_map_[handle];
+    if (port == lidar_cfg.lidar_net_info.imu_data_port || port == lidar_cfg.lidar_net_info.point_data_port) {
+      DataHandler::GetInstance().Handle(lidar_cfg.device_type, handle, (uint8_t*)(buf.get()), size);
+      return;
+    }
+    if (port == kDetectionPort || port == lidar_cfg.lidar_net_info.cmd_data_port || port == lidar_cfg.lidar_net_info.push_msg_port ||
+        port == lidar_cfg.lidar_net_info.log_data_port || port == kPaLidarFaultPort) {
+      GeneralCommandHandler::GetInstance().Handler(lidar_cfg.device_type, handle, port, (uint8_t*)(buf.get()), size);
+      return;
+    }
+    return;
+  }
+
+  // parse the device type info from config_ptr and add to custom_lidars_cfg_map_
+  if (port != kDetectionPort) {
+    return;
+  }
+
+  CommPacket packet;
+  memset(&packet, 0, sizeof(packet));
+  if (!(comm_port_->ParseCommStream((uint8_t*)(buf.get()), size, &packet))) {
+    LOG_INFO("Parse Command Stream failed.");
+    return;
+  }
+  if (packet.cmd_id != kCommandIDLidarSearch) {
+    return;
+  }
+  if (packet.data == nullptr || packet.data_len == 0) {
+    return;
+  }
+  DetectionData* detection_data = (DetectionData*)(packet.data);
+  if (detection_data->ret_code != 0) {
+    return;
+  }
+
+  if (type_lidars_cfg_map_.find(detection_data->dev_type) == type_lidars_cfg_map_.end()) {
+    return;
+  }
+
+  LivoxLidarCfg& lidar_cfg = type_lidars_cfg_map_[detection_data->dev_type];
+  struct in_addr binary_ip;
+  binary_ip.s_addr = handle;
+  lidar_cfg.lidar_net_info.lidar_ipaddr = inet_ntoa(binary_ip);
+  custom_lidars_cfg_map_[handle] = lidar_cfg;
+  custom_lidars_cfg_ptr_->push_back(lidar_cfg);
+  GeneralCommandHandler::GetInstance().Init(custom_lidars_cfg_ptr_, this);
+  GeneralCommandHandler::GetInstance().CreateCommandHandler(detection_data->dev_type);
+
+  for (auto it = custom_lidars_cfg_ptr_->begin(); it != custom_lidars_cfg_ptr_->end(); ++it) {
+    const HostNetInfo& host_net_info = it->host_net_info;
+    if (!CreateDataChannel(host_net_info)) {
+      LOG_ERROR("Create data channel failed.");
+      return;
+    }
+
+    if (!CreateCommandChannel(it->device_type, host_net_info)) {
+      LOG_ERROR("Create command channel failed.");
+      return;
+    }
+
+===== 3. DEVICE MANAGER DESTROY =====
+    if (custom_command_channel_.find(key) != custom_command_channel_.end()) {
+      sock = custom_command_channel_[key];
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+void DeviceManager::StopDetection() {
+  is_stop_detection_.store(true);
+  if (detection_thread_) {
+    if (detection_thread_->joinable()) {
+      detection_thread_->join();
+    }
+    detection_thread_.reset();
+  }
+}
+
+void DeviceManager::Destory() {
+  StopDetection();
+
+  if (detection_socket_ > 0) {
+    detection_io_thread_->GetLoop().lock()->RemoveDelegate(detection_socket_, this);
+  }
+
+  if (detection_broadcast_socket_ > 0) {
+    detection_io_thread_->GetLoop().lock()->RemoveDelegate(detection_broadcast_socket_, this);
+  }
+
+  for (auto it = command_channel_.begin(); it != command_channel_.end(); ++it) {
+    socket_t sock = *it;
+    if (sock > 0) {
+      cmd_io_thread_->GetLoop().lock()->RemoveDelegate(sock, this);
+    }
+  }
+
+  for (auto it = vec_broadcast_socket_.begin(); it != vec_broadcast_socket_.end(); ++it) {
+    socket_t sock = *it;
+    if (sock > 0) {
+      cmd_io_thread_->GetLoop().lock()->RemoveDelegate(sock, this);
+    }
+  }
+  
+  for (auto it = data_channel_.begin(); it != data_channel_.end(); ++it) {
+    socket_t sock = *it;
+    if (sock > 0) {
+      data_io_thread_->GetLoop().lock()->RemoveDelegate(sock, this);
+    }
+  }
+
+  // RemoveDelegate is asynchronous. Joining each poll thread is the actual
+  // callback-drain barrier: no OnData/OnTimer callback can remain in flight
+  // after StopAndJoin returns. Keep DeviceManager state and handlers alive
+  // until all three workers have stopped.
+  if (detection_io_thread_) {
+    detection_io_thread_->StopAndJoin();
+    detection_io_thread_.reset();
+  }
+  if (cmd_io_thread_) {
+    cmd_io_thread_->StopAndJoin();
+    cmd_io_thread_.reset();
+  }
+  if (data_io_thread_) {
+    data_io_thread_->StopAndJoin();
+    data_io_thread_.reset();
+  }
+
+  for (socket_t& sock : socket_vec_) {
+    util::CloseSock(sock);
+    sock = -1;
+  }
+  socket_vec_.clear();
+
+  for (socket_t & sock : vec_broadcast_socket_) {
+    util::CloseSock(sock);
+    sock = -1;
+  }
+  vec_broadcast_socket_.clear();
+
+  if (detection_socket_ > 0) {
+    util::CloseSock(detection_socket_);
+    detection_socket_ = -1;
+  }
+  if (detection_broadcast_socket_ > 0) {
+    util::CloseSock(detection_broadcast_socket_);
+    detection_broadcast_socket_ = -1;
+  }
+
+  lidars_cfg_ptr_ = nullptr;
+  custom_lidars_cfg_ptr_ = nullptr;
+
+  type_lidars_cfg_map_.clear();
+  custom_lidars_cfg_map_.clear();
+
+  channel_info_.clear();
+  custom_command_channel_.clear();
+
+  command_channel_.clear();
+  data_channel_.clear();
+
+  comm_port_.reset(nullptr);
+
+  is_stop_detection_.store(true);
+
+  {
+    std::lock_guard<std::mutex> lock(lidars_dev_type_mutex_);
+    lidars_dev_type_.clear();
+  }
+
+  is_view_ = false;
+  detection_host_ip_ = "";
+  
+  {
+    std::lock_guard<std::mutex> lock(view_device_mutex_);
+    view_devices_.clear();
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(view_lidars_info_mutex_);
+    view_lidars_info_.clear();
+  }
+}
+
+DeviceManager::~DeviceManager() {
+  Destory();
+}
+
+} // namespace lidar
+} // namespace livox
+
+===== 4. DATA HANDLER CALLBACK EXECUTION =====
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#include "data_handler.h"
+#include <base/logging.h>
+
+#include "livox_lidar_def.h"
+
+namespace livox {
+
+namespace lidar {
+
+static const size_t kPrefixDataSize = 18;
+
+DataHandler::DataHandler()
+    : point_data_callbacks_(nullptr),
+      point_client_data_(nullptr),
+      imu_data_callbacks_(nullptr),
+      imu_client_data_(nullptr) {
+}
+
+DataHandler& DataHandler::GetInstance() {
+  static DataHandler data_handler;
+  return data_handler;
+}
+
+bool DataHandler::Init() {
+  LOG_INFO("Data Handler Init Succ.");
+  return true;
+}
+
+void DataHandler::Destory() {
+  point_data_callbacks_ = nullptr;
+  point_client_data_ = nullptr;
+
+  imu_data_callbacks_ = nullptr;
+  imu_client_data_ = nullptr;
+
+  std::lock_guard<std::mutex> lock(mutex_);
+  observers_.clear();
+}
+
+DataHandler::~DataHandler() {
+  Destory();
+}
+
+
+void DataHandler::Handle(const uint8_t dev_type, const uint32_t handle, uint8_t *buf, uint32_t buf_size) {
+  LivoxLidarEthernetPacket *lidar_data = (LivoxLidarEthernetPacket *)buf;
+  if (lidar_data == NULL) {
+    return;
+  }
+
+  if (lidar_data->data_type == kLivoxLidarImuData) {
+    if (imu_data_callbacks_) {
+      imu_data_callbacks_(handle, dev_type, lidar_data, imu_client_data_);
+    }
+  } else {  
+    if (point_data_callbacks_) {
+      point_data_callbacks_(handle, dev_type, lidar_data, point_client_data_);
+    }
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& observer : observers_) {
+      auto callback = observer.second.first;
+      auto client_data = observer.second.second;
+      if (callback) {
+        callback(handle, dev_type, lidar_data, client_data);
+      }
+    }
+  }
+}
+
+uint16_t DataHandler::AddPointCloudObserver(const DataCallback &cb, void *client_data) {
+  uint16_t observer_id = GenerateObserverId();
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    observers_[observer_id] = std::make_pair(cb, client_data);
+  }
+  return observer_id;
+}
+
+void DataHandler::RemovePointCloudObserver(uint16_t id) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (observers_.find(id) != observers_.end()) {
+    observers_.erase(id);
+  }
+}
+
+uint16_t DataHandler::GenerateObserverId() {
+  static std::atomic<std::uint16_t> observer_id(1);
+  uint16_t value = observer_id.load();
+  uint16_t desired = 0;
+  do {
+    if (value == UINT16_MAX) {
+      desired = 1;
+    } else {
+      desired = value + 1;
+    }
+  } while (!observer_id.compare_exchange_weak(value, desired));
+  return desired;
+}
+
+void DataHandler::SetPointDataCallback(const DataCallback& cb, void *client_data) {
+  point_data_callbacks_ = cb;
+  point_client_data_ = client_data;
+}
+
+void DataHandler::SetImuDataCallback(const DataCallback& cb, void* client_data) {
+  imu_data_callbacks_ = cb;
+  imu_client_data_ = client_data;
+}
+
+} // namespace lidar
+}  // namespace livox
+
+===== 5. COMMAND CALLBACK FACTORY =====
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-91-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-92-  if (!GeneralCommandHandler::GetInstance().GetQueryLidarInternalInfoKeys(handle, key_sets)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-93-    LOG_ERROR("Query livox lidar internal info failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-94-    return kLivoxLidarStatusInvalidHandle;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-95-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-96-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-97-  uint16_t key_num = key_sets.size();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-98-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-99-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-100-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-101-  for (const auto &key : key_sets) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-102-    LivoxLidarKeyValueParam* kList = (LivoxLidarKeyValueParam*)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-103-    kList->key = static_cast<uint16_t>(key);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-104-    req_len += sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-105-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-106-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-107-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-108-                    kCommandIDLidarGetInternalInfo,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-109-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-110-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:111:                    MakeCommandCallback<LivoxLidarDiagInternalInfoResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-112-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-113-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-114-livox_status CommandImpl::QueryLivoxLidarInternalInfoWithSize(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-115-    uint32_t handle, QueryLivoxLidarInternalInfoCallbackWithSize cb,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-116-    void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-117-  if (cb == nullptr) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-118-    return kLivoxLidarStatusFailure;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-119-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-120-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-121-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-122-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-123-  std::set<ParamKeyName> key_sets;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-124-  if (!GeneralCommandHandler::GetInstance().GetQueryLidarInternalInfoKeys(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-125-          handle, key_sets)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-126-    LOG_ERROR("Query livox lidar internal info failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-127-    return kLivoxLidarStatusInvalidHandle;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-128-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-129-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-130-  uint16_t key_num = static_cast<uint16_t>(key_sets.size());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-131-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-132-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-133-  for (const auto& key : key_sets) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-134-    LivoxLidarKeyValueParam* item =
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-135-        (LivoxLidarKeyValueParam*)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-136-    item->key = static_cast<uint16_t>(key);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-137-    req_len += sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-138-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-139-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-140-  return GeneralCommandHandler::GetInstance().SendCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-141-      handle, kCommandIDLidarGetInternalInfo, req_buff, req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:142:      MakeCommandCallbackWithSize(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-143-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-144-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-145-livox_status CommandImpl::QueryLivoxLidarFwType(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-146-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-147-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-148-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-149-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-150-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-151-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-152-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-153-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-154-  LivoxLidarKeyValueParam* kList = (LivoxLidarKeyValueParam*)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-155-  kList->key = static_cast<uint16_t>(kKeyFwType);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-156-  req_len += sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-157-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-158-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-159-                    kCommandIDLidarGetInternalInfo,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-160-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-161-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:162:                    MakeCommandCallback<LivoxLidarDiagInternalInfoResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-163-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-164-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-165-livox_status CommandImpl::QueryLivoxLidarFirmwareVer(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-166-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-167-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-168-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-169-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-170-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-171-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-172-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-173-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-174-  LivoxLidarKeyValueParam* kList = (LivoxLidarKeyValueParam*)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-175-  kList->key = static_cast<uint16_t>(kKeyVersionApp);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-176-  req_len += sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-177-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-178-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-179-                    kCommandIDLidarGetInternalInfo,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-180-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-181-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:182:                    MakeCommandCallback<LivoxLidarDiagInternalInfoResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-183-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-184-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-185-livox_status CommandImpl::SetLivoxLidarPclDataType(uint32_t handle, LivoxLidarPointDataType data_type, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-186-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-187-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-188-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-189-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-190-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-191-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-192-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-193-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-194-  kv->key = static_cast<uint16_t>(kKeyPclDataType);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-195-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-196-  kv->value[0] = static_cast<uint8_t>(data_type);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-197-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-198-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-199-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-200-                     kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-201-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-202-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:203:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-204-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-205-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-206-livox_status CommandImpl::SetLivoxLidarScanPattern(uint32_t handle, LivoxLidarScanPattern scan_pattern, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-207-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-208-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-209-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-210-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-211-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-212-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-213-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-214-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-215-  kv->key = static_cast<uint16_t>(kKeyPatternMode);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-216-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-217-  kv->value[0] = static_cast<uint8_t>(scan_pattern);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-218-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-219-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-220-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-221-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-222-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-223-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:224:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-225-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-226-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-227-livox_status CommandImpl::SetLivoxLidarDualEmit(uint32_t handle, bool enable, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-228-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-229-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-230-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-231-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-232-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-233-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-234-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-235-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-236-  kv->key = static_cast<uint16_t>(kKeyDualEmitEn);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-237-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-238-  if (enable) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-239-    kv->value[0] = 0x01;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-240-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-241-    kv->value[0] = 0x00;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-242-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-243-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-244-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-245-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-246-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-247-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-248-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:249:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-250-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-251-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-252-livox_status CommandImpl::EnableLivoxLidarPointSend(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-253-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-254-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-255-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-256-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-257-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-258-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-259-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-260-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-261-  kv->key = static_cast<uint16_t>(kKeyPointSendEn);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-262-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-263-  kv->value[0] = 0x00;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-264-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-265-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-266-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-267-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-268-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-269-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:270:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-271-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-272-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-273-livox_status CommandImpl::DisableLivoxLidarPointSend(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-274-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-275-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-276-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-277-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-278-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-279-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-280-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-281-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-282-  kv->key = static_cast<uint16_t>(kKeyPointSendEn);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-283-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-284-  kv->value[0] = 0x01;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-285-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-286-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-287-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-288-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-289-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-290-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:291:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-292-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-293-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-294-livox_status CommandImpl::SetLivoxLidarIp(uint32_t handle, const LivoxLidarIpInfo* ip_config,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-295-    LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-296-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-297-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-298-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-299-  if (!BuildRequest::BuildSetLidarIPInfoRequest(*ip_config, req_buff, req_len)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-300-    return -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-301-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-302-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-303-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-304-                     kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-305-                     req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-306-                     req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:307:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-308-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-309-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-310-livox_status CommandImpl::SetLivoxLidarStateInfoHostIPCfg(uint32_t handle, const HostStateInfoIpInfo& host_state_info_ipcfg,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-311-    LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-312-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-313-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-314-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-315-  if (!BuildRequest::BuildSetHostStateInfoIPCfgRequest(host_state_info_ipcfg, req_buff, req_len)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-316-    return -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-317-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-318-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-319-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-320-                     kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-321-                     req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-322-                     req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:323:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-324-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-325-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-326-livox_status CommandImpl::SetLivoxLidarPointDataHostIPCfg(uint32_t handle, const HostPointIPInfo& host_point_ipcfg,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-327-    LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-328-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-329-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-330-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-331-  if (!BuildRequest::BuildSetHostPointDataIPInfoRequest(host_point_ipcfg, req_buff, req_len)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-332-    return -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-333-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-334-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-335-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-336-                     kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-337-                     req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-338-                     req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:339:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-340-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-341-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-342-livox_status CommandImpl::SetLivoxLidarImuDataHostIPCfg(uint32_t handle, const HostImuDataIPInfo& host_imu_ipcfg,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-343-    LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-344-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-345-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-346-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-347-  if (!BuildRequest::BuildSetHostImuDataIPInfoRequest(host_imu_ipcfg, req_buff, req_len)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-348-    return -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-349-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-350-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-351-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-352-                     kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-353-                     req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-354-                     req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:355:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-356-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-357-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-358-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-359-livox_status CommandImpl::SetLivoxLidarInstallAttitude(uint32_t handle, const LivoxLidarInstallAttitude& install_attitude,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-360-    LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-361-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-362-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-363-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-364-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-365-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-366-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-367-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-368-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-369-  kv->key = static_cast<uint16_t>(kKeyInstallAttitude);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-370-  kv->length = sizeof(LivoxLidarInstallAttitude);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-371-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-372-  LivoxLidarInstallAttitude* install_attitude_val = (LivoxLidarInstallAttitude*)&kv->value;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-373-  memcpy(install_attitude_val, &install_attitude, sizeof(LivoxLidarInstallAttitude));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-374-  req_len += sizeof(LivoxLidarKeyValueParam) - 1 + sizeof(LivoxLidarInstallAttitude);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-375-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-376-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-377-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-378-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-379-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:380:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-381-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-382-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-383-livox_status CommandImpl::SetLivoxLidarFovCfg0(uint32_t handle, const FovCfg& fov_cfg0, LivoxLidarAsyncControlCallback cb,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-384-    void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-385-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-386-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-387-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-388-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-389-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-390-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-391-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-392-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-393-  kv->key = static_cast<uint16_t>(kKeyFovCfg0);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-394-  kv->length = sizeof(FovCfg);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-395-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-396-  FovCfg* fov_cfg = (FovCfg*)&kv->value;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-397-  memcpy(fov_cfg, &fov_cfg0, sizeof(FovCfg));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-398-  req_len += sizeof(LivoxLidarKeyValueParam) - 1 + sizeof(FovCfg);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-399-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-400-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-401-                     kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-402-                     req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-403-                     req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:404:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-405-  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-406-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-407-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-408-livox_status CommandImpl::SetLivoxLidarFovCfg1(uint32_t handle, const FovCfg& fov_cfg1, LivoxLidarAsyncControlCallback cb,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-409-    void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-410-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-411-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-412-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-413-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-414-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-415-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-416-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-417-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-418-  kv->key = static_cast<uint16_t>(kKeyFovCfg1);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-419-  kv->length = sizeof(FovCfg);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-420-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-421-  FovCfg* fov_cfg = (FovCfg*)&kv->value;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-422-  memcpy(fov_cfg, &fov_cfg1, sizeof(FovCfg));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-423-  req_len += sizeof(LivoxLidarKeyValueParam) - 1 + sizeof(FovCfg);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-424-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-425-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-426-                     kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-427-                     req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-428-                     req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:429:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-430-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-431-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-432-livox_status CommandImpl::EnableLivoxLidarFov(uint32_t handle, uint8_t fov_en, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-433-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-434-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-435-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-436-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-437-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-438-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-439-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-440-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-441-  kv->key = static_cast<uint16_t>(kKeyFovCfgEn);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-442-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-443-  kv->value[0] = fov_en;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-444-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-445-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-446-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-447-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-448-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-449-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-450-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:451:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-452-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-453-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-454-livox_status CommandImpl::DisableLivoxLidarFov(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-455-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-456-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-457-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-458-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-459-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-460-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-461-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-462-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-463-  kv->key = static_cast<uint16_t>(kKeyFovCfgEn);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-464-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-465-  kv->value[0] = 0x00;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-466-  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-467-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-468-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-469-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-470-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-471-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-472-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:473:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-474-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-475-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-476-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-477-livox_status CommandImpl::SetLivoxLidarDetectMode(uint32_t handle, LivoxLidarDetectMode mode,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-478-    LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-479-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-480-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-481-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-482-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-483-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-484-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-485-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-486-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-487-  kv->key = static_cast<uint16_t>(kKeyDetectMode);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-488-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-489-  kv->value[0] = static_cast<uint8_t>(mode);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-490-  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-491-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-492-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-493-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-494-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-495-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-496-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:497:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-498-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-499-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-500-livox_status CommandImpl::SetLivoxLidarFuncIOCfg(uint32_t handle, const FuncIOCfg& func_io_cfg,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-501-    LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-502-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-503-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-504-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-505-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-506-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-507-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-508-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-509-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-510-  kv->key = static_cast<uint16_t>(kKeyFuncIoCfg);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-511-  kv->length = sizeof(FuncIOCfg);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-512-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-513-  FuncIOCfg* func_io_cfg_val = (FuncIOCfg*)&kv->value;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-514-  memcpy(func_io_cfg_val, &func_io_cfg, sizeof(FuncIOCfg));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-515-  req_len += sizeof(LivoxLidarKeyValueParam) - 1 + sizeof(FuncIOCfg);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-516-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-517-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-518-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-519-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-520-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:521:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-522-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-523-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-524-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-525-livox_status CommandImpl::SetLivoxLidarBlindSpot(uint32_t handle, uint32_t blind_spot, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-526-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-527-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-528-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-529-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-530-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-531-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-532-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-533-  //blind spot
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-534-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-535-  kv->key = static_cast<uint16_t>(kKeyBlindSpotSet);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-536-  kv->length = sizeof(uint32_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-537-  uint32_t* blind_spot_set = reinterpret_cast<uint32_t*>(&kv->value[0]);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-538-  *blind_spot_set = blind_spot;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-539-  req_len += sizeof(LivoxLidarKeyValueParam) - 1 + sizeof(uint32_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-540-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-541-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-542-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-543-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-544-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:545:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-546-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-547-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-548-livox_status CommandImpl::SetLivoxLidarWorkMode(uint32_t handle, LivoxLidarWorkMode work_mode, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-549-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-550-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-551-  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-552-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-553-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-554-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-555-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-556-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-557-  kv->key = static_cast<uint16_t>(kKeyWorkMode);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-558-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-559-  uint8_t* val_work_mode = reinterpret_cast<uint8_t*>(&kv->value[0]);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-560-  *val_work_mode = work_mode;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-561-  req_len += sizeof(LivoxLidarKeyValueParam) - 1 + sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-562-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-563-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-564-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-565-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-566-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:567:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-568-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-569-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-570-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-571-livox_status CommandImpl::EnableLivoxLidarGlassHeat(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-572-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-573-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-574-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-575-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-576-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-577-  req_len = sizeof(key_num) + sizeof(uint16_t); 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-578-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-579-  //glass heat
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-580-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-581-  kv->key = static_cast<uint16_t>(kKeyGlassHeat);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-582-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-583-  kv->value[0] = 0x01; //enable glass heat
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-584-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-585-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-586-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-587-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-588-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-589-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:590:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-591-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-592-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-593-livox_status CommandImpl::DisableLivoxLidarGlassHeat(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-594-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-595-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-596-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-597-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-598-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-599-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-600-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-601-  //glass heat
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-602-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-603-  kv->key = static_cast<uint16_t>(kKeyGlassHeat);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-604-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-605-  kv->value[0] = 0x00; //disable glass heat
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-606-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-607-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-608-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-609-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-610-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-611-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:612:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-613-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-614-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-615-livox_status CommandImpl::SetLivoxLidarGlassHeat(uint32_t handle, LivoxLidarGlassHeat glass_heat, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-616-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-617-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-618-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-619-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-620-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-621-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-622-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-623-  //glass heat
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-624-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-625-  kv->key = static_cast<uint16_t>(kKeyGlassHeat);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-626-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-627-  kv->value[0] = static_cast<uint8_t>(glass_heat);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-628-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-629-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-630-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-631-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-632-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-633-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:634:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-635-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-636-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-637-livox_status CommandImpl::EnableLivoxLidarImuData(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-638-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-639-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-640-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-641-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-642-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-643-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-644-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-645-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-646-  kv->key = static_cast<uint16_t>(kKeyImuDataEn);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-647-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-648-  kv->value[0] = 0x01;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-649-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-650-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-651-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-652-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-653-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-654-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:655:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-656-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-657-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-658-livox_status CommandImpl::DisableLivoxLidarImuData(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-659-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-660-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-661-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-662-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-663-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-664-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-665-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-666-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-667-  kv->key = static_cast<uint16_t>(kKeyImuDataEn);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-668-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-669-  kv->value[0] = 0x00;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-670-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-671-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-672-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-673-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-674-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-675-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:676:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-677-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-678-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-679-livox_status CommandImpl::EnableLivoxLidarFusaFunciont(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-680-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-681-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-682-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-683-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-684-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-685-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-686-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-687-  //glass heat
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-688-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-689-  kv->key = static_cast<uint16_t>(kKeyFusaEn);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-690-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-691-  kv->value[0] = 0x01; //enable glass heat
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-692-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-693-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-694-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-695-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-696-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-697-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:698:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-699-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-700-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-701-livox_status CommandImpl::DisableLivoxLidarFusaFunciont(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-702-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-703-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-704-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-705-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-706-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-707-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-708-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-709-  //glass heat
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-710-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-711-  kv->key = static_cast<uint16_t>(kKeyFusaEn);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-712-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-713-  kv->value[0] = 0x00; //disable glass heat
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-714-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-715-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-716-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-717-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-718-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-719-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:720:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-721-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-722-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-723-livox_status CommandImpl::StartForcedHeating(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-724-  return SendSingleControlCommand(handle, cb, client_data, kKeyForceHeatEn, 0x01/*enable forced heating*/);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-725-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-726-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-727-livox_status CommandImpl::StopForcedHeating(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-728-  return SendSingleControlCommand(handle, cb, client_data, kKeyForceHeatEn, 0x00/*disable forced heating*/);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-729-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-730-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-731-livox_status CommandImpl::SetLivoxLidarPpsSyncMode(uint32_t handle, LivoxLidarPpsSyncMode pps_sync_mode, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-732-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-733-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-734-  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-735-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-736-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-737-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-738-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-739-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-740-  kv->key = static_cast<uint16_t>(kKeySetPpsSyncMode);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-741-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-742-  uint8_t* val_pps_sync_mode = reinterpret_cast<uint8_t*>(&kv->value[0]);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-743-  *val_pps_sync_mode = pps_sync_mode;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-744-  req_len += sizeof(LivoxLidarKeyValueParam) - 1 + sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-745-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-746-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-747-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-748-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-749-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:750:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-751-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-752-livox_status CommandImpl::SetLivoxLidarEscMode(uint32_t handle, LivoxLidarEscMode esc_mode, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-753-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-754-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-755-  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-756-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-757-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-758-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-759-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-760-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-761-  kv->key = static_cast<uint16_t>(kKeySetEscMode);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-762-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-763-  uint8_t* val_esc_mode = reinterpret_cast<uint8_t*>(&kv->value[0]);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-764-  *val_esc_mode = esc_mode;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-765-  req_len += sizeof(LivoxLidarKeyValueParam) - 1 + sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-766-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-767-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-768-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-769-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-770-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:771:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-772-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-773-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-774-livox_status CommandImpl::SetLivoxLidarLogParam(uint32_t handle, const LivoxLidarLogParam& log_param, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-775-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-776-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-777-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-778-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-779-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-780-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-781-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-782-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-783-  kv->key = static_cast<uint16_t>(kKeyLogParamSet);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-784-  kv->length = sizeof(LivoxLidarLogParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-785-  LivoxLidarLogParam* log_param_val = (LivoxLidarLogParam*)&kv->value;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-786-  memcpy(log_param_val, &log_param, sizeof(LivoxLidarLogParam));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-787-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-788-  req_len += sizeof(LivoxLidarKeyValueParam) - sizeof(uint8_t) + sizeof(LivoxLidarLogParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-789-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-790-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-791-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-792-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-793-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:794:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-795-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-796-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-797-livox_status CommandImpl::LivoxLidarRequestReset(uint32_t handle, LivoxLidarResetCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-798-  return GeneralCommandHandler::GetInstance().LivoxLidarRequestReset(handle, cb, client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-799-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-800-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-801-livox_status CommandImpl::SetLivoxLidarDebugPointCloud(uint32_t handle, bool enable,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-802-                                                       LivoxLidarLoggerCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-803-  DebugPointCloudManager::GetInstance().Enable(enable);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-804-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-805-  LivoxLidarDebugPointCloudRequest req_buff {};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-806-  req_buff.enable    = enable ? 1 : 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-807-  req_buff.host_port = kHostDebugPointCloudPort; // 44332
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-808-  req_buff.bandwidth = 0;  // units Mbps
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-809-  sscanf(GeneralCommandHandler::GetInstance().GetLidarCfg(handle).host_net_info.host_ip.c_str(),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-810-                             "%" SCNu8 ".%" SCNu8 ".%" SCNu8 ".%" SCNu8, &req_buff.host_ip_addr[0]
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-811-                                                                       , &req_buff.host_ip_addr[1]
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-812-                                                                       , &req_buff.host_ip_addr[2]
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-813-                                                                       , &req_buff.host_ip_addr[3]);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-814-  return GeneralCommandHandler::GetInstance().SendLoggerCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-815-                    kCommandIDLidarDebugPointCloudControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-816-                    reinterpret_cast<uint8_t*>(&req_buff),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-817-                    uint16_t(sizeof(LivoxLidarDebugPointCloudRequest)),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:818:                    MakeCommandCallback<LivoxLidarLoggerResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-819-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-820-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-821-livox_status CommandImpl::SetLivoxLidarRmcSyncTime(uint32_t handle, const char* rmc, uint16_t rmc_length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-822-                                                       LivoxLidarRmcSyncTimeCallBack cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-823-  LivoxLidarRmcSyncTimeRequest req_buff {};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-824-  req_buff.type = LivoxLidarRmcSyncTimeRequest::SyncTimeType::kRmcSyncTime;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-825-  req_buff.ns   = ParseGPRMC(std::string(rmc, rmc_length));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-826-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-827-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-828-                    kCommandIDLidarSetPPSSync,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-829-                    reinterpret_cast<uint8_t*>(&req_buff),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-830-                    uint16_t(sizeof(LivoxLidarRmcSyncTimeRequest)),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:831:                    MakeCommandCallback<LivoxLidarRmcSyncTimeResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-832-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-833-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-834-livox_status CommandImpl::SetLivoxLidarWorkModeAfterBoot(uint32_t handle, LivoxLidarWorkModeAfterBoot work_mode, LivoxLidarAsyncControlCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-835-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-836-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-837-  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-838-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-839-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-840-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-841-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-842-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-843-  kv->key = static_cast<uint16_t>(kKeyWorkModeAfterBoot);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-844-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-845-  uint8_t* val_work_mode = reinterpret_cast<uint8_t*>(&kv->value[0]);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-846-  *val_work_mode = work_mode;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-847-  req_len += sizeof(LivoxLidarKeyValueParam) - 1 + sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-848-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-849-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-850-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-851-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-852-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:853:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-854-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-855-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-856-// Upgrade
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-857-livox_status CommandImpl::LivoxLidarStartUpgrade(uint32_t handle, uint8_t *data, uint16_t length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-858-    LivoxLidarStartUpgradeCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-859-  return GeneralCommandHandler::GetInstance().SendCommand(handle, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-860-                    kCommandIDGeneralRequestUpgrade,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-861-                    data, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-862-                    length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:863:                    MakeCommandCallback<LivoxLidarStartUpgradeResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-864-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-865-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-866-livox_status CommandImpl::LivoxLidarXferFirmware(uint32_t handle, uint8_t *data, uint16_t length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-867-    LivoxLidarXferFirmwareCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-868-  return GeneralCommandHandler::GetInstance().SendCommand(handle, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-869-                    kCommandIDGeneralXferFirmware,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-870-                    data, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-871-                    length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:872:                    MakeCommandCallback<LivoxLidarXferFirmwareResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-873-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-874-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-875-livox_status CommandImpl::LivoxLidarCompleteXferFirmware(uint32_t handle, uint8_t *data, uint16_t length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-876-    LivoxLidarCompleteXferFirmwareCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-877-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-878-                    kCommandIDGeneralCompleteXferFirmware,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-879-                    data, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-880-                    length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:881:                    MakeCommandCallback<LivoxLidarCompleteXferFirmwareResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-882-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-883-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-884-livox_status CommandImpl::LivoxLidarGetUpgradeProgress(uint32_t handle, uint8_t *data,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-885-    uint16_t length, LivoxLidarGetUpgradeProgressCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-886-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-887-                    kCommandIDGeneralRequestUpgradeProgress,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-888-                    data, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-889-                    length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:890:                    MakeCommandCallback<LivoxLidarGetUpgradeProgressResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-891-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-892-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-893-livox_status CommandImpl::LivoxLidarRequestFirmwareInfo(uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-894-    LivoxLidarRequestFirmwareInfoCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-895-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-896-                    kCommandIDGeneralRequestFirmwareInfo, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-897-                    nullptr, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-898-                    0,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:899:                    MakeCommandCallback<LivoxLidarRequestFirmwareInfoResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-900-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-901-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-902-livox_status CommandImpl::LivoxLidarRequestReboot(uint32_t handle, LivoxLidarRebootCallback cb,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-903-    void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-904-  LivoxLidarRebootRequest reboot_request;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-905-  reboot_request.timeout = 100;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-906-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-907-      kCommandIDLidarRebootDevice, (uint8_t *)&reboot_request,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:908:      sizeof(reboot_request), MakeCommandCallback<LivoxLidarRebootResponse>(cb,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-909-      client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-910-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-911-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-912-livox_status CommandImpl::SendSingleControlCommand(uint32_t handle, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-913-                                             LivoxLidarAsyncControlCallback cb, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-914-                                             void* client_data,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-915-                                             uint16_t command_key,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-916-                                             uint8_t value) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-917-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-918-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-919-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-920-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-921-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-922-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-923-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-924-  kv->key = command_key;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-925-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-926-  kv->value[0] = value;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-927-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-928-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-929-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-930-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-931-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-932-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:933:                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-934-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-935-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-936-}  // namespace livox
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-937-} // namespace lidar
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-938-
+
+===== 6. GENERAL COMMAND HANDLER CALLBACK PATHS =====
+grep: Unmatched ( or \(
+
+===== 7. THREAD OBJECT OWNERSHIP =====
+38-#include "command_handler/general_command_handler.h"
+39-#include "data_handler/data_handler.h"
+40-#include "logger_handler/logger_manager.h"
+41-#include "debug_point_cloud_handler/debug_point_cloud_manager.h"
+42-
+43-namespace livox {
+44-namespace lidar {
+45-
+46-DeviceManager::DeviceManager()
+47-    : sdk_framework_cfg_ptr_(nullptr),
+48-      lidars_cfg_ptr_(nullptr),
+49-      custom_lidars_cfg_ptr_(nullptr),
+50-      lidar_logger_cfg_ptr_(nullptr),
+51-      detection_socket_(0),
+52-      detection_broadcast_socket_(0),
+53:      cmd_io_thread_(nullptr),
+54:      data_io_thread_(nullptr),
+55:      detection_io_thread_(nullptr),
+56-      comm_port_(nullptr),
+57-      is_stop_detection_(false),
+58-      detection_thread_(nullptr),
+59-      is_view_(false),
+60-      detection_host_ip_(""),
+61-      enable_save_log_(false) {
+62-}
+63-
+64-DeviceManager& DeviceManager::GetInstance() {
+65-  static DeviceManager device_manager;
+66-  return device_manager;
+67-}
+68-
+69-bool DeviceManager::Init(const std::string& host_ip, const LivoxLidarLoggerCfgInfo* log_cfg_info) {
+70-  is_view_ = true;
+71-  detection_host_ip_ = host_ip;
+72-  comm_port_.reset(new CommPort());
+73-
+74-  std::shared_ptr<LivoxLidarLoggerCfg> lidar_logger_cfg_ptr(new LivoxLidarLoggerCfg());
+75-  if (log_cfg_info != nullptr) {
+76-    lidar_logger_cfg_ptr->lidar_log_enable = log_cfg_info->lidar_log_enable;
+77-    lidar_logger_cfg_ptr->lidar_log_cache_size = log_cfg_info->lidar_log_cache_size;
+78-    lidar_logger_cfg_ptr->lidar_log_path = log_cfg_info->lidar_log_path;
+79-    
+80-    if(!DebugPointCloudManager::GetInstance().SetStorePath(lidar_logger_cfg_ptr->lidar_log_path)) {
+--
+199-  }
+200-
+201-  if (!CreateCommandIOThread()) {
+202-    LOG_ERROR("Device manager init failed, create comman io thread failed.");
+203-    return false;
+204-  }
+205-  
+206-  if (!CreateDataIOThread()) {
+207-    LOG_ERROR("Device manager init failed, create data io thread failed.");
+208-    return false;
+209-  }
+210-  return true;
+211-}
+212-
+213-bool DeviceManager::CreateDetectionIOThread() {
+214:  detection_io_thread_ = std::make_shared<IOThread>();
+215:  if (detection_io_thread_ == nullptr || !(detection_io_thread_->Init(true, false))) {
+216-    LOG_ERROR("Create command io thread failed, thread_ptr is nullptr or thread init failed");
+217-    return false;
+218-  }
+219:  return detection_io_thread_->Start();
+220-}
+221-
+222-bool DeviceManager::CreateCommandIOThread() {
+223:  cmd_io_thread_ = std::make_shared<IOThread>();
+224:  if (cmd_io_thread_ == nullptr || !(cmd_io_thread_->Init(true, false))) {
+225-    LOG_ERROR("Create command io thread failed, thread_ptr is nullptr or thread init failed");
+226-    return false;
+227-  }
+228:  return cmd_io_thread_->Start();
+229-}
+230-
+231-bool DeviceManager::CreateDataIOThread() {
+232:  data_io_thread_ = std::make_shared<IOThread>();
+233:  if (data_io_thread_ == nullptr || !(data_io_thread_->Init(true, false))) {
+234-    LOG_ERROR("Create command io thread failed, thread_ptr is nullptr or thread init failed");
+235-    return false;
+236-  }
+237:  return data_io_thread_->Start();
+238-}
+239-
+240-bool DeviceManager::CreateChannel() {
+241-  if (!CreateDetectionChannel()) {
+242-    LOG_ERROR("Create detection channel failed.");
+243-    return false;
+244-  }
+245-
+246-  for (auto it = custom_lidars_cfg_ptr_->begin(); it != custom_lidars_cfg_ptr_->end(); ++it) {
+247-    const HostNetInfo& host_net_info = it->host_net_info;
+248-    if (!CreateDataChannel(host_net_info)) {
+249-      LOG_ERROR("Create data channel failed.");
+250-      return false;
+251-    }
+252-
+253-    if (!CreateCommandChannel(it->device_type, host_net_info)) {
+254-      LOG_ERROR("Create command channel failed.");
+255-      return false;
+256-    }
+257-  }
+258-  return true;
+259-}
+260-
+261-bool DeviceManager::CreateDetectionChannel() {
+262-#ifdef WIN32
+263-#else
+264-  detection_broadcast_socket_ = util::CreateSocket(kDetectionPort, true, true, true, "255.255.255.255", "");
+265-  if (detection_broadcast_socket_ < 0) {
+266-    LOG_ERROR("Create detection broadcast socket failed.");
+267-    return false;
+268-  }
+269:  detection_io_thread_->GetLoop().lock()->AddDelegate(detection_broadcast_socket_, this, nullptr);
+270-#endif
+271-
+272-  std::string key = detection_host_ip_ + ":" + std::to_string(kDetectionPort);
+273-  detection_socket_ = util::CreateSocket(kDetectionPort, true, true, true, detection_host_ip_, "");
+274-  if (detection_socket_ < 0) {
+275-    LOG_ERROR("Create detection socket failed.");
+276-    return false;
+277-  }
+278:  detection_io_thread_->GetLoop().lock()->AddDelegate(detection_socket_, this, nullptr);
+279-
+280-  channel_info_[key] = detection_socket_;
+281-  if (custom_command_channel_.find(key) == custom_command_channel_.end()) {
+282-    custom_command_channel_[key] = detection_socket_;
+283-  }
+284-
+285-  return true;
+286-}
+287-
+288-bool DeviceManager::CreateDataChannel(const HostNetInfo& host_net_info) {
+289-  if (!CreateDataSocketAndAddDelegate(host_net_info.host_ip, host_net_info.point_data_port, host_net_info.multicast_ip)) {
+290-    LOG_ERROR("Create socket and add delegate failed.");
+291-    return false;
+292-  }
+293-
+294-  if (!CreateDataSocketAndAddDelegate(host_net_info.host_ip, host_net_info.imu_data_port, host_net_info.multicast_ip)) {
+295-    LOG_ERROR("Create socket and add delegate failed.");
+296-    return false;
+297-  }
+298-
+299-  if (!CreateDataSocketAndAddDelegate(host_net_info.host_ip, kHostDebugPointCloudPort, host_net_info.multicast_ip)) {
+300-    LOG_ERROR("Create debug point cloud socket and add delegate failed.");
+301-    return false;
+302-  }
+303-  return true;
+--
+321-    if (!CreateCmdSocketAndAddDelegate(dev_type, host_net_info.host_ip, kPaHostFaultPort, kFault)) {
+322-      LOG_ERROR("Create socket and add delegate failed.");
+323-      return false;
+324-    }
+325-  }
+326-
+327-#ifdef WIN32
+328-#else
+329-  if (dev_type == kLivoxLidarTypeMid360 || dev_type == kLivoxLidarTypeMid360s) {
+330-    socket_t broadcast_socket = util::CreateSocket(host_net_info.push_msg_port, true, true, true, "255.255.255.255", "");
+331-    if (broadcast_socket < 0) {
+332-      LOG_ERROR("Create broadcast socket failed.");
+333-      return false;
+334-    }
+335-    vec_broadcast_socket_.push_back(broadcast_socket);
+336:    cmd_io_thread_->GetLoop().lock()->AddDelegate(broadcast_socket, this, nullptr);
+337-  }
+338-#endif
+339-
+340-  if (LoggerManager::GetInstance().GetLogEnable()) {
+341-    if (!CreateCmdSocketAndAddDelegate(dev_type, host_net_info.host_ip, host_net_info.log_data_port, kLog)) {
+342-      LOG_ERROR("Create socket and add delegate failed.");
+343-      return false;
+344-    }
+345-  }
+346-
+347-  return true;
+348-}
+349-
+350-bool DeviceManager::CreateCmdSocketAndAddDelegate(const uint8_t dev_type, const std::string& host_ip,
+351-                                                  const uint16_t port, const HostSocketType type) {
+352-  if (host_ip.empty() || port == 0 || port == kLogPort) {
+353-    return true;
+354-  }
+355-
+356-  std::string key = host_ip + ":" + std::to_string(port);
+357-
+358-  if (channel_info_.find(key) != channel_info_.end()) {
+359-    if (custom_command_channel_.find(key) == custom_command_channel_.end()) {
+360-      custom_command_channel_[key] = channel_info_[key];
+361-    }
+--
+368-  } else {
+369-    sock = util::CreateSocket(port, true, true, true, host_ip, "");
+370-  }
+371-
+372-  if (sock < 0) {
+373-    LOG_ERROR("Add command channel faileld, can not create socket, dev_type:{}, the ip {} port {} ",
+374-        dev_type, host_ip.c_str(), port);
+375-    return false;
+376-  }
+377-
+378-  socket_vec_.push_back(sock);
+379-  channel_info_[key] = sock;
+380-  command_channel_.insert(sock); 
+381-  custom_command_channel_[key] = sock;
+382-
+383:  cmd_io_thread_->GetLoop().lock()->AddDelegate(sock, this, nullptr);
+384-  return true;
+385-}
+386-
+387-bool DeviceManager::CreateDataSocketAndAddDelegate(const std::string& host_ip, const uint16_t port, const std::string& multicast_ip) {
+388-  if (host_ip.empty() || port == 0 || port == kLogPort || port == kDetectionPort) {
+389-    return true;
+390-  }
+391-
+392-  std::string key = host_ip + ":" + std::to_string(port);
+393-  if (channel_info_.find(key) != channel_info_.end()) {
+394-    return true;
+395-  }
+396-
+397-  socket_t sock = -1;
+398-  if (host_ip == "local") {
+399-    sock = util::CreateSocket(port, true, true, false, "", multicast_ip);
+400-  } else {
+401-    sock = util::CreateSocket(port, true, true, false, host_ip, multicast_ip);
+402-  }
+403-  if (sock < 0) {
+404-    LOG_ERROR("Add command channel faileld, can not create socket, the ip {} port {} ", host_ip.c_str(), port);
+405-    return false;
+406-  }
+407-  socket_vec_.push_back(sock);
+408-  channel_info_[key] = sock;  
+409-
+410-  data_channel_.insert(sock);
+411:  data_io_thread_->GetLoop().lock()->AddDelegate(sock, this, nullptr);
+412-  return true;
+413-}
+414-
+415-void DeviceManager::DetectionLidars() {
+416-  while (!is_stop_detection_) {
+417-    Detection();
+418-    std::this_thread::sleep_for(std::chrono::seconds(1));
+419-  }
+420-}
+421-
+422-void DeviceManager::Detection() {
+423-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+424-
+425-  CommPacket packet;
+426-  packet.protocol = kLidarSdk;
+427-  packet.version = kSdkVer;
+428-  packet.seq_num = GenerateSeq::GetSeq();
+429-  packet.cmd_id = kCommandIDLidarSearch;
+430-  packet.cmd_type = kCommandTypeCmd;
+431-  packet.sender_type = kHostSend;
+432-  packet.data = req_buff;
+433-  packet.data_len = 0;
+434-
+435-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+436-  uint32_t packed_size = 0;
+--
+715-  GeneralCommandHandler::GetInstance().UpdateLidarCfg(*view_lidar_info_ptr);
+716-}
+717-
+718-void DeviceManager::CreateViewDataChannel(const ViewLidarIpInfo& view_lidar_info) {
+719-  std::string point_key = view_lidar_info.host_ip + ":" + std::to_string(view_lidar_info.host_point_port);
+720-  if (channel_info_.find(point_key) == channel_info_.end()) {
+721-    socket_t sock = -1;
+722-    sock = util::CreateSocket(view_lidar_info.host_point_port, true, true, true, view_lidar_info.host_ip, "");
+723-    if (sock < 0) {
+724-      LOG_ERROR("Create View point data channel faileld, can not create socket, the ip {} port {} ",
+725-          view_lidar_info.host_ip.c_str(), view_lidar_info.host_point_port);
+726-      return;
+727-    }
+728-    socket_vec_.push_back(sock);
+729-    channel_info_[point_key] = sock;
+730:    data_io_thread_->GetLoop().lock()->AddDelegate(sock, this, nullptr);
+731-  }
+732-
+733-  std::string imu_key = view_lidar_info.host_ip + ":" + std::to_string(view_lidar_info.host_imu_data_port);
+734-  if (channel_info_.find(imu_key) == channel_info_.end()) {
+735-    socket_t sock = -1;
+736-    sock = util::CreateSocket(view_lidar_info.host_imu_data_port, true, true, true, view_lidar_info.host_ip, "");
+737-    if (sock < 0) {
+738-      LOG_ERROR("Create View point data channel faileld, can not create socket, the ip {} port {} ",
+739-          view_lidar_info.host_ip.c_str(), view_lidar_info.host_imu_data_port);
+740-      return;
+741-    }
+742-    socket_vec_.push_back(sock);
+743-    channel_info_[imu_key] = sock;
+744:    data_io_thread_->GetLoop().lock()->AddDelegate(sock, this, nullptr);
+745-  }
+746-}
+747-
+748-void DeviceManager::UpdateViewLidarCfgCallback(const uint32_t handle) {
+749-  if (is_view_) {
+750-    std::lock_guard<std::mutex> lock(view_device_mutex_);
+751-    if (view_devices_.find(handle) == view_devices_.end()) {
+752-      LOG_ERROR("Device manager change livox lidar faield, can not find the view device info, the handle:{}", handle);
+753-      return;
+754-    }
+755-    view_devices_[handle].is_set.store(true);
+756-  }
+757-}
+758-
+759-uint8_t DeviceManager::GetDeviceType(const uint32_t handle) {
+760-  uint8_t dev_type = 0;
+761-  std::lock_guard<std::mutex> lock(lidars_dev_type_mutex_);
+762-  if (lidars_dev_type_.find(handle) != lidars_dev_type_.end()) {
+763-    dev_type = lidars_dev_type_[handle];
+764-  }
+765-  return dev_type;
+766-}
+767-
+768-void DeviceManager::OnTimer(TimePoint now) {
+769-  GeneralCommandHandler::GetInstance().CommandsHandle(now);
+--
+818-
+819-void DeviceManager::StopDetection() {
+820-  is_stop_detection_.store(true);
+821-  if (detection_thread_) {
+822-    if (detection_thread_->joinable()) {
+823-      detection_thread_->join();
+824-    }
+825-    detection_thread_.reset();
+826-  }
+827-}
+828-
+829-void DeviceManager::Destory() {
+830-  StopDetection();
+831-
+832-  if (detection_socket_ > 0) {
+833:    detection_io_thread_->GetLoop().lock()->RemoveDelegate(detection_socket_, this);
+834-  }
+835-
+836-  if (detection_broadcast_socket_ > 0) {
+837:    detection_io_thread_->GetLoop().lock()->RemoveDelegate(detection_broadcast_socket_, this);
+838-  }
+839-
+840-  for (auto it = command_channel_.begin(); it != command_channel_.end(); ++it) {
+841-    socket_t sock = *it;
+842-    if (sock > 0) {
+843:      cmd_io_thread_->GetLoop().lock()->RemoveDelegate(sock, this);
+844-    }
+845-  }
+846-
+847-  for (auto it = vec_broadcast_socket_.begin(); it != vec_broadcast_socket_.end(); ++it) {
+848-    socket_t sock = *it;
+849-    if (sock > 0) {
+850:      cmd_io_thread_->GetLoop().lock()->RemoveDelegate(sock, this);
+851-    }
+852-  }
+853-  
+854-  for (auto it = data_channel_.begin(); it != data_channel_.end(); ++it) {
+855-    socket_t sock = *it;
+856-    if (sock > 0) {
+857:      data_io_thread_->GetLoop().lock()->RemoveDelegate(sock, this);
+858-    }
+859-  }
+860-
+861-  // RemoveDelegate is asynchronous. Joining each poll thread is the actual
+862-  // callback-drain barrier: no OnData/OnTimer callback can remain in flight
+863-  // after StopAndJoin returns. Keep DeviceManager state and handlers alive
+864-  // until all three workers have stopped.
+865:  if (detection_io_thread_) {
+866:    detection_io_thread_->StopAndJoin();
+867:    detection_io_thread_.reset();
+868-  }
+869:  if (cmd_io_thread_) {
+870:    cmd_io_thread_->StopAndJoin();
+871:    cmd_io_thread_.reset();
+872-  }
+873:  if (data_io_thread_) {
+874:    data_io_thread_->StopAndJoin();
+875:    data_io_thread_.reset();
+876-  }
+877-
+878-  for (socket_t& sock : socket_vec_) {
+879-    util::CloseSock(sock);
+880-    sock = -1;
+881-  }
+882-  socket_vec_.clear();
+883-
+884-  for (socket_t & sock : vec_broadcast_socket_) {
+885-    util::CloseSock(sock);
+886-    sock = -1;
+887-  }
+888-  vec_broadcast_socket_.clear();
+889-
+890-  if (detection_socket_ > 0) {
+891-    util::CloseSock(detection_socket_);
+892-    detection_socket_ = -1;
+893-  }
+894-  if (detection_broadcast_socket_ > 0) {
+895-    util::CloseSock(detection_broadcast_socket_);
+896-    detection_broadcast_socket_ = -1;
+897-  }
+898-
+899-  lidars_cfg_ptr_ = nullptr;
+900-  custom_lidars_cfg_ptr_ = nullptr;
+
