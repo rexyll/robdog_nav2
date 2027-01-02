@@ -104,10 +104,10 @@ transform("sdk_core/CMakeLists.txt", [
      '''option(LIVOX_SDK_BUILD_TESTS "Build Livox SDK regression tests" OFF)
 
 if(LIVOX_SDK_BUILD_TESTS)
-  add_library(livox_lidar_sdk_test STATIC \${LIVOX_SOURCES})
+  add_library(livox_lidar_sdk_test STATIC ${LIVOX_SOURCES})
   target_include_directories(livox_lidar_sdk_test
-          PUBLIC \${LIVOX_PUBLIC_INCLUDE_DIR}
-          PRIVATE \${LIVOX_PRIVATE_INCLUDE_DIR})
+          PUBLIC ${LIVOX_PUBLIC_INCLUDE_DIR}
+          PRIVATE ${LIVOX_PRIVATE_INCLUDE_DIR})
   target_compile_options(livox_lidar_sdk_test
           PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wall>
           PRIVATE $<$<CXX_COMPILER_ID:AppleClang>:-Wno-unknown-pragmas -Wall -Werror -Wno-c++11-long-long>
@@ -117,8 +117,8 @@ if(LIVOX_SDK_BUILD_TESTS)
     target_link_libraries(livox_lidar_sdk_test PUBLIC spdlog::spdlog)
   endif()
 ''',
-     "add_library(livox_lidar_sdk_test STATIC \${LIVOX_SOURCES})"),
-    ('  target_link_libraries(livox_sdk_command_handler_ack_test PRIVATE\n          \${SDK_LIBRARY_SHARED})\n',
+     "add_library(livox_lidar_sdk_test STATIC ${LIVOX_SOURCES})"),
+    ('  target_link_libraries(livox_sdk_command_handler_ack_test PRIVATE\n          ${SDK_LIBRARY_SHARED})\n',
      '  target_compile_definitions(livox_sdk_command_handler_ack_test\n          PRIVATE LIVOX_SDK_TEST_SEAMS)\n  target_link_libraries(livox_sdk_command_handler_ack_test PRIVATE\n          livox_lidar_sdk_test)\n',
      '          livox_lidar_sdk_test)'),
 ])
