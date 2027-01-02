@@ -167,6 +167,11 @@ def update_file(rel: str, source: str) -> str:
             source, "#include <mutex>\n",
             "#include <mutex>\n#include <functional>\n#include <utility>\n",
             rel + " functional include")
+        source = replace_once(
+            source, "class CommandHandler {\n",
+            "struct PackFailureTestAccess;\n\nclass CommandHandler {\n"
+            "  friend struct PackFailureTestAccess;\n",
+            rel + " test access friendship")
         old = " protected:\n  DeviceManager* device_manager_;\n"
         new = r''' protected:
   using SendResultOverrideForTesting = std::function<int(bool)>;
