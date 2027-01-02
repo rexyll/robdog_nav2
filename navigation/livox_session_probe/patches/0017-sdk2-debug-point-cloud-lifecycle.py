@@ -271,6 +271,8 @@ manager_new = """#include "debug_point_cloud_manager.h"
 
 #include "spdlog/fmt/fmt.h"
 
+#include <utility>
+
 namespace livox {
 namespace lidar {
 
@@ -397,10 +399,14 @@ livox::lidar::DetectionData MakeDetection(const char* serial) {
 }
 
 bool TestDirectHandlerLifecycle() {
+  livox::lidar::DebugPointCloudHandler empty_path_handler(
+      0x71000000, "TEST000", 1, "");
+  if (!Check(!empty_path_handler.Enable(true),
+             "handler must reject an empty storage path")) return false;
+
   livox::lidar::DebugPointCloudHandler handler(
       0x71000001, "TEST001", 1, "/tmp");
-  if (!Check(!handler.Enable(true) == false,
-             "handler should start with a valid path")) return false;
+  if (!Check(handler.Enable(true), "handler should start with a valid path")) return false;
   if (!Check(handler.Enable(true), "repeated Enable(true) should be idempotent")) return false;
   handler.Stop();
   handler.Stop();
@@ -483,11 +489,6 @@ int main() {
   return 0;
 }
 '''
-# Fix the intentionally simple direct-start assertion to be explicit and readable.
-test_source = test_source.replace(
-    'if (!Check(handler.Enable(true), "handler should start with a valid path")) return false;',
-    'if (!Check(handler.Enable(true), "handler should start with a valid path")) return false;'
-)
 changes.append((ROOT / rel, None, test_source, None))
 
 # CMake: add test linked only to the isolated test library.
