@@ -12,7 +12,17 @@ from pathlib import Path
 import subprocess
 import sys
 
-ROOT = Path(__file__).resolve().parents[3]
+if len(sys.argv) != 2:
+    print("Usage: python3 0017-sdk2-debug-point-cloud-lifecycle.py /path/to/Livox-SDK2",
+          file=sys.stderr)
+    raise SystemExit(2)
+
+ROOT = Path(sys.argv[1]).expanduser().resolve()
+if not (ROOT / "sdk_core" / "CMakeLists.txt").is_file():
+    print("ERROR: SDK root does not contain sdk_core/CMakeLists.txt: " + str(ROOT),
+          file=sys.stderr)
+    raise SystemExit(1)
+
 EXPECTED_HEAD = "f5d9375f84efe2b15bc0a052d3e18482ed13adf4"
 BACKUP_SUFFIX = ".0017_debug_point_cloud_lifecycle.bak"
 
