@@ -56,7 +56,8 @@ changes = []
 
 # Manager header: serialize all maps, path, and global enable state.
 rel = "sdk_core/debug_point_cloud_handler/debug_point_cloud_manager.h"
-src = ensure_include(read(rel), "#include <mutex>")
+original = read(rel)
+src = ensure_include(original, "#include <mutex>")
 old = """ private:
   std::atomic<bool> enable_{false};
   std::string path_;
@@ -78,11 +79,12 @@ updated = replace_once(
     "  bool SetStorePath(std::string path);\n  void Shutdown();\n",
     rel + " Shutdown declaration",
 )
-changes.append(stage(rel, updated, src))
+changes.append(stage(rel, updated, original))
 
 # Handler header: use an owned std::thread and explicit idempotent Stop().
 rel = "sdk_core/debug_point_cloud_handler/debug_point_cloud_handler.h"
-src = ensure_include(read(rel), "#include <mutex>")
+original = read(rel)
+src = ensure_include(original, "#include <mutex>")
 src2 = replace_once(
     src,
     "  bool Enable(bool enable);\n",
@@ -95,7 +97,7 @@ src2 = replace_once(
     "  std::mutex lifecycle_mutex_;\n  std::thread thread_;\n",
     rel + " thread member",
 )
-changes.append(stage(rel, src2, src))
+changes.append(stage(rel, src2, original))
 
 # Handler implementation: make stop/wakeup/join a single serialized lifecycle.
 rel = "sdk_core/debug_point_cloud_handler/debug_point_cloud_handler.cpp"
