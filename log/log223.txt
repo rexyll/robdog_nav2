@@ -1,0 +1,1213 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ SDK="$HOME/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2"
+
+echo "===== 1. FIRMWARE IMPLEMENTATION ====="
+sed -n '1,280p' "$SDK/sdk_core/upgrade/firmware.cpp"
+
+echo
+echo "===== 2. FIRMWARE HEADER ====="
+sed -n '1,240p' "$SDK/sdk_core/upgrade/firmware.h"
+
+echo
+echo "===== 3. COMMAND IMPL UPGRADE COMMANDS ====="
+grep -RIn -A45 -B12 \
+  -E 'LivoxLidar(StartUpgrade|XferFirmware|CompleteXferFirmware|GetUpgradeProgress|RequestReboot)' \
+  "$SDK/sdk_core" \
+  --include='*.cpp' --include='*.h'
+
+echo
+echo "===== 4. COMMAND REGISTRATION / TIMEOUT / CANCEL ====="
+grep -RIn \
+  -E 'AddCommand|RemoveCommand|CompleteCommand|CommandsHandle|timeout|Timeout|Cancel|cancel' \
+  "$SDK/sdk_core" \
+git -C "$SDK" diff --checkADCHECK ====="all --exclude-dir=log | head -240
+===== 1. FIRMWARE IMPLEMENTATION =====
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#include <string.h>
+
+#include "firmware.h"
+
+namespace livox {
+namespace lidar {
+
+Firmware::Firmware() : data_(nullptr), file_size_(0) {
+  memset((void *)&header_, 0, sizeof(header_));
+  memset((void *)&tail_, 0, sizeof(tail_));
+}
+
+Firmware::~Firmware() {
+  if (data_) {
+    delete[] data_;
+  }
+}
+void Firmware::Close() {
+  file_.close();
+}
+
+bool Firmware::Open(const char *firmware_path) {
+  if (!firmware_path) {
+    return false;
+  }
+
+  file_.open(firmware_path,
+             std::ios::in | std::ifstream::binary | std::ios_base::ate);
+  if (!file_.is_open()) {
+    printf("Open %s firmware file fail!\n", firmware_path);
+    return false;
+  }
+
+  file_size_ = file_.tellg();
+  file_.seekg(0, std::ios::beg);
+  if (file_size_ < MiniFileSize()) {
+    printf("Firmware file size is too small!\n");
+    return false;
+  }
+
+  if (!ReadAndCheckHeader()) {
+    printf("Firmware file header is wrong!\n");
+    return false;
+  }
+
+  //printf("Firmware file total size %lu\n", file_size_);
+  return true;
+}
+
+uint64_t Firmware::MiniFileSize() {
+  return sizeof(header_) + sizeof(tail_) + 1;
+}
+
+bool Firmware::ReadAndCheckHeader() {
+  file_.seekg(0, std::ios::beg);
+  file_.read((char *)(&header_), sizeof(header_));
+  printf("This firmware is used for device[%d].\n", header_.device_type);
+
+  uint16_t crc = crc16_.mcrf4xx(
+      (uint8_t *)(&header_), (uint16_t)(sizeof(header_) - sizeof(uint16_t)));
+  if (crc != header_.header_checksum) {
+    printf("Header checksum[%4x %4x] error!\n", crc, header_.header_checksum);
+    return false;
+  }
+
+  printf("Firmware raw data size : %d\n", header_.firmware_length);
+  data_ = new uint8_t[header_.firmware_length];
+  file_.read((char *)(data_), header_.firmware_length);
+  file_.read((char *)(&tail_), sizeof(tail_));
+
+  if (file_) {
+    printf("All firmware data have be read successfully.\n");
+  } else {
+    printf("Read firmware fail[%ld]!\n", file_.gcount());
+  }
+
+  return true;
+}
+
+}
+}
+
+===== 2. FIRMWARE HEADER =====
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#ifndef LIVOX_UPGRADE_FIRMWARE_H_
+#define LIVOX_UPGRADE_FIRMWARE_H_
+
+#include <fstream>
+#include <ios>
+
+#include "FastCRC/FastCRC.h"
+
+namespace livox {
+namespace lidar {
+
+const uint32_t kMd5SignatureLength = 16;
+const uint32_t kEnlFileVersionV2 = 0x02000000;
+const uint32_t kEnlFileVersionV3 = 0x03000000;
+
+typedef enum {
+  kFirmwareMultiApp = 0,
+  kFirmwareApp = 1,
+  kFirmwareLoader = 2,
+  kFirmwareUnknown = 3,
+} FirmwareType;
+
+typedef enum {
+  kFirmwareDeviceTypeHub = 0,          /**< Livox Hub. */
+  kFirmwareDeviceTypeLidarMid40 = 1,   /**< Mid-40. */
+  kFirmwareDeviceTypeLidarTele = 2,    /**< Tele. */
+  kFirmwareDeviceTypeLidarHorizon = 3, /**< Horizon. */
+  kFirmwareDeviceTypeLidarHubV2 = 4,   /**< HubV2. */
+  kFirmwareDeviceTypeLidarMidLite = 5, /**< Mid-Lite. */
+  kFirmwareDeviceTypeLidarMid70 = 6,   /**< Mid-70. */
+  kFirmwareDeviceTypeLidarAvia = 7,    /**< Avia. */
+  kFirmwareDeviceTypeLidarXxx1 = 8,    /**< xxx1. */
+  kFirmwareDeviceTypeLidarXxx2 = 9,    /**< xxx2. */
+  kFirmwareDeviceTypeLidarHap = 10,    /**< Hap */
+  kFirmwareDeviceUnkown
+} FirmwareDeviceType;
+
+#pragma pack(1)
+
+// typedef struct {
+//   uint32_t file_version;
+//   uint32_t firmware_version;
+//   uint32_t firmware_length;
+//   uint8_t firmware_type;
+//   uint8_t device_type;
+//   uint8_t encrypt_type;
+//   uint8_t rsvd[2];
+//   uint8_t checksum_type;
+//   uint16_t checksum_length;
+//   uint8_t checksum[256];
+//   uint64_t modify_time;
+//   uint16_t header_checksum;
+// } LivoxEncryptFirmwareHeader;
+
+
+typedef struct {
+  uint32_t file_version;
+  uint32_t firmware_version;
+  uint32_t firmware_length;
+  uint8_t firmware_type;
+  uint8_t device_type;
+  uint8_t encrypt_type;
+  uint8_t rsvd[2];
+  uint8_t checksum_type;
+  uint16_t checksum_length;
+  uint8_t checksum[128];
+  uint8_t hw_whitelist[128];
+  uint64_t modify_time;
+  uint16_t header_checksum;
+} LivoxEncryptFirmwareHeader;
+
+typedef struct {
+  uint8_t overall_signature[kMd5SignatureLength];
+} LivoxEncryptFirmwareTail;
+
+/** Lidar feature. */
+typedef enum {
+  kEverythingIsOk = 0,
+  kFirmwareOutOfLength = 1,
+  kSystemIsNotReady = 2,
+  kFirmwareTypeMismatch = 3,
+  kUpgradeStateMismatch = 4,
+} RequestUpgradeReturnCode;
+
+const uint32_t kGeneralTryCountLimit = 10;
+const uint32_t kGetProcessTryCountLimit = 30;
+const uint32_t kGetProgressTryCountLimit = 10;
+
+#pragma pack()
+
+class Firmware {
+ public:
+  Firmware();
+  ~Firmware();
+  bool Open(const char *firmware_path);
+  void Close();
+
+  const uint32_t FirmwarePackageVersion() const { return header_.file_version; }
+
+
+  LivoxEncryptFirmwareHeader header_;
+  uint8_t *data_;
+  LivoxEncryptFirmwareTail tail_;
+  uint64_t file_size_;
+
+ private:
+  uint64_t MiniFileSize();
+  bool ReadAndCheckHeader();
+  std::ifstream file_;
+
+  FastCRC16 crc16_;
+};
+
+}
+}
+
+#endif //LIVOX_UPGRADE_FIRMWARE_H_
+
+===== 3. COMMAND IMPL UPGRADE COMMANDS =====
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-286-  kTransferData
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-287-};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-288-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-289-using DataCallback = std::function<void(const uint32_t handle, const uint8_t dev_type, LivoxLidarEthernetPacket *data, void *client_data)>;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-290-using LidarInfoCallback = std::function<void(const uint32_t, const uint8_t, const char*, void*)>;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-291-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-292-#pragma pack(push, 1)
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-293-typedef struct {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-294-  uint8_t firmware_type;    /**< firmware type. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-295-  uint8_t encrypt_type;     /**< encrypt type. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-296-  uint32_t firmware_length; /**< the length of firmware. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-297-  uint8_t dev_type;         /**< the device type of the firmware. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:298:} LivoxLidarStartUpgradeRequest;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-299-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-300-typedef struct {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-301-  uint8_t firmware_type;     /**< firmware type. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-302-  uint8_t encrypt_type;      /**< encrypt type. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-303-  uint32_t firmware_length;  /**< the length of firmware. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-304-  uint8_t dev_type;          /**< the device type of the firmware. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-305-  uint32_t firmware_version; /**< the version of this firmware. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-306-  uint64_t firmware_buildtime; /**< the buildtime of this firmware. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-307-  uint8_t hw_whitelist[32]; /**< the hardware version list that this firmware can be used for. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:308:} LivoxLidarStartUpgradeRequestV3;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-309-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-310-typedef struct {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-311-  uint8_t ret_code; /**< Return code. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:312:} LivoxLidarStartUpgradeResponse;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-313-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-314-typedef struct {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-315-  uint32_t offset; /**< Return code. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-316-  uint32_t length; /**< Working state. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-317-  uint8_t encrypt_type;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-318-  uint8_t rsvd[3];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-319-  uint8_t data[1]; /**< LiDAR feature. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:320:} LivoxLidarXferFirmwareResquest;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-321-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-322-typedef struct {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-323-  uint8_t ret_code; /**< Return code. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-324-  uint32_t offset;  /**< Return code. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-325-  uint32_t length;  /**< Working state. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:326:} LivoxLidarXferFirmwareResponse;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-327-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-328-typedef struct {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-329-  uint8_t checksum_type;   /**< Return code. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-330-  uint8_t checksum_length; /**< Working state. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-331-  uint8_t checksum[1];     /**< LiDAR feature. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:332:} LivoxLidarCompleteXferFirmwareResquest;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-333-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-334-typedef struct {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-335-  uint8_t ret_code; /**< Return code. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:336:} LivoxLidarCompleteXferFirmwareResponse;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-337-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-338-typedef struct {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-339-  uint8_t ret_code; /**< Return code. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-340-  uint8_t progress; /**< progress of upgrade. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:341:} LivoxLidarGetUpgradeProgressResponse;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-342-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-343-typedef struct {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-344-  uint8_t ret_code; /**< Return code. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-345-  uint16_t length;  /**< The length of firmware info string, include '\0'. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-346-  uint8_t info[1];  /**< Firmware info string, include '\0'. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-347-} LivoxLidarRequestFirmwareInfoResponse;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-348-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-349-typedef struct {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-350-  uint8_t file_ver;   /**< file format version. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-351-  uint8_t dev_type;   /**< the device type of the firmware. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-352-  uint8_t data_type;  /**< type of data. */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-353-  uint8_t sn[16];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-354-  uint8_t rsvd[107];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-355-  uint16_t crc16;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-356-} LivoxLidarDebugPointCloudFileHeader;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-357-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-358-typedef struct {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-359-  uint8_t   enable;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-360-  uint8_t   host_ip_addr[4];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-361-  uint16_t  host_port;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-362-  uint16_t  bandwidth;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-363-} LivoxLidarDebugPointCloudRequest;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-364-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-365-typedef struct {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-366-  enum class SyncTimeType : std::uint8_t {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-367-    kRmcSyncTime = 2,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-368-  } type;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-369-  uint64_t ns;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-370-} LivoxLidarRmcSyncTimeRequest;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-371-#pragma pack(pop)
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-372-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:373:typedef void(*LivoxLidarStartUpgradeCallback)(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:374:    LivoxLidarStartUpgradeResponse* response, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-375-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:376:typedef void(*LivoxLidarXferFirmwareCallback)(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:377:    LivoxLidarXferFirmwareResponse* response, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-378-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:379:typedef void(*LivoxLidarCompleteXferFirmwareCallback)(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:380:    LivoxLidarCompleteXferFirmwareResponse* response, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-381-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:382:typedef void(*LivoxLidarGetUpgradeProgressCallback)(livox_status status,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:383:    uint32_t handle, LivoxLidarGetUpgradeProgressResponse* response, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-384-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-385-typedef void(*LivoxLidarRequestFirmwareInfoCallback)(livox_status status,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-386-    uint32_t handle, LivoxLidarRequestFirmwareInfoResponse* response, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-387-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-388-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-389-// The following assertions pin protocol byte layouts while allowing runtime
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-390-// configuration/state objects above to use their natural C++ alignment.
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-391-static_assert(sizeof(DetectionData) == 24, "DetectionData wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-392-static_assert(offsetof(DetectionData, cmd_port) == 22, "DetectionData wire offset changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-393-static_assert(sizeof(LivoxLidarIpInfoValue) == 12, "LivoxLidarIpInfoValue wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-394-static_assert(sizeof(HostIpInfoValue) == 8, "HostIpInfoValue wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-395-static_assert(sizeof(EnableDeviceLoggerRequest) == 2, "EnableDeviceLoggerRequest wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-396-static_assert(sizeof(DeviceLoggerFilePushRequest) == 17, "DeviceLoggerFilePushRequest wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-397-static_assert(offsetof(DeviceLoggerFilePushRequest, data) == 16, "DeviceLoggerFilePushRequest data offset changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-398-static_assert(sizeof(DeviceLoggerFilePushReponse) == 7, "DeviceLoggerFilePushReponse wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-399-static_assert(offsetof(DeviceLoggerFilePushReponse, trans_index) == 3, "DeviceLoggerFilePushReponse offset changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:400:static_assert(sizeof(LivoxLidarStartUpgradeRequest) == 7, "StartUpgradeRequest wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:401:static_assert(offsetof(LivoxLidarStartUpgradeRequest, firmware_length) == 2, "StartUpgradeRequest offset changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:402:static_assert(sizeof(LivoxLidarStartUpgradeRequestV3) == 51, "StartUpgradeRequestV3 wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:403:static_assert(offsetof(LivoxLidarStartUpgradeRequestV3, firmware_buildtime) == 11, "StartUpgradeRequestV3 offset changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:404:static_assert(sizeof(LivoxLidarStartUpgradeResponse) == 1, "StartUpgradeResponse wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:405:static_assert(sizeof(LivoxLidarXferFirmwareResquest) == 13, "XferFirmwareRequest wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:406:static_assert(offsetof(LivoxLidarXferFirmwareResquest, data) == 12, "XferFirmwareRequest data offset changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:407:static_assert(sizeof(LivoxLidarXferFirmwareResponse) == 9, "XferFirmwareResponse wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:408:static_assert(sizeof(LivoxLidarCompleteXferFirmwareResquest) == 3, "CompleteXferFirmwareRequest wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:409:static_assert(sizeof(LivoxLidarCompleteXferFirmwareResponse) == 1, "CompleteXferFirmwareResponse wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h:410:static_assert(sizeof(LivoxLidarGetUpgradeProgressResponse) == 2, "GetUpgradeProgressResponse wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-411-static_assert(sizeof(LivoxLidarRequestFirmwareInfoResponse) == 4, "RequestFirmwareInfoResponse wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-412-static_assert(offsetof(LivoxLidarRequestFirmwareInfoResponse, info) == 3, "RequestFirmwareInfoResponse info offset changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-413-static_assert(sizeof(LivoxLidarDebugPointCloudFileHeader) == 128, "DebugPointCloudFileHeader wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-414-static_assert(offsetof(LivoxLidarDebugPointCloudFileHeader, crc16) == 126, "DebugPointCloudFileHeader CRC offset changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-415-static_assert(sizeof(LivoxLidarDebugPointCloudRequest) == 9, "DebugPointCloudRequest wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-416-static_assert(offsetof(LivoxLidarDebugPointCloudRequest, host_port) == 5, "DebugPointCloudRequest host port offset changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-417-static_assert(sizeof(LivoxLidarRmcSyncTimeRequest) == 9, "RmcSyncTimeRequest wire size changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-418-static_assert(offsetof(LivoxLidarRmcSyncTimeRequest, ns) == 1, "RmcSyncTimeRequest ns offset changed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-419-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-420-// These types contain runtime C++ members and must not inherit wire packing.
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-421-static_assert(alignof(LivoxLidarCfg) >= alignof(std::string), "LivoxLidarCfg lost natural string alignment");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-422-static_assert(alignof(LivoxLidarCfg) >= alignof(std::vector<uint16_t>), "LivoxLidarCfg lost natural vector alignment");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-423-static_assert(alignof(LivoxLidarLoggerCfg) >= alignof(std::string), "LivoxLidarLoggerCfg lost natural string alignment");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-424-static_assert(alignof(ViewDevice) >= alignof(std::atomic<bool>), "ViewDevice lost natural atomic alignment");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-425-static_assert(alignof(ViewLidarIpInfo) >= alignof(std::string), "ViewLidarIpInfo lost natural string alignment");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-426-static_assert(alignof(LidarDeviceInfo) >= alignof(std::string), "LidarDeviceInfo lost natural string alignment");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-427-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-428-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-429-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-430-// Packing is scoped to wire-format records above.
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-431-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-432-} // namespace lidar
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-433-} // namespace livox
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-434-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/comm/define.h-435-# endif // DEFINE_H_
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-845-  uint8_t* val_work_mode = reinterpret_cast<uint8_t*>(&kv->value[0]);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-846-  *val_work_mode = work_mode;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-847-  req_len += sizeof(LivoxLidarKeyValueParam) - 1 + sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-848-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-849-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-850-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-851-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-852-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-853-                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-854-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-855-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-856-// Upgrade
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:857:livox_status CommandImpl::LivoxLidarStartUpgrade(uint32_t handle, uint8_t *data, uint16_t length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:858:    LivoxLidarStartUpgradeCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-859-  return GeneralCommandHandler::GetInstance().SendCommand(handle, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-860-                    kCommandIDGeneralRequestUpgrade,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-861-                    data, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-862-                    length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:863:                    MakeCommandCallback<LivoxLidarStartUpgradeResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-864-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-865-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:866:livox_status CommandImpl::LivoxLidarXferFirmware(uint32_t handle, uint8_t *data, uint16_t length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:867:    LivoxLidarXferFirmwareCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-868-  return GeneralCommandHandler::GetInstance().SendCommand(handle, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-869-                    kCommandIDGeneralXferFirmware,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-870-                    data, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-871-                    length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:872:                    MakeCommandCallback<LivoxLidarXferFirmwareResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-873-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-874-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:875:livox_status CommandImpl::LivoxLidarCompleteXferFirmware(uint32_t handle, uint8_t *data, uint16_t length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:876:    LivoxLidarCompleteXferFirmwareCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-877-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-878-                    kCommandIDGeneralCompleteXferFirmware,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-879-                    data, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-880-                    length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:881:                    MakeCommandCallback<LivoxLidarCompleteXferFirmwareResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-882-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-883-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:884:livox_status CommandImpl::LivoxLidarGetUpgradeProgress(uint32_t handle, uint8_t *data,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:885:    uint16_t length, LivoxLidarGetUpgradeProgressCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-886-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-887-                    kCommandIDGeneralRequestUpgradeProgress,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-888-                    data, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-889-                    length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:890:                    MakeCommandCallback<LivoxLidarGetUpgradeProgressResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-891-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-892-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-893-livox_status CommandImpl::LivoxLidarRequestFirmwareInfo(uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-894-    LivoxLidarRequestFirmwareInfoCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-895-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-896-                    kCommandIDGeneralRequestFirmwareInfo, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-897-                    nullptr, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-898-                    0,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-899-                    MakeCommandCallback<LivoxLidarRequestFirmwareInfoResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-900-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-901-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:902:livox_status CommandImpl::LivoxLidarRequestReboot(uint32_t handle, LivoxLidarRebootCallback cb,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-903-    void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-904-  LivoxLidarRebootRequest reboot_request;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-905-  reboot_request.timeout = 100;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-906-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-907-      kCommandIDLidarRebootDevice, (uint8_t *)&reboot_request,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-908-      sizeof(reboot_request), MakeCommandCallback<LivoxLidarRebootResponse>(cb,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-909-      client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-910-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-911-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-912-livox_status CommandImpl::SendSingleControlCommand(uint32_t handle, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-913-                                             LivoxLidarAsyncControlCallback cb, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-914-                                             void* client_data,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-915-                                             uint16_t command_key,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-916-                                             uint8_t value) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-917-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-918-  uint16_t key_num = 1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-919-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-920-  memcpy(&req_buff[req_len], &key_num, sizeof(key_num));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-921-  req_len = sizeof(key_num) + sizeof(uint16_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-922-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-923-  LivoxLidarKeyValueParam * kv = (LivoxLidarKeyValueParam *)&req_buff[req_len];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-924-  kv->key = command_key;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-925-  kv->length = sizeof(uint8_t);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-926-  kv->value[0] = value;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-927-  req_len += sizeof(LivoxLidarKeyValueParam);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-928-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-929-  return GeneralCommandHandler::GetInstance().SendCommand(handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-930-                    kCommandIDLidarWorkModeControl,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-931-                    req_buff,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-932-                    req_len,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-933-                    MakeCommandCallback<LivoxLidarAsyncControlResponse>(cb, client_data));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-934-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-935-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-936-}  // namespace livox
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-937-} // namespace lidar
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp-938-
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-109-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-110-  static livox_status SetLivoxLidarLogParam(uint32_t handle, const LivoxLidarLogParam& log_param, LivoxLidarAsyncControlCallback cb, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-111-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-112-  static livox_status LivoxLidarRequestReset(uint32_t handle, LivoxLidarResetCallback cb, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-113-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-114-  static livox_status SetLivoxLidarDebugPointCloud(uint32_t handle, bool enable, LivoxLidarLoggerCallback cb, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-115-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-116-  static livox_status SetLivoxLidarRmcSyncTime(uint32_t handle, const char* rmc, uint16_t rmc_length, LivoxLidarRmcSyncTimeCallBack cb, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-117-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-118-  static livox_status SetLivoxLidarWorkModeAfterBoot(uint32_t handle, LivoxLidarWorkModeAfterBoot work_mode, LivoxLidarAsyncControlCallback cb, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-119-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-120-  /*******Upgrade Module***********/    
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h:121:  static livox_status LivoxLidarRequestReboot(uint32_t handle, LivoxLidarRebootCallback cb, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-122-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-123-    /**
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-124-   * Upgrade related command
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-125-   */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h:126:  static livox_status LivoxLidarStartUpgrade(uint32_t handle,  uint8_t *data, uint16_t length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h:127:      LivoxLidarStartUpgradeCallback cb, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-128-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h:129:  static livox_status LivoxLidarXferFirmware(uint32_t handle, uint8_t *data, uint16_t length,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h:130:      LivoxLidarXferFirmwareCallback cb, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-131-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h:132:  static livox_status LivoxLidarCompleteXferFirmware(uint32_t handle, uint8_t *data,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h:133:      uint16_t length, LivoxLidarCompleteXferFirmwareCallback cb, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-134-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h:135:  static livox_status LivoxLidarGetUpgradeProgress(uint32_t handle, uint8_t *data,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h:136:      uint16_t length, LivoxLidarGetUpgradeProgressCallback cb, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-137-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-138-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-139-  static livox_status LivoxLidarRequestFirmwareInfo(uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-140-      LivoxLidarRequestFirmwareInfoCallback cb, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-141-private:
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-142-  static livox_status SendSingleControlCommand(uint32_t handle, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-143-                                               LivoxLidarAsyncControlCallback cb, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-144-                                               void* client_data,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-145-                                               uint16_t command_key,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-146-                                               uint8_t value);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-147-};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-148-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-149-}  // namespace livox
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-150-} // namespace lidar
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-151-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.h-152-#endif  // COMMAND_IMPL_H_
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-342-  return CommandImpl::SetLivoxLidarRmcSyncTime(handle, rmc, rmc_length, cb, client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-343-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-344-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-345-livox_status SetLivoxLidarWorkModeAfterBoot(const uint32_t handle,const LivoxLidarWorkModeAfterBoot work_mode, LivoxLidarAsyncControlCallback cb, void* client_data){
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-346-  return CommandImpl::SetLivoxLidarWorkModeAfterBoot(handle, work_mode, cb, client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-347-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-348-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-349-// reset lidar
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-350-livox_status LivoxLidarRequestReset(uint32_t handle, LivoxLidarResetCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-351-  return CommandImpl::LivoxLidarRequestReset(handle, cb, client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-352-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-353-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp:354:livox_status LivoxLidarRequestReboot(uint32_t handle, LivoxLidarRebootCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp:355:  return CommandImpl::LivoxLidarRequestReboot(handle, cb, client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-356-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-357-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-358-// upgrade
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-359-bool SetLivoxLidarUpgradeFirmwarePath(const char* firmware_path) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-360-  return UpgradeManager::GetInstance().SetLivoxLidarUpgradeFirmwarePath(firmware_path);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-361-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-362-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-363-void SetLivoxLidarUpgradeProgressCallback(OnLivoxLidarUpgradeProgressCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-364-  UpgradeManager::GetInstance().SetLivoxLidarUpgradeProgressCallback(cb, client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-365-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-366-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-367-void UpgradeLivoxLidars(const uint32_t* handle, const uint8_t lidar_num) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-368-  UpgradeManager::GetInstance().UpgradeLivoxLidars(handle, lidar_num);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-369-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-370-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-371-livox_status LivoxLidarStartLogger(const uint32_t handle, const LivoxLidarLogType log_type, LivoxLidarLoggerCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-372-  return LoggerManager::GetInstance().StartLogger(handle, log_type, cb, client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-373-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-374-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-375-livox_status LivoxLidarStopLogger(const uint32_t handle, const LivoxLidarLogType log_type, LivoxLidarLoggerCallback cb, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-376-  return LoggerManager::GetInstance().StopLogger(handle, log_type, cb, client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/livox_lidar_sdk.cpp-377-}
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-113-  if (observer_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-114-      LivoxLidarUpgradeState upgrade_state = {event, progress};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-115-      observer_(handle_, upgrade_state);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-116-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-117-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-118-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-119-livox_status LivoxLidarUpgrader::StartUpgrade() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-120-  read_offset_ = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-121-  upgrade_error_ = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-122-  progress_ = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-123-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-124-  uint8_t request_buf[1024] = { 0 };
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:125:  LivoxLidarStartUpgradeRequest *request = (LivoxLidarStartUpgradeRequest *)request_buf;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-126-  request->firmware_type = firmware_.header_.firmware_type;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-127-  request->firmware_length = firmware_.header_.firmware_length;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-128-  request->encrypt_type = firmware_.header_.encrypt_type;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-129-  request->dev_type = firmware_.header_.device_type;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-130-  printf("Start upgrade, the livox_lidar[%u] device type [%d]\r\n", handle_, request->dev_type);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-131-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-132-  if (kEnlFileVersionV3 == firmware_.FirmwarePackageVersion()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:133:    LivoxLidarStartUpgradeRequestV3 *request_v3 = (LivoxLidarStartUpgradeRequestV3 *)request_buf;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-134-    request_v3->firmware_version = firmware_.header_.firmware_version;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-135-    request_v3->firmware_buildtime = firmware_.header_.modify_time;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-136-    memcpy(request_v3->hw_whitelist, firmware_.header_.hw_whitelist, sizeof(request_v3->hw_whitelist));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-137-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:138:    return CommandImpl::LivoxLidarStartUpgrade(handle_, request_buf, sizeof(LivoxLidarStartUpgradeRequestV3), StartUpgradeResponseHandler, this);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-139-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:140:    return CommandImpl::LivoxLidarStartUpgrade(handle_, request_buf, sizeof(LivoxLidarStartUpgradeRequest), StartUpgradeResponseHandler, this);  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-141-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-142-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-143-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-144-livox_status LivoxLidarUpgrader::XferFirmware() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-145-  uint8_t send_bufer[2048];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:146:  LivoxLidarXferFirmwareResquest* request = (LivoxLidarXferFirmwareResquest*)send_bufer;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-147-  uint32_t firmware_length = firmware_.header_.firmware_length;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-148-  uint32_t read_length = read_length_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-149-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-150-  if (read_offset_ < firmware_length) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-151-    if (read_length > (firmware_length - read_offset_)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-152-      read_length = firmware_length - read_offset_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-153-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-154-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-155-    printf("The livox_lidar[%u] xfer firmware failed, Read_offset is err, firmware_length[%d], read_offset[%d].\r\n",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-156-        handle_, firmware_length, read_offset_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-157-    return -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-158-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-159-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-160-  memcpy(request->data, &firmware_.data_[read_offset_], read_length);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-161-  request->offset = read_offset_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-162-  request->length = read_length;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-163-  request->encrypt_type = firmware_.header_.encrypt_type;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-164-  // read_offset_ += read_length;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-165-  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-166-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-167-  printf("The livox_lidar[%u] xfer firmware read offset %d\r\n", handle_, request->offset);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-168-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:169:  return CommandImpl::LivoxLidarXferFirmware(handle_, (uint8_t *)request,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:170:      sizeof(LivoxLidarXferFirmwareResquest) + read_length - sizeof(request->data),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-171-      XferFirmwareResponseHandler, this);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-172-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-173-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-174-livox_status LivoxLidarUpgrader::CompleteXferFirmware() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-175-  uint8_t send_bufer[2048];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:176:  LivoxLidarCompleteXferFirmwareResquest* request = (LivoxLidarCompleteXferFirmwareResquest*)send_bufer;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-177-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-178-  request->checksum_type = firmware_.header_.checksum_type;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-179-  request->checksum_length = firmware_.header_.checksum_length;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-180-  memcpy(request->checksum, firmware_.header_.checksum, request->checksum_length);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-181-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:182:  return CommandImpl::LivoxLidarCompleteXferFirmware(handle_, (uint8_t *)request,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:183:      sizeof(LivoxLidarCompleteXferFirmwareResquest) +
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-184-      request->checksum_length - sizeof(request->checksum),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-185-      CompleteXferFirmwareResponseHandler, this);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-186-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-187-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-188-livox_status LivoxLidarUpgrader::GetUpgradeProgress() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:189:  return CommandImpl::LivoxLidarGetUpgradeProgress(handle_, nullptr, 0, GetProgressResponseHandler, this);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-190-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-191-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-192-livox_status LivoxLidarUpgrader::UpgradeComplete() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:193:  return CommandImpl::LivoxLidarRequestReboot(handle_, UpgradeCompleteResponseHandler, this);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-194-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-195-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-196-int32_t LivoxLidarUpgrader::LivoxLidarFsmStateChange(LivoxLidarFsmEvent event) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-197-  if (event < kLivoxLidarEventUndef) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-198-    fsm_state_ = event;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-199-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-200-  return 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-201-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-202-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-203-/**
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-204- * Upgrade Callback handler
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-205- */
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-206-void LivoxLidarUpgrader::StartUpgradeResponseHandler(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:207:    LivoxLidarStartUpgradeResponse* response, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-208-  LivoxLidarUpgrader* upgrade = static_cast<LivoxLidarUpgrader *>(client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-209-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-210-  if (status == kLivoxLidarStatusSuccess) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-211-    upgrade->try_count_ = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-212-    printf("Start upgrade the livox_lidar[%u]\r\n", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-213-    if (response->ret_code) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-214-      if (response->ret_code == kSystemIsNotReady) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-215-        printf("Start upgrade failed, the livox_lidar[%u] is busy, try again!\r\n", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-216-        upgrade->FsmEventHandler(kLivoxLidarEventRequestUpgrade, 10);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-217-      } else if (response->ret_code == EraseFirmware) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-218-        std::this_thread::sleep_for(std::chrono::seconds(1));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-219-        printf("Start upgrade, erase livox_lidar[%u] firmware!\r\n", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-220-        upgrade->FsmEventHandler(kLivoxLidarEventRequestUpgrade, 10);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-221-      } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-222-        printf("Start upgrade failed, the livox_lidar[%u] ret_code[%d], try again!\r\n", handle, response->ret_code);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-223-        upgrade->FsmEventHandler(kLivoxLidarEventErr, 100);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-224-      }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-225-    } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-226-      printf("Start upgrade succ, the livox_lidar[%u] start to xfer data!\r\n", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-227-      upgrade->FsmEventHandler(kLivoxLidarEventXferFirmware, 20);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-228-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-229-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-230-    printf("Start upgrade failed, the livox_lidar[%u] status:%d start upgrade is timeout[%d], try again!\r\n", handle, status, upgrade->try_count_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-231-    ++upgrade->try_count_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-232-    if (upgrade->try_count_ < kGeneralTryCountLimit) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-233-      upgrade->FsmEventHandler(kLivoxLidarEventRequestUpgrade, 10);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-234-    } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-235-      upgrade->try_count_ = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-236-      upgrade->FsmEventHandler(kLivoxLidarEventErr, 100);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-237-      printf("Start upgrade failed, the livox_lidar[%u] start upgrade exceed limit! exit!\r\n", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-238-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-239-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-240-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-241-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-242-void LivoxLidarUpgrader::XferFirmwareResponseHandler(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:243:      LivoxLidarXferFirmwareResponse* response, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-244-  LivoxLidarUpgrader* upgrade = static_cast<LivoxLidarUpgrader *>(client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-245-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-246-  if (status == kLivoxLidarStatusSuccess) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-247-    upgrade->try_count_ = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-248-    if (response->ret_code) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-249-      printf("The livox_lidar[%u] Xfer firmware fail[%d]\r\n", handle, response->ret_code);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-250-      upgrade->FsmEventHandler(kLivoxLidarEventErr, 100);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-251-    } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-252-      upgrade->read_offset_ += upgrade->read_length_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-253-      if (upgrade->read_offset_ < upgrade->firmware_.header_.firmware_length) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-254-        upgrade->FsmEventHandler(kLivoxLidarEventXferFirmware, 20);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-255-      } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-256-        printf("Xfer firmware succ, the livox_lidar[%u] last offset[%d]\r\n", handle, upgrade->read_offset_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-257-        upgrade->FsmEventHandler(kLivoxLidarEventCompleteXferFirmware, 40);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-258-      }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-259-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-260-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-261-    printf("Xfer firmware failed, the livox_lidar[%u] xfer firmware timeout, try_count:%d, try again!\r\n", handle, upgrade->try_count_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-262-    ++upgrade->try_count_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-263-    if (upgrade->try_count_ < kGeneralTryCountLimit) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-264-      upgrade->FsmEventHandler(kLivoxLidarEventXferFirmware, 20);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-265-    } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-266-      upgrade->try_count_ = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-267-      upgrade->FsmEventHandler(kLivoxLidarEventErr, 100);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-268-      printf("Xfer firmware failed, the livox_lidar[%u] exceed limit! exit!\r\n", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-269-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-270-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-271-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-272-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-273-void LivoxLidarUpgrader::CompleteXferFirmwareResponseHandler(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:274:      LivoxLidarCompleteXferFirmwareResponse* response, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-275-  LivoxLidarUpgrader* upgrade = static_cast<LivoxLidarUpgrader *>(client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-276-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-277-  if (status == kLivoxLidarStatusSuccess) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-278-    upgrade->try_count_ = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-279-    if (response->ret_code) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-280-      printf("Complete xfer failed, the livox_lidar[%u] ret_code:%d.\r\n", handle, response->ret_code);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-281-      upgrade->FsmEventHandler(kLivoxLidarEventErr, 100);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-282-    } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-283-      printf("The livox_lidar[%u] complete xfer succ.\n", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-284-      upgrade->FsmEventHandler(kLivoxLidarEventGetUpgradeProgress, 50);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-285-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-286-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-287-    printf("Complete xfer failed, the livox_lidar[%u] complete xfer is timeout, try_count:%d, try again!\r\n", handle, upgrade->try_count_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-288-    ++upgrade->try_count_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-289-    if (upgrade->try_count_ < kGeneralTryCountLimit) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-290-    upgrade->FsmEventHandler(kLivoxLidarEventCompleteXferFirmware, 50);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-291-    } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-292-      upgrade->try_count_ = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-293-      upgrade->FsmEventHandler(kLivoxLidarEventErr, 100);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-294-      printf("Complete xfer failed, the livox_lidar[%u] complete xfer exceed limit! exit!\r\n", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-295-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-296-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-297-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-298-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-299-void LivoxLidarUpgrader::GetProgressResponseHandler(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:300:      LivoxLidarGetUpgradeProgressResponse* response, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-301-  LivoxLidarUpgrader* upgrade = static_cast<LivoxLidarUpgrader *>(client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-302-  if (status == kLivoxLidarStatusSuccess) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-303-    upgrade->try_count_ = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-304-    if (response->ret_code) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-305-      printf("Get progress failed, the livox_lidar[%u] ret_code:%d.\r\n", handle, response->ret_code);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-306-      upgrade->FsmEventHandler(kLivoxLidarEventErr, 100);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-307-    } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-308-      if (response->progress < 100) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-309-        printf("The livox_lidar[%u] get progress[%u]\r\n", handle, response->progress);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-310-        upgrade->FsmEventHandler(kLivoxLidarEventGetUpgradeProgress, response->progress/2 + 50);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-311-      } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-312-        printf("The livox_lidar[%u] Get progress[%u]\r\n", handle, response->progress);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-313-        upgrade->FsmEventHandler(kLivoxLidarEventComplete, 100);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-314-      }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-315-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-316-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-317-    //printf("Get progress failed, the livox_lidar[%d] get progress timeout, try_count:%d, try again!\r\n", handle, upgrade->try_count_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-318-    ++upgrade->try_count_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-319-    if (upgrade->try_count_ < kGetProcessTryCountLimit) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-320-      upgrade->FsmEventHandler(kLivoxLidarEventGetUpgradeProgress, upgrade->progress_/2 + 50);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-321-    } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-322-      upgrade->try_count_ = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-323-      upgrade->FsmEventHandler(kLivoxLidarEventErr, 100);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-324-      printf("Get progress failed, the livox_lidar[%u] get progress exceed limit! exit!\r\n", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-325-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-326-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-327-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-328-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-329-void LivoxLidarUpgrader::UpgradeCompleteResponseHandler(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-330-      LivoxLidarRebootResponse* response, void* client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-331-  LivoxLidarUpgrader* upgrade = static_cast<LivoxLidarUpgrader *>(client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-332-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-333-  if (status == kLivoxLidarStatusSuccess) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-334-    upgrade->try_count_ = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-335-    if (response->ret_code) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-336-      printf("Upgrade complete failed, the livox_lidar[%u], ret_code[%d] reboot device fail!\r\n", handle, response->ret_code);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-337-      upgrade->FsmEventHandler(kLivoxLidarEventErr, 100);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-338-    } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-339-      printf("The livox_lidar[%u] upgrade complete succ.\n", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-340-      upgrade->FsmEventHandler(kLivoxLidarEventReinit, 100);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-341-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-342-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-343-    printf("Upgrade complete failed, the livox_lidar[%u] reboot device timeout, try_count:%d, try again!\r\n",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-344-        handle, upgrade->try_count_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp-345-    ++upgrade->try_count_;
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-48-  ~LivoxLidarUpgrader();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-49-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-50-  void AddUpgradeProgressObserver(UpgradeProgressCallback observer);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-51-  bool StartUpgradeLivoxLidar();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-52-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-53-  livox_status StartUpgrade();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-54-  livox_status XferFirmware();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-55-  livox_status CompleteXferFirmware();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-56-  livox_status GetUpgradeProgress();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-57-  livox_status UpgradeComplete();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-58-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-59-  static void StartUpgradeResponseHandler(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h:60:      LivoxLidarStartUpgradeResponse* response, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-61-  static void XferFirmwareResponseHandler(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h:62:      LivoxLidarXferFirmwareResponse* response, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-63-  static void CompleteXferFirmwareResponseHandler(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h:64:      LivoxLidarCompleteXferFirmwareResponse* response, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-65-  static void GetProgressResponseHandler(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h:66:      LivoxLidarGetUpgradeProgressResponse* response, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-67-  static void UpgradeCompleteResponseHandler(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-68-      LivoxLidarRebootResponse* response, void* client_data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-69-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-70-  int32_t LivoxLidarFsmStateChange(LivoxLidarFsmEvent event);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-71-  void FsmEventHandler(LivoxLidarFsmEvent event, uint8_t progress);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-72-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-73-  bool IsUpgradeComplete() { return (fsm_state_ == kLivoxLidarUpgradeIdle); }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-74-  bool IsUpgradeError() { return (fsm_state_ == kLivoxLidarUpgradeTimeout) || (fsm_state_ == kLivoxLidarUpgradeErr); }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-75-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-76- private:
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-77-  const Firmware& firmware_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-78-  uint32_t read_offset_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-79-  uint32_t read_length_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-80-  uint32_t handle_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-81-  uint32_t fsm_state_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-82-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-83-  uint32_t upgrade_error_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-84-  uint8_t progress_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-85-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-86-  uint32_t try_count_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-87-  std::shared_ptr<std::thread> upgrade_thread_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-88-  UpgradeProgressCallback observer_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-89-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-90-};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-91-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-92-} // namespace comm
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-93-} // namespace LIVOX_LIDAR_UPGRADER_H_
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-94-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h-95-#endif
+
+===== 4. COMMAND REGISTRATION / TIMEOUT / CANCEL =====
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/command_impl.cpp:905:  reboot_request.timeout = 100;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:88:    (*command.cb)(kLivoxLidarStatusTimeout, handle, command.packet.data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:226:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:242:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:265:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:280:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:303:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:318:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:819:bool GeneralCommandHandler::CompleteCommand(uint32_t seq, livox_status status) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:835:void GeneralCommandHandler::AddCommand(const Command& command) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:842:void GeneralCommandHandler::CommandsHandle(TimePoint now) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:843:  std::list<Command> timeout_commands;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:851:        timeout_commands.push_back(command_pair.first);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:860:  for (auto& timeout_command : timeout_commands) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:861:    if (timeout_command.cb) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:862:      DispatchCommandCallbackWithSize(timeout_command.cb, kLivoxLidarStatusTimeout, timeout_command.handle, timeout_command.packet.data, 0);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:88:    (*command.cb)(kLivoxLidarStatusTimeout, handle, command.packet.data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:226:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:243:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:266:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:282:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:305:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:321:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:88:    (*command.cb)(kLivoxLidarStatusTimeout, handle, command.packet.data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:226:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:242:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:265:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:280:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:303:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:318:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.h:89:  void CommandsHandle(TimePoint now);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.h:91:  bool CompleteCommand(uint32_t seq, livox_status status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.h:92:  void AddCommand(const Command& command);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.h:80:  void CommandsHandle(TimePoint now);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.h:81:  void CommandsHandle(TimePoint now);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.h:80:  void CommandsHandle(TimePoint now);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/multiple_io/multiple_io_poll.h:46:  void Poll(int timeout);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/multiple_io/multiple_io_base.cpp:32:  if (t - last_timeout_ > std::chrono::milliseconds(50)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/multiple_io/multiple_io_base.cpp:33:    last_timeout_ = t;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/multiple_io/multiple_io_base.h:60:  virtual void Poll(int timeout) = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/multiple_io/multiple_io_base.h:65:  TimePoint last_timeout_ = TimePoint();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/multiple_io/multiple_io_epoll.h:42:  void Poll(int timeout);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/multiple_io/multiple_io_select.h:41:  void Poll(int timeout);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/multiple_io/multiple_io_kqueue.h:40:  void Poll(int timeout);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/wake_up/win/wake_up_pipe.cpp:109:    // timeout 2s
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/wake_up/win/wake_up_pipe.cpp:110:    struct timeval timeout = {2, 0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/wake_up/win/wake_up_pipe.cpp:111:    int rv = select(0, &poll_set, nullptr, nullptr, &timeout);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:769:  GeneralCommandHandler::GetInstance().CommandsHandle(now);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:96:  if ((event == kLivoxLidarEventTimeout) || (event == kLivoxLidarEventErr)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:230:    printf("Start upgrade failed, the livox_lidar[%u] status:%d start upgrade is timeout[%d], try again!\r\n", handle, status, upgrade->try_count_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:261:    printf("Xfer firmware failed, the livox_lidar[%u] xfer firmware timeout, try_count:%d, try again!\r\n", handle, upgrade->try_count_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:287:    printf("Complete xfer failed, the livox_lidar[%u] complete xfer is timeout, try_count:%d, try again!\r\n", handle, upgrade->try_count_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:317:    //printf("Get progress failed, the livox_lidar[%d] get progress timeout, try_count:%d, try again!\r\n", handle, upgrade->try_count_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp:343:    printf("Upgrade complete failed, the livox_lidar[%u] reboot device timeout, try_count:%d, try again!\r\n",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.h:74:  bool IsUpgradeError() { return (fsm_state_ == kLivoxLidarUpgradeTimeout) || (fsm_state_ == kLivoxLidarUpgradeErr); }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/io_thread_shutdown_test.cpp:24:  bool WaitUntilEntered(std::chrono::milliseconds timeout) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/io_thread_shutdown_test.cpp:26:    return cv_.wait_for(lock, timeout, [this] { return entered_; });
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:143:  if (GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:236:  if (GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:295:                        int timeout_code) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:312:  Capture timeout;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:317:  timed_out.cb = MakeCommandCallbackWithSize(capture_callback, &timeout);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:319:  if (timeout.calls.load() != 1 || timeout.status != kLivoxLidarStatusTimeout ||
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:320:      timeout.handle != handle || timeout.data != nullptr ||
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:321:      timeout.size != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:322:    return timeout_code;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:341:  general.AddCommand(request);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:369:  Capture timeout;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:374:  pending.cb = MakeCommandCallbackWithSize(capture_callback, &timeout);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:375:  general.AddCommand(pending);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:376:  general.CommandsHandle(std::chrono::steady_clock::now() +
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:378:  if (timeout.calls != 1 || timeout.status != kLivoxLidarStatusTimeout ||
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:379:      timeout.handle != handle || timeout.data != nullptr || timeout.size != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:410:  if (!general.CompleteCommand(sequence, kLivoxLidarStatusSendFailed)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:413:  if (general.CompleteCommand(sequence, kLivoxLidarStatusSendFailed)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:441:  if (!general.CompleteCommand(sequence + 1, kLivoxLidarStatusSendFailed)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:514:      general.CompleteCommand(sequence, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:536:  // ACK dispatch competes with timeout extraction using the same pending map.
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:573:    std::thread timeout_thread([&]() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:578:      general.CommandsHandle(std::chrono::steady_clock::now() +
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:586:    timeout_thread.join();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:590:         capture.status.load(std::memory_order_relaxed) != kLivoxLidarStatusTimeout)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:627:    state->nested_completed = state->general->CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:648:  if (!general.CompleteCommand(request.packet.seq_num,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/sdk_protocol_bounds_test.cpp:147:  // Timeout dispatch sites still use the legacy three-argument virtual call.
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/sdk_protocol_bounds_test.cpp:148:  (*callback)(kLivoxLidarStatusTimeout, 42, nullptr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/sdk_protocol_bounds_test.cpp:149:  if (capture.calls != 3 || capture.status != kLivoxLidarStatusTimeout ||
+
+===== 5. UPGRADE SOURCE TOP AND FSM =====
+//
+// The MIT License (MIT)
+//
+// Copyright (c) 2022 Livox. All rights reserved.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+//
+
+#include "livox_lidar_upgrader.h"
+#include "../command_handler/command_impl.h"
+
+#include <string.h>
+
+namespace livox {
+namespace lidar {
+
+typedef int32_t (LivoxLidarUpgrader::*FnFsmEvent)();
+
+typedef struct {
+  uint32_t state;
+  uint32_t event;
+  FnFsmEvent event_handler;
+  uint32_t next_state;
+} FsmEventTable;
+
+const FsmEventTable upgrade_event_table[] = {
+  {kLivoxLidarUpgradeIdle, kLivoxLidarEventRequestUpgrade, &LivoxLidarUpgrader::StartUpgrade, kLivoxLidarUpgradeRequest},
+  {kLivoxLidarUpgradeRequest, kLivoxLidarEventRequestUpgrade, &LivoxLidarUpgrader::StartUpgrade, kLivoxLidarUpgradeRequest},
+  {kLivoxLidarUpgradeRequest, kLivoxLidarEventXferFirmware, &LivoxLidarUpgrader::XferFirmware, kLivoxLidarUpgradeXferFirmware},
+  {kLivoxLidarUpgradeXferFirmware, kLivoxLidarEventXferFirmware, &LivoxLidarUpgrader::XferFirmware, kLivoxLidarUpgradeXferFirmware},
+  {kLivoxLidarUpgradeXferFirmware, kLivoxLidarEventCompleteXferFirmware, &LivoxLidarUpgrader::CompleteXferFirmware, kLivoxLidarUpgradeCompleteXferFirmware},
+  {kLivoxLidarUpgradeCompleteXferFirmware, kLivoxLidarEventCompleteXferFirmware, &LivoxLidarUpgrader::CompleteXferFirmware, kLivoxLidarUpgradeCompleteXferFirmware},
+  {kLivoxLidarUpgradeCompleteXferFirmware, kLivoxLidarEventGetUpgradeProgress, &LivoxLidarUpgrader::GetUpgradeProgress, kLivoxLidarUpgradeGetUpgradeProgress},
+  {kLivoxLidarUpgradeGetUpgradeProgress, kLivoxLidarEventGetUpgradeProgress, &LivoxLidarUpgrader::GetUpgradeProgress, kLivoxLidarUpgradeGetUpgradeProgress},
+  {kLivoxLidarUpgradeGetUpgradeProgress, kLivoxLidarEventComplete, &LivoxLidarUpgrader::UpgradeComplete, kLivoxLidarUpgradeComplete},
+  {kLivoxLidarUpgradeComplete, kLivoxLidarEventComplete, &LivoxLidarUpgrader::UpgradeComplete, kLivoxLidarUpgradeComplete},
+  {kLivoxLidarUpgradeComplete, kLivoxLidarEventReinit, nullptr, kLivoxLidarUpgradeIdle}
+  // {kUpgradeRebootDevice, kLivoxLidarEventReinit, nullptr, kLivoxLidarUpgradeIdle},
+};
+
+LivoxLidarUpgrader::LivoxLidarUpgrader(const Firmware& firmware, const uint32_t handle)
+    : firmware_(firmware), read_offset_(0), read_length_(1024), handle_(handle), fsm_state_(0),
+      upgrade_error_(0), progress_(0), try_count_(0) {}
+
+LivoxLidarUpgrader::~LivoxLidarUpgrader() {
+  while (true) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    if (IsUpgradeError()) {
+      printf("LivoxLidar lidar[%u] upgrade error, try again please!\r\n", handle_);
+      break;
+    }
+
+    if (IsUpgradeComplete()) {
+      printf("LivoxLidar lidar[%u] upgrade successfully.\r\n", handle_);
+      break;
+    }
+  }
+
+  if (upgrade_thread_ && upgrade_thread_->joinable()) {
+    upgrade_thread_->join();
+    upgrade_thread_ = nullptr;
+  }
+}
+
+
+void LivoxLidarUpgrader::AddUpgradeProgressObserver(UpgradeProgressCallback observer) {
+    observer_ = observer;
+    return;
+}
+
+bool LivoxLidarUpgrader::StartUpgradeLivoxLidar() {
+  upgrade_thread_ = std::make_shared<std::thread>([this](){
+      this->FsmEventHandler(kLivoxLidarEventRequestUpgrade, 10);
+  });
+  return true;
+}
+
+void LivoxLidarUpgrader::FsmEventHandler(LivoxLidarFsmEvent event, uint8_t progress) {
+  FnFsmEvent event_handler = nullptr;
+  if ((event == kLivoxLidarEventTimeout) || (event == kLivoxLidarEventErr)) {
+    LivoxLidarFsmStateChange(event);
+  }
+  printf("Fsm event handler, the livox_lidar[%u] State[%d] | Event[%d]\r\n", handle_, fsm_state_, event);
+  for (uint32_t i = 0; i < sizeof(upgrade_event_table) / sizeof(upgrade_event_table[0]); i++) {
+    if ((fsm_state_ == upgrade_event_table[i].state) && (event == upgrade_event_table[i].event)) {
+      event_handler = upgrade_event_table[i].event_handler;
+      fsm_state_ = upgrade_event_table[i].next_state;
+      printf("Fsm event handler, the livox_lidar[%u] New State[%d] | Event[%d]\r\n", handle_, fsm_state_, event);
+      break;
+    }
+  }
+
+  if (event_handler) {
+    (this->*event_handler)();
+  }
+
+  if (observer_) {
+      LivoxLidarUpgradeState upgrade_state = {event, progress};
+      observer_(handle_, upgrade_state);
+  }
+}
+
+livox_status LivoxLidarUpgrader::StartUpgrade() {
+  read_offset_ = 0;
+  upgrade_error_ = 0;
+  progress_ = 0;
+
+  uint8_t request_buf[1024] = { 0 };
+  LivoxLidarStartUpgradeRequest *request = (LivoxLidarStartUpgradeRequest *)request_buf;
+  request->firmware_type = firmware_.header_.firmware_type;
+  request->firmware_length = firmware_.header_.firmware_length;
+  request->encrypt_type = firmware_.header_.encrypt_type;
+  request->dev_type = firmware_.header_.device_type;
+  printf("Start upgrade, the livox_lidar[%u] device type [%d]\r\n", handle_, request->dev_type);
+
+  if (kEnlFileVersionV3 == firmware_.FirmwarePackageVersion()) {
+    LivoxLidarStartUpgradeRequestV3 *request_v3 = (LivoxLidarStartUpgradeRequestV3 *)request_buf;
+    request_v3->firmware_version = firmware_.header_.firmware_version;
+    request_v3->firmware_buildtime = firmware_.header_.modify_time;
+    memcpy(request_v3->hw_whitelist, firmware_.header_.hw_whitelist, sizeof(request_v3->hw_whitelist));
+
+    return CommandImpl::LivoxLidarStartUpgrade(handle_, request_buf, sizeof(LivoxLidarStartUpgradeRequestV3), StartUpgradeResponseHandler, this);
+  } else {
+    return CommandImpl::LivoxLidarStartUpgrade(handle_, request_buf, sizeof(LivoxLidarStartUpgradeRequest), StartUpgradeResponseHandler, this);  
+  }
+}
+
+livox_status LivoxLidarUpgrader::XferFirmware() {
+  uint8_t send_bufer[2048];
+
+===== 6. UPGRADE TEST INFRASTRUCTURE =====
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/samples/CTestTestfile.cmake:8:subdirs("multi_lidars_upgrade")
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/samples/multi_lidars_upgrade/CTestTestfile.cmake:2:# Source directory: /home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/samples/multi_lidars_upgrade
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/samples/multi_lidars_upgrade/CTestTestfile.cmake:3:# Build directory: /home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/samples/multi_lidars_upgrade
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/DependInfo.cmake:11:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/samples/multi_lidars_upgrade/main.cpp" "samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/main.cpp.o" "gcc" "samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/main.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/cmake_clean.cmake:2:  "CMakeFiles/multi_lidars_upgrade.dir/main.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/cmake_clean.cmake:3:  "CMakeFiles/multi_lidars_upgrade.dir/main.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/cmake_clean.cmake:4:  "multi_lidars_upgrade"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/cmake_clean.cmake:5:  "multi_lidars_upgrade.pdb"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/cmake_clean.cmake:10:  include(CMakeFiles/multi_lidars_upgrade.dir/cmake_clean_${lang}.cmake OPTIONAL)
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/samples/multi_lidars_upgrade/cmake_install.cmake:1:# Install script for directory: /home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/samples/multi_lidars_upgrade
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/samples/cmake_install.cmake:48:  include("/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/samples/multi_lidars_upgrade/cmake_install.cmake")
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/DependInfo.cmake:43:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/firmware.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/upgrade/firmware.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/upgrade/firmware.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/DependInfo.cmake:44:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/upgrade/livox_lidar_upgrader.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/upgrade/livox_lidar_upgrader.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/DependInfo.cmake:45:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade_manager.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/upgrade_manager.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/upgrade_manager.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/cmake_clean.cmake:66:  "CMakeFiles/livox_lidar_sdk_static.dir/upgrade/firmware.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/cmake_clean.cmake:67:  "CMakeFiles/livox_lidar_sdk_static.dir/upgrade/firmware.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/cmake_clean.cmake:68:  "CMakeFiles/livox_lidar_sdk_static.dir/upgrade/livox_lidar_upgrader.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/cmake_clean.cmake:69:  "CMakeFiles/livox_lidar_sdk_static.dir/upgrade/livox_lidar_upgrader.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/cmake_clean.cmake:70:  "CMakeFiles/livox_lidar_sdk_static.dir/upgrade_manager.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/cmake_clean.cmake:71:  "CMakeFiles/livox_lidar_sdk_static.dir/upgrade_manager.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/DependInfo.cmake:43:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/firmware.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/upgrade/firmware.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/upgrade/firmware.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/DependInfo.cmake:44:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/upgrade/livox_lidar_upgrader.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/upgrade/livox_lidar_upgrader.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/DependInfo.cmake:45:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade_manager.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/upgrade_manager.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/upgrade_manager.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/cmake_clean.cmake:66:  "CMakeFiles/livox_lidar_sdk_test.dir/upgrade/firmware.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/cmake_clean.cmake:67:  "CMakeFiles/livox_lidar_sdk_test.dir/upgrade/firmware.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/cmake_clean.cmake:68:  "CMakeFiles/livox_lidar_sdk_test.dir/upgrade/livox_lidar_upgrader.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/cmake_clean.cmake:69:  "CMakeFiles/livox_lidar_sdk_test.dir/upgrade/livox_lidar_upgrader.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/cmake_clean.cmake:70:  "CMakeFiles/livox_lidar_sdk_test.dir/upgrade_manager.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/cmake_clean.cmake:71:  "CMakeFiles/livox_lidar_sdk_test.dir/upgrade_manager.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/DependInfo.cmake:43:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/firmware.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/firmware.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/firmware.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/DependInfo.cmake:44:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/livox_lidar_upgrader.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/livox_lidar_upgrader.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/DependInfo.cmake:45:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade_manager.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/upgrade_manager.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/upgrade_manager.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/cmake_clean.cmake:66:  "CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/firmware.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/cmake_clean.cmake:67:  "CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/firmware.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/cmake_clean.cmake:68:  "CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/livox_lidar_upgrader.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/cmake_clean.cmake:69:  "CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/livox_lidar_upgrader.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/cmake_clean.cmake:70:  "CMakeFiles/livox_lidar_sdk_shared.dir/upgrade_manager.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/cmake_clean.cmake:71:  "CMakeFiles/livox_lidar_sdk_shared.dir/upgrade_manager.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/CMakeFiles/Makefile.cmake:20:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/samples/multi_lidars_upgrade/CMakeLists.txt"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/CMakeFiles/Makefile.cmake:70:  "samples/multi_lidars_upgrade/CMakeFiles/CMakeDirectoryInformation.cmake"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-asan-ubsan/CMakeFiles/Makefile.cmake:93:  "samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/DependInfo.cmake"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/samples/CTestTestfile.cmake:8:subdirs("multi_lidars_upgrade")
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/samples/multi_lidars_upgrade/CTestTestfile.cmake:2:# Source directory: /home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/samples/multi_lidars_upgrade
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/samples/multi_lidars_upgrade/CTestTestfile.cmake:3:# Build directory: /home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/samples/multi_lidars_upgrade
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/DependInfo.cmake:11:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/samples/multi_lidars_upgrade/main.cpp" "samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/main.cpp.o" "gcc" "samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/main.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/cmake_clean.cmake:2:  "CMakeFiles/multi_lidars_upgrade.dir/main.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/cmake_clean.cmake:3:  "CMakeFiles/multi_lidars_upgrade.dir/main.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/cmake_clean.cmake:4:  "multi_lidars_upgrade"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/cmake_clean.cmake:5:  "multi_lidars_upgrade.pdb"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/cmake_clean.cmake:10:  include(CMakeFiles/multi_lidars_upgrade.dir/cmake_clean_${lang}.cmake OPTIONAL)
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/samples/multi_lidars_upgrade/cmake_install.cmake:1:# Install script for directory: /home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/samples/multi_lidars_upgrade
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/samples/cmake_install.cmake:48:  include("/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/samples/multi_lidars_upgrade/cmake_install.cmake")
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/DependInfo.cmake:43:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/firmware.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/upgrade/firmware.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/upgrade/firmware.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/DependInfo.cmake:44:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/upgrade/livox_lidar_upgrader.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/upgrade/livox_lidar_upgrader.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/DependInfo.cmake:45:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade_manager.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/upgrade_manager.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/upgrade_manager.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/cmake_clean.cmake:66:  "CMakeFiles/livox_lidar_sdk_static.dir/upgrade/firmware.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/cmake_clean.cmake:67:  "CMakeFiles/livox_lidar_sdk_static.dir/upgrade/firmware.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/cmake_clean.cmake:68:  "CMakeFiles/livox_lidar_sdk_static.dir/upgrade/livox_lidar_upgrader.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/cmake_clean.cmake:69:  "CMakeFiles/livox_lidar_sdk_static.dir/upgrade/livox_lidar_upgrader.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/cmake_clean.cmake:70:  "CMakeFiles/livox_lidar_sdk_static.dir/upgrade_manager.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_static.dir/cmake_clean.cmake:71:  "CMakeFiles/livox_lidar_sdk_static.dir/upgrade_manager.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/DependInfo.cmake:43:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/firmware.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/upgrade/firmware.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/upgrade/firmware.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/DependInfo.cmake:44:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/upgrade/livox_lidar_upgrader.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/upgrade/livox_lidar_upgrader.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/DependInfo.cmake:45:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade_manager.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/upgrade_manager.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/upgrade_manager.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/cmake_clean.cmake:66:  "CMakeFiles/livox_lidar_sdk_test.dir/upgrade/firmware.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/cmake_clean.cmake:67:  "CMakeFiles/livox_lidar_sdk_test.dir/upgrade/firmware.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/cmake_clean.cmake:68:  "CMakeFiles/livox_lidar_sdk_test.dir/upgrade/livox_lidar_upgrader.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/cmake_clean.cmake:69:  "CMakeFiles/livox_lidar_sdk_test.dir/upgrade/livox_lidar_upgrader.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/cmake_clean.cmake:70:  "CMakeFiles/livox_lidar_sdk_test.dir/upgrade_manager.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_test.dir/cmake_clean.cmake:71:  "CMakeFiles/livox_lidar_sdk_test.dir/upgrade_manager.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/DependInfo.cmake:43:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/firmware.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/firmware.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/firmware.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/DependInfo.cmake:44:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade/livox_lidar_upgrader.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/livox_lidar_upgrader.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/livox_lidar_upgrader.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/DependInfo.cmake:45:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/upgrade_manager.cpp" "sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/upgrade_manager.cpp.o" "gcc" "sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/upgrade_manager.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/cmake_clean.cmake:66:  "CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/firmware.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/cmake_clean.cmake:67:  "CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/firmware.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/cmake_clean.cmake:68:  "CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/livox_lidar_upgrader.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/cmake_clean.cmake:69:  "CMakeFiles/livox_lidar_sdk_shared.dir/upgrade/livox_lidar_upgrader.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/cmake_clean.cmake:70:  "CMakeFiles/livox_lidar_sdk_shared.dir/upgrade_manager.cpp.o"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/sdk_core/CMakeFiles/livox_lidar_sdk_shared.dir/cmake_clean.cmake:71:  "CMakeFiles/livox_lidar_sdk_shared.dir/upgrade_manager.cpp.o.d"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/CMakeFiles/Makefile.cmake:20:  "/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/samples/multi_lidars_upgrade/CMakeLists.txt"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/CMakeFiles/Makefile.cmake:152:  "samples/multi_lidars_upgrade/CMakeFiles/CMakeDirectoryInformation.cmake"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/build-0012-isolated-release/CMakeFiles/Makefile.cmake:174:  "samples/multi_lidars_upgrade/CMakeFiles/multi_lidars_upgrade.dir/DependInfo.cmake"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/samples/CMakeLists.txt:20:add_subdirectory(multi_lidars_upgrade)
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/samples/multi_lidars_upgrade/CMakeLists.txt:3:set(DEMO_NAME multi_lidars_upgrade)
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/CMakeLists.txt:76:        upgrade_manager.cpp
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/CMakeLists.txt:97:        upgrade_manager.cpp
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/CMakeLists.txt:98:        upgrade/firmware.cpp
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/CMakeLists.txt:99:        upgrade/livox_lidar_upgrader.cpp
+
+===== 7. PIN AND DIFF CHECK =====
+f5d9375f84efe2b15bc0a052d3e18482ed13adf4
+
