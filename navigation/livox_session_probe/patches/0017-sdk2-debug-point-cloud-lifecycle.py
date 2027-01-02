@@ -41,7 +41,7 @@ def ensure_include(source, include):
     first_include = source.find("#include")
     if first_include < 0:
         fail("cannot find include insertion point for " + include)
-    return source[:first_include] + include + "\\n" + source[first_include:]
+    return source[:first_include] + include + "\n" + source[first_include:]
 
 def stage(rel, updated, original):
     path = ROOT / rel
@@ -74,8 +74,8 @@ new = """ private:
 updated = replace_once(src, old, new, rel + " members")
 updated = replace_once(
     updated,
-    "  bool SetStorePath(std::string path);\\n",
-    "  bool SetStorePath(std::string path);\\n  void Shutdown();\\n",
+    "  bool SetStorePath(std::string path);\n",
+    "  bool SetStorePath(std::string path);\n  void Shutdown();\n",
     rel + " Shutdown declaration",
 )
 changes.append(stage(rel, updated, src))
@@ -396,20 +396,20 @@ rel = "sdk_core/livox_lidar_sdk.cpp"
 src = read(rel)
 src2 = replace_once(
     src,
-    '#include "logger_handler/logger_manager.h"\\n',
-    '#include "logger_handler/logger_manager.h"\\n#include "debug_point_cloud_handler/debug_point_cloud_manager.h"\\n',
+    '#include "logger_handler/logger_manager.h"\n',
+    '#include "logger_handler/logger_manager.h"\n#include "debug_point_cloud_handler/debug_point_cloud_manager.h"\n',
     rel + " manager include",
 )
 src2 = replace_once(
     src2,
-    "  DeviceManager::GetInstance().Destory();\\n  LoggerManager::GetInstance().Destory();",
-    "  DeviceManager::GetInstance().Destory();\\n  DebugPointCloudManager::GetInstance().Shutdown();\\n  LoggerManager::GetInstance().Destory();",
+    "static void CleanupSdkAfterInitFailure() {\n  DeviceManager::GetInstance().StopDetection();\n  LoggerManager::GetInstance().PrepareForShutdown();\n  DeviceManager::GetInstance().Destory();",
+    "static void CleanupSdkAfterInitFailure() {\n  DeviceManager::GetInstance().StopDetection();\n  LoggerManager::GetInstance().PrepareForShutdown();\n  DeviceManager::GetInstance().Destory();\n  DebugPointCloudManager::GetInstance().Shutdown();",
     rel + " init-failure cleanup",
 )
 src2 = replace_once(
     src2,
-    "  DeviceManager::GetInstance().Destory();\\n  LoggerManager::GetInstance().Destory();",
-    "  DeviceManager::GetInstance().Destory();\\n  DebugPointCloudManager::GetInstance().Shutdown();\\n  LoggerManager::GetInstance().Destory();",
+    "void LivoxLidarSdkUninit() {\n  if (!is_initialized) {\n    return;\n  }\n\n  DeviceManager::GetInstance().StopDetection();\n  LoggerManager::GetInstance().PrepareForShutdown();\n  DeviceManager::GetInstance().Destory();",
+    "void LivoxLidarSdkUninit() {\n  if (!is_initialized) {\n    return;\n  }\n\n  DeviceManager::GetInstance().StopDetection();\n  LoggerManager::GetInstance().PrepareForShutdown();\n  DeviceManager::GetInstance().Destory();\n  DebugPointCloudManager::GetInstance().Shutdown();",
     rel + " normal Uninit",
 )
 changes.append(stage(rel, src2, src))
