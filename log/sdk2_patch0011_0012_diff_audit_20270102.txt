@@ -1,0 +1,838 @@
+===== 0. SDK IDENTITY =====
+f5d9375f84efe2b15bc0a052d3e18482ed13adf4
+ M 3rdparty/FastCRC/FastCRCsw.cpp
+ M CMakeLists.txt
+ M include/livox_lidar_api.h
+ M include/livox_lidar_def.h
+ M sdk_core/CMakeLists.txt
+ M sdk_core/base/command_callback.h
+ M sdk_core/base/io_thread.cpp
+ M sdk_core/base/io_thread.h
+ M sdk_core/base/logging.cpp
+ M sdk_core/base/multiple_io/multiple_io_base.cpp
+ M sdk_core/base/multiple_io/multiple_io_base.h
+ M sdk_core/base/multiple_io/multiple_io_epoll.cpp
+ M sdk_core/base/multiple_io/multiple_io_kqueue.cpp
+ M sdk_core/base/multiple_io/multiple_io_poll.cpp
+ M sdk_core/base/multiple_io/multiple_io_poll.h
+ M sdk_core/base/multiple_io/multiple_io_select.cpp
+ M sdk_core/base/thread_base.cpp
+ M sdk_core/base/wake_up/wake_up_pipe.h
+ M sdk_core/comm/comm_port.cpp
+ M sdk_core/comm/comm_port.h
+ M sdk_core/comm/define.h
+ M sdk_core/comm/sdk_protocol.cpp
+ M sdk_core/command_handler/command_handler.h
+ M sdk_core/command_handler/command_impl.cpp
+ M sdk_core/command_handler/command_impl.h
+ M sdk_core/command_handler/general_command_handler.cpp
+ M sdk_core/command_handler/general_command_handler.h
+ M sdk_core/command_handler/hap_command_handler.cpp
+ M sdk_core/command_handler/hap_command_handler.h
+ M sdk_core/command_handler/mid360_command_handler.cpp
+ M sdk_core/command_handler/mid360_command_handler.h
+ M sdk_core/command_handler/mid360s_command_handler.cpp
+ M sdk_core/command_handler/mid360s_command_handler.h
+ M sdk_core/device_manager.cpp
+ M sdk_core/device_manager.h
+ M sdk_core/livox_lidar_sdk.cpp
+ M sdk_core/logger_handler/file_manager.h
+ M sdk_core/logger_handler/logger_manager.cpp
+ M sdk_core/logger_handler/logger_manager.h
+?? build-0012-isolated-release/
+?? sdk_core/CMakeLists.txt.0012_test_seam_isolation.bak
+?? sdk_core/CMakeLists.txt.cmd_test_timeout.bak
+?? sdk_core/comm/comm_port.cpp.0012_test_seam_isolation.bak
+?? sdk_core/comm/comm_port.cpp.cmd_pack_failure_test.bak
+?? sdk_core/comm/comm_port.h.0012_test_seam_isolation.bak
+?? sdk_core/comm/comm_port.h.cmd_pack_failure_test.bak
+?? sdk_core/command_handler/command_handler.h.0011_access_fix.bak
+?? sdk_core/command_handler/command_handler.h.0012_test_seam_isolation.bak
+?? sdk_core/command_handler/command_handler.h.cmd_send_failure_test.bak
+?? sdk_core/command_handler/general_command_handler.cpp.cmd_lifecycle.bak
+?? sdk_core/command_handler/general_command_handler.h.cmd_lifecycle.bak
+?? sdk_core/command_handler/hap_command_handler.cpp.0012_test_seam_isolation.bak
+?? sdk_core/command_handler/hap_command_handler.cpp.cmd_lifecycle.bak
+?? sdk_core/command_handler/hap_command_handler.cpp.cmd_lifecycle_pack.bak
+?? sdk_core/command_handler/hap_command_handler.cpp.cmd_pack_failure_test.bak
+?? sdk_core/command_handler/hap_command_handler.cpp.cmd_send_failure_test.bak
+?? sdk_core/command_handler/hap_command_handler.h.0012_test_seam_isolation.bak
+?? sdk_core/command_handler/hap_command_handler.h.cmd_pack_failure_test.bak
+?? sdk_core/command_handler/mid360_command_handler.cpp.0012_test_seam_isolation.bak
+?? sdk_core/command_handler/mid360_command_handler.cpp.cmd_lifecycle.bak
+?? sdk_core/command_handler/mid360_command_handler.cpp.cmd_lifecycle_pack.bak
+?? sdk_core/command_handler/mid360_command_handler.cpp.cmd_pack_failure_test.bak
+?? sdk_core/command_handler/mid360_command_handler.cpp.cmd_send_failure_test.bak
+?? sdk_core/command_handler/mid360_command_handler.h.0012_test_seam_isolation.bak
+?? sdk_core/command_handler/mid360_command_handler.h.cmd_pack_failure_test.bak
+?? sdk_core/command_handler/mid360s_command_handler.cpp.0012_test_seam_isolation.bak
+?? sdk_core/command_handler/mid360s_command_handler.cpp.cmd_lifecycle.bak
+?? sdk_core/command_handler/mid360s_command_handler.cpp.cmd_lifecycle_pack.bak
+?? sdk_core/command_handler/mid360s_command_handler.cpp.cmd_pack_failure_test.bak
+?? sdk_core/command_handler/mid360s_command_handler.cpp.cmd_send_failure_test.bak
+?? sdk_core/command_handler/mid360s_command_handler.h.0012_test_seam_isolation.bak
+?? sdk_core/command_handler/mid360s_command_handler.h.cmd_pack_failure_test.bak
+?? sdk_core/tests/
+
+===== 1. VERIFY ALL PATCH BACKUPS =====
+BACKUP_FAILURE=0
+
+===== 2. PATCH 0011 DIFF (PRE-0011 BACKUP -> POST-0011 SOURCE) =====
+
+----- 0011: sdk_core/command_handler/command_handler.h -----
+--- 0011-before/sdk_core/command_handler/command_handler.h
++++ 0011-after/sdk_core/command_handler/command_handler.h
+@@ -28,6 +28,8 @@
+ #include <memory>
+ #include <map>
+ #include <mutex>
++#include <functional>
++#include <utility>
+ 
+ #include "base/command_callback.h"
+ #include "base/io_thread.h"
+@@ -41,7 +43,10 @@
+ namespace livox {
+ namespace lidar {
+ 
++struct PackFailureTestAccess;
++
+ class CommandHandler {
++  friend struct PackFailureTestAccess;
+  public:
+   CommandHandler(DeviceManager* device_manager) : device_manager_(device_manager) {}
+   ~CommandHandler() {}
+@@ -55,7 +60,37 @@
+   virtual livox_status SendCommand(const Command& command) = 0;
+   virtual livox_status SendLoggerCommand(const Command &command) = 0;
+  protected:
++  using SendResultOverrideForTesting = std::function<int(bool)>;
++
++  void SetSendResultOverrideForTesting(
++      SendResultOverrideForTesting send_override) {
++    send_result_override_for_testing_ = std::move(send_override);
++  }
++
++  int SendCommandToDevice(
++      const uint8_t dev_type, const uint32_t handle,
++      const std::vector<uint8_t>& buf, const int16_t size,
++      const struct sockaddr* addr, socklen_t addrlen) {
++    if (send_result_override_for_testing_) {
++      return send_result_override_for_testing_(false);
++    }
++    return device_manager_->SendCommand(
++        dev_type, handle, buf, size, addr, addrlen);
++  }
++
++  int SendLoggerCommandToDevice(
++      const uint8_t dev_type, const uint32_t handle,
++      const std::vector<uint8_t>& buf, const int16_t size,
++      const struct sockaddr* addr, socklen_t addrlen) {
++    if (send_result_override_for_testing_) {
++      return send_result_override_for_testing_(true);
++    }
++    return device_manager_->SendLoggerCommand(
++        dev_type, handle, buf, size, addr, addrlen);
++  }
++
+   DeviceManager* device_manager_;
++  SendResultOverrideForTesting send_result_override_for_testing_;
+ };
+ 
+ }  // namespace livox
+
+----- 0011: sdk_core/command_handler/hap_command_handler.cpp -----
+--- 0011-before/sdk_core/command_handler/hap_command_handler.cpp
++++ 0011-after/sdk_core/command_handler/hap_command_handler.cpp
+@@ -46,11 +46,13 @@
+       is_view_(false) {
+ }
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
+ HapCommandHandler::HapCommandHandler(
+     DeviceManager* device_manager, std::unique_ptr<CommPort> comm_port)
+     : CommandHandler(device_manager),
+       comm_port_(std::move(comm_port)),
+       is_view_(false) {}
++#endif
+ 
+ 
+ bool HapCommandHandler::Init(bool is_view) {
+@@ -234,7 +236,7 @@
+   servaddr.sin_port = htons(lidar_cmd_port);
+ 
+   //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendCommandToDevice(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+@@ -273,7 +275,7 @@
+   servaddr.sin_port = htons(kHAPCmdPort);
+ 
+   //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendCommandToDevice(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+@@ -312,7 +314,7 @@
+   servaddr.sin_port = htons(kHAPLogPort);
+ 
+   //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendLoggerCommandToDevice(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+
+----- 0011: sdk_core/command_handler/mid360_command_handler.cpp -----
+--- 0011-before/sdk_core/command_handler/mid360_command_handler.cpp
++++ 0011-after/sdk_core/command_handler/mid360_command_handler.cpp
+@@ -46,11 +46,13 @@
+       is_view_(false) {
+ }
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
+ Mid360CommandHandler::Mid360CommandHandler(
+     DeviceManager* device_manager, std::unique_ptr<CommPort> comm_port)
+     : CommandHandler(device_manager),
+       comm_port_(std::move(comm_port)),
+       is_view_(false) {}
++#endif
+ 
+ 
+ bool Mid360CommandHandler::Init(bool is_view) {
+@@ -233,7 +235,7 @@
+   servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+   servaddr.sin_port = htons(lidar_cmd_port);
+ 
+-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+@@ -271,7 +273,7 @@
+   servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+   servaddr.sin_port = htons(kMid360LidarCmdPort);
+ 
+-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+@@ -309,7 +311,7 @@
+   servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+   servaddr.sin_port = htons(kMid360LidarLogPort);
+ 
+-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendLoggerCommandToDevice(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+
+----- 0011: sdk_core/command_handler/mid360s_command_handler.cpp -----
+--- 0011-before/sdk_core/command_handler/mid360s_command_handler.cpp
++++ 0011-after/sdk_core/command_handler/mid360s_command_handler.cpp
+@@ -46,11 +46,13 @@
+       is_view_(false) {
+ }
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
+ Mid360sCommandHandler::Mid360sCommandHandler(
+     DeviceManager* device_manager, std::unique_ptr<CommPort> comm_port)
+     : CommandHandler(device_manager),
+       comm_port_(std::move(comm_port)),
+       is_view_(false) {}
++#endif
+ 
+ 
+ bool Mid360sCommandHandler::Init(bool is_view) {
+@@ -233,7 +235,7 @@
+   servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+   servaddr.sin_port = htons(lidar_cmd_port);
+ 
+-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+@@ -271,7 +273,7 @@
+   servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+   servaddr.sin_port = htons(kMid360sLidarCmdPort);
+ 
+-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+@@ -309,7 +311,7 @@
+   servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+   servaddr.sin_port = htons(kMid360sLidarLogPort);
+ 
+-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendLoggerCommandToDevice(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+
+----- 0011: sdk_core/tests/command_handler_ack_dispatch_test.cpp -----
+--- 0011-before/sdk_core/tests/command_handler_ack_dispatch_test.cpp
++++ 0011-after/sdk_core/tests/command_handler_ack_dispatch_test.cpp
+@@ -6,12 +6,17 @@
+ #include "comm/comm_port.h"
+ #include "device_manager.h"
+ 
++#ifndef LIVOX_SDK_TEST_SEAMS
++#error "command_handler_ack_dispatch_test requires LIVOX_SDK_TEST_SEAMS"
++#endif
++
+ #include <array>
+ #include <atomic>
+ #include <chrono>
+ #include <cstdint>
+ #include <cstring>
+ #include <thread>
++#include <functional>
+ #include <memory>
+ #include <utility>
+ 
+@@ -39,6 +44,11 @@
+                            const Command& command, uint16_t port) {
+     return handler.SendCommand(command, port);
+   }
++  template <typename Handler>
++  static void SetSendOverride(Handler& handler,
++                              std::function<int(bool)> send_override) {
++    handler.SetSendResultOverrideForTesting(std::move(send_override));
++  }
+ };
+ 
+ }  // namespace lidar
+@@ -67,6 +77,27 @@
+ };
+ 
+ 
++
++class SuccessfulPackProtocol final : public livox::lidar::Protocol {
++ public:
++  bool ParsePacket(uint8_t*, uint32_t,
++                   livox::lidar::CommPacket*) override {
++    return false;
++  }
++  int32_t Pack(uint8_t*, uint32_t, uint32_t* packet_size,
++               const livox::lidar::CommPacket&) override {
++    ++pack_calls;
++    *packet_size = 0;
++    return 0;
++  }
++  uint32_t GetPreambleLen() override { return 0; }
++  uint32_t GetPacketWrapperLen() override { return 0; }
++  uint32_t GetPacketLen(uint8_t*) override { return 0; }
++  bool CheckPreamble(uint8_t*, uint32_t) override { return false; }
++
++  uint32_t pack_calls{0};
++};
++
+ struct Capture {
+   livox_status status{kLivoxLidarStatusFailure};
+   uint32_t handle{0};
+@@ -163,6 +194,100 @@
+ }
+ 
+ 
++
++template <typename Handler, typename Send>
++int test_send_failure_entry(uint32_t sequence, int error_code,
++                            bool expect_logger, Send send) {
++  using namespace livox::lidar;
++  auto* protocol = new SuccessfulPackProtocol();
++  std::unique_ptr<CommPort> comm_port(new CommPort(protocol));
++  auto handler = PackFailureTestAccess::Create<Handler>(
++      nullptr, std::move(comm_port));
++
++  std::atomic<uint32_t> send_calls{0};
++  std::atomic<bool> logger_path{false};
++  PackFailureTestAccess::SetSendOverride(
++      *handler, [&](bool is_logger) {
++        logger_path.store(is_logger, std::memory_order_relaxed);
++        send_calls.fetch_add(1, std::memory_order_release);
++        return -1;
++      });
++
++  Capture capture;
++  Command command{};
++  command.handle = 0x7200007f;
++  command.packet.seq_num = sequence;
++  command.packet.cmd_type = kCommandTypeCmd;
++  command.packet.cmd_id = kCommandIDLidarGetInternalInfo;
++  command.lidar_ip = "127.0.0.1";
++  command.cb = MakeCommandCallbackWithSize(capture_callback, &capture);
++
++  const livox_status status = send(*handler, command);
++  if (status != kLivoxLidarStatusSendFailed) return error_code;
++  if (protocol->pack_calls != 1) return error_code + 1;
++  if (send_calls.load(std::memory_order_acquire) != 1 ||
++      logger_path.load(std::memory_order_relaxed) != expect_logger) {
++    return error_code + 2;
++  }
++  if (capture.calls.load() != 1 ||
++      capture.status != kLivoxLidarStatusSendFailed ||
++      capture.handle != command.handle) return error_code + 3;
++  if (GeneralCommandHandler::GetInstance().CompleteCommand(
++          sequence, kLivoxLidarStatusSuccess)) return error_code + 4;
++  if (capture.calls.load() != 1) return error_code + 5;
++  return 0;
++}
++
++int test_all_device_send_failure_entries() {
++  using namespace livox::lidar;
++  int result = test_send_failure_entry<HapCommandHandler>(
++      0x7201, 220, false, [](HapCommandHandler& h, const Command& c) {
++        return PackFailureTestAccess::Send(h, c, 56000);
++      });
++  if (result != 0) return result;
++  result = test_send_failure_entry<HapCommandHandler>(
++      0x7202, 226, false, [](HapCommandHandler& h, const Command& c) {
++        return h.SendCommand(c);
++      });
++  if (result != 0) return result;
++  result = test_send_failure_entry<HapCommandHandler>(
++      0x7203, 232, true, [](HapCommandHandler& h, const Command& c) {
++        return h.SendLoggerCommand(c);
++      });
++  if (result != 0) return result;
++
++  result = test_send_failure_entry<Mid360CommandHandler>(
++      0x7204, 238, false, [](Mid360CommandHandler& h, const Command& c) {
++        return PackFailureTestAccess::Send(h, c, 56000);
++      });
++  if (result != 0) return result;
++  result = test_send_failure_entry<Mid360CommandHandler>(
++      0x7205, 244, false, [](Mid360CommandHandler& h, const Command& c) {
++        return h.SendCommand(c);
++      });
++  if (result != 0) return result;
++  result = test_send_failure_entry<Mid360CommandHandler>(
++      0x7206, 250, true, [](Mid360CommandHandler& h, const Command& c) {
++        return h.SendLoggerCommand(c);
++      });
++  if (result != 0) return result;
++
++  result = test_send_failure_entry<Mid360sCommandHandler>(
++      0x7207, 256, false, [](Mid360sCommandHandler& h, const Command& c) {
++        return PackFailureTestAccess::Send(h, c, 56000);
++      });
++  if (result != 0) return result;
++  result = test_send_failure_entry<Mid360sCommandHandler>(
++      0x7208, 262, false, [](Mid360sCommandHandler& h, const Command& c) {
++        return h.SendCommand(c);
++      });
++  if (result != 0) return result;
++  return test_send_failure_entry<Mid360sCommandHandler>(
++      0x7209, 268, true, [](Mid360sCommandHandler& h, const Command& c) {
++        return h.SendLoggerCommand(c);
++      });
++}
++
+ template <typename Handler>
+ int test_device_handler(uint32_t handle, const uint8_t* payload,
+                         uint32_t payload_size, int success_code,
+@@ -673,6 +798,10 @@
+   if (result != 0) {
+     return result;
+   }
++  result = test_all_device_send_failure_entries();
++  if (result != 0) {
++    return result;
++  }
+   result = test_completion_races();
+   if (result != 0) {
+     return result;
+
+===== 3. PATCH 0012 DIFF (PRE-0012 BACKUP -> CURRENT SOURCE) =====
+
+----- 0012: sdk_core/command_handler/command_handler.h -----
+--- 0012-before/sdk_core/command_handler/command_handler.h
++++ 0012-after/sdk_core/command_handler/command_handler.h
+@@ -28,8 +28,10 @@
+ #include <memory>
+ #include <map>
+ #include <mutex>
++#ifdef LIVOX_SDK_TEST_SEAMS
+ #include <functional>
+ #include <utility>
++#endif
+ 
+ #include "base/command_callback.h"
+ #include "base/io_thread.h"
+@@ -43,10 +45,14 @@
+ namespace livox {
+ namespace lidar {
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
+ struct PackFailureTestAccess;
++#endif
+ 
+ class CommandHandler {
++#ifdef LIVOX_SDK_TEST_SEAMS
+   friend struct PackFailureTestAccess;
++#endif
+  public:
+   CommandHandler(DeviceManager* device_manager) : device_manager_(device_manager) {}
+   ~CommandHandler() {}
+@@ -60,20 +66,24 @@
+   virtual livox_status SendCommand(const Command& command) = 0;
+   virtual livox_status SendLoggerCommand(const Command &command) = 0;
+  protected:
++#ifdef LIVOX_SDK_TEST_SEAMS
+   using SendResultOverrideForTesting = std::function<int(bool)>;
+ 
+   void SetSendResultOverrideForTesting(
+       SendResultOverrideForTesting send_override) {
+     send_result_override_for_testing_ = std::move(send_override);
+   }
++#endif
+ 
+   int SendCommandToDevice(
+       const uint8_t dev_type, const uint32_t handle,
+       const std::vector<uint8_t>& buf, const int16_t size,
+       const struct sockaddr* addr, socklen_t addrlen) {
++#ifdef LIVOX_SDK_TEST_SEAMS
+     if (send_result_override_for_testing_) {
+       return send_result_override_for_testing_(false);
+     }
++#endif
+     return device_manager_->SendCommand(
+         dev_type, handle, buf, size, addr, addrlen);
+   }
+@@ -82,15 +92,19 @@
+       const uint8_t dev_type, const uint32_t handle,
+       const std::vector<uint8_t>& buf, const int16_t size,
+       const struct sockaddr* addr, socklen_t addrlen) {
++#ifdef LIVOX_SDK_TEST_SEAMS
+     if (send_result_override_for_testing_) {
+       return send_result_override_for_testing_(true);
+     }
++#endif
+     return device_manager_->SendLoggerCommand(
+         dev_type, handle, buf, size, addr, addrlen);
+   }
+ 
+   DeviceManager* device_manager_;
++#ifdef LIVOX_SDK_TEST_SEAMS
+   SendResultOverrideForTesting send_result_override_for_testing_;
++#endif
+ };
+ 
+ }  // namespace livox
+
+----- 0012: sdk_core/comm/comm_port.h -----
+--- 0012-before/sdk_core/comm/comm_port.h
++++ 0012-after/sdk_core/comm/comm_port.h
+@@ -35,8 +35,10 @@
+ class CommPort {
+  public:
+   CommPort();
++#ifdef LIVOX_SDK_TEST_SEAMS
+   // Takes ownership of protocol; intended for deterministic tests.
+   explicit CommPort(Protocol* protocol);
++#endif
+ 
+   ~CommPort();
+ 
+
+----- 0012: sdk_core/comm/comm_port.cpp -----
+--- 0012-before/sdk_core/comm/comm_port.cpp
++++ 0012-after/sdk_core/comm/comm_port.cpp
+@@ -36,7 +36,9 @@
+   protocol_ = new SdkProtocol();
+ }
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
+ CommPort::CommPort(Protocol* protocol) : protocol_(protocol) {}
++#endif
+ 
+ CommPort::~CommPort() {
+   if (protocol_) {
+
+----- 0012: sdk_core/command_handler/hap_command_handler.h -----
+--- 0012-before/sdk_core/command_handler/hap_command_handler.h
++++ 0012-after/sdk_core/command_handler/hap_command_handler.h
+@@ -45,7 +45,9 @@
+ namespace livox {
+ namespace lidar {
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
+ struct PackFailureTestAccess;
++#endif
+ 
+ class HapCommandHandler : public CommandHandler {
+  public:
+@@ -64,9 +66,11 @@
+   static void UpdateLidarCallback(livox_status status, uint32_t handle, LivoxLidarAsyncControlResponse *response, void *client_data);
+   void AddDevice(const uint32_t handle);
+  private:
++#ifdef LIVOX_SDK_TEST_SEAMS
+   friend struct PackFailureTestAccess;
+   HapCommandHandler(DeviceManager* device_manager,
+                     std::unique_ptr<CommPort> comm_port);
++#endif
+   void SetCustomLidar(const uint32_t handle, const uint16_t lidar_cmd_port, const LivoxLidarCfg& lidar_cfg);
+   void SetViewLidar(const ViewLidarIpInfo& view_lidar_info);
+   livox_status SendCommand(const Command &command, const uint16_t lidar_cmd_port);
+
+----- 0012: sdk_core/command_handler/hap_command_handler.cpp -----
+--- 0012-before/sdk_core/command_handler/hap_command_handler.cpp
++++ 0012-after/sdk_core/command_handler/hap_command_handler.cpp
+@@ -46,11 +46,13 @@
+       is_view_(false) {
+ }
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
+ HapCommandHandler::HapCommandHandler(
+     DeviceManager* device_manager, std::unique_ptr<CommPort> comm_port)
+     : CommandHandler(device_manager),
+       comm_port_(std::move(comm_port)),
+       is_view_(false) {}
++#endif
+ 
+ 
+ bool HapCommandHandler::Init(bool is_view) {
+
+----- 0012: sdk_core/command_handler/mid360_command_handler.h -----
+--- 0012-before/sdk_core/command_handler/mid360_command_handler.h
++++ 0012-after/sdk_core/command_handler/mid360_command_handler.h
+@@ -45,7 +45,9 @@
+ namespace livox {
+ namespace lidar {
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
+ struct PackFailureTestAccess;
++#endif
+ 
+ class Mid360CommandHandler : public CommandHandler {
+  public:
+@@ -63,9 +65,11 @@
+   static void UpdateLidarCallback(livox_status status, uint32_t handle, LivoxLidarAsyncControlResponse *response, void *client_data);
+   void AddDevice(const uint32_t handle);
+  private:
++#ifdef LIVOX_SDK_TEST_SEAMS
+   friend struct PackFailureTestAccess;
+   Mid360CommandHandler(DeviceManager* device_manager,
+                     std::unique_ptr<CommPort> comm_port);
++#endif
+   void SetCustomLidar(const uint32_t handle, const uint16_t lidar_cmd_port, const LivoxLidarCfg& lidar_cfg);
+   void SetViewLidar(const ViewLidarIpInfo& view_lidar_info);
+   livox_status SendCommand(const Command &command, const uint16_t lidar_cmd_port);
+
+----- 0012: sdk_core/command_handler/mid360_command_handler.cpp -----
+--- 0012-before/sdk_core/command_handler/mid360_command_handler.cpp
++++ 0012-after/sdk_core/command_handler/mid360_command_handler.cpp
+@@ -46,11 +46,13 @@
+       is_view_(false) {
+ }
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
+ Mid360CommandHandler::Mid360CommandHandler(
+     DeviceManager* device_manager, std::unique_ptr<CommPort> comm_port)
+     : CommandHandler(device_manager),
+       comm_port_(std::move(comm_port)),
+       is_view_(false) {}
++#endif
+ 
+ 
+ bool Mid360CommandHandler::Init(bool is_view) {
+
+----- 0012: sdk_core/command_handler/mid360s_command_handler.h -----
+--- 0012-before/sdk_core/command_handler/mid360s_command_handler.h
++++ 0012-after/sdk_core/command_handler/mid360s_command_handler.h
+@@ -45,7 +45,9 @@
+ namespace livox {
+ namespace lidar {
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
+ struct PackFailureTestAccess;
++#endif
+ 
+ class Mid360sCommandHandler : public CommandHandler {
+  public:
+@@ -63,9 +65,11 @@
+   static void UpdateLidarCallback(livox_status status, uint32_t handle, LivoxLidarAsyncControlResponse *response, void *client_data);
+   void AddDevice(const uint32_t handle);
+  private:
++#ifdef LIVOX_SDK_TEST_SEAMS
+   friend struct PackFailureTestAccess;
+   Mid360sCommandHandler(DeviceManager* device_manager,
+                     std::unique_ptr<CommPort> comm_port);
++#endif
+   void SetCustomLidar(const uint32_t handle, const uint16_t lidar_cmd_port, const LivoxLidarCfg& lidar_cfg);
+   void SetViewLidar(const ViewLidarIpInfo& view_lidar_info);
+   livox_status SendCommand(const Command &command, const uint16_t lidar_cmd_port);
+
+----- 0012: sdk_core/command_handler/mid360s_command_handler.cpp -----
+--- 0012-before/sdk_core/command_handler/mid360s_command_handler.cpp
++++ 0012-after/sdk_core/command_handler/mid360s_command_handler.cpp
+@@ -46,11 +46,13 @@
+       is_view_(false) {
+ }
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
+ Mid360sCommandHandler::Mid360sCommandHandler(
+     DeviceManager* device_manager, std::unique_ptr<CommPort> comm_port)
+     : CommandHandler(device_manager),
+       comm_port_(std::move(comm_port)),
+       is_view_(false) {}
++#endif
+ 
+ 
+ bool Mid360sCommandHandler::Init(bool is_view) {
+
+----- 0012: sdk_core/tests/command_handler_ack_dispatch_test.cpp -----
+--- 0012-before/sdk_core/tests/command_handler_ack_dispatch_test.cpp
++++ 0012-after/sdk_core/tests/command_handler_ack_dispatch_test.cpp
+@@ -6,6 +6,10 @@
+ #include "comm/comm_port.h"
+ #include "device_manager.h"
+ 
++#ifndef LIVOX_SDK_TEST_SEAMS
++#error "command_handler_ack_dispatch_test requires LIVOX_SDK_TEST_SEAMS"
++#endif
++
+ #include <array>
+ #include <atomic>
+ #include <chrono>
+
+----- 0012: sdk_core/CMakeLists.txt -----
+--- 0012-before/sdk_core/CMakeLists.txt
++++ 0012-after/sdk_core/CMakeLists.txt
+@@ -153,7 +153,20 @@
+         LIBRARY DESTINATION lib)
+ 
+ option(LIVOX_SDK_BUILD_TESTS "Build Livox SDK regression tests" OFF)
++
+ if(LIVOX_SDK_BUILD_TESTS)
++  add_library(livox_lidar_sdk_test STATIC ${LIVOX_SOURCES})
++  target_include_directories(livox_lidar_sdk_test
++          PUBLIC ${LIVOX_PUBLIC_INCLUDE_DIR}
++          PRIVATE ${LIVOX_PRIVATE_INCLUDE_DIR})
++  target_compile_options(livox_lidar_sdk_test
++          PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wall>
++          PRIVATE $<$<CXX_COMPILER_ID:AppleClang>:-Wno-unknown-pragmas -Wall -Werror -Wno-c++11-long-long>
++          PRIVATE $<$<CXX_COMPILER_ID:Clang>:-Wno-unknown-pragmas -Wall -Werror -Wno-c++11-long-long>)
++  target_compile_definitions(livox_lidar_sdk_test PRIVATE LIVOX_SDK_TEST_SEAMS)
++  if(UNIX)
++    target_link_libraries(livox_lidar_sdk_test PUBLIC spdlog::spdlog)
++  endif()
+   enable_testing()
+   add_executable(livox_sdk_protocol_bounds_test
+           tests/sdk_protocol_bounds_test.cpp
+@@ -175,8 +188,10 @@
+           tests/command_handler_ack_dispatch_test.cpp)
+   target_include_directories(livox_sdk_command_handler_ack_test PRIVATE
+           . ../include ../3rdparty)
++  target_compile_definitions(livox_sdk_command_handler_ack_test
++          PRIVATE LIVOX_SDK_TEST_SEAMS)
+   target_link_libraries(livox_sdk_command_handler_ack_test PRIVATE
+-          ${SDK_LIBRARY_SHARED})
++          livox_lidar_sdk_test)
+   add_test(NAME livox_sdk_command_handler_ack_test
+           COMMAND livox_sdk_command_handler_ack_test)
+   set_tests_properties(livox_sdk_command_handler_ack_test
+
+===== 4. TEST SEAM REFERENCES =====
+sdk_core/command_handler/mid360s_command_handler.cpp:49:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/mid360s_command_handler.cpp:238:  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+sdk_core/command_handler/mid360s_command_handler.cpp:276:  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+sdk_core/command_handler/mid360s_command_handler.cpp:314:  int byte_send = SendLoggerCommandToDevice(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+sdk_core/command_handler/command_handler.h:31:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/command_handler.h:48:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/command_handler.h:49:struct PackFailureTestAccess;
+sdk_core/command_handler/command_handler.h:53:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/command_handler.h:54:  friend struct PackFailureTestAccess;
+sdk_core/command_handler/command_handler.h:69:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/command_handler.h:70:  using SendResultOverrideForTesting = std::function<int(bool)>;
+sdk_core/command_handler/command_handler.h:72:  void SetSendResultOverrideForTesting(
+sdk_core/command_handler/command_handler.h:73:      SendResultOverrideForTesting send_override) {
+sdk_core/command_handler/command_handler.h:74:    send_result_override_for_testing_ = std::move(send_override);
+sdk_core/command_handler/command_handler.h:78:  int SendCommandToDevice(
+sdk_core/command_handler/command_handler.h:82:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/command_handler.h:83:    if (send_result_override_for_testing_) {
+sdk_core/command_handler/command_handler.h:84:      return send_result_override_for_testing_(false);
+sdk_core/command_handler/command_handler.h:91:  int SendLoggerCommandToDevice(
+sdk_core/command_handler/command_handler.h:95:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/command_handler.h:96:    if (send_result_override_for_testing_) {
+sdk_core/command_handler/command_handler.h:97:      return send_result_override_for_testing_(true);
+sdk_core/command_handler/command_handler.h:105:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/command_handler.h:106:  SendResultOverrideForTesting send_result_override_for_testing_;
+sdk_core/command_handler/hap_command_handler.cpp:49:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/hap_command_handler.cpp:239:  int byte_send = SendCommandToDevice(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+sdk_core/command_handler/hap_command_handler.cpp:278:  int byte_send = SendCommandToDevice(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+sdk_core/command_handler/hap_command_handler.cpp:317:  int byte_send = SendLoggerCommandToDevice(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+sdk_core/command_handler/mid360_command_handler.cpp:49:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/mid360_command_handler.cpp:238:  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+sdk_core/command_handler/mid360_command_handler.cpp:276:  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+sdk_core/command_handler/mid360_command_handler.cpp:314:  int byte_send = SendLoggerCommandToDevice(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+sdk_core/command_handler/mid360_command_handler.h:48:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/mid360_command_handler.h:49:struct PackFailureTestAccess;
+sdk_core/command_handler/mid360_command_handler.h:68:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/mid360_command_handler.h:69:  friend struct PackFailureTestAccess;
+sdk_core/command_handler/hap_command_handler.h:48:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/hap_command_handler.h:49:struct PackFailureTestAccess;
+sdk_core/command_handler/hap_command_handler.h:69:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/hap_command_handler.h:70:  friend struct PackFailureTestAccess;
+sdk_core/command_handler/mid360s_command_handler.h:48:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/mid360s_command_handler.h:49:struct PackFailureTestAccess;
+sdk_core/command_handler/mid360s_command_handler.h:68:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/command_handler/mid360s_command_handler.h:69:  friend struct PackFailureTestAccess;
+sdk_core/comm/comm_port.h:38:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/comm/comm_port.h:40:  explicit CommPort(Protocol* protocol);
+sdk_core/comm/comm_port.cpp:39:#ifdef LIVOX_SDK_TEST_SEAMS
+sdk_core/comm/comm_port.cpp:40:CommPort::CommPort(Protocol* protocol) : protocol_(protocol) {}
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:9:#ifndef LIVOX_SDK_TEST_SEAMS
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:10:#error "command_handler_ack_dispatch_test requires LIVOX_SDK_TEST_SEAMS"
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:27:struct PackFailureTestAccess {
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:50:    handler.SetSendResultOverrideForTesting(std::move(send_override));
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:125:  auto handler = PackFailureTestAccess::Create<Handler>(
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:152:        return PackFailureTestAccess::Send(h, c, 56000);
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:167:        return PackFailureTestAccess::Send(h, c, 56000);
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:182:        return PackFailureTestAccess::Send(h, c, 56000);
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:204:  auto handler = PackFailureTestAccess::Create<Handler>(
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:209:  PackFailureTestAccess::SetSendOverride(
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:245:        return PackFailureTestAccess::Send(h, c, 56000);
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:261:        return PackFailureTestAccess::Send(h, c, 56000);
+sdk_core/tests/command_handler_ack_dispatch_test.cpp:277:        return PackFailureTestAccess::Send(h, c, 56000);
+sdk_core/CMakeLists.txt:166:  target_compile_definitions(livox_lidar_sdk_test PRIVATE LIVOX_SDK_TEST_SEAMS)
+sdk_core/CMakeLists.txt:192:          PRIVATE LIVOX_SDK_TEST_SEAMS)
+
+===== 5. PRODUCTION TARGET MACRO CHECK =====
+146:  target_link_libraries(${SDK_LIBRARY_STATIC} PUBLIC spdlog::spdlog)
+147:  target_link_libraries(${SDK_LIBRARY_SHARED} PRIVATE spdlog::spdlog)
+158:  add_library(livox_lidar_sdk_test STATIC ${LIVOX_SOURCES})
+166:  target_compile_definitions(livox_lidar_sdk_test PRIVATE LIVOX_SDK_TEST_SEAMS)
+168:    target_link_libraries(livox_lidar_sdk_test PUBLIC spdlog::spdlog)
+187:  add_executable(livox_sdk_command_handler_ack_test
+189:  target_include_directories(livox_sdk_command_handler_ack_test PRIVATE
+191:  target_compile_definitions(livox_sdk_command_handler_ack_test
+192:          PRIVATE LIVOX_SDK_TEST_SEAMS)
+193:  target_link_libraries(livox_sdk_command_handler_ack_test PRIVATE
+195:  add_test(NAME livox_sdk_command_handler_ack_test
+196:          COMMAND livox_sdk_command_handler_ack_test)
+197:  set_tests_properties(livox_sdk_command_handler_ack_test
+206:    target_link_libraries(livox_sdk_logger_abi_test PRIVATE spdlog::spdlog)
+216:    target_link_libraries(livox_sdk_io_thread_shutdown_test PRIVATE
+228:    target_compile_definitions(livox_sdk_wakeup_init_failure_test PRIVATE HAVE_EPOLL)
+239:    target_compile_definitions(livox_sdk_poll_wakeup_init_failure_test PRIVATE HAVE_POLL)
+250:    target_compile_definitions(livox_sdk_select_wakeup_init_failure_test PRIVATE HAVE_SELECT)
+258:    target_link_libraries(livox_sdk_io_thread_unstarted_join_test PRIVATE
+267:    target_link_libraries(livox_sdk_init_failure_rollback_test PRIVATE
+280:          livox_sdk_command_handler_ack_test
+286:      target_link_libraries(${_robodog_sdk_test_target} PRIVATE spdlog::spdlog)
+
+===== 6. WHITESPACE CHECK =====
+GIT_DIFF_CHECK_RC=0
+
+===== 7. AUDIT LOG =====
+AUDIT_LOG=/home/earl/sdk2_patch0011_0012_diff_audit_20270102.txt
+836 /home/earl/sdk2_patch0011_0012_diff_audit_20270102.txt
+[?2004h]0;earl@earl-VMware-Virtual-Platform: ~/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2[01;32mearl@earl-VMware-Virtual-Platform[00m:[01;34m~/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2[00m$ 
