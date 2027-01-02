@@ -1,0 +1,518 @@
+===== 1. DEBUG MANAGER FULL IMPLEMENTATION =====
+     1	#include "debug_point_cloud_manager.h"
+     2	
+     3	#include "spdlog/fmt/fmt.h"
+     4	
+     5	#include <iostream>
+     6	#include <cstdio>
+     7	
+     8	namespace livox {
+     9	namespace lidar {
+    10	
+    11	DebugPointCloudManager::DebugPointCloudManager() {}
+    12	
+    13	DebugPointCloudManager::~DebugPointCloudManager() {
+    14	  enable_.store(false);
+    15	}
+    16	
+    17	DebugPointCloudManager& DebugPointCloudManager::GetInstance() {
+    18	  static DebugPointCloudManager singleton;
+    19	  return singleton;
+    20	}
+    21	
+    22	void DebugPointCloudManager::AddDevice(const uint32_t handle, const DetectionData* detection_data) {
+    23	  if (devices_info_.find(handle) == devices_info_.end()) {
+    24	    std::string ip = fmt::format("{}.{}.{}.{}", detection_data->lidar_ip[0],
+    25	                                                detection_data->lidar_ip[1],
+    26	                                                detection_data->lidar_ip[2],
+    27	                                                detection_data->lidar_ip[3]);
+    28	    devices_info_.emplace(handle, LidarDeviceInfo{detection_data->sn, detection_data->dev_type, ip, detection_data->cmd_port});
+    29	  }
+    30	}
+    31	
+    32	void DebugPointCloudManager::Handler(uint32_t handle, uint16_t lidar_port, uint8_t *buf, uint32_t buf_size) {
+    33	  if (!enable_.load()) return;
+    34	  if (handlers_.find(handle) == handlers_.end()) {
+    35	    auto it = devices_info_.find(handle);
+    36	    if (it != devices_info_.end()) {
+    37	      handlers_.emplace(handle, std::make_shared<DebugPointCloudHandler>(handle, it->second.sn, it->second.dev_type, path_));
+    38	      handlers_[handle]->Enable(enable_.load());
+    39	    }
+    40	  }
+    41	  handlers_[handle]->StoreData(buf, buf_size);
+    42	}
+    43	
+    44	bool DebugPointCloudManager::Enable(bool enable) {
+    45	  enable_.store(enable);
+    46	  for (auto& kv : handlers_) {
+    47	    kv.second->Enable(enable);
+    48	    if (!enable) {
+    49	      kv.second = nullptr;
+    50	    }
+    51	  }
+    52	  return true;
+    53	}
+    54	
+    55	bool DebugPointCloudManager::SetStorePath(std::string path) {
+    56	  if (path.back() == '/') path.pop_back();
+    57	  path_ = path;
+    58	  return true;
+    59	}
+    60	
+    61	
+    62	} // namespace lidar
+    63	}  // namespace livox
+
+===== 2. DEBUG HANDLER FULL THREAD IMPLEMENTATION =====
+    35	namespace lidar {
+    36	
+    37	DebugPointCloudHandler::DebugPointCloudHandler(std::uint32_t handle, std::string sn, std::uint8_t dev_type, std::string path)
+    38	                        : handle_(handle), sn_(sn), dev_type_(dev_type), file_size_(0) {
+    39	  if (path.back() == '/') path.pop_back();
+    40	  file_path_ = path;
+    41	}
+    42	
+    43	DebugPointCloudHandler::~DebugPointCloudHandler() {
+    44	  if (thread_ptr_) {
+    45	    enable_.store(false);
+    46	    thread_ptr_->join();
+    47	    thread_ptr_ = nullptr;
+    48	  }
+    49	}
+    50	
+    51	const std::string GetCurrentSystemTime() {
+    52		auto now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+    53		std::tm now_tm;
+    54	  #ifdef WIN32
+    55	  localtime_s(&now_tm, &now);
+    56	  #else
+    57	  localtime_r(&now, &now_tm);
+    58	  #endif
+    59	  char buffer[128];
+    60	  strftime(buffer, sizeof(buffer), "%Y_%m_%d_%H_%M_%S", &now_tm);
+    61		return buffer;
+    62	}
+    63	
+    64	bool DebugPointCloudHandler::StoreData(uint8_t* buf, uint32_t buf_size) {
+    65	  if (buf) {
+    66	    std::unique_lock<std::mutex> lock(data_mutex_);
+    67	    std::copy(buf, buf + buf_size, std::back_inserter(data_));
+    68	    lock.unlock();
+    69	    cv_.notify_one();
+    70	    return true;
+    71	  }
+    72	  return false;
+    73	}
+    74	
+    75	void DebugPointCloudHandler::WriteData() {
+    76	  while (enable_.load()) {
+    77	    std::unique_lock<std::mutex> lock(data_mutex_);
+    78	    cv_.wait_for(lock, std::chrono::seconds(1), [this]{return !data_.empty() || !enable_.load();});
+    79	    if (!enable_.load()) return;
+    80	    if (file_size_ >=  max_file_size_) {
+    81	      LOG_WARN("{} file size over 4 GB", file_name_);
+    82	      return;
+    83	    }
+    84	    if (!file_handle_) {
+    85	      file_handle_ = std::make_shared<std::ofstream>();
+    86	      file_name_ = fmt::format("lidar_{}_{}.LivoxDebugPointCloudData", handle_, GetCurrentSystemTime());
+    87	      file_handle_->open(fmt::format("{}/{}",file_path_, file_name_), std::ios::binary);
+    88	      if (!file_handle_->is_open()) {
+    89	        LOG_ERROR("filed to open {} path", file_path_);
+    90	        return;
+    91	      }
+    92	      // write file header
+    93	      FastCRC16 crc_16;
+    94	      LivoxLidarDebugPointCloudFileHeader file_header;
+    95	      file_header.file_ver  = {0x01};
+    96	      file_header.dev_type  = {dev_type_};
+    97	      file_header.data_type = {0x01};
+    98	      memcpy(file_header.sn, sn_.c_str(), sizeof(file_header.sn));
+    99	      memset(file_header.rsvd, 0, sizeof(file_header.rsvd));
+   100	      file_header.crc16 = crc_16.ccitt(reinterpret_cast<const uint8_t*>(&file_header),
+   101	                                      offsetof(LivoxLidarDebugPointCloudFileHeader, crc16));
+   102	
+   103	      file_handle_->write(reinterpret_cast<char*>(&file_header), sizeof(file_header));
+   104	      file_size_ += sizeof(file_header);
+   105	    }
+   106	    file_handle_->write(reinterpret_cast<char*>(data_.data()), data_.size());
+   107	    file_size_ += data_.size();
+   108	    data_.resize(0);
+   109	  }
+   110	}
+   111	
+   112	bool DebugPointCloudHandler::Enable(bool enable) {
+   113	  enable_.store(enable);
+   114	  if (enable) {
+   115	    thread_ptr_ = std::make_shared<std::thread>(&DebugPointCloudHandler::WriteData, this);
+   116	  }
+   117	  return true;
+   118	}
+   119	
+   120	} // namespace lidar
+   121	}  // namespace livox
+
+===== 3. DEBUG MANAGER / HANDLER HEADERS =====
+    35	#include "debug_point_cloud_handler.h"
+    36	
+    37	#include "base/io_thread.h"
+    38	#include "base/logging.h"
+    39	#include "comm/define.h"
+    40	#include "base/network/network_util.h"
+    41	
+    42	namespace livox {
+    43	namespace lidar {
+    44	
+    45	class DebugPointCloudManager {
+    46	 public:
+    47	  DebugPointCloudManager(const DebugPointCloudManager& other) = delete;
+    48	  DebugPointCloudManager& operator=(const DebugPointCloudManager& other) = delete;
+    49	  ~DebugPointCloudManager();
+    50	
+    51	  void AddDevice(const uint32_t handle, const DetectionData* detection_data);
+    52	  void Handler(uint32_t handle, uint16_t lidar_port, uint8_t *buf, uint32_t buf_size);
+    53	  bool Enable(bool enable);
+    54	  bool SetStorePath(std::string path);
+    55	  
+    56	  static DebugPointCloudManager& GetInstance();
+    57	
+    58	 private:
+    59	  DebugPointCloudManager();
+    60	
+    61	 private:
+    62	  std::atomic<bool> enable_{false};
+    63	  std::string path_;
+    64	  std::map<uint32_t, LidarDeviceInfo> devices_info_;
+    65	  std::map<uint32_t, std::shared_ptr<DebugPointCloudHandler>> handlers_;
+    66	};
+    67	
+    68	} // namespace lidar
+    69	}  // namespace livox
+    70	
+    71	#endif  // DEBUG_POINT_CLOUD_MANAGER_H_
+    35	#include <string>
+    36	#include <fstream>
+    37	#include <thread>
+    38	#include <mutex>
+    39	#include <condition_variable>
+    40	#include <vector>
+    41	
+    42	namespace livox {
+    43	namespace lidar {
+    44	
+    45	class DebugPointCloudHandler {
+    46	 public:
+    47	  DebugPointCloudHandler(std::uint32_t handle, std::string sn, std::uint8_t dev_type, std::string path);
+    48	  ~DebugPointCloudHandler();
+    49	  bool StoreData(uint8_t* buf, uint32_t buf_size);
+    50	  void WriteData();
+    51	  bool Enable(bool enable);
+    52	
+    53	 private:
+    54	  std::uint32_t         handle_;
+    55	  std::string           sn_;
+    56	  std::uint8_t          dev_type_;
+    57	  std::uint64_t         file_size_{0};
+    58	  std::string           file_path_{""};
+    59	  std::string           file_name_;
+    60	  std::atomic<bool>     enable_{false};
+    61	
+    62	  std::vector<uint8_t>  data_;
+    63	  std::mutex            data_mutex_;
+    64	  std::condition_variable cv_;
+    65	
+    66	  std::shared_ptr<std::thread>    thread_ptr_{nullptr};
+    67	  std::shared_ptr<std::ofstream>  file_handle_{nullptr};
+    68	
+    69	  static constexpr uint64_t max_file_size_ = {4ULL * 1024 * 1024 * 1024};
+    70	};
+    71	
+    72	} // namespace lidar
+    73	}  // namespace livox
+    74	
+    75	#endif  // DEBUG_POINT_CLOUD_HANDLER_H_
+
+===== 4. LOGGER CONDITION VARIABLE PRODUCER =====
+   215	    return;
+   216	  }
+   217	
+   218	  OnLoggerTransfer(handle, data);
+   219	}
+   220	
+   221	void LoggerManager::OnLoggerCreate(const uint32_t handle, DeviceLoggerFilePushRequest* data) {
+   222	  std::string serial_num;
+   223	  {
+   224	    std::lock_guard<std::mutex> lock(devices_info_mutex_);
+   225	    const auto device_it = devices_info_.find(handle);
+   226	    if (device_it != devices_info_.end()) {
+   227	      serial_num = device_it->second.sn;
+   228	    }
+   229	  }
+   230	  if (handlers_.find(handle) == handlers_.end()) {
+   231	    if (!serial_num.empty()) {
+   232	      handlers_[handle] = std::make_shared<LoggerHandler>(log_root_path_, serial_num);
+   233	      handlers_[handle]->Init();
+   234	    }
+   235	  }
+   236	
+   237	  auto & handler = handlers_[handle];
+   238	  handler->StoreLogBag(data, static_cast<uint8_t>(Flag::kCreateFile));
+   239	}
+   240	
+   241	void LoggerManager::OnLoggerStopped(const uint32_t handle, DeviceLoggerFilePushRequest* data) {
+   242	  if (handlers_.find(handle) == handlers_.end()) {
+   243	    LOG_INFO("LogType: {} Stop! File doesn't create", (int)data->log_type);
+   244	    return;
+   245	  }
+   246	
+   247	  auto & handler = handlers_[handle];
+   248	
+   249	  handler->StoreLogBag(data, static_cast<uint8_t>(Flag::kEndFile));
+   250	
+   251	  {
+   252	    std::lock_guard<std::mutex> lock(mutex_);
+   253	    cond_ = true;
+   254	    cv_.notify_one();
+   255	  }
+   256	}
+   257	
+   258	void LoggerManager::OnLoggerTransfer(const uint32_t handle, DeviceLoggerFilePushRequest* data) {
+   259	  if (handlers_.find(handle) == handlers_.end()) {
+   260	    LOG_ERROR("LogType : {} File doesn't create", (int)data->log_type);
+   261	    return;
+   262	  }
+   263	  auto & handler = handlers_[handle];
+   264	
+   265	  handler->StoreLogBag(data, static_cast<uint8_t>(Flag::kTransferData));
+   266	}
+   267	
+   268	void LoggerManager::CycleDelete() {
+   269	  std::string realtime_log_save_path_ = log_root_path_ + (log_root_path_.back() == '/' ? "" : "/") + "type_0";
+   270	  std::string exception_log_save_path_ = log_root_path_ + (log_root_path_.back() == '/' ? "" : "/") + "type_1";
+   355	  LOG_INFO("The lidar:{} stop logger succ.\n", handle);
+   356	  LoggerManager* manager = static_cast<LoggerManager*>(client_data);
+   357	  manager->RemoveDevice(handle);
+   358	}
+   359	
+   360	void LoggerManager::PrepareForShutdown() {
+   361	  if (shutdown_prepared_.exchange(true)) {
+   362	    return;
+   363	  }
+   364	  // Send best-effort stop requests while DeviceManager's command sockets and
+   365	  // IO threads are still alive. Do not destroy logger state here: ACKs and
+   366	  // push callbacks may still arrive until DeviceManager has joined its loops.
+   367	  StopAllLogger();
+   368	}
+   369	
+   370	void LoggerManager::Destory() {
+   371	  if(is_destroy_) {
+   372	    return;
+   373	  }
+   374	  PrepareForShutdown();
+   375	  log_cycle_delete_enable_.store(false);
+   376	  {
+   377	    std::lock_guard<std::mutex> lock(mutex_);
+   378	    cond_ = true;
+   379	    cv_.notify_one();
+   380	  }
+   381	
+   382	  if (cycle_delete_thread_) {
+   383	    cycle_delete_thread_->join();
+   384	    cycle_delete_thread_ = nullptr;
+   385	  }
+   386	
+   387	  for (auto it = handlers_.begin(); it != handlers_.end(); ++it) {
+   388	    it->second->Destory();
+   389	  }
+   390	
+   391	  if (!handlers_.empty()) {
+   392	    handlers_.clear();
+   393	  }
+   394	  {
+   395	    std::lock_guard<std::mutex> lock(devices_info_mutex_);
+   396	    devices_info_.clear();
+   397	  }
+   398	
+   399	  if (log_enable_.load()) {
+   400	    ChangeHiddenFiles(log_root_path_);
+   401	  }
+   402	  log_enable_.store(false);
+   403	  is_destroy_.store(true);
+   404	}
+   405	
+   406	LoggerManager::~LoggerManager() {
+   407	  Destory();
+   408	}
+   409	
+   410	
+   411	} // namespace lidar
+   412	}  // namespace livox
+
+===== 5. DEVICE MANAGER INIT RETAINED CONFIG =====
+    35	#include "comm/generate_seq.h"
+    36	#include "base/logging.h"
+    37	#include "command_handler/command_impl.h"
+    38	#include "command_handler/general_command_handler.h"
+    39	#include "data_handler/data_handler.h"
+    40	#include "logger_handler/logger_manager.h"
+    41	#include "debug_point_cloud_handler/debug_point_cloud_manager.h"
+    42	
+    43	namespace livox {
+    44	namespace lidar {
+    45	
+    46	DeviceManager::DeviceManager()
+    47	    : sdk_framework_cfg_ptr_(nullptr),
+    48	      lidars_cfg_ptr_(nullptr),
+    49	      custom_lidars_cfg_ptr_(nullptr),
+    50	      lidar_logger_cfg_ptr_(nullptr),
+    51	      detection_socket_(0),
+    52	      detection_broadcast_socket_(0),
+    53	      cmd_io_thread_(nullptr),
+    54	      data_io_thread_(nullptr),
+    55	      detection_io_thread_(nullptr),
+    56	      comm_port_(nullptr),
+    57	      is_stop_detection_(false),
+    58	      detection_thread_(nullptr),
+    59	      is_view_(false),
+    60	      detection_host_ip_(""),
+    61	      enable_save_log_(false) {
+    62	}
+    63	
+    64	DeviceManager& DeviceManager::GetInstance() {
+    65	  static DeviceManager device_manager;
+    66	  return device_manager;
+    67	}
+    68	
+    69	bool DeviceManager::Init(const std::string& host_ip, const LivoxLidarLoggerCfgInfo* log_cfg_info) {
+    70	  is_view_ = true;
+    71	  detection_host_ip_ = host_ip;
+    72	  comm_port_.reset(new CommPort());
+    73	
+    74	  std::shared_ptr<LivoxLidarLoggerCfg> lidar_logger_cfg_ptr(new LivoxLidarLoggerCfg());
+    75	  if (log_cfg_info != nullptr) {
+    76	    lidar_logger_cfg_ptr->lidar_log_enable = log_cfg_info->lidar_log_enable;
+    77	    lidar_logger_cfg_ptr->lidar_log_cache_size = log_cfg_info->lidar_log_cache_size;
+    78	    lidar_logger_cfg_ptr->lidar_log_path = log_cfg_info->lidar_log_path;
+    79	    
+    80	    if(!DebugPointCloudManager::GetInstance().SetStorePath(lidar_logger_cfg_ptr->lidar_log_path)) {
+    81	      LOG_ERROR("Set the debug point cloud file storage path failed.");
+    82	      return false;
+    83	    }
+    84	  }
+    85	
+    86	  if (!LoggerManager::GetInstance().Init(lidar_logger_cfg_ptr)) {
+    87	    LOG_ERROR("Logger manager init failed.");
+    88	    return false;
+    89	  }
+    90	
+    91	  if (!GeneralCommandHandler::GetInstance().Init(host_ip ,is_view_, this)) {
+    92	    LOG_ERROR("General command handle init failed.");
+    93	    return false;
+    94	  }
+    95	
+    96	  if (!DataHandler::GetInstance().Init()) {
+    97	    LOG_ERROR("Data handle init failed.");
+    98	    return false;
+    99	  }
+   100	
+   101	  if (!CreateIOThread()) {
+   102	    LOG_ERROR("Create IO thread failed.");
+   103	    return false;
+   104	  }
+   105	
+   106	  if (!CreateDetectionChannel()) {
+   107	    LOG_ERROR("Create detection channel failed.");
+   108	    return false;
+   109	  }
+   110	
+   111	  is_stop_detection_.store(false);
+   112	  detection_thread_ = std::make_shared<std::thread>(&DeviceManager::DetectionLidars, this);
+   113	  return true;
+   114	}
+   115	
+   116	bool DeviceManager::Init(std::shared_ptr<std::vector<LivoxLidarCfg>>& lidars_cfg_ptr,
+   117	                         std::shared_ptr<std::vector<LivoxLidarCfg>>& custom_lidars_cfg_ptr,
+   118	                         std::shared_ptr<LivoxLidarLoggerCfg> lidar_logger_cfg_ptr,
+   119	                         std::shared_ptr<LivoxLidarSdkFrameworkCfg>& sdk_framework_cfg_ptr) {
+   120	  is_view_ = false;
+   121	  lidars_cfg_ptr_ = lidars_cfg_ptr;
+   122	  custom_lidars_cfg_ptr_ = custom_lidars_cfg_ptr;
+   123	  lidar_logger_cfg_ptr_ = lidar_logger_cfg_ptr;
+   124	  sdk_framework_cfg_ptr_ = sdk_framework_cfg_ptr;
+   125	
+   126	  if (lidars_cfg_ptr_ && !(lidars_cfg_ptr_->empty())) {
+   127	    detection_host_ip_ = lidars_cfg_ptr_->at(0).host_net_info.host_ip;
+   128	  } else if (custom_lidars_cfg_ptr && !(custom_lidars_cfg_ptr->empty())) {
+   129	    detection_host_ip_ = custom_lidars_cfg_ptr->at(0).host_net_info.host_ip;
+   130	  } else {
+   131	    LOG_ERROR("Device manager init failed, can not find cmd host ip.");
+   132	    return false;
+   133	  }
+   134	  comm_port_.reset(new CommPort());
+   135	  
+   136	  if (!lidar_logger_cfg_ptr) {
+   137	    LOG_ERROR("lidar_logger_cfg_ptr is nullptr.");
+   138	    return false;
+   139	  }
+   140	
+   141	  if (!DebugPointCloudManager::GetInstance().SetStorePath(lidar_logger_cfg_ptr->lidar_log_path)) {
+   142	    LOG_ERROR("Set the debug point cloud file storage path failed.");
+   143	    return false;
+   144	  }
+   145	
+   146	  if (!LoggerManager::GetInstance().Init(lidar_logger_cfg_ptr)) {
+   147	    LOG_ERROR("Logger manager init failed.");
+   148	    return false;
+   149	  }
+   150	
+   151	  if (!GeneralCommandHandler::GetInstance().Init(custom_lidars_cfg_ptr, this)) {
+   152	    LOG_ERROR("General command handle init failed.");
+   153	    return false;
+   154	  }
+   155	
+   156	  if (!DataHandler::GetInstance().Init()) {
+   157	    LOG_ERROR("Data handle init failed.");
+   158	    return false;
+   159	  }
+   160	
+   161	  GetLidarConfigMap();
+   162	
+   163	  if (!CreateIOThread()) {
+   164	    LOG_ERROR("Create IO thread failed.");
+   165	    return false;
+
+===== 6. DEBUG API DOCUMENTATION =====
+   445	livox_status LivoxLidarStartLogger(const uint32_t handle, const LivoxLidarLogType log_type, LivoxLidarLoggerCallback cb, void* client_data);
+   446	
+   447	/**
+   448	 * Start logger. Currently, only setting real-time log is supported.
+   449	 * @param  handle                 device handle.
+   450	 * @param  log_type               The type of log file that has been configured.
+   451	 * @param  cb                     callback for the command.
+   452	 * @param  client_data            user data associated with the command.
+   453	 * @return kStatusSuccess on successful return, see \ref LivoxStatus for other error code.
+   454	 */
+   455	livox_status LivoxLidarStopLogger(const uint32_t handle, const LivoxLidarLogType log_type, LivoxLidarLoggerCallback cb, void* client_data);
+   456	
+   457	/**
+   458	 * Set LiDAR debug point cloud switch.
+   459	 * @param  handle                           device handle.
+   460	 * @param  enable                           true for enabling debug point cloud
+   461	 * @param  cb                               callback for the command.
+   462	 * @param  client_data                      user data associated with the command.
+   463	 * @return kStatusSuccess on successful return, see \ref LivoxStatus for other error codes.
+   464	 */
+   465	livox_status SetLivoxLidarDebugPointCloud(uint32_t handle, bool enable, LivoxLidarLoggerCallback cb, void* client_data);
+   466	
+   467	/**
+   468	 * Set LiDAR GPS "GPRMC" string to synchronize the time.
+   469	 * @param  handle                           device handle.
+   470	 * @param  rmc                              GPS "GPRMC" string.
+   471	 * @param  rmc_length                       GPS "GPRMC" string length.
+   472	 * @param  cb                               callback for the command.
+   473	 * @param  client_data                      user data associated with the command.
+   474	 * @return kStatusSuccess on successful return, see \ref LivoxStatus for other error codes.
+   475	 */
+
+===== 7. SDK PIN =====
+f5d9375f84efe2b15bc0a052d3e18482ed13adf4
