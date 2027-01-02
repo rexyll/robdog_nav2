@@ -1,0 +1,1287 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ SDK="$HOME/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2"
+
+echo "===== 1. THREE HANDLER DIFF ====="
+git -C "$SDK" diff HEAD -- \
+  sdk_core/command_handler/hap_command_handler.h \
+  sdk_core/command_handler/hap_command_handler.cpp \
+  sdk_core/command_handler/mid360_command_handler.h \
+  sdk_core/command_handler/mid360_command_handler.cpp \
+  sdk_core/command_handler/mid360s_command_handler.h \
+  sdk_core/command_handler/mid360s_command_handler.cpp
+
+echo
+echo "===== 2. SEND IMPLEMENTATIONS ====="
+grep -n -A100 -B15 \
+  -E 'SendCommand\(|SendLoggerCommand\(' \
+  "$SDK/sdk_core/command_handler/hap_command_handler.cpp" \
+  "$SDK/sdk_core/command_handler/mid360_command_handler.cpp" \
+  "$SDK/sdk_core/command_handler/mid360s_command_handler.cpp"
+
+echo
+echo "===== 3. REGISTER / COMPLETE CALL SITES ====="
+  --include='*.cpp' --include='*.h'AddCommand|commands_accepting_' \
+===== 1. THREE HANDLER DIFF =====
+diff --git a/sdk_core/command_handler/hap_command_handler.cpp b/sdk_core/command_handler/hap_command_handler.cpp
+index 4ce5008..ff73857 100644
+--- a/sdk_core/command_handler/hap_command_handler.cpp
++++ b/sdk_core/command_handler/hap_command_handler.cpp
+@@ -23,6 +23,7 @@
+ //
+ 
+ #include "hap_command_handler.h"
++#include <utility>
+ #include "livox_lidar_def.h"
+ 
+ #include "base/command_callback.h"
+@@ -45,6 +46,15 @@ HapCommandHandler::HapCommandHandler(DeviceManager* device_manager)
+       is_view_(false) {
+ }
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
++HapCommandHandler::HapCommandHandler(
++    DeviceManager* device_manager, std::unique_ptr<CommPort> comm_port)
++    : CommandHandler(device_manager),
++      comm_port_(std::move(comm_port)),
++      is_view_(false) {}
++#endif
++
++
+ bool HapCommandHandler::Init(bool is_view) {
+   is_view_ = is_view;
+   return true;
+@@ -79,7 +89,8 @@ void HapCommandHandler::OnCommandAck(uint32_t handle, const Command &command) {
+     return;
+   }
+ 
+-  (*command.cb)(kLivoxLidarStatusSuccess, handle, command.packet.data);
++  DispatchCommandCallbackWithSize(command.cb, kLivoxLidarStatusSuccess,
++      handle, command.packet.data, command.packet.data_len);
+ }
+ 
+ void HapCommandHandler::OnCommandCmd(const uint32_t handle, uint16_t lidar_port, const Command& command) {
+@@ -200,11 +211,23 @@ livox_status HapCommandHandler::SendCommand(const Command &command, const uint16
+     return kLivoxLidarStatusFailure;
+   }
+ 
+-  GeneralCommandHandler::GetInstance().AddCommand(command);
++
+ 
+   std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+-  int size = 0;
+-  comm_port_->Pack(buf.data(), kMaxCommandBufferSize, (uint32_t *)&size, command.packet);
++  uint32_t packed_size = 0;
++  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int32_t pack_status = comm_port_->Pack(
++      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
++  if (pack_status != 0) {
++    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
++        command.packet.cmd_id, command.packet.seq_num, pack_status);
++    GeneralCommandHandler::GetInstance().CompleteCommand(
++        command.packet.seq_num, kLivoxLidarStatusSendFailed);
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int size = static_cast<int>(packed_size);
+ 
+ 
+   struct sockaddr_in servaddr;
+@@ -213,13 +236,11 @@ livox_status HapCommandHandler::SendCommand(const Command &command, const uint16
+   servaddr.sin_port = htons(lidar_cmd_port);
+ 
+   //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendCommandToDevice(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+-    if (command.cb) {
+-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+-    }
++    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+     return kLivoxLidarStatusSendFailed;
+   }
+   return kLivoxLidarStatusSuccess;
+@@ -230,11 +251,23 @@ livox_status HapCommandHandler::SendCommand(const Command &command) {
+     return kLivoxLidarStatusFailure;
+   }
+ 
+-  GeneralCommandHandler::GetInstance().AddCommand(command);
++
+ 
+   std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+-  int size = 0;
+-  comm_port_->Pack(buf.data(), kMaxCommandBufferSize, (uint32_t *)&size, command.packet);
++  uint32_t packed_size = 0;
++  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int32_t pack_status = comm_port_->Pack(
++      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
++  if (pack_status != 0) {
++    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
++        command.packet.cmd_id, command.packet.seq_num, pack_status);
++    GeneralCommandHandler::GetInstance().CompleteCommand(
++        command.packet.seq_num, kLivoxLidarStatusSendFailed);
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int size = static_cast<int>(packed_size);
+ 
+   struct sockaddr_in servaddr;
+   servaddr.sin_family = AF_INET;
+@@ -242,13 +275,11 @@ livox_status HapCommandHandler::SendCommand(const Command &command) {
+   servaddr.sin_port = htons(kHAPCmdPort);
+ 
+   //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendCommandToDevice(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+-    if (command.cb) {
+-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+-    }
++    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+     return kLivoxLidarStatusSendFailed;
+   }
+   return kLivoxLidarStatusSuccess;
+@@ -259,11 +290,23 @@ livox_status HapCommandHandler::SendLoggerCommand(const Command &command) {
+     return kLivoxLidarStatusFailure;
+   }
+ 
+-  GeneralCommandHandler::GetInstance().AddCommand(command);
++
+   
+   std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+-  int size = 0;
+-  comm_port_->Pack(buf.data(), kMaxCommandBufferSize, (uint32_t *)&size, command.packet);
++  uint32_t packed_size = 0;
++  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int32_t pack_status = comm_port_->Pack(
++      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
++  if (pack_status != 0) {
++    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
++        command.packet.cmd_id, command.packet.seq_num, pack_status);
++    GeneralCommandHandler::GetInstance().CompleteCommand(
++        command.packet.seq_num, kLivoxLidarStatusSendFailed);
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int size = static_cast<int>(packed_size);
+ 
+   struct sockaddr_in servaddr;
+   servaddr.sin_family = AF_INET;
+@@ -271,13 +314,11 @@ livox_status HapCommandHandler::SendLoggerCommand(const Command &command) {
+   servaddr.sin_port = htons(kHAPLogPort);
+ 
+   //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendLoggerCommandToDevice(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+-    if (command.cb) {
+-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+-    }
++    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+     return kLivoxLidarStatusSendFailed;
+   }
+   return kLivoxLidarStatusSuccess;
+diff --git a/sdk_core/command_handler/hap_command_handler.h b/sdk_core/command_handler/hap_command_handler.h
+index 82da581..855f235 100644
+--- a/sdk_core/command_handler/hap_command_handler.h
++++ b/sdk_core/command_handler/hap_command_handler.h
+@@ -43,7 +43,11 @@
+ #include "command_handler.h"
+ 
+ namespace livox {
+-namespace lidar {  
++namespace lidar {
++
++#ifdef LIVOX_SDK_TEST_SEAMS
++struct PackFailureTestAccess;
++#endif
+ 
+ class HapCommandHandler : public CommandHandler {
+  public:
+@@ -62,6 +66,11 @@ class HapCommandHandler : public CommandHandler {
+   static void UpdateLidarCallback(livox_status status, uint32_t handle, LivoxLidarAsyncControlResponse *response, void *client_data);
+   void AddDevice(const uint32_t handle);
+  private:
++#ifdef LIVOX_SDK_TEST_SEAMS
++  friend struct PackFailureTestAccess;
++  HapCommandHandler(DeviceManager* device_manager,
++                    std::unique_ptr<CommPort> comm_port);
++#endif
+   void SetCustomLidar(const uint32_t handle, const uint16_t lidar_cmd_port, const LivoxLidarCfg& lidar_cfg);
+   void SetViewLidar(const ViewLidarIpInfo& view_lidar_info);
+   livox_status SendCommand(const Command &command, const uint16_t lidar_cmd_port);
+diff --git a/sdk_core/command_handler/mid360_command_handler.cpp b/sdk_core/command_handler/mid360_command_handler.cpp
+index fd144cd..800dac0 100644
+--- a/sdk_core/command_handler/mid360_command_handler.cpp
++++ b/sdk_core/command_handler/mid360_command_handler.cpp
+@@ -23,6 +23,7 @@
+ //
+ 
+ #include "mid360_command_handler.h"
++#include <utility>
+ #include "livox_lidar_def.h"
+ 
+ #include "base/command_callback.h"
+@@ -45,6 +46,15 @@ Mid360CommandHandler::Mid360CommandHandler(DeviceManager* device_manager)
+       is_view_(false) {
+ }
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
++Mid360CommandHandler::Mid360CommandHandler(
++    DeviceManager* device_manager, std::unique_ptr<CommPort> comm_port)
++    : CommandHandler(device_manager),
++      comm_port_(std::move(comm_port)),
++      is_view_(false) {}
++#endif
++
++
+ bool Mid360CommandHandler::Init(bool is_view) {
+   is_view_ = is_view;
+   return true;
+@@ -79,7 +89,8 @@ void Mid360CommandHandler::OnCommandAck(uint32_t handle, const Command &command)
+     return;
+   }
+ 
+-  (*command.cb)(kLivoxLidarStatusSuccess, handle, command.packet.data);
++  DispatchCommandCallbackWithSize(command.cb, kLivoxLidarStatusSuccess,
++      handle, command.packet.data, command.packet.data_len);
+ }
+ 
+ void Mid360CommandHandler::OnCommandCmd(uint32_t handle, const uint16_t lidar_port, const Command &command) {
+@@ -200,11 +211,23 @@ livox_status Mid360CommandHandler::SendCommand(const Command &command, const uin
+     return kLivoxLidarStatusFailure;
+   }
+ 
+-  GeneralCommandHandler::GetInstance().AddCommand(command);
++
+ 
+   std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+-  int size = 0;
+-  comm_port_->Pack(buf.data(), kMaxCommandBufferSize, (uint32_t *)&size, command.packet);
++  uint32_t packed_size = 0;
++  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int32_t pack_status = comm_port_->Pack(
++      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
++  if (pack_status != 0) {
++    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
++        command.packet.cmd_id, command.packet.seq_num, pack_status);
++    GeneralCommandHandler::GetInstance().CompleteCommand(
++        command.packet.seq_num, kLivoxLidarStatusSendFailed);
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int size = static_cast<int>(packed_size);
+ 
+ 
+   struct sockaddr_in servaddr;
+@@ -212,13 +235,11 @@ livox_status Mid360CommandHandler::SendCommand(const Command &command, const uin
+   servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+   servaddr.sin_port = htons(lidar_cmd_port);
+ 
+-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+-    if (command.cb) {
+-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+-    }
++    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+     return kLivoxLidarStatusSendFailed;
+   }
+   return kLivoxLidarStatusSuccess;
+@@ -229,22 +250,34 @@ livox_status Mid360CommandHandler::SendCommand(const Command &command) {
+     return kLivoxLidarStatusFailure;
+   }
+ 
++
++
+   std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+-  int size = 0;
+-  comm_port_->Pack(buf.data(), kMaxCommandBufferSize, (uint32_t *)&size, command.packet);
++  uint32_t packed_size = 0;
++  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int32_t pack_status = comm_port_->Pack(
++      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
++  if (pack_status != 0) {
++    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
++        command.packet.cmd_id, command.packet.seq_num, pack_status);
++    GeneralCommandHandler::GetInstance().CompleteCommand(
++        command.packet.seq_num, kLivoxLidarStatusSendFailed);
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int size = static_cast<int>(packed_size);
+ 
+   struct sockaddr_in servaddr;
+   servaddr.sin_family = AF_INET;
+   servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+   servaddr.sin_port = htons(kMid360LidarCmdPort);
+ 
+-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+-    if (command.cb) {
+-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+-    }
++    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+     return kLivoxLidarStatusSendFailed;
+   }
+   return kLivoxLidarStatusSuccess;
+@@ -255,22 +288,34 @@ livox_status Mid360CommandHandler::SendLoggerCommand(const Command &command) {
+     return kLivoxLidarStatusFailure;
+   }
+ 
++
++
+   std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+-  int size = 0;
+-  comm_port_->Pack(buf.data(), kMaxCommandBufferSize, (uint32_t *)&size, command.packet);
++  uint32_t packed_size = 0;
++  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int32_t pack_status = comm_port_->Pack(
++      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
++  if (pack_status != 0) {
++    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
++        command.packet.cmd_id, command.packet.seq_num, pack_status);
++    GeneralCommandHandler::GetInstance().CompleteCommand(
++        command.packet.seq_num, kLivoxLidarStatusSendFailed);
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int size = static_cast<int>(packed_size);
+ 
+   struct sockaddr_in servaddr;
+   servaddr.sin_family = AF_INET;
+   servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+   servaddr.sin_port = htons(kMid360LidarLogPort);
+ 
+-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendLoggerCommandToDevice(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+-    if (command.cb) {
+-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+-    }
++    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+     return kLivoxLidarStatusSendFailed;
+   }
+   return kLivoxLidarStatusSuccess;
+diff --git a/sdk_core/command_handler/mid360_command_handler.h b/sdk_core/command_handler/mid360_command_handler.h
+index c73b6f4..1dc2fe9 100644
+--- a/sdk_core/command_handler/mid360_command_handler.h
++++ b/sdk_core/command_handler/mid360_command_handler.h
+@@ -43,7 +43,11 @@
+ #include "command_handler.h"
+ 
+ namespace livox {
+-namespace lidar {  
++namespace lidar {
++
++#ifdef LIVOX_SDK_TEST_SEAMS
++struct PackFailureTestAccess;
++#endif
+ 
+ class Mid360CommandHandler : public CommandHandler {
+  public:
+@@ -61,6 +65,11 @@ class Mid360CommandHandler : public CommandHandler {
+   static void UpdateLidarCallback(livox_status status, uint32_t handle, LivoxLidarAsyncControlResponse *response, void *client_data);
+   void AddDevice(const uint32_t handle);
+  private:
++#ifdef LIVOX_SDK_TEST_SEAMS
++  friend struct PackFailureTestAccess;
++  Mid360CommandHandler(DeviceManager* device_manager,
++                    std::unique_ptr<CommPort> comm_port);
++#endif
+   void SetCustomLidar(const uint32_t handle, const uint16_t lidar_cmd_port, const LivoxLidarCfg& lidar_cfg);
+   void SetViewLidar(const ViewLidarIpInfo& view_lidar_info);
+   livox_status SendCommand(const Command &command, const uint16_t lidar_cmd_port);
+diff --git a/sdk_core/command_handler/mid360s_command_handler.cpp b/sdk_core/command_handler/mid360s_command_handler.cpp
+index 413dc40..c865d99 100644
+--- a/sdk_core/command_handler/mid360s_command_handler.cpp
++++ b/sdk_core/command_handler/mid360s_command_handler.cpp
+@@ -23,6 +23,7 @@
+ //
+ 
+ #include "mid360s_command_handler.h"
++#include <utility>
+ #include "livox_lidar_def.h"
+ 
+ #include "base/command_callback.h"
+@@ -45,6 +46,15 @@ Mid360sCommandHandler::Mid360sCommandHandler(DeviceManager* device_manager)
+       is_view_(false) {
+ }
+ 
++#ifdef LIVOX_SDK_TEST_SEAMS
++Mid360sCommandHandler::Mid360sCommandHandler(
++    DeviceManager* device_manager, std::unique_ptr<CommPort> comm_port)
++    : CommandHandler(device_manager),
++      comm_port_(std::move(comm_port)),
++      is_view_(false) {}
++#endif
++
++
+ bool Mid360sCommandHandler::Init(bool is_view) {
+   is_view_ = is_view;
+   return true;
+@@ -79,7 +89,8 @@ void Mid360sCommandHandler::OnCommandAck(uint32_t handle, const Command &command
+     return;
+   }
+ 
+-  (*command.cb)(kLivoxLidarStatusSuccess, handle, command.packet.data);
++  DispatchCommandCallbackWithSize(command.cb, kLivoxLidarStatusSuccess,
++      handle, command.packet.data, command.packet.data_len);
+ }
+ 
+ void Mid360sCommandHandler::OnCommandCmd(uint32_t handle, const uint16_t lidar_port, const Command &command) {
+@@ -200,11 +211,23 @@ livox_status Mid360sCommandHandler::SendCommand(const Command &command, const ui
+     return kLivoxLidarStatusFailure;
+   }
+ 
+-  GeneralCommandHandler::GetInstance().AddCommand(command);
++
+ 
+   std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+-  int size = 0;
+-  comm_port_->Pack(buf.data(), kMaxCommandBufferSize, (uint32_t *)&size, command.packet);
++  uint32_t packed_size = 0;
++  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int32_t pack_status = comm_port_->Pack(
++      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
++  if (pack_status != 0) {
++    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
++        command.packet.cmd_id, command.packet.seq_num, pack_status);
++    GeneralCommandHandler::GetInstance().CompleteCommand(
++        command.packet.seq_num, kLivoxLidarStatusSendFailed);
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int size = static_cast<int>(packed_size);
+ 
+ 
+   struct sockaddr_in servaddr;
+@@ -212,13 +235,11 @@ livox_status Mid360sCommandHandler::SendCommand(const Command &command, const ui
+   servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+   servaddr.sin_port = htons(lidar_cmd_port);
+ 
+-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+-    if (command.cb) {
+-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+-    }
++    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+     return kLivoxLidarStatusSendFailed;
+   }
+   return kLivoxLidarStatusSuccess;
+@@ -229,22 +250,34 @@ livox_status Mid360sCommandHandler::SendCommand(const Command &command) {
+     return kLivoxLidarStatusFailure;
+   }
+ 
++
++
+   std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+-  int size = 0;
+-  comm_port_->Pack(buf.data(), kMaxCommandBufferSize, (uint32_t *)&size, command.packet);
++  uint32_t packed_size = 0;
++  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int32_t pack_status = comm_port_->Pack(
++      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
++  if (pack_status != 0) {
++    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
++        command.packet.cmd_id, command.packet.seq_num, pack_status);
++    GeneralCommandHandler::GetInstance().CompleteCommand(
++        command.packet.seq_num, kLivoxLidarStatusSendFailed);
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int size = static_cast<int>(packed_size);
+ 
+   struct sockaddr_in servaddr;
+   servaddr.sin_family = AF_INET;
+   servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+   servaddr.sin_port = htons(kMid360sLidarCmdPort);
+ 
+-  int byte_send = device_manager_->SendCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+-    if (command.cb) {
+-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+-    }
++    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+     return kLivoxLidarStatusSendFailed;
+   }
+   return kLivoxLidarStatusSuccess;
+@@ -255,22 +288,34 @@ livox_status Mid360sCommandHandler::SendLoggerCommand(const Command &command) {
+     return kLivoxLidarStatusFailure;
+   }
+ 
++
++
+   std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+-  int size = 0;
+-  comm_port_->Pack(buf.data(), kMaxCommandBufferSize, (uint32_t *)&size, command.packet);
++  uint32_t packed_size = 0;
++  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int32_t pack_status = comm_port_->Pack(
++      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
++  if (pack_status != 0) {
++    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
++        command.packet.cmd_id, command.packet.seq_num, pack_status);
++    GeneralCommandHandler::GetInstance().CompleteCommand(
++        command.packet.seq_num, kLivoxLidarStatusSendFailed);
++    return kLivoxLidarStatusSendFailed;
++  }
++  const int size = static_cast<int>(packed_size);
+ 
+   struct sockaddr_in servaddr;
+   servaddr.sin_family = AF_INET;
+   servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+   servaddr.sin_port = htons(kMid360sLidarLogPort);
+ 
+-  int byte_send = device_manager_->SendLoggerCommand(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
++  int byte_send = SendLoggerCommandToDevice(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+   if (byte_send < 0) {
+     LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+         byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+-    if (command.cb) {
+-      (*command.cb)(kLivoxLidarStatusSendFailed, command.handle, nullptr);
+-    }
++    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+     return kLivoxLidarStatusSendFailed;
+   }
+   return kLivoxLidarStatusSuccess;
+diff --git a/sdk_core/command_handler/mid360s_command_handler.h b/sdk_core/command_handler/mid360s_command_handler.h
+index 9ef9125..66315b7 100644
+--- a/sdk_core/command_handler/mid360s_command_handler.h
++++ b/sdk_core/command_handler/mid360s_command_handler.h
+@@ -43,7 +43,11 @@
+ #include "command_handler.h"
+ 
+ namespace livox {
+-namespace lidar {  
++namespace lidar {
++
++#ifdef LIVOX_SDK_TEST_SEAMS
++struct PackFailureTestAccess;
++#endif
+ 
+ class Mid360sCommandHandler : public CommandHandler {
+  public:
+@@ -61,6 +65,11 @@ class Mid360sCommandHandler : public CommandHandler {
+   static void UpdateLidarCallback(livox_status status, uint32_t handle, LivoxLidarAsyncControlResponse *response, void *client_data);
+   void AddDevice(const uint32_t handle);
+  private:
++#ifdef LIVOX_SDK_TEST_SEAMS
++  friend struct PackFailureTestAccess;
++  Mid360sCommandHandler(DeviceManager* device_manager,
++                    std::unique_ptr<CommPort> comm_port);
++#endif
+   void SetCustomLidar(const uint32_t handle, const uint16_t lidar_cmd_port, const LivoxLidarCfg& lidar_cfg);
+   void SetViewLidar(const ViewLidarIpInfo& view_lidar_info);
+   livox_status SendCommand(const Command &command, const uint16_t lidar_cmd_port);
+
+===== 2. SEND IMPLEMENTATIONS =====
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-128-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-129-void HapCommandHandler::SetViewLidar(const ViewLidarIpInfo& view_lidar_info) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-130-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-131-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-132-  if (!BuildRequest::BuildUpdateViewLidarCfgRequest(view_lidar_info, req_buff, req_len)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-133-    LOG_ERROR("Build update view lidar cfg request failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-134-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-135-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-136-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-137-  struct in_addr addr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-138-  addr.s_addr = view_lidar_info.handle;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-139-  std::string lidar_ip = inet_ntoa(addr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-140-  uint16_t seq = GenerateSeq::GetSeq();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-141-  Command command(seq, kCommandIDLidarWorkModeControl, kCommandTypeCmd, kHostSend, req_buff, req_len, view_lidar_info.handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-142-      lidar_ip, MakeCommandCallback<LivoxLidarAsyncControlResponse>(HapCommandHandler::UpdateLidarCallback, this));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:143:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-144-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-145-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-146-void HapCommandHandler::SetCustomLidar(const uint32_t handle, const uint16_t lidar_cmd_port, const LivoxLidarCfg& lidar_cfg) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-147-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-148-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-149-  if (!BuildRequest::BuildUpdateLidarCfgRequest(lidar_cfg, req_buff, req_len)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-150-    LOG_ERROR("Build update lidar cfg request failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-151-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-152-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-153-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-154-  struct in_addr addr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-155-  addr.s_addr = handle;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-156-  std::string lidar_ip = inet_ntoa(addr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-157-  uint16_t seq = GenerateSeq::GetSeq();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-158-  Command command(seq, kCommandIDLidarWorkModeControl, kCommandTypeCmd, kHostSend, req_buff, req_len, handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-159-      lidar_ip, MakeCommandCallback<LivoxLidarAsyncControlResponse>(HapCommandHandler::UpdateLidarCallback, this));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:160:  SendCommand(command, lidar_cmd_port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-161-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-162-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-163-void HapCommandHandler::UpdateLidarCallback(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-164-    LivoxLidarAsyncControlResponse *response, void *client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-165-  if (status != kLivoxLidarStatusSuccess) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-166-    LOG_INFO("Update lidar failed, the status:{}", status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-167-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-168-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-169-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-170-  if (response == nullptr) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-171-    LOG_ERROR("Update lidar failed, the handle:{}, status:{}, response is nullptr.", handle, status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-172-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-173-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-174-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-175-  if (response->ret_code == 0 && response->error_key == 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-176-    if (client_data != nullptr) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-177-      HapCommandHandler* self = (HapCommandHandler*)client_data;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-178-      self->AddDevice(handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-179-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-180-    LOG_INFO("Update lidar:{} succ.", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-181-    GeneralCommandHandler::GetInstance().LivoxLidarInfoChange(handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-182-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-183-    GeneralCommandHandler::GetInstance().LivoxLidarInfoChange(handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-184-    LOG_ERROR("Update lidar failed, the ret_code:{}, error_key:{}", response->ret_code, response->error_key);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-185-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-186-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-187-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-188-void HapCommandHandler::AddDevice(const uint32_t handle) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-189-  std::lock_guard<std::mutex> lock(device_mutex_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-190-  devices_.insert(handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-191-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-192-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-193-bool HapCommandHandler::IsStatusException(const Command &command) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-194-  if (!command.packet.data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-195-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-196-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-197-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-198-  if (command.packet.cmd_id != kCommandIDLidarWorkModeControl) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-199-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-200-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-201-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-202-  LivoxLidarAsyncControlResponse* data = (LivoxLidarAsyncControlResponse*)(command.packet.data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-203-  if (data->ret_code != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-204-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-205-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-206-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-207-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-208-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:209:livox_status HapCommandHandler::SendCommand(const Command &command, const uint16_t lidar_cmd_port) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-210-  if (command.packet.cmd_type == kCommandTypeAck) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-211-    return kLivoxLidarStatusFailure;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-212-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-213-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-214-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-215-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-216-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-217-  uint32_t packed_size = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-218-  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-219-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-220-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-221-  const int32_t pack_status = comm_port_->Pack(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-222-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-223-  if (pack_status != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-224-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-225-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-226-    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-227-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-228-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-229-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-230-  const int size = static_cast<int>(packed_size);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-231-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-232-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-233-  struct sockaddr_in servaddr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-234-  servaddr.sin_family = AF_INET;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-235-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-236-  servaddr.sin_port = htons(lidar_cmd_port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-237-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-238-  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-239-  int byte_send = SendCommandToDevice(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-240-  if (byte_send < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-241-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-242-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-243-    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-244-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-245-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-246-  return kLivoxLidarStatusSuccess;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-247-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-248-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:249:livox_status HapCommandHandler::SendCommand(const Command &command) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-250-  if (command.packet.cmd_type == kCommandTypeAck) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-251-    return kLivoxLidarStatusFailure;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-252-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-253-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-254-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-255-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-256-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-257-  uint32_t packed_size = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-258-  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-259-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-260-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-261-  const int32_t pack_status = comm_port_->Pack(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-262-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-263-  if (pack_status != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-264-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-265-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-266-    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-267-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-268-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-269-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-270-  const int size = static_cast<int>(packed_size);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-271-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-272-  struct sockaddr_in servaddr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-273-  servaddr.sin_family = AF_INET;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-274-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-275-  servaddr.sin_port = htons(kHAPCmdPort);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-276-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-277-  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-278-  int byte_send = SendCommandToDevice(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-279-  if (byte_send < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-280-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-281-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-282-    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-283-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-284-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-285-  return kLivoxLidarStatusSuccess;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-286-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-287-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:288:livox_status HapCommandHandler::SendLoggerCommand(const Command &command) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-289-  if (command.packet.cmd_type == kCommandTypeAck) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-290-    return kLivoxLidarStatusFailure;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-291-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-292-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-293-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-294-  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-295-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-296-  uint32_t packed_size = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-297-  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-298-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-299-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-300-  const int32_t pack_status = comm_port_->Pack(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-301-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-302-  if (pack_status != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-303-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-304-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-305-    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-306-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-307-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-308-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-309-  const int size = static_cast<int>(packed_size);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-310-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-311-  struct sockaddr_in servaddr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-312-  servaddr.sin_family = AF_INET;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-313-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-314-  servaddr.sin_port = htons(kHAPLogPort);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-315-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-316-  //LOG_INFO("HapCommandHandler::SendCommand seq:{}, lidar_ip:{}", command.packet.seq_num, command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-317-  int byte_send = SendLoggerCommandToDevice(kLivoxLidarTypeIndustrialHAP, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-318-  if (byte_send < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-319-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-320-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-321-    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-322-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-323-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-324-  return kLivoxLidarStatusSuccess;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-325-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-326-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-327-bool HapCommandHandler::GetHostInfo(const uint32_t handle, std::string& host_ip, uint16_t& cmd_port) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-328-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-329-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-330-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-331-}  // namespace livox
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-332-} // namespace lidar
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp-333-
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-128-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-129-void Mid360CommandHandler::SetViewLidar(const ViewLidarIpInfo& view_lidar_info) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-130-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-131-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-132-  if (!BuildRequest::BuildUpdateViewLidarCfgRequest(view_lidar_info, req_buff, req_len)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-133-    LOG_ERROR("Build update view lidar cfg request failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-134-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-135-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-136-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-137-  struct in_addr addr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-138-  addr.s_addr = view_lidar_info.handle;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-139-  std::string lidar_ip = inet_ntoa(addr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-140-  uint16_t seq = GenerateSeq::GetSeq();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-141-  Command command(seq, kCommandIDLidarWorkModeControl, kCommandTypeCmd, kHostSend, req_buff, req_len, view_lidar_info.handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-142-      lidar_ip, MakeCommandCallback<LivoxLidarAsyncControlResponse>(Mid360CommandHandler::UpdateLidarCallback, this));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:143:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-144-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-145-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-146-void Mid360CommandHandler::SetCustomLidar(const uint32_t handle, const uint16_t lidar_cmd_port, const LivoxLidarCfg& lidar_cfg) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-147-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-148-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-149-  if (!BuildRequest::BuildUpdateMid360LidarCfgRequest(lidar_cfg, req_buff, req_len)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-150-    LOG_ERROR("Build update lidar cfg request failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-151-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-152-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-153-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-154-  struct in_addr addr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-155-  addr.s_addr = handle;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-156-  std::string lidar_ip = inet_ntoa(addr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-157-  uint16_t seq = GenerateSeq::GetSeq();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-158-  Command command(seq, kCommandIDLidarWorkModeControl, kCommandTypeCmd, kHostSend, req_buff, req_len, handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-159-      lidar_ip, MakeCommandCallback<LivoxLidarAsyncControlResponse>(Mid360CommandHandler::UpdateLidarCallback, this));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:160:  SendCommand(command, lidar_cmd_port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-161-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-162-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-163-void Mid360CommandHandler::UpdateLidarCallback(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-164-    LivoxLidarAsyncControlResponse *response, void *client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-165-  if (status != kLivoxLidarStatusSuccess) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-166-    LOG_INFO("Update lidar failed, the status:{}", status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-167-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-168-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-169-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-170-  if (response == nullptr) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-171-    LOG_ERROR("Update lidar failed, the handle:{}, status:{}, response is nullptr.", handle, status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-172-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-173-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-174-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-175-  if (response->ret_code == 0 && response->error_key == 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-176-    if (client_data != nullptr) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-177-      Mid360CommandHandler* self = (Mid360CommandHandler*)client_data;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-178-      self->AddDevice(handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-179-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-180-    LOG_INFO("Update lidar:{} succ.", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-181-    GeneralCommandHandler::GetInstance().LivoxLidarInfoChange(handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-182-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-183-    //GeneralCommandHandler::GetInstance().LivoxLidarInfoChange(handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-184-    LOG_ERROR("Update lidar failed, the ret_code:{}, error_key:{}", response->ret_code, response->error_key);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-185-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-186-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-187-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-188-void Mid360CommandHandler::AddDevice(const uint32_t handle) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-189-  std::lock_guard<std::mutex> lock(device_mutex_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-190-  devices_.insert(handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-191-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-192-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-193-bool Mid360CommandHandler::IsStatusException(const Command &command) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-194-  if (!command.packet.data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-195-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-196-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-197-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-198-  if (command.packet.cmd_id != kCommandIDLidarWorkModeControl) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-199-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-200-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-201-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-202-  LivoxLidarAsyncControlResponse* data = (LivoxLidarAsyncControlResponse*)(command.packet.data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-203-  if (data->ret_code != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-204-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-205-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-206-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-207-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-208-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:209:livox_status Mid360CommandHandler::SendCommand(const Command &command, const uint16_t lidar_cmd_port) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-210-  if (command.packet.cmd_type == kCommandTypeAck) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-211-    return kLivoxLidarStatusFailure;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-212-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-213-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-214-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-215-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-216-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-217-  uint32_t packed_size = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-218-  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-219-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-220-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-221-  const int32_t pack_status = comm_port_->Pack(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-222-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-223-  if (pack_status != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-224-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-225-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-226-    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-227-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-228-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-229-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-230-  const int size = static_cast<int>(packed_size);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-231-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-232-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-233-  struct sockaddr_in servaddr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-234-  servaddr.sin_family = AF_INET;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-235-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-236-  servaddr.sin_port = htons(lidar_cmd_port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-237-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-238-  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-239-  if (byte_send < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-240-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-241-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-242-    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-243-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-244-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-245-  return kLivoxLidarStatusSuccess;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-246-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-247-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:248:livox_status Mid360CommandHandler::SendCommand(const Command &command) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-249-  if (command.packet.cmd_type == kCommandTypeAck) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-250-    return kLivoxLidarStatusFailure;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-251-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-252-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-253-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-254-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-255-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-256-  uint32_t packed_size = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-257-  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-258-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-259-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-260-  const int32_t pack_status = comm_port_->Pack(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-261-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-262-  if (pack_status != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-263-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-264-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-265-    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-266-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-267-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-268-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-269-  const int size = static_cast<int>(packed_size);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-270-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-271-  struct sockaddr_in servaddr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-272-  servaddr.sin_family = AF_INET;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-273-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-274-  servaddr.sin_port = htons(kMid360LidarCmdPort);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-275-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-276-  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-277-  if (byte_send < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-278-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-279-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-280-    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-281-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-282-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-283-  return kLivoxLidarStatusSuccess;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-284-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-285-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:286:livox_status Mid360CommandHandler::SendLoggerCommand(const Command &command) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-287-  if (command.packet.cmd_type == kCommandTypeAck) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-288-    return kLivoxLidarStatusFailure;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-289-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-290-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-291-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-292-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-293-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-294-  uint32_t packed_size = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-295-  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-296-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-297-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-298-  const int32_t pack_status = comm_port_->Pack(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-299-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-300-  if (pack_status != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-301-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-302-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-303-    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-304-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-305-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-306-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-307-  const int size = static_cast<int>(packed_size);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-308-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-309-  struct sockaddr_in servaddr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-310-  servaddr.sin_family = AF_INET;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-311-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-312-  servaddr.sin_port = htons(kMid360LidarLogPort);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-313-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-314-  int byte_send = SendLoggerCommandToDevice(kLivoxLidarTypeMid360, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-315-  if (byte_send < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-316-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-317-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-318-    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-319-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-320-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-321-  return kLivoxLidarStatusSuccess;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-322-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-323-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-324-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-325-bool Mid360CommandHandler::GetHostInfo(const uint32_t handle, std::string& host_ip, uint16_t& cmd_port) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-326-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-327-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-328-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-329-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-330-}  // namespace livox
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-331-} // namespace lidar
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp-332-
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-128-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-129-void Mid360sCommandHandler::SetViewLidar(const ViewLidarIpInfo& view_lidar_info) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-130-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-131-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-132-  if (!BuildRequest::BuildUpdateViewLidarCfgRequest(view_lidar_info, req_buff, req_len)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-133-    LOG_ERROR("Build update view lidar cfg request failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-134-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-135-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-136-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-137-  struct in_addr addr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-138-  addr.s_addr = view_lidar_info.handle;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-139-  std::string lidar_ip = inet_ntoa(addr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-140-  uint16_t seq = GenerateSeq::GetSeq();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-141-  Command command(seq, kCommandIDLidarWorkModeControl, kCommandTypeCmd, kHostSend, req_buff, req_len, view_lidar_info.handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-142-      lidar_ip, MakeCommandCallback<LivoxLidarAsyncControlResponse>(Mid360sCommandHandler::UpdateLidarCallback, this));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:143:  SendCommand(command, view_lidar_info.lidar_cmd_port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-144-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-145-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-146-void Mid360sCommandHandler::SetCustomLidar(const uint32_t handle, const uint16_t lidar_cmd_port, const LivoxLidarCfg& lidar_cfg) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-147-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-148-  uint16_t req_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-149-  if (!BuildRequest::BuildUpdateMid360LidarCfgRequest(lidar_cfg, req_buff, req_len)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-150-    LOG_ERROR("Build update lidar cfg request failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-151-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-152-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-153-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-154-  struct in_addr addr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-155-  addr.s_addr = handle;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-156-  std::string lidar_ip = inet_ntoa(addr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-157-  uint16_t seq = GenerateSeq::GetSeq();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-158-  Command command(seq, kCommandIDLidarWorkModeControl, kCommandTypeCmd, kHostSend, req_buff, req_len, handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-159-      lidar_ip, MakeCommandCallback<LivoxLidarAsyncControlResponse>(Mid360sCommandHandler::UpdateLidarCallback, this));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:160:  SendCommand(command, lidar_cmd_port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-161-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-162-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-163-void Mid360sCommandHandler::UpdateLidarCallback(livox_status status, uint32_t handle,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-164-    LivoxLidarAsyncControlResponse *response, void *client_data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-165-  if (status != kLivoxLidarStatusSuccess) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-166-    LOG_INFO("Update lidar failed, the status:{}", status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-167-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-168-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-169-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-170-  if (response == nullptr) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-171-    LOG_ERROR("Update lidar failed, the handle:{}, status:{}, response is nullptr.", handle, status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-172-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-173-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-174-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-175-  if (response->ret_code == 0 && response->error_key == 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-176-    if (client_data != nullptr) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-177-      Mid360sCommandHandler* self = (Mid360sCommandHandler*)client_data;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-178-      self->AddDevice(handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-179-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-180-    LOG_INFO("Update lidar:{} succ.", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-181-    GeneralCommandHandler::GetInstance().LivoxLidarInfoChange(handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-182-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-183-    //GeneralCommandHandler::GetInstance().LivoxLidarInfoChange(handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-184-    LOG_ERROR("Update lidar failed, the ret_code:{}, error_key:{}", response->ret_code, response->error_key);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-185-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-186-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-187-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-188-void Mid360sCommandHandler::AddDevice(const uint32_t handle) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-189-  std::lock_guard<std::mutex> lock(device_mutex_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-190-  devices_.insert(handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-191-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-192-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-193-bool Mid360sCommandHandler::IsStatusException(const Command &command) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-194-  if (!command.packet.data) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-195-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-196-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-197-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-198-  if (command.packet.cmd_id != kCommandIDLidarWorkModeControl) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-199-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-200-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-201-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-202-  LivoxLidarAsyncControlResponse* data = (LivoxLidarAsyncControlResponse*)(command.packet.data);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-203-  if (data->ret_code != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-204-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-205-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-206-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-207-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-208-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:209:livox_status Mid360sCommandHandler::SendCommand(const Command &command, const uint16_t lidar_cmd_port) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-210-  if (command.packet.cmd_type == kCommandTypeAck) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-211-    return kLivoxLidarStatusFailure;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-212-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-213-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-214-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-215-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-216-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-217-  uint32_t packed_size = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-218-  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-219-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-220-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-221-  const int32_t pack_status = comm_port_->Pack(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-222-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-223-  if (pack_status != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-224-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-225-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-226-    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-227-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-228-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-229-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-230-  const int size = static_cast<int>(packed_size);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-231-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-232-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-233-  struct sockaddr_in servaddr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-234-  servaddr.sin_family = AF_INET;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-235-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-236-  servaddr.sin_port = htons(lidar_cmd_port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-237-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-238-  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-239-  if (byte_send < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-240-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-241-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-242-    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-243-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-244-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-245-  return kLivoxLidarStatusSuccess;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-246-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-247-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:248:livox_status Mid360sCommandHandler::SendCommand(const Command &command) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-249-  if (command.packet.cmd_type == kCommandTypeAck) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-250-    return kLivoxLidarStatusFailure;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-251-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-252-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-253-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-254-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-255-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-256-  uint32_t packed_size = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-257-  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-258-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-259-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-260-  const int32_t pack_status = comm_port_->Pack(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-261-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-262-  if (pack_status != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-263-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-264-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-265-    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-266-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-267-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-268-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-269-  const int size = static_cast<int>(packed_size);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-270-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-271-  struct sockaddr_in servaddr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-272-  servaddr.sin_family = AF_INET;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-273-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-274-  servaddr.sin_port = htons(kMid360sLidarCmdPort);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-275-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-276-  int byte_send = SendCommandToDevice(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-277-  if (byte_send < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-278-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-279-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-280-    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-281-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-282-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-283-  return kLivoxLidarStatusSuccess;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-284-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-285-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:286:livox_status Mid360sCommandHandler::SendLoggerCommand(const Command &command) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-287-  if (command.packet.cmd_type == kCommandTypeAck) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-288-    return kLivoxLidarStatusFailure;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-289-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-290-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-291-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-292-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-293-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-294-  uint32_t packed_size = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-295-  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-296-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-297-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-298-  const int32_t pack_status = comm_port_->Pack(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-299-      buf.data(), kMaxCommandBufferSize, &packed_size, command.packet);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-300-  if (pack_status != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-301-    LOG_ERROR("Pack command failed, cmd_id:{}, seq:{}, status:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-302-        command.packet.cmd_id, command.packet.seq_num, pack_status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-303-    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-304-        command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-305-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-306-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-307-  const int size = static_cast<int>(packed_size);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-308-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-309-  struct sockaddr_in servaddr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-310-  servaddr.sin_family = AF_INET;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-311-  servaddr.sin_addr.s_addr = inet_addr(command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-312-  servaddr.sin_port = htons(kMid360sLidarLogPort);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-313-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-314-  int byte_send = SendLoggerCommandToDevice(kLivoxLidarTypeMid360s, command.handle, buf, size, (const struct sockaddr *) &servaddr, sizeof(servaddr));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-315-  if (byte_send < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-316-    LOG_ERROR("Sent cmd to lidar failed, the send_byte:{}, cmd_id:{}, seq:{}, lidar_ip:{}",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-317-        byte_send, command.packet.cmd_id, command.packet.seq_num, command.lidar_ip.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-318-    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-319-    return kLivoxLidarStatusSendFailed;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-320-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-321-  return kLivoxLidarStatusSuccess;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-322-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-323-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-324-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-325-bool Mid360sCommandHandler::GetHostInfo(const uint32_t handle, std::string& host_ip, uint16_t& cmd_port) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-326-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-327-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-328-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-329-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-330-}  // namespace livox
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-331-} // namespace lidar
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp-332-
+
+===== 3. REGISTER / COMPLETE CALL SITES =====
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:218:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:226:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:242:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:257:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:265:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:280:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:295:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:303:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360s_command_handler.cpp:318:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:56:      commands_accepting_(false) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:71:    commands_accepting_ = true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:94:    commands_accepting_ = true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:130:    commands_accepting_ = false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:800:bool GeneralCommandHandler::RegisterCommand(const Command& command) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:810:  if (!commands_accepting_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:819:bool GeneralCommandHandler::CompleteCommand(uint32_t seq, livox_status status) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:835:void GeneralCommandHandler::AddCommand(const Command& command) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.cpp:836:  if (!RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:218:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:226:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:243:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:258:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:266:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:282:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:297:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:305:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/hap_command_handler.cpp:321:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:218:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:226:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:242:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:257:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:265:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:280:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:295:  if (!GeneralCommandHandler::GetInstance().RegisterCommand(command)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:303:    GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/mid360_command_handler.cpp:318:    GeneralCommandHandler::GetInstance().CompleteCommand(command.packet.seq_num, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.h:90:  bool RegisterCommand(const Command& command);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.h:91:  bool CompleteCommand(uint32_t seq, livox_status status);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.h:92:  void AddCommand(const Command& command);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/command_handler/general_command_handler.h:169:  bool commands_accepting_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:143:  if (GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:236:  if (GeneralCommandHandler::GetInstance().CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:341:  general.AddCommand(request);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:375:  general.AddCommand(pending);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:400:  if (!general.RegisterCommand(original)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:406:  if (general.RegisterCommand(duplicate)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:410:  if (!general.CompleteCommand(sequence, kLivoxLidarStatusSendFailed)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:413:  if (general.CompleteCommand(sequence, kLivoxLidarStatusSendFailed)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:427:  if (!general.RegisterCommand(pending)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:432:  if (general.RegisterCommand(pending)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:438:  if (!general.RegisterCommand(pending)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:441:  if (!general.CompleteCommand(sequence + 1, kLivoxLidarStatusSendFailed)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:481:    if (!general.RegisterCommand(request)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:514:      general.CompleteCommand(sequence, kLivoxLidarStatusSendFailed);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:545:    if (!general.RegisterCommand(request)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:625:  state->nested_registered = state->general->RegisterCommand(nested);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:627:    state->nested_completed = state->general->CompleteCommand(
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:645:  if (!general.RegisterCommand(request)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:648:  if (!general.CompleteCommand(request.packet.seq_num,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:678:  if (!general.RegisterCommand(request)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/tests/command_handler_ack_dispatch_test.cpp:730:  if (!general.RegisterCommand(request)) {
+
