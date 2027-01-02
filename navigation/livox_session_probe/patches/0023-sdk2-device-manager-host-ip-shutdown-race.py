@@ -104,7 +104,11 @@ def main():
     del lines[first_assignment_index]
     updated = b"".join(lines)
 
-    if updated.count(ASSIGNMENT) != 1:
+    remaining_assignments = sum(
+        1 for line in updated.splitlines()
+        if line.strip() == ASSIGNMENT.strip()
+    )
+    if remaining_assignments != 1:
         return fail("PATCH_CONTENT_VALIDATION_FAILED")
     if any(marker not in updated for marker in JOIN_MARKERS):
         return fail("PATCH_REMOVED_OR_CHANGED_JOIN_MARKER")
