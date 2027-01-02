@@ -1,3 +1,11 @@
+## SDK2 send-failure injection across all nine device send entries 0011 VM build and full CTest pass（2027-01-02 / v0.3.688）
+
+- 用户在 canonical dirty SDK2 工作区 `~/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2`、固定 SDK HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 应用 0011 send-failure test seam；测试访问修复为 base `CommandHandler` 增加 `PackFailureTestAccess` friend。五个目标文件均有独立 `.cmd_send_failure_test.bak`，另有 `command_handler.h.0011_access_fix.bak`；均须保留。
+- 0011 在 HAP、MID360、MID360S 三种 handler 的私有端口 `SendCommand`、公开 `SendCommand`、`SendLoggerCommand` 共九个入口注入 Pack 成功协议和可控 send-failure override。每个入口断言 Pack 恰好一次、send override 恰好一次且 logger/normal channel 正确、API 返回 `kLivoxLidarStatusSendFailed`、callback 恰好一次且 status/handle 正确；随后 `CompleteCommand(sequence, Success)` 必须返回 false，证明 pending 已清除，callback 仍恰好一次。测试使用空 DeviceManager sentinel 和本地合成 command，不调用真实设备发送路径；未安装 override 时 adapter 仍委托原 DeviceManager send API。
+- 用户 VM `git diff --check` 通过；Release target `livox_sdk_command_handler_ack_test` 构建成功（`TARGET_BUILD_RC=0`）；定向 CTest 1/1 PASS（`TARGET_CTEST_RC=0`）。直接运行测试程序返回 `DIRECT_TEST_RC=0`，日志实际出现九条 Pack-success 后 send failure 的 handler/入口记录及对应 Pack-failure 入口记录。完整 Release CTest 9/9 PASS（`FULL_CTEST_RC=0`，0.34 s）。
+- 覆盖结论：当前 x86_64 Ubuntu VM 上，九个设备发送入口的可控 send-failure 行为、pending cleanup 与 exactly-once callback 合成回归通过；SDK 全部九项 CTest 通过。日志中的 `grep` 覆盖标记步骤因正则转义/粘贴换行返回 `COVERAGE_GREP_RC=2`，这是辅助检查命令错误，不影响直接测试、构建或 CTest；覆盖入口由 0011 测试定义及运行日志确认。RapidJSON pragma warning 仍是非致命 warning。
+- 验证边界：未连接 MID-360、未向真实设备/网络发送控制命令；未证明真实 UDP sendto 故障、真实设备 ACK/超时与 send failure 的硬件时序、TSAN、ARM64/Orin 或实机行为。此结果也不证明全 SDK 系统集成或 Nav2 E2E。
+- 保留 canonical SDK 所有 dirty/untracked 修改、全部历史备份及独立验证工作区；不执行 reset/clean，不覆盖或删除任何备份。下一步先审阅 0011 实际 dirty diff 与 seam 是否严格限定测试影响，再决定是否需要 sanitizer/重复压力测试；保持无真实设备连接、无设备控制命令、无 Nav2 motion。
 ## SDK2 unmatched dev_type ACK regression 0009 VM build and CTest pass（2027-01-01 / v0.3.687）
 
 - 用户在 canonical dirty SDK2 工作区 `~/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2`（HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4`）确认 0009 测试函数及调用点已存在，独立备份 `.cmd_unmatched_ack_test.bak` 存在；未重复运行补丁脚本。独立构建目录 `~/workspace/sdk2_command_lifecycle_verify_20270101` 存在 CMakeCache，CTest discovery 明确列出 9 项测试。
@@ -53,8 +61,8 @@
 
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.687
-- 更新日期：2027-01-01
+- 文档版本：v0.3.688
+- 更新日期：2027-01-02
 
 
 ## Point-LIO associated-sample ingress core standalone verification pass（2026-12-31 / v0.3.678）
