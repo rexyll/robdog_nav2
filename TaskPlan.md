@@ -1,3 +1,13 @@
+## SDK2 runtime alignment and empty Pack payload UBSan fixes 0013/0014 ASan/UBSan full verification pass（2027-01-02 / v0.3.689）
+
+- 用户在 canonical dirty SDK2 工作区 `~/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2`、固定 SDK HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 上应用 0013 与 0014；两项补丁各自创建独立相邻备份，均保留。0013 修改 `sdk_core/comm/define.h` 与 `sdk_core/logger_handler/logger_manager.h`；0014 修改 `sdk_core/comm/sdk_protocol.cpp` 与 ACK dispatch test source。SDK 工作区其余 dirty/untracked 内容未清理。
+- 0013 将 `define.h` 的广域 packing 收窄到必须保持 wire layout 的协议结构，运行时配置/容器/字符串/原子对象恢复自然对齐；对 logger manager 中未使用的 `LogInfo` 移除局部 packing。补丁加入 28 项 wire-layout 编译期断言和 6 项 runtime-alignment 编译期断言，`git diff --check` 通过。ASan/UBSan 下 `livox_sdk_init_failure_rollback_test` 定向 CTest 1/1 PASS，验证此前 `LivoxLidarLoggerCfg` 中 `std::string` misaligned constructor UBSan 报错已不再出现。
+- 0014 修复 `SdkProtocol::Pack()` 对 `data_len==0` 且 `data==nullptr` 仍无条件调用 `memcpy` 的 UBSan 缺陷：非空长度但空指针时返回失败；仅在 payload 长度大于零时执行 memcpy。新增三类回归：空 payload 成功、非空长度/空指针拒绝且不改 packed-size sentinel、有效 3-byte payload 正常打包并通过 preamble 检查。测试使用 SDK ACK CTest target。
+- 用户 VM 在 isolated Debug ASan/UBSan build `build-0012-isolated-asan-ubsan` 上构建成功。0014 后 focused ACK CTest 1/1 PASS；随后 ACK test 使用 `--repeat until-fail:20` 连续 20/20 PASS（5.03 s）；最终完整 CTest 9/9 PASS、0 failures（0.70 s）。完整 9 项包括 protocol bounds、ACK dispatch、logger ABI、IO shutdown、wakeup init failure（普通/poll/select）、unstarted join 与 SDK init rollback。运行环境启用 `ASAN_OPTIONS=detect_leaks=1:halt_on_error=1` 和 `UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1`，本轮日志未报告 ASan/UBSan 错误。
+- 结论：此前发现的两个 UBSan 缺陷——packed runtime `std::string` misalignment 与空 payload 的 null-pointer `memcpy`——均有针对性修复和回归覆盖；当前 x86_64 Ubuntu VM 的 ASan/UBSan 全套 9 项测试通过，ACK 测试额外连续 20 次通过。0012 Release 构建、production test-seam symbol audit 与 Release CTest 结果见前序记录；这些审计只支持测试 seam 未泄漏到 production symbol surface、SONAME 未变，不构成整个 SDK ABI 完全不变的证明。
+- 验证边界：仅为当前 x86_64 Ubuntu VM/工具链的 isolated sanitizer build；未连接真实 MID-360，未验证 ARM64/Jetson Orin、真实设备网络/时序、TSAN 或实机运行。不得将该结果表述为硬件或 Nav2 E2E 验证。
+- 保留 canonical SDK 所有 dirty/untracked 修改、0012/0013/0014 及历史备份和独立验证工作区；不执行 `git reset`/`git clean`，不覆盖或删除备份。后续先审阅 SDK 完整 dirty diff 与 Release/sanitizer 配置一致性，再规划下一项工作；保持无真实设备连接、无设备控制命令、无 Nav2 motion。
+
 ## SDK2 send-failure injection across all nine device send entries 0011 VM build and full CTest pass（2027-01-02 / v0.3.688）
 
 - 用户在 canonical dirty SDK2 工作区 `~/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2`、固定 SDK HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 应用 0011 send-failure test seam；测试访问修复为 base `CommandHandler` 增加 `PackFailureTestAccess` friend。五个目标文件均有独立 `.cmd_send_failure_test.bak`，另有 `command_handler.h.0011_access_fix.bak`；均须保留。
@@ -61,7 +71,7 @@
 
 # RobDog 完整导航模块项目总任务计划（唯一进度台账）
 
-- 文档版本：v0.3.688
+- 文档版本：v0.3.689
 - 更新日期：2027-01-02
 
 
