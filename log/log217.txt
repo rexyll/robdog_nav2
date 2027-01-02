@@ -1,0 +1,1349 @@
+earl@earl-VMware-Virtual-Platform:~/workspace/robdog_nav2$ SDK="$HOME/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2"
+
+echo "===== 1. SDK API IMPLEMENTATIONS ====="
+grep -n -A65 -B12 -E \
+'^bool LivoxLidarSdkInit|^bool LivoxLidarSdkStart|^void LivoxLidarSdkUninit|^void SetLivoxLidar|^void LivoxLidar(Add|Remove)' \
+"$SDK/sdk_core/livox_lidar_sdk.cpp"
+
+echo
+echo "===== 2. SDK LIFECYCLE GLOBALS AND CLEANUP ====="
+grep -n -A100 -B20 -E \
+'is_initialized|CleanupSdkAfterInitFailure|LivoxLidarSdkInit|LivoxLidarSdkUninit' \
+"$SDK/sdk_core/livox_lidar_sdk.cpp"
+
+echo
+echo "===== 3. SDK LIBRARY SOURCE LIST ====="
+sed -n '1,175p' "$SDK/sdk_core/CMakeLists.txt"
+
+echo
+echo "===== 4. WORKER OWNERSHIP AND THREAD ENTRY ====="
+grep -n -A35 -B12 -E \
+git -C "$SDK" diff --checkAD =====""nc|detection_io_thread_|cmd_io_thread_|data_io_thread_' \
+===== 1. SDK API IMPLEMENTATIONS =====
+67-  WSACleanup();
+68-#endif
+69-}
+70-
+71-void GetLivoxLidarSdkVer(LivoxLidarSdkVer *version) {
+72-  if (version != NULL) {
+73-    version->major = LIVOX_LIDAR_SDK_MAJOR_VERSION;
+74-    version->minor = LIVOX_LIDAR_SDK_MINOR_VERSION;
+75-    version->patch = LIVOX_LIDAR_SDK_PATCH_VERSION;
+76-  }
+77-}
+78-
+79:bool LivoxLidarSdkInit(const char* path, const char* host_ip, const LivoxLidarLoggerCfgInfo* log_cfg_info) {
+80-  if (is_initialized) {
+81-    return false;
+82-  }
+83-
+84-#ifdef WIN32
+85-  WORD sockVersion = MAKEWORD(2, 0);
+86-  WSADATA wsdata;
+87-  if (WSAStartup(sockVersion, &wsdata) != 0) {
+88-    return false;
+89-  }
+90-#endif // WIN32
+91-
+92-  InitLogger();
+93-
+94-  if (path == NULL && host_ip == NULL) {
+95-    CleanupSdkAfterInitFailure();
+96-    return false;
+97-  }
+98-
+99-  if (path) {
+100-    std::shared_ptr<std::vector<LivoxLidarCfg>> lidars_cfg_ptr = nullptr;
+101-    std::shared_ptr<std::vector<LivoxLidarCfg>> custom_lidars_cfg_ptr = nullptr;
+102-    std::shared_ptr<LivoxLidarLoggerCfg> lidar_logger_cfg_ptr = nullptr;
+103-    std::shared_ptr<LivoxLidarSdkFrameworkCfg> sdk_framework_cfg_ptr = nullptr;
+104-
+105-    if (!ParseCfgFile(path).Parse(lidars_cfg_ptr, custom_lidars_cfg_ptr, lidar_logger_cfg_ptr, sdk_framework_cfg_ptr)) {
+106-      CleanupSdkAfterInitFailure();
+107-      return false;
+108-    }
+109-
+110-    if (!ParamsCheck(lidars_cfg_ptr, custom_lidars_cfg_ptr).Check()) {
+111-      CleanupSdkAfterInitFailure();
+112-      return false;
+113-    }
+114-
+115-    if (!DeviceManager::GetInstance().Init(lidars_cfg_ptr, custom_lidars_cfg_ptr, lidar_logger_cfg_ptr, sdk_framework_cfg_ptr)) {
+116-      CleanupSdkAfterInitFailure();
+117-      return false;
+118-    }
+119-  } else {
+120-    if (!DeviceManager::GetInstance().Init(host_ip, log_cfg_info)) {
+121-      CleanupSdkAfterInitFailure();
+122-      return false;
+123-    }
+124-  }
+125-
+126-  is_initialized = true;
+127-  return true;
+128-}
+129-
+130:void LivoxLidarSdkUninit() {
+131-  if (!is_initialized) {
+132-    return;
+133-  }
+134-
+135-  DeviceManager::GetInstance().StopDetection();
+136-  LoggerManager::GetInstance().PrepareForShutdown();
+137-  DeviceManager::GetInstance().Destory();
+138-  DebugPointCloudManager::GetInstance().Shutdown();
+139-  LoggerManager::GetInstance().Destory();
+140-  // The reason for using WSACleanup() after previous statement is that Destory() still needs to send socket messages.
+141-#ifdef WIN32
+142-    WSACleanup();
+143-#endif // WIN32
+144-  DataHandler::GetInstance().Destory();
+145-  GeneralCommandHandler::GetInstance().Destory();
+146-
+147-  UninitLogger();
+148-  is_initialized = false;
+149-}
+150-
+151:bool LivoxLidarSdkStart() {
+152-  return true;
+153-}
+154-
+155-void SaveLivoxLidarSdkLoggerFile() {
+156-  is_save_log_file = true;
+157-}
+158-
+159-void DisableLivoxSdkConsoleLogger() {
+160-  is_console_log_enable = false;
+161-}
+162-
+163-uint16_t LivoxLidarAddPointCloudObserver(LivoxLidarPointCloudObserver cb, void *client_data) {
+164-  return DataHandler::GetInstance().AddPointCloudObserver(cb, client_data);
+165-}
+166-
+167:void LivoxLidarRemovePointCloudObserver(uint16_t id) {
+168-  DataHandler::GetInstance().RemovePointCloudObserver(id);
+169-}
+170-
+171:void SetLivoxLidarPointCloudCallBack(LivoxLidarPointCloudCallBack cb, void *client_data) {
+172-  DataHandler::GetInstance().SetPointDataCallback(cb, client_data);
+173-}
+174-
+175:void LivoxLidarAddCmdObserver(LivoxLidarCmdObserverCallBack cb, void *client_data) {
+176-  GeneralCommandHandler::GetInstance().LivoxLidarAddCmdObserver(cb, client_data);
+177-}
+178-
+179:void LivoxLidarRemoveCmdObserver() {
+180-  GeneralCommandHandler::GetInstance().LivoxLidarRemoveCmdObserver();
+181-}
+182-
+183:void SetLivoxLidarImuDataCallback(LivoxLidarImuDataCallback cb, void* client_data) {
+184-  DataHandler::GetInstance().SetImuDataCallback(cb, client_data);
+185-}
+186-
+187:void SetLivoxLidarInfoCallback(LivoxLidarInfoCallback cb, void* client_data) {
+188-  GeneralCommandHandler::GetInstance().SetLivoxLidarInfoCallback(cb, client_data);
+189-}
+190-
+191:void SetLivoxLidarInfoChangeCallback(LivoxLidarInfoChangeCallback cb, void* client_data) {
+192-  GeneralCommandHandler::GetInstance().SetLivoxLidarInfoChangeCallback(cb, client_data);
+193-}
+194-
+195:void SetLivoxLidarDeviceDiscoveredCallback(
+196-    LivoxLidarDeviceDiscoveredCallback cb, void* client_data) {
+197-  GeneralCommandHandler::GetInstance().SetLivoxLidarDeviceDiscoveredCallback(cb, client_data);
+198-}
+199-
+200-livox_status QueryLivoxLidarInternalInfo(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data) {
+201-  return CommandImpl::QueryLivoxLidarInternalInfo(handle, cb, client_data);
+202-}
+203-
+204-livox_status QueryLivoxLidarInternalInfoWithSize(
+205-    uint32_t handle, QueryLivoxLidarInternalInfoCallbackWithSize cb,
+206-    void* client_data) {
+207-  return CommandImpl::QueryLivoxLidarInternalInfoWithSize(handle, cb, client_data);
+208-}
+209-
+210-livox_status QueryLivoxLidarFwType(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data) {
+211-  return CommandImpl::QueryLivoxLidarFwType(handle, cb, client_data);
+212-}
+213-
+214-livox_status QueryLivoxLidarFirmwareVer(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data) {
+215-  return CommandImpl::QueryLivoxLidarFirmwareVer(handle, cb, client_data);
+216-}
+217-
+218-livox_status SetLivoxLidarPclDataType(uint32_t handle, LivoxLidarPointDataType data_type, LivoxLidarAsyncControlCallback cb, void* client_data) {
+219-  if (data_type == kLivoxLidarImuData) {
+220-    return EnableLivoxLidarImuData(handle, cb, client_data);
+221-  }
+222-  return CommandImpl::SetLivoxLidarPclDataType(handle, data_type, cb, client_data);
+223-}
+224-
+225-livox_status SetLivoxLidarScanPattern(uint32_t handle, LivoxLidarScanPattern scan_pattern, LivoxLidarAsyncControlCallback cb, void* client_data) {
+226-  return CommandImpl::SetLivoxLidarScanPattern(handle, scan_pattern, cb, client_data);
+227-}
+228-
+229-livox_status SetLivoxLidarDualEmit(uint32_t handle, bool enable, LivoxLidarAsyncControlCallback cb, void* client_data) {
+230-  return CommandImpl::SetLivoxLidarDualEmit(handle, enable, cb, client_data);
+231-}
+232-
+233-livox_status EnableLivoxLidarPointSend(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+234-  return CommandImpl::EnableLivoxLidarPointSend(handle, cb, client_data);
+235-}
+236-livox_status DisableLivoxLidarPointSend(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+237-  return CommandImpl::DisableLivoxLidarPointSend(handle, cb, client_data);
+238-}
+239-
+240-livox_status SetLivoxLidarIp(uint32_t handle, LivoxLidarIpInfo* ip_config,
+241-    LivoxLidarAsyncControlCallback cb, void* client_data) {
+242-  return CommandImpl::SetLivoxLidarIp(handle, ip_config, cb, client_data);
+243-}
+244-
+245-livox_status SetLivoxLidarStateInfoHostIPCfg(uint32_t handle, HostStateInfoIpInfo* host_state_info_ipcfg,
+246-    LivoxLidarAsyncControlCallback cb, void* client_data) {
+247-  return CommandImpl::SetLivoxLidarStateInfoHostIPCfg(handle, *host_state_info_ipcfg, cb, client_data);
+248-}
+249-
+250-livox_status SetLivoxLidarPointDataHostIPCfg(uint32_t handle, HostPointIPInfo* host_point_ipcfg,
+251-    LivoxLidarAsyncControlCallback cb, void* client_data) {
+252-  return CommandImpl::SetLivoxLidarPointDataHostIPCfg(handle, *host_point_ipcfg, cb, client_data);
+253-}
+254-
+255-livox_status SetLivoxLidarImuDataHostIPCfg(uint32_t handle, HostImuDataIPInfo* host_imu_ipcfg,
+256-  LivoxLidarAsyncControlCallback cb, void* client_data) {
+257-  return CommandImpl::SetLivoxLidarImuDataHostIPCfg(handle, *host_imu_ipcfg, cb, client_data);
+258-}
+259-
+260-livox_status SetLivoxLidarInstallAttitude(uint32_t handle, LivoxLidarInstallAttitude* install_attitude,
+--
+351-  return CommandImpl::LivoxLidarRequestReset(handle, cb, client_data);
+352-}
+353-
+354-livox_status LivoxLidarRequestReboot(uint32_t handle, LivoxLidarRebootCallback cb, void* client_data) {
+355-  return CommandImpl::LivoxLidarRequestReboot(handle, cb, client_data);
+356-}
+357-
+358-// upgrade
+359-bool SetLivoxLidarUpgradeFirmwarePath(const char* firmware_path) {
+360-  return UpgradeManager::GetInstance().SetLivoxLidarUpgradeFirmwarePath(firmware_path);
+361-}
+362-
+363:void SetLivoxLidarUpgradeProgressCallback(OnLivoxLidarUpgradeProgressCallback cb, void* client_data) {
+364-  UpgradeManager::GetInstance().SetLivoxLidarUpgradeProgressCallback(cb, client_data);
+365-}
+366-
+367-void UpgradeLivoxLidars(const uint32_t* handle, const uint8_t lidar_num) {
+368-  UpgradeManager::GetInstance().UpgradeLivoxLidars(handle, lidar_num);
+369-}
+370-
+371-livox_status LivoxLidarStartLogger(const uint32_t handle, const LivoxLidarLogType log_type, LivoxLidarLoggerCallback cb, void* client_data) {
+372-  return LoggerManager::GetInstance().StartLogger(handle, log_type, cb, client_data);
+373-}
+374-
+375-livox_status LivoxLidarStopLogger(const uint32_t handle, const LivoxLidarLogType log_type, LivoxLidarLoggerCallback cb, void* client_data) {
+376-  return LoggerManager::GetInstance().StopLogger(handle, log_type, cb, client_data);
+377-}
+
+===== 2. SDK LIFECYCLE GLOBALS AND CLEANUP =====
+35-#include "logger_handler/logger_manager.h"
+36-#include "debug_point_cloud_handler/debug_point_cloud_manager.h"
+37-#include "upgrade_manager.h"
+38-
+39-
+40-#include "parse_cfg_file.h"
+41-#include "params_check.h"
+42-#include "device_manager.h"
+43-#include "data_handler/data_handler.h"
+44-#include "command_handler/general_command_handler.h"
+45-
+46-#ifdef WIN32
+47-#include<winsock2.h>
+48-#endif // WIN32
+49-
+50-#include <memory>
+51-#include <vector>
+52-
+53-using namespace livox::lidar;
+54-
+55:static bool is_initialized = false;
+56-
+57:static void CleanupSdkAfterInitFailure() {
+58-  DeviceManager::GetInstance().StopDetection();
+59-  LoggerManager::GetInstance().PrepareForShutdown();
+60-  DeviceManager::GetInstance().Destory();
+61-  DebugPointCloudManager::GetInstance().Shutdown();
+62-  LoggerManager::GetInstance().Destory();
+63-  DataHandler::GetInstance().Destory();
+64-  GeneralCommandHandler::GetInstance().Destory();
+65-  UninitLogger();
+66-#ifdef WIN32
+67-  WSACleanup();
+68-#endif
+69-}
+70-
+71-void GetLivoxLidarSdkVer(LivoxLidarSdkVer *version) {
+72-  if (version != NULL) {
+73-    version->major = LIVOX_LIDAR_SDK_MAJOR_VERSION;
+74-    version->minor = LIVOX_LIDAR_SDK_MINOR_VERSION;
+75-    version->patch = LIVOX_LIDAR_SDK_PATCH_VERSION;
+76-  }
+77-}
+78-
+79:bool LivoxLidarSdkInit(const char* path, const char* host_ip, const LivoxLidarLoggerCfgInfo* log_cfg_info) {
+80:  if (is_initialized) {
+81-    return false;
+82-  }
+83-
+84-#ifdef WIN32
+85-  WORD sockVersion = MAKEWORD(2, 0);
+86-  WSADATA wsdata;
+87-  if (WSAStartup(sockVersion, &wsdata) != 0) {
+88-    return false;
+89-  }
+90-#endif // WIN32
+91-
+92-  InitLogger();
+93-
+94-  if (path == NULL && host_ip == NULL) {
+95:    CleanupSdkAfterInitFailure();
+96-    return false;
+97-  }
+98-
+99-  if (path) {
+100-    std::shared_ptr<std::vector<LivoxLidarCfg>> lidars_cfg_ptr = nullptr;
+101-    std::shared_ptr<std::vector<LivoxLidarCfg>> custom_lidars_cfg_ptr = nullptr;
+102-    std::shared_ptr<LivoxLidarLoggerCfg> lidar_logger_cfg_ptr = nullptr;
+103-    std::shared_ptr<LivoxLidarSdkFrameworkCfg> sdk_framework_cfg_ptr = nullptr;
+104-
+105-    if (!ParseCfgFile(path).Parse(lidars_cfg_ptr, custom_lidars_cfg_ptr, lidar_logger_cfg_ptr, sdk_framework_cfg_ptr)) {
+106:      CleanupSdkAfterInitFailure();
+107-      return false;
+108-    }
+109-
+110-    if (!ParamsCheck(lidars_cfg_ptr, custom_lidars_cfg_ptr).Check()) {
+111:      CleanupSdkAfterInitFailure();
+112-      return false;
+113-    }
+114-
+115-    if (!DeviceManager::GetInstance().Init(lidars_cfg_ptr, custom_lidars_cfg_ptr, lidar_logger_cfg_ptr, sdk_framework_cfg_ptr)) {
+116:      CleanupSdkAfterInitFailure();
+117-      return false;
+118-    }
+119-  } else {
+120-    if (!DeviceManager::GetInstance().Init(host_ip, log_cfg_info)) {
+121:      CleanupSdkAfterInitFailure();
+122-      return false;
+123-    }
+124-  }
+125-
+126:  is_initialized = true;
+127-  return true;
+128-}
+129-
+130:void LivoxLidarSdkUninit() {
+131:  if (!is_initialized) {
+132-    return;
+133-  }
+134-
+135-  DeviceManager::GetInstance().StopDetection();
+136-  LoggerManager::GetInstance().PrepareForShutdown();
+137-  DeviceManager::GetInstance().Destory();
+138-  DebugPointCloudManager::GetInstance().Shutdown();
+139-  LoggerManager::GetInstance().Destory();
+140-  // The reason for using WSACleanup() after previous statement is that Destory() still needs to send socket messages.
+141-#ifdef WIN32
+142-    WSACleanup();
+143-#endif // WIN32
+144-  DataHandler::GetInstance().Destory();
+145-  GeneralCommandHandler::GetInstance().Destory();
+146-
+147-  UninitLogger();
+148:  is_initialized = false;
+149-}
+150-
+151-bool LivoxLidarSdkStart() {
+152-  return true;
+153-}
+154-
+155-void SaveLivoxLidarSdkLoggerFile() {
+156-  is_save_log_file = true;
+157-}
+158-
+159-void DisableLivoxSdkConsoleLogger() {
+160-  is_console_log_enable = false;
+161-}
+162-
+163-uint16_t LivoxLidarAddPointCloudObserver(LivoxLidarPointCloudObserver cb, void *client_data) {
+164-  return DataHandler::GetInstance().AddPointCloudObserver(cb, client_data);
+165-}
+166-
+167-void LivoxLidarRemovePointCloudObserver(uint16_t id) {
+168-  DataHandler::GetInstance().RemovePointCloudObserver(id);
+169-}
+170-
+171-void SetLivoxLidarPointCloudCallBack(LivoxLidarPointCloudCallBack cb, void *client_data) {
+172-  DataHandler::GetInstance().SetPointDataCallback(cb, client_data);
+173-}
+174-
+175-void LivoxLidarAddCmdObserver(LivoxLidarCmdObserverCallBack cb, void *client_data) {
+176-  GeneralCommandHandler::GetInstance().LivoxLidarAddCmdObserver(cb, client_data);
+177-}
+178-
+179-void LivoxLidarRemoveCmdObserver() {
+180-  GeneralCommandHandler::GetInstance().LivoxLidarRemoveCmdObserver();
+181-}
+182-
+183-void SetLivoxLidarImuDataCallback(LivoxLidarImuDataCallback cb, void* client_data) {
+184-  DataHandler::GetInstance().SetImuDataCallback(cb, client_data);
+185-}
+186-
+187-void SetLivoxLidarInfoCallback(LivoxLidarInfoCallback cb, void* client_data) {
+188-  GeneralCommandHandler::GetInstance().SetLivoxLidarInfoCallback(cb, client_data);
+189-}
+190-
+191-void SetLivoxLidarInfoChangeCallback(LivoxLidarInfoChangeCallback cb, void* client_data) {
+192-  GeneralCommandHandler::GetInstance().SetLivoxLidarInfoChangeCallback(cb, client_data);
+193-}
+194-
+195-void SetLivoxLidarDeviceDiscoveredCallback(
+196-    LivoxLidarDeviceDiscoveredCallback cb, void* client_data) {
+197-  GeneralCommandHandler::GetInstance().SetLivoxLidarDeviceDiscoveredCallback(cb, client_data);
+198-}
+199-
+200-livox_status QueryLivoxLidarInternalInfo(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data) {
+201-  return CommandImpl::QueryLivoxLidarInternalInfo(handle, cb, client_data);
+202-}
+203-
+204-livox_status QueryLivoxLidarInternalInfoWithSize(
+205-    uint32_t handle, QueryLivoxLidarInternalInfoCallbackWithSize cb,
+206-    void* client_data) {
+207-  return CommandImpl::QueryLivoxLidarInternalInfoWithSize(handle, cb, client_data);
+208-}
+209-
+210-livox_status QueryLivoxLidarFwType(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data) {
+211-  return CommandImpl::QueryLivoxLidarFwType(handle, cb, client_data);
+212-}
+213-
+214-livox_status QueryLivoxLidarFirmwareVer(uint32_t handle, QueryLivoxLidarInternalInfoCallback cb, void* client_data) {
+215-  return CommandImpl::QueryLivoxLidarFirmwareVer(handle, cb, client_data);
+216-}
+217-
+218-livox_status SetLivoxLidarPclDataType(uint32_t handle, LivoxLidarPointDataType data_type, LivoxLidarAsyncControlCallback cb, void* client_data) {
+219-  if (data_type == kLivoxLidarImuData) {
+220-    return EnableLivoxLidarImuData(handle, cb, client_data);
+221-  }
+222-  return CommandImpl::SetLivoxLidarPclDataType(handle, data_type, cb, client_data);
+223-}
+224-
+225-livox_status SetLivoxLidarScanPattern(uint32_t handle, LivoxLidarScanPattern scan_pattern, LivoxLidarAsyncControlCallback cb, void* client_data) {
+226-  return CommandImpl::SetLivoxLidarScanPattern(handle, scan_pattern, cb, client_data);
+227-}
+228-
+229-livox_status SetLivoxLidarDualEmit(uint32_t handle, bool enable, LivoxLidarAsyncControlCallback cb, void* client_data) {
+230-  return CommandImpl::SetLivoxLidarDualEmit(handle, enable, cb, client_data);
+231-}
+232-
+233-livox_status EnableLivoxLidarPointSend(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+234-  return CommandImpl::EnableLivoxLidarPointSend(handle, cb, client_data);
+235-}
+236-livox_status DisableLivoxLidarPointSend(uint32_t handle, LivoxLidarAsyncControlCallback cb, void* client_data) {
+237-  return CommandImpl::DisableLivoxLidarPointSend(handle, cb, client_data);
+238-}
+239-
+240-livox_status SetLivoxLidarIp(uint32_t handle, LivoxLidarIpInfo* ip_config,
+241-    LivoxLidarAsyncControlCallback cb, void* client_data) {
+242-  return CommandImpl::SetLivoxLidarIp(handle, ip_config, cb, client_data);
+243-}
+244-
+245-livox_status SetLivoxLidarStateInfoHostIPCfg(uint32_t handle, HostStateInfoIpInfo* host_state_info_ipcfg,
+246-    LivoxLidarAsyncControlCallback cb, void* client_data) {
+247-  return CommandImpl::SetLivoxLidarStateInfoHostIPCfg(handle, *host_state_info_ipcfg, cb, client_data);
+248-}
+
+===== 3. SDK LIBRARY SOURCE LIST =====
+cmake_minimum_required(VERSION 3.0)
+
+if(UNIX)
+  # ROBODOG_SPDLOG_ABI_OVERLAY: SDK headers and runtime library must share one ABI.
+  find_package(spdlog CONFIG REQUIRED)
+endif()
+
+set(SDK_LIBRARY_STATIC livox_lidar_sdk_static)
+set(SDK_LIBRARY_SHARED livox_lidar_sdk_shared)
+
+add_library(${SDK_LIBRARY_STATIC} STATIC "")
+add_library(${SDK_LIBRARY_SHARED} SHARED "")
+
+set(LIVOX_SDK_MAJOR_VERSION "0")
+set(LIVOX_SDK_MINOR_VERSION "0")
+set(LIVOX_SDK_PATCH_VERSION "2")
+set(LIVOX_SDK_VERSION_STRING "${LIVOX_SDK_MAJOR_VERSION}.${LIVOX_SDK_MINOR_VERSION}.${LIVOX_SDK_PATCH_VERSION}")
+
+set(LIVOX_API_HEADER
+        ../include/livox_lidar_def.h
+        ../include/livox_lidar_api.h
+        ../include/livox_lidar_cfg.h
+        )
+
+set_target_properties(${SDK_LIBRARY_STATIC} #${SDK_LIBRARY_SHARED} 
+        PROPERTIES
+        PUBLIC_HEADER "${LIVOX_API_HEADER}"
+        )
+
+if(WIN32)
+  set(PLATFORM win)
+else(WIN32)
+  set(PLATFORM unix)
+endif (WIN32)
+
+target_compile_options(${SDK_LIBRARY_STATIC}
+        PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wall>#-Wno-c++11-long-long>
+        PRIVATE $<$<CXX_COMPILER_ID:AppleClang>:-Wno-unknown-pragmas -Wall -Werror -Wno-c++11-long-long>
+        PRIVATE $<$<CXX_COMPILER_ID:Clang>:-Wno-unknown-pragmas -Wall -Werror -Wno-c++11-long-long>
+        )
+
+target_compile_options(${SDK_LIBRARY_SHARED}
+        PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wall>#-Wno-c++11-long-long>
+        PRIVATE $<$<CXX_COMPILER_ID:AppleClang>:-Wno-unknown-pragmas -Wall -Werror -Wno-c++11-long-long>
+        PRIVATE $<$<CXX_COMPILER_ID:Clang>:-Wno-unknown-pragmas -Wall -Werror -Wno-c++11-long-long>
+        )
+
+set(LIVOX_PRIVATE_INCLUDE_DIR 
+        ../3rdparty 
+        .
+        )
+set(LIVOX_PUBLIC_INCLUDE_DIR 
+        ../include
+        )
+
+target_include_directories(
+        ${SDK_LIBRARY_STATIC}
+        PUBLIC
+        ${LIVOX_PUBLIC_INCLUDE_DIR}
+        PRIVATE
+        ${LIVOX_PRIVATE_INCLUDE_DIR}
+        )        
+target_include_directories(
+        ${SDK_LIBRARY_SHARED}
+        PUBLIC
+        ${LIVOX_PUBLIC_INCLUDE_DIR}
+        PRIVATE
+        ${LIVOX_PRIVATE_INCLUDE_DIR}
+        )
+
+set(MAIN_SOURCES
+        device_manager.cpp
+        livox_lidar_sdk.cpp
+        params_check.cpp
+        parse_cfg_file.cpp
+        upgrade_manager.cpp
+        )
+set(BASE_SOURCES
+        base/io_loop.cpp
+        base/thread_base.cpp
+        base/io_thread.cpp
+        base/logging.cpp
+        base/network/${PLATFORM}/network_util.cpp
+        base/multiple_io/multiple_io_base.cpp
+        base/multiple_io/multiple_io_epoll.cpp
+        base/multiple_io/multiple_io_poll.cpp
+        base/multiple_io/multiple_io_select.cpp
+        base/multiple_io/multiple_io_kqueue.cpp
+        base/wake_up/${PLATFORM}/wake_up_pipe.cpp
+        )
+set(COMM_SOURCES
+        comm/comm_port.cpp
+        comm/sdk_protocol.cpp
+        comm/generate_seq.cpp
+        )
+set(UPGRADE_SOURCES
+        upgrade_manager.cpp
+        upgrade/firmware.cpp
+        upgrade/livox_lidar_upgrader.cpp
+        )
+set(LOGGER_HANDLER_SOURCES
+        logger_handler/logger_manager.cpp
+        logger_handler/logger_handler.cpp
+        logger_handler/file_manager.cpp
+        )
+set(DATA_HANDLER_SOURCES
+        data_handler/data_handler.cpp
+        )
+set(COMMAND_HANDLER_SOURCES
+        command_handler/command_impl.cpp
+        command_handler/general_command_handler.cpp
+        command_handler/hap_command_handler.cpp
+        command_handler/mid360_command_handler.cpp
+        command_handler/build_request.cpp
+        command_handler/parse_lidar_state_info.cpp
+        command_handler/mid360s_command_handler.cpp
+        )
+set(DEBUG_POINT_CLOUD_HANDLER_SOURCES
+        debug_point_cloud_handler/debug_point_cloud_manager.cpp
+        debug_point_cloud_handler/debug_point_cloud_handler.cpp
+        )
+
+set(LIVOX_SOURCES
+        ../3rdparty/FastCRC/FastCRC_tables.h
+        ../3rdparty/FastCRC/FastCRCsw.cpp
+        ${MAIN_SOURCES}
+        ${BASE_SOURCES}
+        ${COMM_SOURCES}
+        ${UPGRADE_SOURCES}
+        ${LOGGER_HANDLER_SOURCES}
+        ${DATA_HANDLER_SOURCES}
+        ${COMMAND_HANDLER_SOURCES}
+        ${DEBUG_POINT_CLOUD_HANDLER_SOURCES}
+        )
+
+target_sources(${SDK_LIBRARY_STATIC}
+        PRIVATE
+        ${LIVOX_SOURCES}
+        )
+target_sources(${SDK_LIBRARY_SHARED}
+        PRIVATE
+        ${LIVOX_SOURCES}
+        )
+
+if(UNIX)
+  target_link_libraries(${SDK_LIBRARY_STATIC} PUBLIC spdlog::spdlog)
+  target_link_libraries(${SDK_LIBRARY_SHARED} PRIVATE spdlog::spdlog)
+endif()
+
+install(TARGETS ${SDK_LIBRARY_STATIC} ${SDK_LIBRARY_SHARED}
+        PUBLIC_HEADER DESTINATION include
+        ARCHIVE DESTINATION lib
+        LIBRARY DESTINATION lib)
+
+option(LIVOX_SDK_BUILD_TESTS "Build Livox SDK regression tests" OFF)
+
+if(LIVOX_SDK_BUILD_TESTS)
+  add_library(livox_lidar_sdk_test STATIC ${LIVOX_SOURCES})
+  target_include_directories(livox_lidar_sdk_test
+          PUBLIC ${LIVOX_PUBLIC_INCLUDE_DIR}
+          PRIVATE ${LIVOX_PRIVATE_INCLUDE_DIR})
+  target_compile_options(livox_lidar_sdk_test
+          PRIVATE $<$<CXX_COMPILER_ID:GNU>:-Wall>
+          PRIVATE $<$<CXX_COMPILER_ID:AppleClang>:-Wno-unknown-pragmas -Wall -Werror -Wno-c++11-long-long>
+          PRIVATE $<$<CXX_COMPILER_ID:Clang>:-Wno-unknown-pragmas -Wall -Werror -Wno-c++11-long-long>)
+  target_compile_definitions(livox_lidar_sdk_test PRIVATE LIVOX_SDK_TEST_SEAMS)
+  if(UNIX)
+    target_link_libraries(livox_lidar_sdk_test PUBLIC spdlog::spdlog)
+  endif()
+  enable_testing()
+  add_executable(livox_sdk_protocol_bounds_test
+          tests/sdk_protocol_bounds_test.cpp
+          comm/sdk_protocol.cpp
+          ../3rdparty/FastCRC/FastCRCsw.cpp
+          )
+
+===== 4. WORKER OWNERSHIP AND THREAD ENTRY =====
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-41-#include "debug_point_cloud_handler/debug_point_cloud_manager.h"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-42-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-43-namespace livox {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-44-namespace lidar {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-45-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-46-DeviceManager::DeviceManager()
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-47-    : sdk_framework_cfg_ptr_(nullptr),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-48-      lidars_cfg_ptr_(nullptr),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-49-      custom_lidars_cfg_ptr_(nullptr),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-50-      lidar_logger_cfg_ptr_(nullptr),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-51-      detection_socket_(0),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-52-      detection_broadcast_socket_(0),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:53:      cmd_io_thread_(nullptr),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:54:      data_io_thread_(nullptr),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:55:      detection_io_thread_(nullptr),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-56-      comm_port_(nullptr),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-57-      is_stop_detection_(false),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-58-      detection_thread_(nullptr),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-59-      is_view_(false),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-60-      detection_host_ip_(""),
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-61-      enable_save_log_(false) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-62-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-63-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-64-DeviceManager& DeviceManager::GetInstance() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-65-  static DeviceManager device_manager;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-66-  return device_manager;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-67-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-68-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-69-bool DeviceManager::Init(const std::string& host_ip, const LivoxLidarLoggerCfgInfo* log_cfg_info) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-70-  is_view_ = true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-71-  detection_host_ip_ = host_ip;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-72-  comm_port_.reset(new CommPort());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-73-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-74-  std::shared_ptr<LivoxLidarLoggerCfg> lidar_logger_cfg_ptr(new LivoxLidarLoggerCfg());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-75-  if (log_cfg_info != nullptr) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-76-    lidar_logger_cfg_ptr->lidar_log_enable = log_cfg_info->lidar_log_enable;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-77-    lidar_logger_cfg_ptr->lidar_log_cache_size = log_cfg_info->lidar_log_cache_size;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-78-    lidar_logger_cfg_ptr->lidar_log_path = log_cfg_info->lidar_log_path;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-79-    
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-80-    if(!DebugPointCloudManager::GetInstance().SetStorePath(lidar_logger_cfg_ptr->lidar_log_path)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-81-      LOG_ERROR("Set the debug point cloud file storage path failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-82-      return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-83-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-84-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-85-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-86-  if (!LoggerManager::GetInstance().Init(lidar_logger_cfg_ptr)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-87-    LOG_ERROR("Logger manager init failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-88-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-89-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-90-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-91-  if (!GeneralCommandHandler::GetInstance().Init(host_ip ,is_view_, this)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-92-    LOG_ERROR("General command handle init failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-93-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-94-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-95-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-96-  if (!DataHandler::GetInstance().Init()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-97-    LOG_ERROR("Data handle init failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-98-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-99-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-100-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:101:  if (!CreateIOThread()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-102-    LOG_ERROR("Create IO thread failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-103-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-104-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-105-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-106-  if (!CreateDetectionChannel()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-107-    LOG_ERROR("Create detection channel failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-108-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-109-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-110-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-111-  is_stop_detection_.store(false);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-112-  detection_thread_ = std::make_shared<std::thread>(&DeviceManager::DetectionLidars, this);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-113-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-114-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-115-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-116-bool DeviceManager::Init(std::shared_ptr<std::vector<LivoxLidarCfg>>& lidars_cfg_ptr,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-117-                         std::shared_ptr<std::vector<LivoxLidarCfg>>& custom_lidars_cfg_ptr,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-118-                         std::shared_ptr<LivoxLidarLoggerCfg> lidar_logger_cfg_ptr,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-119-                         std::shared_ptr<LivoxLidarSdkFrameworkCfg>& sdk_framework_cfg_ptr) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-120-  is_view_ = false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-121-  lidars_cfg_ptr_ = lidars_cfg_ptr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-122-  custom_lidars_cfg_ptr_ = custom_lidars_cfg_ptr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-123-  lidar_logger_cfg_ptr_ = lidar_logger_cfg_ptr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-124-  sdk_framework_cfg_ptr_ = sdk_framework_cfg_ptr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-125-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-126-  if (lidars_cfg_ptr_ && !(lidars_cfg_ptr_->empty())) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-127-    detection_host_ip_ = lidars_cfg_ptr_->at(0).host_net_info.host_ip;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-128-  } else if (custom_lidars_cfg_ptr && !(custom_lidars_cfg_ptr->empty())) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-129-    detection_host_ip_ = custom_lidars_cfg_ptr->at(0).host_net_info.host_ip;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-130-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-131-    LOG_ERROR("Device manager init failed, can not find cmd host ip.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-132-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-133-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-134-  comm_port_.reset(new CommPort());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-135-  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-136-  if (!lidar_logger_cfg_ptr) {
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-151-  if (!GeneralCommandHandler::GetInstance().Init(custom_lidars_cfg_ptr, this)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-152-    LOG_ERROR("General command handle init failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-153-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-154-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-155-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-156-  if (!DataHandler::GetInstance().Init()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-157-    LOG_ERROR("Data handle init failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-158-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-159-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-160-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-161-  GetLidarConfigMap();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-162-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:163:  if (!CreateIOThread()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-164-    LOG_ERROR("Create IO thread failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-165-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-166-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-167-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-168-  if (!CreateChannel()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-169-    LOG_ERROR("Create channel failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-170-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-171-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-172-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-173-  if (!(lidars_cfg_ptr_->empty()) || !(custom_lidars_cfg_ptr->empty())) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-174-    is_stop_detection_.store(false);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-175-    detection_thread_ = std::make_shared<std::thread>(&DeviceManager::DetectionLidars, this);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-176-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-177-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-178-  LOG_INFO("Init livox lidars succ.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-179-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-180-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-181-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-182-void DeviceManager::GetLidarConfigMap() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-183-  for (auto it = lidars_cfg_ptr_->begin(); it != lidars_cfg_ptr_->end(); ++it) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-184-    const LivoxLidarCfg& lidar_cfg = *it;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-185-    type_lidars_cfg_map_[lidar_cfg.device_type] = lidar_cfg;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-186-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-187-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-188-  for (auto it = custom_lidars_cfg_ptr_->begin(); it != custom_lidars_cfg_ptr_->end(); ++it) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-189-    const LivoxLidarCfg& lidar_cfg = *it;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-190-    uint32_t lidar_ip = inet_addr(lidar_cfg.lidar_net_info.lidar_ipaddr.c_str());
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-191-    custom_lidars_cfg_map_[lidar_ip] = lidar_cfg;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-192-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-193-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-194-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:195:bool DeviceManager::CreateIOThread() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-196-  if (!CreateDetectionIOThread()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-197-    LOG_ERROR("Device manager init failed, create detection io thread failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-198-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-199-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-200-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-201-  if (!CreateCommandIOThread()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-202-    LOG_ERROR("Device manager init failed, create comman io thread failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-203-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-204-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-205-  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-206-  if (!CreateDataIOThread()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-207-    LOG_ERROR("Device manager init failed, create data io thread failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-208-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-209-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-210-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-211-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-212-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-213-bool DeviceManager::CreateDetectionIOThread() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:214:  detection_io_thread_ = std::make_shared<IOThread>();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:215:  if (detection_io_thread_ == nullptr || !(detection_io_thread_->Init(true, false))) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-216-    LOG_ERROR("Create command io thread failed, thread_ptr is nullptr or thread init failed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-217-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-218-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:219:  return detection_io_thread_->Start();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-220-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-221-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-222-bool DeviceManager::CreateCommandIOThread() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:223:  cmd_io_thread_ = std::make_shared<IOThread>();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:224:  if (cmd_io_thread_ == nullptr || !(cmd_io_thread_->Init(true, false))) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-225-    LOG_ERROR("Create command io thread failed, thread_ptr is nullptr or thread init failed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-226-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-227-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:228:  return cmd_io_thread_->Start();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-229-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-230-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-231-bool DeviceManager::CreateDataIOThread() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:232:  data_io_thread_ = std::make_shared<IOThread>();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:233:  if (data_io_thread_ == nullptr || !(data_io_thread_->Init(true, false))) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-234-    LOG_ERROR("Create command io thread failed, thread_ptr is nullptr or thread init failed");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-235-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-236-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:237:  return data_io_thread_->Start();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-238-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-239-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-240-bool DeviceManager::CreateChannel() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-241-  if (!CreateDetectionChannel()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-242-    LOG_ERROR("Create detection channel failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-243-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-244-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-245-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-246-  for (auto it = custom_lidars_cfg_ptr_->begin(); it != custom_lidars_cfg_ptr_->end(); ++it) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-247-    const HostNetInfo& host_net_info = it->host_net_info;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-248-    if (!CreateDataChannel(host_net_info)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-249-      LOG_ERROR("Create data channel failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-250-      return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-251-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-252-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-253-    if (!CreateCommandChannel(it->device_type, host_net_info)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-254-      LOG_ERROR("Create command channel failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-255-      return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-256-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-257-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-258-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-259-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-260-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-261-bool DeviceManager::CreateDetectionChannel() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-262-#ifdef WIN32
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-263-#else
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-264-  detection_broadcast_socket_ = util::CreateSocket(kDetectionPort, true, true, true, "255.255.255.255", "");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-265-  if (detection_broadcast_socket_ < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-266-    LOG_ERROR("Create detection broadcast socket failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-267-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-268-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:269:  detection_io_thread_->GetLoop().lock()->AddDelegate(detection_broadcast_socket_, this, nullptr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-270-#endif
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-271-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-272-  std::string key = detection_host_ip_ + ":" + std::to_string(kDetectionPort);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-273-  detection_socket_ = util::CreateSocket(kDetectionPort, true, true, true, detection_host_ip_, "");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-274-  if (detection_socket_ < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-275-    LOG_ERROR("Create detection socket failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-276-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-277-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:278:  detection_io_thread_->GetLoop().lock()->AddDelegate(detection_socket_, this, nullptr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-279-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-280-  channel_info_[key] = detection_socket_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-281-  if (custom_command_channel_.find(key) == custom_command_channel_.end()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-282-    custom_command_channel_[key] = detection_socket_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-283-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-284-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-285-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-286-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-287-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-288-bool DeviceManager::CreateDataChannel(const HostNetInfo& host_net_info) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-289-  if (!CreateDataSocketAndAddDelegate(host_net_info.host_ip, host_net_info.point_data_port, host_net_info.multicast_ip)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-290-    LOG_ERROR("Create socket and add delegate failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-291-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-292-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-293-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-294-  if (!CreateDataSocketAndAddDelegate(host_net_info.host_ip, host_net_info.imu_data_port, host_net_info.multicast_ip)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-295-    LOG_ERROR("Create socket and add delegate failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-296-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-297-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-298-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-299-  if (!CreateDataSocketAndAddDelegate(host_net_info.host_ip, kHostDebugPointCloudPort, host_net_info.multicast_ip)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-300-    LOG_ERROR("Create debug point cloud socket and add delegate failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-301-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-302-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-303-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-304-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-305-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-306-bool DeviceManager::CreateCommandChannel(const uint8_t dev_type, const HostNetInfo& host_net_info) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-307-  if (sdk_framework_cfg_ptr_->master_sdk) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-308-    if (!CreateCmdSocketAndAddDelegate(dev_type, host_net_info.host_ip, host_net_info.cmd_data_port, kCmd)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-309-      LOG_ERROR("Create socket and add delegate failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-310-      return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-311-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-312-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-313-
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-324-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-325-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-326-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-327-#ifdef WIN32
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-328-#else
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-329-  if (dev_type == kLivoxLidarTypeMid360 || dev_type == kLivoxLidarTypeMid360s) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-330-    socket_t broadcast_socket = util::CreateSocket(host_net_info.push_msg_port, true, true, true, "255.255.255.255", "");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-331-    if (broadcast_socket < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-332-      LOG_ERROR("Create broadcast socket failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-333-      return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-334-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-335-    vec_broadcast_socket_.push_back(broadcast_socket);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:336:    cmd_io_thread_->GetLoop().lock()->AddDelegate(broadcast_socket, this, nullptr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-337-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-338-#endif
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-339-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-340-  if (LoggerManager::GetInstance().GetLogEnable()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-341-    if (!CreateCmdSocketAndAddDelegate(dev_type, host_net_info.host_ip, host_net_info.log_data_port, kLog)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-342-      LOG_ERROR("Create socket and add delegate failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-343-      return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-344-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-345-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-346-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-347-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-348-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-349-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-350-bool DeviceManager::CreateCmdSocketAndAddDelegate(const uint8_t dev_type, const std::string& host_ip,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-351-                                                  const uint16_t port, const HostSocketType type) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-352-  if (host_ip.empty() || port == 0 || port == kLogPort) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-353-    return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-354-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-355-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-356-  std::string key = host_ip + ":" + std::to_string(port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-357-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-358-  if (channel_info_.find(key) != channel_info_.end()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-359-    if (custom_command_channel_.find(key) == custom_command_channel_.end()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-360-      custom_command_channel_[key] = channel_info_[key];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-361-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-362-    return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-363-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-364-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-365-  socket_t sock = -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-366-  if (host_ip == "local") {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-367-    sock = util::CreateSocket(port, true, true, true, "", "");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-368-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-369-    sock = util::CreateSocket(port, true, true, true, host_ip, "");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-370-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-371-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-372-  if (sock < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-373-    LOG_ERROR("Add command channel faileld, can not create socket, dev_type:{}, the ip {} port {} ",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-374-        dev_type, host_ip.c_str(), port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-375-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-376-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-377-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-378-  socket_vec_.push_back(sock);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-379-  channel_info_[key] = sock;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-380-  command_channel_.insert(sock); 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-381-  custom_command_channel_[key] = sock;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-382-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:383:  cmd_io_thread_->GetLoop().lock()->AddDelegate(sock, this, nullptr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-384-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-385-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-386-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-387-bool DeviceManager::CreateDataSocketAndAddDelegate(const std::string& host_ip, const uint16_t port, const std::string& multicast_ip) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-388-  if (host_ip.empty() || port == 0 || port == kLogPort || port == kDetectionPort) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-389-    return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-390-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-391-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-392-  std::string key = host_ip + ":" + std::to_string(port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-393-  if (channel_info_.find(key) != channel_info_.end()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-394-    return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-395-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-396-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-397-  socket_t sock = -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-398-  if (host_ip == "local") {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-399-    sock = util::CreateSocket(port, true, true, false, "", multicast_ip);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-400-  } else {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-401-    sock = util::CreateSocket(port, true, true, false, host_ip, multicast_ip);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-402-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-403-  if (sock < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-404-    LOG_ERROR("Add command channel faileld, can not create socket, the ip {} port {} ", host_ip.c_str(), port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-405-    return false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-406-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-407-  socket_vec_.push_back(sock);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-408-  channel_info_[key] = sock;  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-409-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-410-  data_channel_.insert(sock);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:411:  data_io_thread_->GetLoop().lock()->AddDelegate(sock, this, nullptr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-412-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-413-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-414-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-415-void DeviceManager::DetectionLidars() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-416-  while (!is_stop_detection_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-417-    Detection();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-418-    std::this_thread::sleep_for(std::chrono::seconds(1));
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-419-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-420-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-421-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-422-void DeviceManager::Detection() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-423-  uint8_t req_buff[kMaxCommandBufferSize] = {0};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-424-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-425-  CommPacket packet;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-426-  packet.protocol = kLidarSdk;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-427-  packet.version = kSdkVer;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-428-  packet.seq_num = GenerateSeq::GetSeq();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-429-  packet.cmd_id = kCommandIDLidarSearch;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-430-  packet.cmd_type = kCommandTypeCmd;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-431-  packet.sender_type = kHostSend;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-432-  packet.data = req_buff;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-433-  packet.data_len = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-434-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-435-  std::vector<uint8_t> buf(kMaxCommandBufferSize + 1);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-436-  uint32_t packed_size = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-437-  const int32_t pack_status =
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-438-      comm_port_->Pack(buf.data(), kMaxCommandBufferSize, &packed_size, packet);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-439-  if (pack_status != 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-440-    LOG_ERROR("Detection lidars failed, Pack command failed.");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-441-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-442-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-443-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-444-  struct sockaddr_in servaddr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-445-  servaddr.sin_family = AF_INET;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-446-  servaddr.sin_addr.s_addr = inet_addr("255.255.255.255");
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-718-void DeviceManager::CreateViewDataChannel(const ViewLidarIpInfo& view_lidar_info) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-719-  std::string point_key = view_lidar_info.host_ip + ":" + std::to_string(view_lidar_info.host_point_port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-720-  if (channel_info_.find(point_key) == channel_info_.end()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-721-    socket_t sock = -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-722-    sock = util::CreateSocket(view_lidar_info.host_point_port, true, true, true, view_lidar_info.host_ip, "");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-723-    if (sock < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-724-      LOG_ERROR("Create View point data channel faileld, can not create socket, the ip {} port {} ",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-725-          view_lidar_info.host_ip.c_str(), view_lidar_info.host_point_port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-726-      return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-727-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-728-    socket_vec_.push_back(sock);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-729-    channel_info_[point_key] = sock;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:730:    data_io_thread_->GetLoop().lock()->AddDelegate(sock, this, nullptr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-731-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-732-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-733-  std::string imu_key = view_lidar_info.host_ip + ":" + std::to_string(view_lidar_info.host_imu_data_port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-734-  if (channel_info_.find(imu_key) == channel_info_.end()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-735-    socket_t sock = -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-736-    sock = util::CreateSocket(view_lidar_info.host_imu_data_port, true, true, true, view_lidar_info.host_ip, "");
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-737-    if (sock < 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-738-      LOG_ERROR("Create View point data channel faileld, can not create socket, the ip {} port {} ",
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-739-          view_lidar_info.host_ip.c_str(), view_lidar_info.host_imu_data_port);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-740-      return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-741-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-742-    socket_vec_.push_back(sock);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-743-    channel_info_[imu_key] = sock;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:744:    data_io_thread_->GetLoop().lock()->AddDelegate(sock, this, nullptr);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-745-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-746-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-747-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-748-void DeviceManager::UpdateViewLidarCfgCallback(const uint32_t handle) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-749-  if (is_view_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-750-    std::lock_guard<std::mutex> lock(view_device_mutex_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-751-    if (view_devices_.find(handle) == view_devices_.end()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-752-      LOG_ERROR("Device manager change livox lidar faield, can not find the view device info, the handle:{}", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-753-      return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-754-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-755-    view_devices_[handle].is_set.store(true);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-756-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-757-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-758-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-759-uint8_t DeviceManager::GetDeviceType(const uint32_t handle) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-760-  uint8_t dev_type = 0;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-761-  std::lock_guard<std::mutex> lock(lidars_dev_type_mutex_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-762-  if (lidars_dev_type_.find(handle) != lidars_dev_type_.end()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-763-    dev_type = lidars_dev_type_[handle];
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-764-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-765-  return dev_type;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-766-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-767-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-768-void DeviceManager::OnTimer(TimePoint now) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-769-  GeneralCommandHandler::GetInstance().CommandsHandle(now);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-770-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-771-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-772-int DeviceManager::SendCommand(const uint8_t dev_type, const uint32_t handle, const std::vector<uint8_t>& buf, 
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-773-    const int16_t size, const struct sockaddr *addr, socklen_t addrlen) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-774-  socket_t sock = -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-775-  if (!GetCmdChannel(dev_type, handle, sock)) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-776-    LOG_WARN("Get cmd channel faileld, the lidar handle: {}", handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-777-    sock = detection_socket_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-778-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-779-  std::lock_guard<std::mutex> lock(mutex_cmd_channel_);
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-821-  if (detection_thread_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-822-    if (detection_thread_->joinable()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-823-      detection_thread_->join();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-824-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-825-    detection_thread_.reset();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-826-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-827-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-828-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-829-void DeviceManager::Destory() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-830-  StopDetection();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-831-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-832-  if (detection_socket_ > 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:833:    detection_io_thread_->GetLoop().lock()->RemoveDelegate(detection_socket_, this);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-834-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-835-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-836-  if (detection_broadcast_socket_ > 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:837:    detection_io_thread_->GetLoop().lock()->RemoveDelegate(detection_broadcast_socket_, this);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-838-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-839-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-840-  for (auto it = command_channel_.begin(); it != command_channel_.end(); ++it) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-841-    socket_t sock = *it;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-842-    if (sock > 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:843:      cmd_io_thread_->GetLoop().lock()->RemoveDelegate(sock, this);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-844-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-845-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-846-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-847-  for (auto it = vec_broadcast_socket_.begin(); it != vec_broadcast_socket_.end(); ++it) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-848-    socket_t sock = *it;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-849-    if (sock > 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:850:      cmd_io_thread_->GetLoop().lock()->RemoveDelegate(sock, this);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-851-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-852-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-853-  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-854-  for (auto it = data_channel_.begin(); it != data_channel_.end(); ++it) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-855-    socket_t sock = *it;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-856-    if (sock > 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:857:      data_io_thread_->GetLoop().lock()->RemoveDelegate(sock, this);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-858-    }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-859-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-860-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-861-  // RemoveDelegate is asynchronous. Joining each poll thread is the actual
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-862-  // callback-drain barrier: no OnData/OnTimer callback can remain in flight
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:863:  // after StopAndJoin returns. Keep DeviceManager state and handlers alive
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-864-  // until all three workers have stopped.
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:865:  if (detection_io_thread_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:866:    detection_io_thread_->StopAndJoin();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:867:    detection_io_thread_.reset();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-868-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:869:  if (cmd_io_thread_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:870:    cmd_io_thread_->StopAndJoin();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:871:    cmd_io_thread_.reset();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-872-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:873:  if (data_io_thread_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:874:    data_io_thread_->StopAndJoin();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp:875:    data_io_thread_.reset();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-876-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-877-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-878-  for (socket_t& sock : socket_vec_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-879-    util::CloseSock(sock);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-880-    sock = -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-881-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-882-  socket_vec_.clear();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-883-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-884-  for (socket_t & sock : vec_broadcast_socket_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-885-    util::CloseSock(sock);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-886-    sock = -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-887-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-888-  vec_broadcast_socket_.clear();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-889-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-890-  if (detection_socket_ > 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-891-    util::CloseSock(detection_socket_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-892-    detection_socket_ = -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-893-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-894-  if (detection_broadcast_socket_ > 0) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-895-    util::CloseSock(detection_broadcast_socket_);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-896-    detection_broadcast_socket_ = -1;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-897-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-898-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-899-  lidars_cfg_ptr_ = nullptr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-900-  custom_lidars_cfg_ptr_ = nullptr;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-901-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-902-  type_lidars_cfg_map_.clear();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-903-  custom_lidars_cfg_map_.clear();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-904-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-905-  channel_info_.clear();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-906-  custom_command_channel_.clear();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-907-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-908-  command_channel_.clear();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-909-  data_channel_.clear();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.cpp-910-
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-123-  void OnTimer(TimePoint now);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-124-  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-125-  std::shared_ptr<LivoxLidarSdkFrameworkCfg> sdk_framework_cfg_ptr_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-126-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-127- private:
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-128-  void GetLivoxLidarInternalInfo(const uint32_t handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-129-  void AddViewLidar(const uint32_t handle, LivoxLidarDiagInternalInfoResponse* response);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-130-  void CreateViewDataChannel(const ViewLidarIpInfo& view_lidar_info);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-131-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-132-  void GetLidarConfigMap();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-133-  void InitDevTypeTable(const LivoxLidarCfg& lidar_cfg);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-134-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h:135:  bool CreateIOThread();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-136-  bool CreateDetectionIOThread();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-137-  bool CreateCommandIOThread();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-138-  bool CreateDataIOThread();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-139-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-140-  bool CreateChannel();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-141-  bool CreateDetectionChannel();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-142-  bool CreateDataChannel(const HostNetInfo& host_net_info);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-143-  bool CreateCommandChannel(const uint8_t dev_type, const HostNetInfo& host_net_info);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-144-  bool CreateCmdSocketAndAddDelegate(const uint8_t dev_type, const std::string& host_ip, const uint16_t port, const HostSocketType type);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-145-  bool CreateDataSocketAndAddDelegate(const std::string& host_ip, const uint16_t port, const std::string& multicast_ip);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-146-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-147-  void DetectionLidars();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-148-  void Detection();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-149-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-150-  uint8_t GetDeviceType(const uint32_t handle);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-151-  void IsLidarData(const uint32_t handle, const uint16_t lidar_port, uint8_t& dev_type);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-152- private:
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-153-  bool GetCmdChannel(const uint8_t dev_type, const uint32_t handle, socket_t& sock);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-154-  bool GetLoggerCmdChannel(const uint8_t dev_type, const uint32_t handle, socket_t& sock);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-155- private:
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-156-  std::shared_ptr<std::vector<LivoxLidarCfg>> lidars_cfg_ptr_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-157-  std::shared_ptr<std::vector<LivoxLidarCfg>> custom_lidars_cfg_ptr_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-158-  std::shared_ptr<LivoxLidarLoggerCfg> lidar_logger_cfg_ptr_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-159-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-160-  std::map<uint8_t, LivoxLidarCfg> type_lidars_cfg_map_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-161-  std::map<uint32_t, LivoxLidarCfg> custom_lidars_cfg_map_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-162-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-163-  socket_t detection_socket_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-164-  socket_t detection_broadcast_socket_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-165-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-166-  //socket_t detection_socket2_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-167-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-168-  std::vector<socket_t> socket_vec_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-169-  std::mutex mutex_cmd_channel_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-170-  std::mutex mutex_logger_cmd_channel_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-171-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-172-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-173-  std::map<std::string, socket_t> channel_info_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-174-  std::map<std::string, socket_t> custom_command_channel_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-175-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-176-  std::set<socket_t> command_channel_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-177-  std::set<socket_t> data_channel_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-178-  std::vector<socket_t> vec_broadcast_socket_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-179-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h:180:  std::shared_ptr<IOThread> cmd_io_thread_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h:181:  std::shared_ptr<IOThread> data_io_thread_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h:182:  std::shared_ptr<IOThread> detection_io_thread_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-183-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-184-  std::unique_ptr<CommPort> comm_port_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-185-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-186-  std::atomic<bool> is_stop_detection_{false};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-187-  std::shared_ptr<std::thread> detection_thread_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-188-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-189-  std::mutex lidars_dev_type_mutex_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-190-  std::map<uint32_t, uint16_t> lidars_dev_type_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-191-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-192-  bool is_view_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-193-  std::string detection_host_ip_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-194-  
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-195-  std::mutex view_device_mutex_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-196-  std::map<uint32_t, ViewDevice> view_devices_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-197-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-198-  std::mutex view_lidars_info_mutex_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-199-  std::map<uint32_t, std::shared_ptr<ViewLidarIpInfo>> view_lidars_info_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-200-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-201-  bool enable_save_log_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-202-};
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-203-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-204-} // namespace lidar
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-205-} // namespace livox
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-206-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-207-#endif // LIVOX_DEVICE_MANAGER_H_
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/device_manager.h-208-
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-19-// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-20-// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-21-// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-22-// SOFTWARE.
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-23-//
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-24-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-25-#include "io_thread.h"
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-26-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-27-namespace livox {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-28-namespace lidar {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-29-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-30-IOThread::~IOThread() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp:31:  StopAndJoin();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-32-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-33-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp:34:void IOThread::StopAndJoin() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-35-  Join();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-36-  Uninit();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-37-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-38-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp:39:void IOThread::ThreadFunc() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-40-  if (!loop_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-41-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-42-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-43-  while (!IsQuit()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-44-    loop_->Loop();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-45-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-46-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-47-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-48-bool IOThread::Init(bool enable_timer, bool enable_wake) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-49-  loop_ = std::make_shared<IOLoop>(enable_timer, enable_wake);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-50-  initialized_ = loop_->Init();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-51-  return initialized_;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-52-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-53-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-54-void IOThread::Uninit() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-55-  if (loop_ && initialized_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-56-    loop_->Uninit();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-57-    initialized_ = false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-58-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-59-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-60-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-61-} // namespace lidar
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/io_thread.cpp-62-}  // namespace livox
+--
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-26-#include <thread>
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-27-#include <iostream>
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-28-#include <memory>
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-29-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-30-namespace livox {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-31-namespace lidar {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-32-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-33-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-34-ThreadBase::ThreadBase() : quit_(false) {}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-35-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-36-bool ThreadBase::Start() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-37-  quit_ = false;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp:38:  thread_ = std::make_shared<std::thread>(&ThreadBase::ThreadFunc, this);
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-39-  return true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-40-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-41-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-42-ThreadBase::~ThreadBase() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-43-  if (thread_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-44-    Join();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-45-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-46-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-47-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-48-// ROBODOG_SAFE_JOIN_PARTIAL_INIT: preserve Patch 0002 null-safe cleanup for a missing worker.
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-49-void ThreadBase::Join() {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-50-  quit_ = true;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-51-  if (!thread_) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-52-    return;
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-53-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-54-  if (thread_->joinable()) {
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-55-    thread_->join();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-56-  }
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-57-  thread_.reset();
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-58-}
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-59-
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-60-} // namespace lidar
+/home/earl/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2/sdk_core/base/thread_base.cpp-61-}  // namespace livox
+
+===== 5. CURRENT STATE =====
+f5d9375f84efe2b15bc0a052d3e18482ed13adf4
