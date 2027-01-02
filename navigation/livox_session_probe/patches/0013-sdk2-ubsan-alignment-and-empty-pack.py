@@ -162,9 +162,74 @@ def transform_logger(source: str) -> str:
         "logger_manager.h LogInfo pack begin")
     source = replace_once(
         source, "};\n\n#pragma pack()\n\nclass LoggerManager {",
-        "};\n\nclass LoggerManager {",
-        "class LoggerManager {",
+        "};\n\n// End naturally aligned runtime LogInfo declaration.\n\nclass LoggerManager {",
+        "// End naturally aligned runtime LogInfo declaration",
         "logger_manager.h LogInfo pack end")
+    return source
+
+def transform_ack_test(source: str) -> str:
+    if '#include "comm/sdk_protocol.h"' not in source:
+        source = replace_once(
+            source,
+            '#include "device_manager.h"\\n',
+            '#include "device_manager.h"\\n#include "comm/sdk_protocol.h"\\n',
+            '#include "comm/sdk_protocol.h"',
+            "ACK test SDK protocol include")
+
+    test_code = """
+int test_sdk_protocol_pack_payload_validation() {
+  using namespace livox::lidar;
+  SdkProtocol protocol;
+  uint8_t buffer[64] = {};
+  uint32_t packed_size = 0;
+
+  CommPacket packet{};
+  packet.protocol = kLidarSdk;
+  packet.data = nullptr;
+  packet.data_len = 0;
+  if (protocol.Pack(buffer, sizeof(buffer), &packed_size, packet) != 0) {
+    return 280;
+  }
+  if (packed_size != protocol.GetPacketWrapperLen()) {
+    return 281;
+  }
+
+  packed_size = 0x1234;
+  packet.data_len = 1;
+  if (protocol.Pack(buffer, sizeof(buffer), &packed_size, packet) == 0) {
+    return 282;
+  }
+  if (packed_size != 0x1234) {
+    return 283;
+  }
+
+  uint8_t payload[3] = {0x11, 0x22, 0x33};
+  packet.data = payload;
+  packet.data_len = sizeof(payload);
+  if (protocol.Pack(buffer, sizeof(buffer), &packed_size, packet) != 0) {
+    return 284;
+  }
+  if (packed_size != protocol.GetPacketWrapperLen() + sizeof(payload)) {
+    return 285;
+  }
+  if (!protocol.CheckPreamble(buffer, packed_size)) {
+    return 286;
+  }
+  return 0;
+}
+
+"""
+    if "test_sdk_protocol_pack_payload_validation" not in source:
+        source = replace_once(
+            source, "int main()",
+            test_code + "int main()",
+            "int test_sdk_protocol_pack_payload_validation()",
+            "ACK test Pack payload regression function")
+        source = replace_once(
+            source, "int main() {",
+            "int main() {\\n  const int pack_validation_result = test_sdk_protocol_pack_payload_validation();\\n  if (pack_validation_result != 0) return pack_validation_result;\\n",
+            "const int pack_validation_result = test_sdk_protocol_pack_payload_validation();",
+            "ACK test Pack payload regression invocation")
     return source
 
 def transform_protocol(source: str) -> str:
@@ -206,6 +271,7 @@ def main() -> int:
         "sdk_core/comm/define.h": transform_define,
         "sdk_core/logger_handler/logger_manager.h": transform_logger,
         "sdk_core/comm/sdk_protocol.cpp": transform_protocol,
+        "sdk_core/tests/command_handler_ack_dispatch_test.cpp": transform_ack_test,
     }
     originals: dict[str, bytes] = {}
     updated: dict[str, bytes] = {}
@@ -261,6 +327,7 @@ def main() -> int:
     print("RUNTIME_ALIGNMENT_ASSERTIONS=6")
     print("PACK_ZERO_LENGTH_MEMCPY=GUARDED")
     print("PACK_NONZERO_NULL_PAYLOAD=REJECTED")
+    print("PACK_PAYLOAD_REGRESSION_TEST=zero-length/null, nonzero/null, nonzero/valid + CRC")
     print("NOTE=Application only; no build or test was run.")
     return 0
 
