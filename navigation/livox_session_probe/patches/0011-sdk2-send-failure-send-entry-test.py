@@ -165,7 +165,7 @@ def update_file(rel: str, source: str) -> str:
     if rel.endswith("command_handler.h"):
         source = replace_once(
             source, "#include <mutex>\n",
-            "#include <mutex>\n#include <functional>\n",
+            "#include <mutex>\n#include <functional>\n#include <utility>\n",
             rel + " functional include")
         old = " protected:\n  DeviceManager* device_manager_;\n"
         new = r''' protected:
