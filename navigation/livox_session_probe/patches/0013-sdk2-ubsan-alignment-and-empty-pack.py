@@ -42,8 +42,8 @@ def transform_define(source: str) -> str:
     source = replace_once(
         source,
         "#pragma pack(1)\n\nconst uint16_t KDefaultTimeOut",
-        "const uint16_t KDefaultTimeOut",
-        "const uint16_t KDefaultTimeOut",
+        "// Runtime config and state declarations retain natural alignment.\n\nconst uint16_t KDefaultTimeOut",
+        "// Runtime config and state declarations retain natural alignment.",
         "define.h global pack")
 
     # Wire discovery record.
@@ -94,8 +94,8 @@ def transform_define(source: str) -> str:
     source = replace_once(
         source,
         "\n\n#pragma pack()\n\n} // namespace lidar",
-        "\n\n} // namespace lidar",
-        "} // namespace lidar",
+        "\n\n// Packing is scoped to wire-format records above.\n\n} // namespace lidar",
+        "// Packing is scoped to wire-format records above.",
         "define.h trailing global pack reset")
 
     if "#include <cstddef>" not in source:
@@ -157,8 +157,8 @@ static_assert(alignof(LidarDeviceInfo) >= alignof(std::string), "LidarDeviceInfo
 def transform_logger(source: str) -> str:
     source = replace_once(
         source, "namespace lidar {\n\n#pragma pack(1)\n\ntypedef enum {",
-        "namespace lidar {\n\ntypedef enum {",
-        "typedef enum {\n  kLidarLoggerCreate",
+        "namespace lidar {\n\n// LogInfo is runtime state, not a packed protocol record.\n\ntypedef enum {",
+        "// LogInfo is runtime state, not a packed protocol record.",
         "logger_manager.h LogInfo pack begin")
     source = replace_once(
         source, "};\n\n#pragma pack()\n\nclass LoggerManager {",
