@@ -35,6 +35,14 @@ def replace_once(source, old, new, label):
         fail("%s anchor count is %d, expected exactly 1" % (label, count))
     return source.replace(old, new, 1)
 
+def ensure_include(source, include):
+    if include in source:
+        return source
+    first_include = source.find("#include")
+    if first_include < 0:
+        fail("cannot find include insertion point for " + include)
+    return source[:first_include] + include + "\\n" + source[first_include:]
+
 def stage(rel, updated, original):
     path = ROOT / rel
     backup = Path(str(path) + BACKUP_SUFFIX)
@@ -48,7 +56,7 @@ changes = []
 
 # Manager header: serialize all maps, path, and global enable state.
 rel = "sdk_core/debug_point_cloud_handler/debug_point_cloud_manager.h"
-src = read(rel)
+src = ensure_include(read(rel), "#include <mutex>")
 old = """ private:
   std::atomic<bool> enable_{false};
   std::string path_;
@@ -64,11 +72,17 @@ new = """ private:
   std::map<uint32_t, std::shared_ptr<DebugPointCloudHandler>> handlers_;
 """
 updated = replace_once(src, old, new, rel + " members")
+updated = replace_once(
+    updated,
+    "  bool SetStorePath(std::string path);\\n",
+    "  bool SetStorePath(std::string path);\\n  void Shutdown();\\n",
+    rel + " Shutdown declaration",
+)
 changes.append(stage(rel, updated, src))
 
 # Handler header: use an owned std::thread and explicit idempotent Stop().
 rel = "sdk_core/debug_point_cloud_handler/debug_point_cloud_handler.h"
-src = read(rel)
+src = ensure_include(read(rel), "#include <mutex>")
 src2 = replace_once(
     src,
     "  bool Enable(bool enable);\n",
@@ -361,10 +375,44 @@ bool DebugPointCloudManager::SetStorePath(std::string path) {
   return true;
 }
 
+void DebugPointCloudManager::Shutdown() {
+  Enable(false);
+  std::lock_guard<std::mutex> lock(mutex_);
+  devices_info_.clear();
+  handlers_.clear();
+  path_.clear();
+  enable_ = false;
+}
+
 } // namespace lidar
 } // namespace livox
 """
 changes.append(stage(rel, manager_new, src))
+
+
+# SDK init-failure and normal shutdown must release debug recorder workers
+# only after DeviceManager has drained all I/O callbacks.
+rel = "sdk_core/livox_lidar_sdk.cpp"
+src = read(rel)
+src2 = replace_once(
+    src,
+    '#include "logger_handler/logger_manager.h"\\n',
+    '#include "logger_handler/logger_manager.h"\\n#include "debug_point_cloud_handler/debug_point_cloud_manager.h"\\n',
+    rel + " manager include",
+)
+src2 = replace_once(
+    src2,
+    "  DeviceManager::GetInstance().Destory();\\n  LoggerManager::GetInstance().Destory();",
+    "  DeviceManager::GetInstance().Destory();\\n  DebugPointCloudManager::GetInstance().Shutdown();\\n  LoggerManager::GetInstance().Destory();",
+    rel + " init-failure cleanup",
+)
+src2 = replace_once(
+    src2,
+    "  DeviceManager::GetInstance().Destory();\\n  LoggerManager::GetInstance().Destory();",
+    "  DeviceManager::GetInstance().Destory();\\n  DebugPointCloudManager::GetInstance().Shutdown();\\n  LoggerManager::GetInstance().Destory();",
+    rel + " normal Uninit",
+)
+changes.append(stage(rel, src2, src))
 
 # Regression test: public manager API and direct handler lifecycle, C++11 only.
 rel = "sdk_core/tests/debug_point_cloud_lifecycle_test.cpp"
@@ -437,6 +485,12 @@ bool TestManagerLifecycleAndUnknownHandles() {
   manager.Enable(true);
   manager.Handler(0x72000002, 44332, nullptr, 0);
   manager.Enable(false);
+  manager.Shutdown();
+  if (!Check(manager.SetStorePath("/tmp"), "manager should accept a path after Shutdown")) return false;
+  manager.AddDevice(0x72000002, &detection);
+  manager.Enable(true);
+  manager.Handler(0x72000002, 44332, nullptr, 0);
+  manager.Shutdown();
   return true;
 }
 
