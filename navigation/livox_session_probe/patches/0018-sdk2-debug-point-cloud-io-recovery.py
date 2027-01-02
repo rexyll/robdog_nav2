@@ -52,8 +52,8 @@ rel = "sdk_core/debug_point_cloud_handler/debug_point_cloud_handler.h"
 original = read(rel)
 updated = replace_once(
     original,
-    "  void Stop();\n",
-    "  void Stop();\n\n private:\n  // Called by WriteData while data_mutex_ is held.\n  void CloseFile();\n\n private:\n",
+    "  void Stop();\n\n private:\n",
+    "  void Stop();\n\n private:\n  // Called by WriteData while data_mutex_ is held.\n  void CloseFile();\n",
     rel + " CloseFile declaration",
 )
 changes.append(stage(rel, updated, original))
