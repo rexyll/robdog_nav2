@@ -154,6 +154,7 @@ void DebugPointCloudHandler::WriteData() {
                                       offsetof(LivoxLidarDebugPointCloudFileHeader, crc16));
 
       file_handle_->write(reinterpret_cast<const char*>(&file_header), sizeof(file_header));
+      file_handle_->flush();
       if (!(*file_handle_)) {
         LOG_ERROR("failed to write debug point-cloud file header {}", file_name_);
         data_.clear();
@@ -175,6 +176,7 @@ void DebugPointCloudHandler::WriteData() {
 
     file_handle_->write(reinterpret_cast<const char*>(data_.data()),
                         static_cast<std::streamsize>(data_.size()));
+    file_handle_->flush();
     if (!(*file_handle_)) {
       LOG_ERROR("failed to write debug point-cloud data {}", file_name_);
       data_.clear();
