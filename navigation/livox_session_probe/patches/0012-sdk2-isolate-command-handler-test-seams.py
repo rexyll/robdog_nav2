@@ -102,7 +102,7 @@ transform("sdk_core/tests/command_handler_ack_dispatch_test.cpp", [
 ])
 
 transform("sdk_core/CMakeLists.txt", [
-    ('option(LIVOX_SDK_BUILD_TESTS "Build Livox SDK regression tests" OFF)\n\nif(LIVOX_SDK_BUILD_TESTS)\n',
+    ('option(LIVOX_SDK_BUILD_TESTS "Build Livox SDK regression tests" OFF)\nif(LIVOX_SDK_BUILD_TESTS)\n',
      '''option(LIVOX_SDK_BUILD_TESTS "Build Livox SDK regression tests" OFF)
 
 if(LIVOX_SDK_BUILD_TESTS)
