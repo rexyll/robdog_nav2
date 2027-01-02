@@ -6450,3 +6450,14 @@ Point-LIO OutputGate remains Closed; no Nav2 motion.
 - 当前仅完成脚本编写及静态审阅；尚未在 VM 执行 py_compile、尚未应用、尚未编译/测试。std::thread链接和实际竞态测试行为仍需用户VM验证。
 - 0006不覆盖Pack失败专项测试：0005目前只做了源码改动、构建和现有9项CTest；尚未证明 device handler 在Pack失败时不会发送数据包。下一步分别验证0006并设计可控 Pack/send seam。
 - 保留 canonical SDK dirty worktree全部现有修改、.cmd_lifecycle.bak、.cmd_lifecycle_pack.bak；不reset/clean、不删除备份、不连接真实设备、不发送设备控制命令、不启动Nav2运动。
+
+
+## SDK2 0010 Pack-failure send-entry regression tests（2027-01-02 / v0.3.683）
+
+- 用户在 canonical dirty SDK2 工作区 `~/workspace/livox_sdk2_init_rollback_verify2_20261228/Livox-SDK2`、固定 SDK HEAD `f5d9375f84efe2b15bc0a052d3e18482ed13adf4` 上应用 `0010-sdk2-pack-failure-send-entry-test.py`。脚本报告 `PACK_FAILURE_TEST_PATCH_APPLIED=1`、`FILES_UPDATED=9`，并为 9 个目标文件创建独立 `.cmd_pack_failure_test.bak`。
+- 0010 在三个 device handler 中增加仅供测试构造的私有 `CommPort` 注入构造函数及 friend test access；CommPort 的 Protocol 注入构造函数由 CommPort 析构函数负责释放 Protocol。生产 send control flow 未被 0010 改写。测试以 FailingPackProtocol 使 Pack 返回失败，覆盖 HAP/Mid360/Mid360s 各自的私有端口 SendCommand、公共 SendCommand、SendLoggerCommand，共 9 个入口。
+- 每个入口断言：Pack 恰好调用一次；send API 返回 `kLivoxLidarStatusSendFailed`；callback 恰好调用一次且状态/handle 正确；随后对同一 sequence 调用 `CompleteCommand` 返回 false，证明 pending entry 已不存在；重复 completion 不产生第二次 callback。测试使用空 DeviceManager sentinel，避免 Pack 失败后进入实际设备发送路径。
+- 静态检查：9 个新备份均存在；测试文件为 untracked source（此前 `git diff` 不显示它是因为文件尚未被 Git 跟踪，并非脚本未写入）；`git diff --check` 返回 0。测试目标由 `LIVOX_SDK_BUILD_TESTS=ON` 控制，既有 Release cache 的 `CMAKE_HOME_DIRECTORY` 与当前 SDK 源码目录一致；CTest 注册 9 项。
+- VM Release 构建产物 `build-release/sdk_core/livox_sdk_command_handler_ack_test` 存在。专项 CTest `livox_sdk_command_handler_ack_test` 1/1 PASS（0.05s）；完整 CTest 9/9 PASS（0 failures，0.34s），包括 protocol bounds、ACK dispatch/lifecycle/Pack-failure entries、logger ABI、IO shutdown、wakeup init failure、unstarted join、SDK init rollback。
+- 结论范围：SDK2 0010 的 9 个 Pack-failure send-entry 合成回归场景及当前 9 项 SDK2 Release CTest 在 x86_64 Ubuntu VM 通过。该测试证明 fake Protocol 的 Pack-failure 路径不会落入设备发送调用，并验证 pending cleanup/exactly-once callback；不证明真实设备、真实网络错误、MID-360、ARM64/Orin 或硬件时序。
+- 保留 SDK dirty worktree 的全部既有修改和所有历史备份；不执行 `git reset`/`git clean`，不删除备份或验证工作区。无真实 MID-360 连接、无设备控制命令、无 Nav2 motion。下一步可继续审计 Pack 成功后的 send failure 与 ACK/timeout/send-failure 竞争边界；不得把当前 9 项 CTest 等同于真实设备端到端验证。
