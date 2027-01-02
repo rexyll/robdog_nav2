@@ -171,8 +171,8 @@ def transform_ack_test(source: str) -> str:
     if '#include "comm/sdk_protocol.h"' not in source:
         source = replace_once(
             source,
-            '#include "device_manager.h"\\n',
-            '#include "device_manager.h"\\n#include "comm/sdk_protocol.h"\\n',
+            '#include "device_manager.h"\n',
+            '#include "device_manager.h"\n#include "comm/sdk_protocol.h"\n',
             '#include "comm/sdk_protocol.h"',
             "ACK test SDK protocol include")
 
@@ -227,7 +227,7 @@ int test_sdk_protocol_pack_payload_validation() {
             "ACK test Pack payload regression function")
         source = replace_once(
             source, "int main() {",
-            "int main() {\\n  const int pack_validation_result = test_sdk_protocol_pack_payload_validation();\\n  if (pack_validation_result != 0) return pack_validation_result;\\n",
+            "int main() {\n  const int pack_validation_result = test_sdk_protocol_pack_payload_validation();\n  if (pack_validation_result != 0) return pack_validation_result;\n",
             "const int pack_validation_result = test_sdk_protocol_pack_payload_validation();",
             "ACK test Pack payload regression invocation")
     return source
