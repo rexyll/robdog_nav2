@@ -340,7 +340,6 @@ void DebugPointCloudManager::Handler(uint32_t handle, uint16_t lidar_port,
     } else {
       handler = found->second;
       if (!handler) return;
-      if (!handler->Enable(true)) return;
     }
   }
 
