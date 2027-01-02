@@ -366,7 +366,7 @@ changes.append(stage(rel, manager_new, src))
 
 # Regression test: public manager API and direct handler lifecycle, C++11 only.
 rel = "sdk_core/tests/debug_point_cloud_lifecycle_test.cpp"
-if ( (ROOT / rel).exists():
+if (ROOT / rel).exists():
     fail("test file already exists; refusing to overwrite: " + rel)
 test_source = r'''#include "debug_point_cloud_handler/debug_point_cloud_manager.h"
 
@@ -485,7 +485,7 @@ int main() {
 '''
 # Fix the intentionally simple direct-start assertion to be explicit and readable.
 test_source = test_source.replace(
-    'if (!Check(!handler.Enable(true) == false,\n             "handler should start with a valid path")) return false;',
+    'if (!Check(handler.Enable(true), "handler should start with a valid path")) return false;',
     'if (!Check(handler.Enable(true), "handler should start with a valid path")) return false;'
 )
 changes.append((ROOT / rel, None, test_source, None))
