@@ -257,7 +257,7 @@ def main() -> int:
     for rel in changed:
         print("UPDATED=" + rel)
         print("BACKUP=" + str(backups[rel]))
-    print("WIRE_LAYOUT_ASSERTIONS=26")
+    print("WIRE_LAYOUT_ASSERTIONS=28")
     print("RUNTIME_ALIGNMENT_ASSERTIONS=6")
     print("PACK_ZERO_LENGTH_MEMCPY=GUARDED")
     print("PACK_NONZERO_NULL_PAYLOAD=REJECTED")
